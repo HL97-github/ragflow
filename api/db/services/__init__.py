@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+服务包入口与命名工具（api/db/services/__init__.py）
+================================================================================
+
+【这个文件是干什么的？】
+  services 包初始化，并提供 duplicate_name：当文件名/知识库名冲突时自动追加 (1)、(2)…
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层的包入口。
+
+【主要被谁调用？】
+  - file_service、knowledgebase_service 等创建资源时
+  - `from api.db.services import UserService` 等 import
+
+【阅读建议】
+  重点看 duplicate_name；UserService 再导出一次是为了兼容旧 import。
+================================================================================
+"""
+
 import re
 from pathlib import PurePath
 
@@ -21,6 +41,10 @@ from .user_service import UserService as UserService
 
 def _split_name_counter(filename: str) -> tuple[str, int | None]:
     """
+    解析文件名末尾的 (数字) 计数器，用于自动重命名。
+
+    例如 document(2).pdf → ("document", 2)。
+
     Splits a filename into main part and counter (if present in parentheses).
 
     Args:
@@ -44,6 +68,10 @@ def _split_name_counter(filename: str) -> tuple[str, int | None]:
 
 def duplicate_name(query_func, name_field: str = "name", **kwargs) -> str:
     """
+    生成不重复的文件/知识库名称：若已存在则追加 (1)、(2)…
+
+    query_func 需接受 **kwargs 并返回 True 表示名称已被占用。
+
     Generates a unique filename by appending/incrementing a counter when duplicates exist.
 
     Continuously checks for name availability using the provided query function,

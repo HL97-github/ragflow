@@ -14,6 +14,26 @@
 #  limitations under the License.
 #
 """
+================================================================================
+文档元数据索引（api/db/services/doc_metadata_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  文档级 metadata 在向量库中的索引读写与过滤。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  document 列表筛选、检索过滤
+
+【阅读建议】
+  DocMetadataService
+================================================================================
+"""
+
+
+"""
 Document Metadata Service
 
 Manages document-level metadata storage in ES/Infinity.
@@ -64,6 +84,8 @@ def _es_response_total(response: Any) -> Optional[int]:
 
 
 class DocMetadataService:
+    """文档级 metadata 在向量库中的索引读写。"""
+
     """Service for managing document metadata in ES/Infinity"""
 
     @staticmethod

@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Pipeline 操作日志（api/db/services/pipeline_operation_log_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  记录管道运行/解析等操作日志供前端展示。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  pipeline / document 进度相关 API
+
+【阅读建议】
+  PipelineOperationLogService
+================================================================================
+"""
+
+
 import json
 import logging
 import os
@@ -33,6 +53,8 @@ from common.time_utils import current_timestamp, datetime_format
 
 
 class PipelineOperationLogService(CommonService):
+    """解析流水线操作审计日志。"""
+
     model = PipelineOperationLog
 
     @classmethod

@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+用户与租户（api/db/services/user_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  User / Tenant / UserTenant 的查询、登录凭证、成员角色。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  登录注册、权限校验
+
+【阅读建议】
+  UserService、TenantService、UserTenantService
+================================================================================
+"""
+
+
 import hashlib
 from datetime import datetime
 import logging
@@ -31,6 +51,8 @@ from common import settings
 
 
 class UserService(CommonService):
+    """用户账号的查询、保存、密码校验。"""
+
     """Service class for managing user-related database operations.
 
     This class extends CommonService to provide specialized functionality for user management,
@@ -160,6 +182,8 @@ class UserService(CommonService):
 
 
 class TenantService(CommonService):
+    """租户 workspace 默认模型与解析器。"""
+
     """Service class for managing tenant-related database operations.
 
     This class extends CommonService to provide functionality for tenant management,
@@ -242,6 +266,8 @@ class TenantService(CommonService):
 
 
 class UserTenantService(CommonService):
+    """用户加入租户的成员关系与角色。"""
+
     """Service class for managing user-tenant relationship operations.
 
     This class extends CommonService to handle the many-to-many relationship

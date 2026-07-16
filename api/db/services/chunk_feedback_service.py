@@ -14,6 +14,26 @@
 #  limitations under the License.
 #
 """
+================================================================================
+分块反馈（api/db/services/chunk_feedback_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  用户对检索分块点赞/点踩，调整后续检索权重。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  聊天引用反馈接口
+
+【阅读建议】
+  ChunkFeedbackService
+================================================================================
+"""
+
+
+"""
 Service for adjusting chunk recall weights based on user feedback.
 
 When users upvote or downvote responses, this service updates the pagerank_fea
@@ -142,6 +162,8 @@ def _allocate_deltas_relevance(
 
 
 class ChunkFeedbackService:
+    """根据用户点赞/点踩调整检索分块的相关性权重。"""
+
     """Service to update chunk weights based on user feedback."""
 
     @staticmethod

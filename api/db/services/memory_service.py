@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+记忆配置（api/db/services/memory_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  Memory 配置表：类型、模型、容量与系统 Prompt。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  memory_app、joint memory_message_service
+
+【阅读建议】
+  MemoryService
+================================================================================
+"""
+
+
 from typing import List
 
 from api.db.db_models import DB, Memory, User
@@ -26,6 +46,8 @@ from memory.utils.prompt_util import PromptAssembler
 
 
 class MemoryService(CommonService):
+    """Memory 记忆库实体 CRUD。"""
+
     # Service class for manage memory operations
     model = Memory
 

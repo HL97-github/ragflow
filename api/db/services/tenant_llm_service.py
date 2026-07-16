@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+租户 LLM 配置（api/db/services/tenant_llm_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  厂商目录与租户 API Key / 模型实例的维护与解码。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  模型设置页、tenant_model_service
+
+【阅读建议】
+  TenantLLMService、LLMFactoriesService
+================================================================================
+"""
+
+
 import os
 import json
 import logging
@@ -27,10 +47,16 @@ from api.db.services.user_service import TenantService
 
 
 class LLMFactoriesService(CommonService):
+    """LLM 厂商目录表维护。"""
+
+    """LLM 厂商表 CRUD。"""
+
     model = LLMFactories
 
 
 class TenantLLMService(CommonService):
+    """租户模型 API Key、用量统计。"""
+
     model = TenantLLM
 
     @staticmethod
@@ -504,6 +530,8 @@ class TenantLLMService(CommonService):
 
 
 class LLM4Tenant:
+    """租户侧模型调用的轻量封装。"""
+
     def __init__(self, tenant_id: str, model_config: dict, lang="Chinese", **kwargs):
         self.trace_context = kwargs.pop("trace_context", None) or {}
         self.langfuse_session_id = kwargs.pop("langfuse_session_id", None)

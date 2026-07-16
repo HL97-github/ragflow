@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Langfuse 配置（api/db/services/langfuse_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  租户级 Langfuse 公钥/私钥/host，用于 LLM 调用追踪。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  设置页、dialog chat 追踪
+
+【阅读建议】
+  TenantLangfuseService
+================================================================================
+"""
+
+
 
 from datetime import datetime
 
@@ -24,6 +44,8 @@ from common.time_utils import current_timestamp, datetime_format
 
 
 class TenantLangfuseService(CommonService):
+    """租户 Langfuse 公钥/私钥/host 配置。"""
+
     """
     All methods that modify the status should be enclosed within a DB.atomic() context to ensure atomicity
     and maintain data integrity in case of errors during execution.

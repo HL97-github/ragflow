@@ -14,6 +14,31 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+文件工具：按扩展名判型、生成缩略图、修复损坏 PDF、清洗路径
+================================================================================
+
+【这个文件是干什么的？】
+  上传/展示文档时经常需要的辅助能力：
+    - filename_type：根据扩展名判断 PDF/文档/音频/图片等；
+    - thumbnail / thumbnail_img：生成小缩略图（注意 MySQL LongText 长度限制）；
+    - repair_pdf_with_ghostscript / read_potential_broken_pdf：尝试打开或修复坏 PDF；
+    - sanitize_path：清洗用户传入的路径片段，防止目录穿越。
+
+【在项目中的角色】
+  - 被文件上传、文档入库、前端列表展示缩略图等 API/Service 调用。
+
+【几个初学者需要知道的概念】
+  - pdfplumber：用 Python 读 PDF 页面并渲染成图片。
+  - Ghostscript (gs)：外部命令行工具，可重写 PDF 以修复部分损坏文件。
+  - 全局锁：pdfplumber 并非完全线程安全，用 threading.Lock 串行化打开。
+  - DoS/OOM 防护：对 blob 设最大体积，超时限制 gs，避免恶意大文件拖垮进程。
+
+【谁调用它？】
+  - file / document 相关接口与服务。
+================================================================================
+"""
 
 # Standard library imports
 import base64
@@ -44,7 +69,7 @@ if LOCK_KEY_pdfplumber not in sys.modules:
 
 
 def _normalize_filename_for_type(filename):
-    """Extract a safe basename for type detection. Returns (normalized_str, True) or ("", False)."""
+    """抽出安全的 basename 供类型识别。成功返回 (小写名, True)，失败 ("", False)。"""
     if filename is None:
         return "", False
     if not isinstance(filename, str):
@@ -56,7 +81,7 @@ def _normalize_filename_for_type(filename):
 
 
 def filename_type(filename):
-    """Return file type from extension. Handles None, empty, path-only, and oversized names."""
+    """按扩展名返回 FileType（PDF/DOC/AURAL/VISUAL/OTHER）；非法文件名当 OTHER。"""
     normalized, ok = _normalize_filename_for_type(filename)
     if not ok:
         return FileType.OTHER.value
@@ -146,6 +171,7 @@ def thumbnail_img(filename, blob):
 
 
 def thumbnail(filename, blob):
+    """生成 Data URL 形式的缩略图字符串；失败返回空串。"""
     img = thumbnail_img(filename, blob)
     if img is not None:
         return IMG_BASE64_PREFIX + base64.b64encode(img).decode("utf-8")

@@ -1,4 +1,3 @@
-#
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Task（后台任务）REST API
+================================================================================
+
+【本模块管什么？】
+  取消或停止正在运行的后台任务（如文档解析、索引构建），通过 Redis 标志位通知 worker。
+
+【URL 前缀】
+  完整路径：/api/v1/tasks/...
+================================================================================
+"""
 import logging
 from datetime import datetime
 
@@ -27,6 +39,7 @@ from common.constants import RetCode, TaskStatus
 from rag.utils.redis_conn import REDIS_CONN
 
 
+# POST /api/v1/tasks/<task_id>/cancel - 取消指定后台任务
 @manager.route("/tasks/<task_id>/cancel", methods=["POST"])  # noqa: F821
 @login_required
 async def cancel_task(task_id):
@@ -34,6 +47,7 @@ async def cancel_task(task_id):
     return await _cancel_task(task_id)
 
 
+# PATCH /api/v1/tasks/<task_id> - 更新任务（目前仅支持 stop 动作）
 @manager.route("/tasks/<task_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 @validate_request("action")

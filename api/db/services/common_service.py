@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+通用 CRUD 基类（api/db/services/common_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  所有 *Service 的父类：query/insert/update/delete、死锁重试、连接上下文。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  各 services/*.py 子类
+
+【阅读建议】
+  先读 CommonService，再读具体子类
+================================================================================
+"""
+
+
 import logging
 import time
 from datetime import datetime
@@ -28,11 +48,16 @@ from common.time_utils import current_timestamp, datetime_format
 
 
 def _is_deadlock_error(exc: OperationalError) -> bool:
+    """判断 MySQL 错误码 1213 是否为死锁。"""
     return isinstance(exc, OperationalError) and bool(getattr(exc, "args", ())) and exc.args[0] == 1213
 
 
 def retry_deadlock_operation(max_retries=3, retry_delay=0.1):
-    """Retry a full DB operation when MySQL/OceanBase aborts it due to deadlock."""
+    """
+    装饰器：遇到数据库死锁时自动重试整个函数（指数退避）。
+
+    参数 max_retries: 最大重试次数；retry_delay: 首次等待秒数。
+    """
 
     def decorator(func):
         @wraps(func)
@@ -59,6 +84,7 @@ def retry_deadlock_operation(max_retries=3, retry_delay=0.1):
 
 
 def retry_db_operation(func):
+    """装饰器：连接闪断等 OperationalError/InterfaceError 时自动重试（tenacity）。"""
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=5),
@@ -73,7 +99,13 @@ def retry_db_operation(func):
 
 
 class CommonService:
-    """Base service class that provides common database operations.
+    """
+    所有业务 Service 的基类，封装标准 CRUD 与批量操作。
+
+    子类必须设置 model = 对应的 Peewee Model 类。
+    方法均带 @DB.connection_context() 保证连接上下文。
+
+    （以下为原英文说明保留要点）Base service class that provides common database operations.
 
     This class serves as a foundation for all service classes in the application,
     implementing standard CRUD operations and common database query patterns.

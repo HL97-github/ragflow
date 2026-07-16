@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+LLM 调用封装（api/db/services/llm_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  全局模型目录查询，以及按租户实例化可调用的 LLMBundle。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  几乎所有需要 Embedding/Chat 的地方
+
+【阅读建议】
+  LLMBundle、get_init_tenant_llm
+================================================================================
+"""
+
+
 import asyncio
 import inspect
 import logging
@@ -31,10 +51,14 @@ from common.token_utils import num_tokens_from_string, record_run_token_usage, l
 
 
 class LLMService(CommonService):
+    """全局 LLM 模型目录查询。"""
+
     model = LLM
 
 
 class LLMBundle(LLM4Tenant):
+    """按租户配置实例化可调用的 LLM/Embedding 客户端。"""
+
     def __init__(self, tenant_id: str, model_config: dict, lang="Chinese", **kwargs):
         super().__init__(tenant_id, model_config, lang, **kwargs)
 

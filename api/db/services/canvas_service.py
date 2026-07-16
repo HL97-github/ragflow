@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+画布与模板（api/db/services/canvas_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  系统画布模板与用户画布（Agent/DataFlow）的 CRUD、列表与删除。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  canvas_app、agent 相关 API
+
+【阅读建议】
+  CanvasTemplateService、UserCanvasService
+================================================================================
+"""
+
+
 import json
 import logging
 import time
@@ -32,10 +52,14 @@ from peewee import fn
 
 
 class CanvasTemplateService(CommonService):
+    """系统画布模板的 CRUD。"""
+
     model = CanvasTemplate
 
 
 class DataFlowTemplateService(CommonService):
+    """数据流画布专用模板 Service。"""
+
     """
     Alias of CanvasTemplateService
     """
@@ -44,6 +68,8 @@ class DataFlowTemplateService(CommonService):
 
 
 class UserCanvasService(CommonService):
+    """用户画布实例的保存、列表、删除。"""
+
     model = UserCanvas
 
     @classmethod

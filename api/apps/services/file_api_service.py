@@ -13,6 +13,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+文件管理 API 业务服务
+================================================================================
+
+【本模块管什么？】
+  对应 ``file_api.py``：上传、建文件夹、列表、移动/重命名、删除、取内容下载等。
+  会做团队权限校验，删除时还可能联动清理关联文档与外部技能索引。
+================================================================================
+"""
 import logging
 import os
 import pathlib
@@ -30,14 +41,7 @@ from common.misc_utils import get_uuid, thread_pool_exec
 
 
 async def upload_file(tenant_id: str, pf_id: str, file_objs: list):
-    """
-    Upload files to a folder.
-
-    :param tenant_id: tenant ID
-    :param pf_id: parent folder ID
-    :param file_objs: list of file objects from request
-    :return: (success, result_list) or (success, error_message)
-    """
+    """上传文件到指定文件夹；支持路径中创建中间目录。返回 (success, result)。"""
     if not pf_id:
         root_folder = FileService.get_root_folder(tenant_id)
         pf_id = root_folder["id"]
@@ -97,15 +101,7 @@ async def upload_file(tenant_id: str, pf_id: str, file_objs: list):
 
 
 async def create_folder(tenant_id: str, name: str, pf_id: str = None, file_type: str = None):
-    """
-    Create a new folder or virtual file.
-
-    :param tenant_id: tenant ID
-    :param name: folder name
-    :param pf_id: parent folder ID
-    :param file_type: file type (folder or virtual)
-    :return: (success, result) or (success, error_message)
-    """
+    """创建文件夹或虚拟文件节点。"""
     if not pf_id:
         root_folder = FileService.get_root_folder(tenant_id)
         pf_id = root_folder["id"]
@@ -136,13 +132,7 @@ async def create_folder(tenant_id: str, name: str, pf_id: str = None, file_type:
 
 
 def list_files(tenant_id: str, args: dict):
-    """
-    List files under a folder.
-
-    :param tenant_id: tenant ID
-    :param args: query arguments (parent_id, keywords, page, page_size, orderby, desc)
-    :return: (success, result) or (success, error_message)
-    """
+    """列出某目录下文件（支持关键字、分页、排序）。"""
     pf_id = args.get("parent_id")
     keywords = args.get("keywords", "")
     page_number = int(args.get("page", 1))
@@ -170,13 +160,7 @@ def list_files(tenant_id: str, args: dict):
 
 
 def get_parent_folder(file_id: str, user_id: str = None):
-    """
-    Get parent folder of a file with permission check.
-
-    :param file_id: file ID
-    :param user_id: user ID for permission validation
-    :return: (success, result) or (success, error_message)
-    """
+    """获取文件的父目录（含团队权限校验）。"""
     from api.common.check_team_permission import check_file_team_permission
 
     e, file = FileService.get_by_id(file_id)
@@ -192,13 +176,7 @@ def get_parent_folder(file_id: str, user_id: str = None):
 
 
 def get_all_parent_folders(file_id: str, user_id: str = None):
-    """
-    Get all ancestor folders of a file with permission check.
-
-    :param file_id: file ID
-    :param user_id: user ID for permission validation
-    :return: (success, result) or (success, error_message)
-    """
+    """获取从根到当前文件的全部祖先目录。"""
     from api.common.check_team_permission import check_file_team_permission
 
     e, file = FileService.get_by_id(file_id)
@@ -214,14 +192,7 @@ def get_all_parent_folders(file_id: str, user_id: str = None):
 
 
 async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
-    """
-    Delete files/folders with team permission check and recursive deletion.
-
-    :param uid: user ID
-    :param file_ids: list of file IDs to delete
-    :param auth_header: Authorization header for Go backend API calls
-    :return: (success, result) or (success, error_message)
-    """
+    """递归删除文件/文件夹，并清理关联文档与外部索引。"""
     errors: list[str] = []
     success_count = 0
 
@@ -454,18 +425,7 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
 
 
 async def move_files(uid: str, src_file_ids: list, dest_file_id: str = None, new_name: str = None):
-    """
-    Move and/or rename files. Follows Linux mv semantics:
-    - new_name only: rename in place (no storage operation)
-    - dest_file_id only: move to new folder (keep names)
-    - both: move and rename simultaneously
-
-    :param uid: user ID
-    :param src_file_ids: list of source file IDs
-    :param dest_file_id: destination folder ID (optional)
-    :param new_name: new name for the file (optional, single file only)
-    :return: (success, result) or (success, error_message)
-    """
+    """移动和/或重命名文件（语义类似 Linux mv）。"""
     files = FileService.get_by_ids(src_file_ids)
     if not files:
         return False, "Source files not found!"
@@ -592,13 +552,7 @@ async def move_files(uid: str, src_file_ids: list, dest_file_id: str = None, new
 
 
 def get_file_content(uid: str, file_id: str):
-    """
-    Get file content and metadata for download.
-
-    :param uid: user ID
-    :param file_id: file ID
-    :return: (success, (blob, file_obj)) or (success, error_message)
-    """
+    """读取文件二进制与元数据，供下载接口使用。"""
     e, file = FileService.get_by_id(file_id)
     if not e:
         return False, "Document not found!"

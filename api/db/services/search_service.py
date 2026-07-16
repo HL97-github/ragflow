@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+搜索应用配置（api/db/services/search_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  Search 应用的保存、列表（绑定知识库与检索参数）。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  search_app
+
+【阅读建议】
+  SearchService
+================================================================================
+"""
+
+
 from datetime import datetime
 
 from peewee import fn
@@ -24,6 +44,8 @@ from common.time_utils import current_timestamp, datetime_format
 
 
 class SearchService(CommonService):
+    """Search 搜索应用配置。"""
+
     model = Search
 
     @classmethod

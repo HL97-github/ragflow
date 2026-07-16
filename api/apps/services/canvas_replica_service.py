@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+Agent 画布运行时副本（Canvas Replica）服务
+================================================================================
+
+【本模块管什么？】
+  Agent 每次对话会改运行时 DSL/状态；若直接写库压力大。本服务把「按用户」
+  的运行副本放在 Redis 里：bootstrap 初始化 → load_for_run 读取 →
+  commit_after_run 写回，并用分布式锁避免并发覆盖。
+
+TTL 默认约 3 小时，过期后需重新 bootstrap。
+================================================================================
+"""
+
 import json
 import logging
 import random
@@ -25,13 +39,9 @@ from rag.utils.redis_conn import REDIS_CONN, RedisDistributedLock
 
 
 class CanvasReplicaService:
-    """
-    Manage per-user canvas runtime replicas stored in Redis.
+    """管理存放在 Redis 中的「每用户 Agent 画布运行时副本」。
 
-    Lifecycle:
-    - bootstrap: initialize/refresh replica from DB DSL
-    - load_for_run: read replica before run
-    - commit_after_run: atomically persist run result back to replica
+    生命周期：bootstrap 初始化 → load_for_run 读取 → commit_after_run 写回。
     """
 
     TTL_SECS = 3 * 60 * 60
@@ -44,7 +54,7 @@ class CanvasReplicaService:
 
     @classmethod
     def normalize_dsl(cls, dsl):
-        """Normalize DSL to a JSON-serializable dict. Raise ValueError on invalid input."""
+        """把 DSL 规范成可 JSON 序列化的 dict；非法则抛 ValueError。"""
         normalized = dsl
         if isinstance(normalized, str):
             try:
@@ -70,7 +80,7 @@ class CanvasReplicaService:
 
     @classmethod
     def _read_payload(cls, replica_key: str):
-        """Read replica payload from Redis; return None on missing/invalid content."""
+        """从 Redis 读副本；不存在或损坏返回 None。"""
         cache_blob = REDIS_CONN.get(replica_key)
         if not cache_blob:
             return None
@@ -86,7 +96,7 @@ class CanvasReplicaService:
 
     @classmethod
     def _write_payload(cls, replica_key: str, payload: dict):
-        """Write payload and refresh TTL."""
+        """写入副本并刷新 TTL。"""
         payload["updated_at"] = int(time.time())
         REDIS_CONN.set_obj(replica_key, payload, cls.TTL_SECS)
 
@@ -120,7 +130,7 @@ class CanvasReplicaService:
         canvas_category=CanvasCategory.Agent,
         title="",
     ):
-        """Create a runtime replica if it does not exist; otherwise keep existing state."""
+        """若副本不存在则用给定 DSL 创建。"""
         replica_key = cls._replica_key(canvas_id, str(tenant_id), str(runtime_user_id))
         payload = cls._read_payload(replica_key)
         if payload:
@@ -139,7 +149,7 @@ class CanvasReplicaService:
         canvas_category=CanvasCategory.Agent,
         title="",
     ):
-        """Bootstrap replica by creating it when absent and keeping existing runtime state."""
+        """用数据库 DSL 初始化/刷新运行时副本。"""
         return cls.create_if_absent(
             canvas_id=canvas_id,
             tenant_id=tenant_id,
@@ -151,7 +161,7 @@ class CanvasReplicaService:
 
     @classmethod
     def load_for_run(cls, canvas_id: str, tenant_id: str, runtime_user_id: str):
-        """Load current runtime replica used by /completions."""
+        """对话运行前加载当前用户的运行时副本。"""
         replica_key = cls._replica_key(canvas_id, str(tenant_id), str(runtime_user_id))
         return cls._read_payload(replica_key)
 
@@ -165,7 +175,7 @@ class CanvasReplicaService:
         canvas_category=CanvasCategory.Agent,
         title="",
     ):
-        """Replace replica content for `/set` under lock."""
+        """用新 DSL 整体替换副本（如保存画布后）；在分布式锁保护下写入。"""
         replica_key = cls._replica_key(canvas_id, str(tenant_id), str(runtime_user_id))
         lock_key = cls._lock_key(canvas_id, str(tenant_id), str(runtime_user_id))
         lock = cls._acquire_lock_with_retry(lock_key)
@@ -195,7 +205,7 @@ class CanvasReplicaService:
 
     @classmethod
     def _acquire_lock_with_retry(cls, lock_key: str):
-        """Acquire distributed lock with bounded retries; return lock object or None."""
+        """带有限重试的分布式锁获取。"""
         lock = RedisDistributedLock(
             lock_key,
             timeout=cls.LOCK_TIMEOUT_SECS,
@@ -218,12 +228,7 @@ class CanvasReplicaService:
         canvas_category=CanvasCategory.Agent,
         title="",
     ):
-        """
-        Commit post-run DSL into replica.
-
-        Returns:
-            bool: True on committed/saved, False on commit failure.
-        """
+        """运行结束后原子写回副本（持锁），避免并发踩踏。成功 True，失败 False。"""
         new_dsl = cls.normalize_dsl(dsl)
         replica_key = cls._replica_key(canvas_id, str(tenant_id), str(runtime_user_id))
 
