@@ -14,6 +14,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+"""
+【这个文件是干什么的？】
+这个文件实现一个本地测试运行器，用命令行参数包装 `pytest`，统一测试目录、覆盖率、并行和筛选选项。
+=====
+【在项目中的角色】
+它在项目中承担测试入口脚本的角色，帮助开发者用一致方式执行单元测试。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 最终还是在调用 `pytest`；2. 这里负责把命令行选项组装成 pytest 参数；3. 颜色输出只是为了增强终端可读性。
+=====
+【谁调用它？】
+通常由开发者直接在命令行执行，也可被本地脚本或 CI 步骤调用。
+"""
+
 import sys
 import os
 import argparse
@@ -23,7 +37,9 @@ from typing import List
 import platform
 from enum import Enum
 class Colors(Enum):
-    """ANSI color codes for terminal output"""
+    """
+    定义终端彩色输出用到的 ANSI 颜色枚举。
+    """
 
     RED = "\033[0;31m"
     GREEN = "\033[0;32m"
@@ -37,27 +53,22 @@ class Colors(Enum):
 
 def _is_color_supported() -> bool:
     """
-    Detect whether the current environment supports color output
-
-    Args:
-        None
-    Returns:
-        result(bool): Whether color output is supported
+    检测当前终端环境是否支持彩色输出。
     """
-     # Non-interactive terminals do not support color output
+     # 非交互式终端通常不支持彩色输出。
     if not sys.stdout.isatty():
         return False
     
-    # Handle Windows systems
+    # 处理 Windows 平台。
     if sys.platform.startswith("win"):
         try:
-            # Get Windows version number
+            # 获取 Windows 版本号。
             win_version = platform.version()
             major, _, build = map(int, win_version.split("."))
             if not (major >= 10 and build >= 10586):
                 return False
             from ctypes import windll
-            # Actively enable ANSI support for Windows terminal
+            # 主动为 Windows 终端开启 ANSI 支持。
             INVALID_HANDLE_VALUE = -1
             kernel32 = windll.kernel32
             handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE       
@@ -69,10 +80,10 @@ def _is_color_supported() -> bool:
             if isinstance(e, (SystemExit, KeyboardInterrupt)):
                 raise e
             return False
-    # Handle Linux/macOS systems
+    # 处理 Linux 或 macOS 平台。
     else:
         try:
-            # Detect color support
+            # 检测终端支持的颜色数量。
             result = subprocess.check_output(
                 ["tput", "colors"], 
                 stderr=subprocess.DEVNULL,
@@ -80,7 +91,7 @@ def _is_color_supported() -> bool:
             )
             color_count = int(result.strip())
             return color_count >= 8
-        # Explicitly catch tput-related exceptions
+        # 显式捕获与 `tput` 相关的异常。
         except (subprocess.CalledProcessError, FileNotFoundError, ValueError):
             return False 
         
@@ -89,19 +100,7 @@ COLOR_SUPPORT = _is_color_supported()
 def set_color(s: str,
               color: str) -> str:
     """
-    Wrap input string with specified ANSI terminal color escape sequence.
-    Color name argument is case-insensitive. If color is unsupported or invalid,
-    returns original raw string without any escape codes.
-
-    Args:
-        s: Original text string to be colored
-        color: Color enum name, case-insensitive (e.g. "red", "GREEN", "Yellow")
-    Returns:
-        str: Text wrapped with ANSI color codes if color output is available,
-             otherwise the unmodified input string
-    Examples:
-        >>> set_color(s="hello world",color="red")
-
+    按给定颜色为文本包裹 ANSI 转义码。
     """
     
     if COLOR_SUPPORT:
@@ -109,12 +108,17 @@ def set_color(s: str,
     return f"{s}"  # pragma: no cover
 
 class TestRunner:
-    """RAGFlow Unit Test Runner"""
+    """
+    封装本地单元测试运行流程。
+    """
 
     def __init__(self):
+        """
+        初始化项目路径、测试目录和命令行选项默认值。
+        """
         self.project_root = Path(__file__).parent.resolve()
         self.ut_dir = Path(self.project_root / "test" / "unit_test")
-        # Default options
+        # 默认运行选项。
         self.coverage = False
         self.parallel = False
         self.verbose = False
@@ -123,22 +127,28 @@ class TestRunner:
         self.test_path = ""
         self.keyword = ""
 
-        # Python interpreter path
+        # 当前使用的 Python 解释器路径。
         self.python = sys.executable
 
     @staticmethod
     def print_info(message: str) -> None:
-        """Print informational message"""
+        """
+        输出带信息级别前缀的提示文本。
+        """
         print(f"{set_color(s="[INFO]",color="blue")} {message}")
 
     @staticmethod
     def print_error(message: str) -> None:
-        """Print error message"""
+        """
+        输出带错误级别前缀的提示文本。
+        """
         print(f"{set_color(s="[ERROR]",color="red")} {message}")
 
     @staticmethod
     def show_usage() -> None:
-        """Display usage information"""
+        """
+        打印脚本的使用说明。
+        """
         usage = """
 RAGFlow Unit Test Runner
 Usage: python run_tests.py [OPTIONS]
@@ -162,7 +172,7 @@ EXAMPLES:
     # Run in parallel
     python run_tests.py --parallel
 
-    # Run tests with "-W ignore::SyntaxWarning" option
+    # 再执行测试。 with "-W ignore::SyntaxWarning" option
     python run_tests.py --ignore
 
     # Run specific test file
@@ -171,14 +181,16 @@ EXAMPLES:
     # Run only unit tests
     python run_tests.py --markers "unit"
 
-    # Run tests with coverage and parallel execution
+    # 再执行测试。 with coverage and parallel execution
     python run_tests.py --coverage --parallel
 
 """
         print(usage)
 
     def build_pytest_command(self) -> List[str]:
-        """Build the pytest command arguments"""
+        """
+        根据当前配置组装 pytest 命令参数。
+        """
         cmd = ["pytest"]
         if self.test_path:
             test_target = Path(self.test_path)
@@ -188,41 +200,41 @@ EXAMPLES:
         else:
             cmd.append(str(self.ut_dir))
 
-        # Add markers
+        # 追加 marker 过滤参数。
         if self.markers:
             cmd.extend(["-m", self.markers])
         if self.keyword:
             cmd.extend(["-k", self.keyword])
 
-        # Add verbose flag
+        # 追加详细输出参数。
         if self.verbose:
             cmd.extend(["-vv"])
         else:
             cmd.append("-v")
 
-        # Add coverage
+        # 追加覆盖率参数。
         if self.coverage:
-            # Relative path from test directory to source code
+            # 这里传入的是相对测试目录的源码路径。
             source_path = str(self.project_root / "common")
             cmd.extend(["--cov", source_path, "--cov-report", "html", "--cov-report", "term"])
 
-        # Add parallel execution
+        # 追加并行执行参数。
         if self.parallel:
-            # Try to get number of CPU cores
+            # 尝试获取 CPU 核心数。
             try:
                 import multiprocessing
 
                 cpu_count = multiprocessing.cpu_count()
                 cmd.extend(["-n", str(cpu_count)])
             except ImportError:
-                # Fallback to auto if multiprocessing not available
+                # 如果拿不到 multiprocessing，就回退到 pytest-xdist 的 auto 模式。
                 cmd.extend(["-n", "auto"])
 
-        # Add ignore syntax warning
+        # 追加忽略语法告警参数。
         if self.ignore_syntax_warning:
             cmd.extend(["-W", "ignore::SyntaxWarning"])
 
-        # Add default options from pyproject.toml if it exists
+        # 如果存在 `pyproject.toml`，就追加其中的默认配置。
         pyproject_path = self.project_root / "pyproject.toml"
         if pyproject_path.exists():
             cmd.extend(["--config-file", str(pyproject_path)])
@@ -230,14 +242,16 @@ EXAMPLES:
         return cmd
 
     def run_tests(self) -> bool:
-        """Execute the pytest command"""
-        # Change to test directory
+        """
+        执行最终组装出的 pytest 命令。
+        """
+        # 切换到项目根目录执行测试。
         os.chdir(self.project_root)
 
-        # Build command
+        # 组装最终执行命令。
         cmd = self.build_pytest_command()
 
-        # Print test configuration
+        # 打印本次测试配置。
         self.print_info("Running RAGFlow Unit Tests")
         self.print_info("=" * 40)
         self.print_info(f"Test Directory: {self.ut_dir}")
@@ -254,7 +268,7 @@ EXAMPLES:
 
         print(f"\n{set_color(s="[EXECUTING]",color='blue')} {' '.join(cmd)}\n")
 
-        # Run pytest
+        # 执行 pytest。
         try:
             result = subprocess.run(cmd, check=False)
 
@@ -285,7 +299,9 @@ EXAMPLES:
             return False
 
     def parse_arguments(self) -> bool:
-        """Parse command line arguments"""
+        """
+        解析命令行参数并写回运行器配置。
+        """
         parser = argparse.ArgumentParser(
             description="RAGFlow Unit Test Runner",
             formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -317,7 +333,7 @@ Examples:
         try:
             args = parser.parse_args()
 
-            # Set options
+            # 把解析出的参数写回运行器配置。
             self.coverage = args.coverage
             self.parallel = args.parallel
             self.verbose = args.verbose
@@ -329,26 +345,30 @@ Examples:
             return True
 
         except SystemExit:
-            # argparse already printed help, just exit
+            # `argparse` 已经输出帮助信息，这里直接退出。
             return False
         except Exception as e:
             self.print_error(f"Error parsing arguments: {e}")
             return False
 
     def run(self) -> int:
-        """Main execution method"""
-        # Parse command line arguments
+        """
+        串起参数解析与测试执行的主流程。
+        """
+        # 先解析命令行参数。
         if not self.parse_arguments():
             return 1
 
-        # Run tests
+        # 再执行测试。
         success = self.run_tests()
 
         return 0 if success else 1
 
 
 def main():
-    """Entry point"""
+    """
+    作为脚本入口创建运行器并开始执行。
+    """
     runner = TestRunner()
     return runner.run()
 
