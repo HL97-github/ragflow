@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+机器人与搜索助手接口
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块提供 chatbot、agentbot 和 searchbot 相关接口，包括对话补全、
+  输入信息读取、检索测试、关联问题推荐、思维导图生成等能力。
+
+【在项目中的角色】
+  - 暴露面向前端和嵌入式调用的机器人 REST API。
+  - 负责对话/画布访问校验、流式响应包装和检索参数整理。
+  - 串联对话服务、Agent 画布、检索器与模型配置服务。
+
+【几个初学者需要知道的概念】
+  - chatbot：基于对话配置暴露出来的聊天机器人。
+  - agentbot：基于画布工作流运行的智能体机器人。
+  - searchbot：偏检索问答与搜索增强的机器人接口。
+
+【谁调用它？】
+  - 前端聊天、检索和画布页面。
+  - 外部嵌入页面与测试调用。
+================================================================================
+"""
+
 import copy
 import json
 import re
@@ -55,6 +80,7 @@ logger = logging.getLogger(__name__)
 @login_required(auth_types=AUTH_BETA)
 @add_tenant_id_to_kwargs
 async def chatbot_completions(dialog_id, tenant_id=None):
+    """为指定 chatbot 生成回答，支持流式和非流式两种返回方式。"""
     req = await get_request_json()
 
     exists, dialog = DialogService.get_by_id(dialog_id)
@@ -125,6 +151,7 @@ async def chatbot_completions(dialog_id, tenant_id=None):
 @login_required(auth_types=AUTH_BETA)
 @add_tenant_id_to_kwargs
 async def chatbots_inputs(dialog_id, tenant_id=None):
+    """返回 chatbot 的基础展示信息和输入侧配置。"""
     exists, dialog = await thread_pool_exec(DialogService.get_by_id, dialog_id)
     if not exists or getattr(dialog, "tenant_id", None) != tenant_id or str(getattr(dialog, "status", "")) != StatusEnum.VALID.value:
         request_args = getattr(request, "args", {}) or {}
@@ -154,6 +181,7 @@ async def chatbots_inputs(dialog_id, tenant_id=None):
 @login_required(auth_types=AUTH_BETA)
 @add_tenant_id_to_kwargs
 async def agent_bot_completions(agent_id, tenant_id=None):
+    """运行指定 agentbot，并返回流式或聚合后的执行结果。"""
     req = await get_request_json()
 
     if not await thread_pool_exec(UserCanvasService.accessible, agent_id, tenant_id):
@@ -199,10 +227,8 @@ async def agent_bot_completions(agent_id, tenant_id=None):
         structured_output = {}
         final_ans = {}
         async for answer in agent_completion(tenant_id, agent_id, **req):
-            # agent_completion yields SSE-formatted strings. A single yielded
-            # chunk can contain multiple "data:..." frames separated by "\n\n"
-            # plus blank or comment lines, so parse line-by-line rather than
-            # assuming one frame per chunk.
+            # agent_completion 返回的是 SSE 格式字符串；一个 chunk 里可能带多个
+            # `data:` 帧，所以这里按行解析，而不是假定“一次 yield 只有一帧”。
             if not isinstance(answer, str):
                 continue
             for line in answer.splitlines():
@@ -249,6 +275,7 @@ async def agent_bot_completions(agent_id, tenant_id=None):
 @login_required(auth_types=AUTH_BETA)
 @add_tenant_id_to_kwargs
 async def begin_inputs(agent_id, tenant_id=None):
+    """返回 agentbot 的标题、头像、开始节点输入表单和开场白。"""
     if not await thread_pool_exec(UserCanvasService.accessible, agent_id, tenant_id):
         logger.warning(
             "begin_inputs access denied tenant_id=%s agent_id=%s",
@@ -269,6 +296,7 @@ async def begin_inputs(agent_id, tenant_id=None):
 @login_required(auth_types=AUTH_BETA)
 @add_tenant_id_to_kwargs
 async def agent_bot_logs(shared_id, message_id, tenant_id=None):
+    """读取某次 agentbot 运行保存在 Redis 中的日志。"""
     if not await thread_pool_exec(UserCanvasService.accessible, shared_id, tenant_id):
         logger.warning(
             "agent bot logs access denied tenant_id=%s agent_id=%s",
@@ -294,6 +322,7 @@ async def agent_bot_logs(shared_id, message_id, tenant_id=None):
 @add_tenant_id_to_kwargs
 @validate_request("question", "kb_ids")
 async def ask_about_embedded(tenant_id=None):
+    """以流式方式执行 searchbot 问答。"""
     req = await get_request_json()
     uid = tenant_id
 
@@ -330,6 +359,7 @@ async def ask_about_embedded(tenant_id=None):
 @add_tenant_id_to_kwargs
 @validate_request("kb_id", "question")
 async def retrieval_test_embedded(tenant_id=None):
+    """执行一次检索测试，并返回命中的 chunk、标签和可选知识图谱结果。"""
     req = await get_request_json()
     page = int(req.get("page", 1))
     size = int(req.get("size", 30))
@@ -373,7 +403,7 @@ async def retrieval_test_embedded(tenant_id=None):
                 else:
                     chat_model_config = await thread_pool_exec(get_tenant_default_model_by_type, tenant_id, LLMType.CHAT)
                 chat_mdl = LLMBundle(tenant_id, chat_model_config)
-            # Apply search_config settings if not explicitly provided in request
+            # 如果请求里没显式传这些参数，就从 search_config 里补默认值。
             if not req.get("similarity_threshold"):
                 similarity_threshold = float(search_config.get("similarity_threshold", similarity_threshold))
             if not req.get("vector_similarity_weight"):
@@ -473,6 +503,7 @@ async def retrieval_test_embedded(tenant_id=None):
 @add_tenant_id_to_kwargs
 @validate_request("question")
 async def related_questions_embedded(tenant_id=None):
+    """根据当前问题生成一组推荐的相关搜索问题。"""
     req = await get_request_json()
     if not tenant_id:
         return get_error_data_result(message="permission denined.")
@@ -514,6 +545,7 @@ Related search terms:
 @login_required(auth_types=AUTH_BETA)
 @add_tenant_id_to_kwargs
 async def detail_share_embedded(tenant_id=None):
+    """读取某个 searchbot 配置详情。"""
     search_id = request.args["search_id"]
     if not tenant_id:
         return get_error_data_result(message="permission denined.")
@@ -538,6 +570,7 @@ async def detail_share_embedded(tenant_id=None):
 @add_tenant_id_to_kwargs
 @validate_request("question", "kb_ids")
 async def mindmap(tenant_id=None):
+    """根据问题和数据集生成思维导图。"""
     req = await get_request_json()
 
     search_id = req.get("search_id", "")
@@ -550,4 +583,5 @@ async def mindmap(tenant_id=None):
 
 
 def _resolve_reference_metadata(req, search_config=None):
+    """解析引用信息里是否附带元数据以及附带哪些字段。"""
     return resolve_reference_metadata_preferences(req, search_config)

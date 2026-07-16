@@ -1,3 +1,24 @@
+"""
+================================================================================
+集中定义 Google 相关 Connector 共享的 scope、凭证字段名和少量前端交互模板常量。
+================================================================================
+
+【这个文件是干什么的？】
+  集中定义 Google 相关 Connector 共享的 scope、凭证字段名和少量前端交互模板常量。
+
+【在项目中的角色】
+  它把 Google 认证/授权链路中反复使用的魔法字符串统一收口。
+
+【几个初学者需要知道的概念】
+  - scope 决定 OAuth / Service Account 能访问哪些 API 能力。
+  - 数据库里保存的凭证字段名需要稳定，否则上下游无法互通。
+  - 弹窗模板主要服务于 Web OAuth 完成后的前端提示。
+
+【谁调用它？】
+  `google_util` 下的认证与 OAuth 模块，以及 Google Drive/Gmail Connector。
+================================================================================
+"""
+
 from enum import Enum
 
 from common.data_source.config import DocumentSource
@@ -20,19 +41,19 @@ GOOGLE_SCOPES = {
 }
 
 
-# This is the Oauth token
+# 这是 OAuth token 字段。
 DB_CREDENTIALS_DICT_TOKEN_KEY = "google_tokens"
-# This is the service account key
+# 这是 service account key 字段。
 DB_CREDENTIALS_DICT_SERVICE_ACCOUNT_KEY = "google_service_account_key"
-# The email saved for both auth types
+# 这是两类认证方式都会保存的邮箱字段。
 DB_CREDENTIALS_PRIMARY_ADMIN_KEY = "google_primary_admin"
 
 
 # https://developers.google.com/workspace/guides/create-credentials
-# Internally defined authentication method type.
-# The value must be one of "oauth_interactive" or "uploaded"
-# Used to disambiguate whether credentials have already been created via
-# certain methods and what actions we allow users to take
+# 内部定义的认证方式类型。
+# 取值必须是 `oauth_interactive` 或 `uploaded`。
+# 用于区分凭证是通过哪种方式创建出来的，
+# 也用于决定后续允许用户执行哪些操作。
 DB_CREDENTIALS_AUTHENTICATION_METHOD = "authentication_method"
 
 
@@ -44,7 +65,7 @@ class GoogleOAuthAuthenticationMethod(str, Enum):
 USER_FIELDS = "nextPageToken, users(primaryEmail)"
 
 
-# Error message substrings
+# 错误消息片段常量。
 MISSING_SCOPES_ERROR_STR = "client not authorized for any of the scopes requested"
 SCOPE_INSTRUCTIONS = ""
 

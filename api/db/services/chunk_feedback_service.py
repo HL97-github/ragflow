@@ -70,13 +70,13 @@ from common import settings
 from rag.nlp.search import index_name
 
 
-# Feature flag - disabled by default to prevent unintended side effects
+# 功能开关：默认关闭，避免无意中产生副作用
 CHUNK_FEEDBACK_ENABLED = os.getenv("CHUNK_FEEDBACK_ENABLED", "false").lower() == "true"
 
-# relevance: fixed budget split by retrieval signals; uniform: delta per chunk
+# relevance：按检索信号分配固定预算；uniform：每个 chunk 加减固定增量
 CHUNK_FEEDBACK_WEIGHTING = os.getenv("CHUNK_FEEDBACK_WEIGHTING", "relevance").strip().lower()
 
-# Integer units — matches pagerank_fea integer columns in doc stores
+# 整数单位——与文档库里 pagerank_fea 整型字段对齐
 UPVOTE_WEIGHT_INCREMENT = 1
 DOWNVOTE_WEIGHT_DECREMENT = 1
 MIN_PAGERANK_WEIGHT = 0
@@ -280,7 +280,7 @@ class ChunkFeedbackService:
         Returns:
             Dict with 'success_count', 'fail_count', and 'chunk_ids' processed
         """
-        # Check if feature is enabled
+        # 检查功能开关是否开启
         if not CHUNK_FEEDBACK_ENABLED:
             logging.debug("Chunk feedback feature is disabled")
             return {"success_count": 0, "fail_count": 0, "chunk_ids": [], "disabled": True}

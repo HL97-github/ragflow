@@ -33,13 +33,12 @@
 ================================================================================
 """
 """
-Backward compatibility layer for deprecated API endpoints.
+已弃用 API 端点的兼容层。
 
-This module adds support for old API routes that were deprecated during the
-RESTful API migration. Each deprecated route forwards to the corresponding
-new API implementation.
+这个模块为 RESTful API 迁移过程中被废弃的旧路由继续提供支持。
+每个旧路由都会转发到对应的新 API 实现。
 
-Deprecated APIs and their replacements:
+已弃用 API 及其替代关系：
 - POST /api/v1/agents/{agent_id}/completions -> POST /api/v1/agents/chat/completions
 - POST /api/v1/agents_openai/{agent_id}/chat/completions -> POST /api/v1/agents/chat/completions
 - POST /api/v1/chats/{chat_id}/completions -> POST /api/v1/chat/completions
@@ -51,7 +50,7 @@ Deprecated APIs and their replacements:
 - POST /api/v1/datasets/{dataset_id}/run_raptor -> POST /api/v1/datasets/{dataset_id}/index?type=raptor
 - GET /api/v1/datasets/{dataset_id}/trace_raptor -> GET /api/v1/datasets/{dataset_id}/index?type=raptor
 - PUT /api/v1/chats/{chat_id}/sessions/{session_id} -> PATCH /api/v1/chats/{chat_id}/sessions/{session_id}
-- DELETE /api/v1/chats -> DELETE /api/v1/chats/{chat_id} (with body)
+- DELETE /api/v1/chats -> DELETE /api/v1/chats/{chat_id}（通过请求体传参）
 - POST /api/v1/file/convert -> POST /api/v1/files/link-to-datasets
 - POST /v1/document/upload_info -> POST /api/v1/documents/upload
 - GET /api/v1/file/* -> GET /api/v1/files*
@@ -61,7 +60,7 @@ Deprecated APIs and their replacements:
 - GET /v1/document/download/{attachment_id} -> GET /api/v1/agents/attachments/{attachment_id}/download
 - GET /v1/system/healthz -> GET /api/v1/system/healthz
 - POST /api/v1/sessions/related_questions -> POST /api/v1/chat/recommandation
-- PUT (chunk update) -> PATCH (chunk update)
+- PUT（chunk 更新）-> PATCH（chunk 更新）
 """
 
 import logging
@@ -86,17 +85,17 @@ def _index_result(success, result):
 
 
 # =============================================================================
-# System APIs
+# 系统接口
 # =============================================================================
 
 
 @legacy_v1_manager.route("/system/healthz", methods=["GET"])
 async def deprecated_system_healthz():
     """
-    Deprecated: Use GET /api/v1/system/healthz instead.
+    已弃用：请改用 `GET /api/v1/system/healthz`。
 
-    Old path: GET /v1/system/healthz
-    New path: GET /api/v1/system/healthz
+    旧路径：`GET /v1/system/healthz`
+    新路径：`GET /api/v1/system/healthz`
     """
     logging.warning("API endpoint /v1/system/healthz is deprecated. Please use /api/v1/system/healthz instead.")
     result, all_ok = run_health_checks()
@@ -104,7 +103,7 @@ async def deprecated_system_healthz():
 
 
 # =============================================================================
-# Chat Completion APIs
+# 对话补全接口
 # =============================================================================
 
 
@@ -112,16 +111,16 @@ async def deprecated_system_healthz():
 @login_required
 async def deprecated_chat_completions(chat_id):
     """
-    Deprecated: Use POST /api/v1/chat/completions instead.
+    已弃用：请改用 `POST /api/v1/chat/completions`。
 
-    Old path: POST /api/v1/chats/{chat_id}/completions
-    New path: POST /api/v1/chat/completions
+    旧路径：`POST /api/v1/chats/{chat_id}/completions`
+    新路径：`POST /api/v1/chat/completions`
     """
     logging.warning(
         "API endpoint /api/v1/chats/%s/completions is deprecated. Please use /api/v1/chat/completions instead.",
         chat_id,
     )
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await chat_api.session_completion(chat_id)
 
 
@@ -130,17 +129,17 @@ async def deprecated_chat_completions(chat_id):
 @login_required
 async def deprecated_openai_chat_completions(chat_id):
     """
-    Deprecated: Use POST /api/v1/openai/{chat_id}/chat/completions instead.
+    已弃用：请改用 `POST /api/v1/openai/{chat_id}/chat/completions`。
 
-    Old path: POST /api/v1/chats_openai/{chat_id}/chat/completions
-    New path: POST /api/v1/openai/{chat_id}/chat/completions
+    旧路径：`POST /api/v1/chats_openai/{chat_id}/chat/completions`
+    新路径：`POST /api/v1/openai/{chat_id}/chat/completions`
     """
     logging.warning(
         "API endpoint /api/v1/chats_openai/%s/chat/completions is deprecated. Please use /api/v1/openai/%s/chat/completions instead.",
         chat_id,
         chat_id,
     )
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await openai_api.openai_chat_completions(chat_id)
 
 
@@ -150,10 +149,11 @@ async def deprecated_openai_chat_completions(chat_id):
 @add_tenant_id_to_kwargs
 async def deprecated_agents_openai_chat_completions(agent_id, tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/agents/chat/completions with openai-compatible=true instead.
+    已弃用：请改用带 `openai-compatible=true` 的
+    `POST /api/v1/agents/chat/completions`。
 
-    Old path: POST /api/v1/agents_openai/{agent_id}/chat/completions
-    New path: POST /api/v1/agents/chat/completions
+    旧路径：`POST /api/v1/agents_openai/{agent_id}/chat/completions`
+    新路径：`POST /api/v1/agents/chat/completions`
     """
     logging.warning(
         "API endpoint /api/v1/agents_openai/%s/chat/completions is deprecated. Please use /api/v1/agents/chat/completions with `openai-compatible` instead.",
@@ -166,7 +166,7 @@ async def deprecated_agents_openai_chat_completions(agent_id, tenant_id=None):
 
 
 # =============================================================================
-# Dataset Graph and Index APIs
+# 数据集图谱与索引接口
 # =============================================================================
 
 
@@ -174,10 +174,10 @@ async def deprecated_agents_openai_chat_completions(agent_id, tenant_id=None):
 @login_required
 async def deprecated_get_knowledge_graph(dataset_id):
     """
-    Deprecated: Use GET /api/v1/datasets/{dataset_id}/graph instead.
+    已弃用：请改用 `GET /api/v1/datasets/{dataset_id}/graph`。
 
-    Old path: GET /api/v1/datasets/{dataset_id}/knowledge_graph
-    New path: GET /api/v1/datasets/{dataset_id}/graph
+    旧路径：`GET /api/v1/datasets/{dataset_id}/knowledge_graph`
+    新路径：`GET /api/v1/datasets/{dataset_id}/graph`
     """
     logging.warning(
         "API endpoint /api/v1/datasets/%s/knowledge_graph is deprecated. Please use /api/v1/datasets/%s/graph instead.",
@@ -192,10 +192,10 @@ async def deprecated_get_knowledge_graph(dataset_id):
 @login_required
 async def deprecated_delete_knowledge_graph(dataset_id):
     """
-    Deprecated: Use DELETE /api/v1/datasets/{dataset_id}/graph instead.
+    已弃用：请改用 `DELETE /api/v1/datasets/{dataset_id}/graph`。
 
-    Old path: DELETE /api/v1/datasets/{dataset_id}/knowledge_graph
-    New path: DELETE /api/v1/datasets/{dataset_id}/graph
+    旧路径：`DELETE /api/v1/datasets/{dataset_id}/knowledge_graph`
+    新路径：`DELETE /api/v1/datasets/{dataset_id}/graph`
     """
     logging.warning(
         "API endpoint DELETE /api/v1/datasets/%s/knowledge_graph is deprecated. Please use DELETE /api/v1/datasets/%s/graph instead.",
@@ -211,10 +211,10 @@ async def deprecated_delete_knowledge_graph(dataset_id):
 @add_tenant_id_to_kwargs
 async def deprecated_run_graphrag(dataset_id, tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/datasets/{dataset_id}/index?type=graph instead.
+    已弃用：请改用 `POST /api/v1/datasets/{dataset_id}/index?type=graph`。
 
-    Old path: POST /api/v1/datasets/{dataset_id}/run_graphrag
-    New path: POST /api/v1/datasets/{dataset_id}/index?type=graph
+    旧路径：`POST /api/v1/datasets/{dataset_id}/run_graphrag`
+    新路径：`POST /api/v1/datasets/{dataset_id}/index?type=graph`
     """
     logging.warning(
         "API endpoint /api/v1/datasets/%s/run_graphrag is deprecated. Please use /api/v1/datasets/%s/index?type=graph instead.",
@@ -230,10 +230,10 @@ async def deprecated_run_graphrag(dataset_id, tenant_id=None):
 @add_tenant_id_to_kwargs
 async def deprecated_trace_graphrag(dataset_id, tenant_id=None):
     """
-    Deprecated: Use GET /api/v1/datasets/{dataset_id}/index?type=graph instead.
+    已弃用：请改用 `GET /api/v1/datasets/{dataset_id}/index?type=graph`。
 
-    Old path: GET /api/v1/datasets/{dataset_id}/trace_graphrag
-    New path: GET /api/v1/datasets/{dataset_id}/index?type=graph
+    旧路径：`GET /api/v1/datasets/{dataset_id}/trace_graphrag`
+    新路径：`GET /api/v1/datasets/{dataset_id}/index?type=graph`
     """
     logging.warning(
         "API endpoint /api/v1/datasets/%s/trace_graphrag is deprecated. Please use /api/v1/datasets/%s/index?type=graph instead.",
@@ -249,10 +249,10 @@ async def deprecated_trace_graphrag(dataset_id, tenant_id=None):
 @add_tenant_id_to_kwargs
 async def deprecated_run_raptor(dataset_id, tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/datasets/{dataset_id}/index?type=raptor instead.
+    已弃用：请改用 `POST /api/v1/datasets/{dataset_id}/index?type=raptor`。
 
-    Old path: POST /api/v1/datasets/{dataset_id}/run_raptor
-    New path: POST /api/v1/datasets/{dataset_id}/index?type=raptor
+    旧路径：`POST /api/v1/datasets/{dataset_id}/run_raptor`
+    新路径：`POST /api/v1/datasets/{dataset_id}/index?type=raptor`
     """
     logging.warning(
         "API endpoint /api/v1/datasets/%s/run_raptor is deprecated. Please use /api/v1/datasets/%s/index?type=raptor instead.",
@@ -268,10 +268,10 @@ async def deprecated_run_raptor(dataset_id, tenant_id=None):
 @add_tenant_id_to_kwargs
 async def deprecated_trace_raptor(dataset_id, tenant_id=None):
     """
-    Deprecated: Use GET /api/v1/datasets/{dataset_id}/index?type=raptor instead.
+    已弃用：请改用 `GET /api/v1/datasets/{dataset_id}/index?type=raptor`。
 
-    Old path: GET /api/v1/datasets/{dataset_id}/trace_raptor
-    New path: GET /api/v1/datasets/{dataset_id}/index?type=raptor
+    旧路径：`GET /api/v1/datasets/{dataset_id}/trace_raptor`
+    新路径：`GET /api/v1/datasets/{dataset_id}/index?type=raptor`
     """
     logging.warning(
         "API endpoint /api/v1/datasets/%s/trace_raptor is deprecated. Please use /api/v1/datasets/%s/index?type=raptor instead.",
@@ -282,7 +282,7 @@ async def deprecated_trace_raptor(dataset_id, tenant_id=None):
 
 
 # =============================================================================
-# Chat Session APIs
+# 对话会话接口
 # =============================================================================
 
 
@@ -290,10 +290,10 @@ async def deprecated_trace_raptor(dataset_id, tenant_id=None):
 @login_required
 async def deprecated_update_session(chat_id, session_id):
     """
-    Deprecated: Use PATCH /api/v1/chats/{chat_id}/sessions/{session_id} instead.
+    已弃用：请改用 `PATCH /api/v1/chats/{chat_id}/sessions/{session_id}`。
 
-    Old path: PUT /api/v1/chats/{chat_id}/sessions/{session_id}
-    New path: PATCH /api/v1/chats/{chat_id}/sessions/{session_id}
+    旧路径：`PUT /api/v1/chats/{chat_id}/sessions/{session_id}`
+    新路径：`PATCH /api/v1/chats/{chat_id}/sessions/{session_id}`
     """
     logging.warning(
         "API endpoint PUT /api/v1/chats/%s/sessions/%s is deprecated. Please use PATCH /api/v1/chats/%s/sessions/%s instead.",
@@ -302,12 +302,12 @@ async def deprecated_update_session(chat_id, session_id):
         chat_id,
         session_id,
     )
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await chat_api.update_session(chat_id, session_id)
 
 
 # =============================================================================
-# File APIs (Old /api/v1/file/* -> New /api/v1/files*)
+# 文件接口（旧 `/api/v1/file/*` -> 新 `/api/v1/files*`）
 # =============================================================================
 
 
@@ -315,17 +315,17 @@ async def deprecated_update_session(chat_id, session_id):
 @login_required
 async def deprecated_file_get(file_id):
     """
-    Deprecated: Use GET /api/v1/files/{file_id} instead.
+    已弃用：请改用 `GET /api/v1/files/{file_id}`。
 
-    Old path: GET /api/v1/file/get/{file_id}
-    New path: GET /api/v1/files/{file_id}
+    旧路径：`GET /api/v1/file/get/{file_id}`
+    新路径：`GET /api/v1/files/{file_id}`
     """
     logging.warning(
         "API endpoint /api/v1/file/get/%s is deprecated. Please use /api/v1/files/%s instead.",
         file_id,
         file_id,
     )
-    # Forward to the new API implementation (download)
+    # 转发到新的 API 实现（下载）
     return await file_api.download(file_id=file_id)
 
 
@@ -334,13 +334,13 @@ async def deprecated_file_get(file_id):
 @login_required
 async def deprecated_file_list():
     """
-    Deprecated: Use GET /api/v1/files instead.
+    已弃用：请改用 `GET /api/v1/files`。
 
-    Old path: GET /api/v1/file/list?...
-    New path: GET /api/v1/files?...
+    旧路径：`GET /api/v1/file/list?...`
+    新路径：`GET /api/v1/files?...`
     """
     logging.warning("API endpoint /api/v1/file/list is deprecated. Please use /api/v1/files instead.")
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await file_api.list_files()
 
 
@@ -349,10 +349,10 @@ async def deprecated_file_list():
 @login_required
 async def deprecated_file_all_parent_folder():
     """
-    Deprecated: Use GET /api/v1/files/{file_id}/ancestors instead.
+    已弃用：请改用 `GET /api/v1/files/{file_id}/ancestors`。
 
-    Old path: GET /api/v1/file/all_parent_folder?file_id=...
-    New path: GET /api/v1/files/{file_id}/ancestors
+    旧路径：`GET /api/v1/file/all_parent_folder?file_id=...`
+    新路径：`GET /api/v1/files/{file_id}/ancestors`
     """
     file_id = request.args.get("file_id")
     if not file_id:
@@ -361,7 +361,7 @@ async def deprecated_file_all_parent_folder():
         "API endpoint /api/v1/file/all_parent_folder is deprecated. Please use /api/v1/files/%s/ancestors instead.",
         file_id,
     )
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await file_api.ancestors(file_id=file_id)
 
 
@@ -370,10 +370,10 @@ async def deprecated_file_all_parent_folder():
 @login_required
 async def deprecated_file_parent_folder():
     """
-    Deprecated: Use GET /api/v1/files/{file_id}/parent instead.
+    已弃用：请改用 `GET /api/v1/files/{file_id}/parent`。
 
-    Old path: GET /api/v1/file/parent_folder?file_id=...
-    New path: GET /api/v1/files/{file_id}/parent
+    旧路径：`GET /api/v1/file/parent_folder?file_id=...`
+    新路径：`GET /api/v1/files/{file_id}/parent`
     """
     file_id = request.args.get("file_id")
     if not file_id:
@@ -382,7 +382,7 @@ async def deprecated_file_parent_folder():
         "API endpoint /api/v1/file/parent_folder is deprecated. Please use /api/v1/files/%s/parent instead.",
         file_id,
     )
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await file_api.parent_folder(file_id=file_id)
 
 
@@ -391,13 +391,13 @@ async def deprecated_file_parent_folder():
 @login_required
 async def deprecated_file_root_folder():
     """
-    Deprecated: Root folder is now accessible via GET /api/v1/files with parent_id=...
+    已弃用：根目录现在可通过 `GET /api/v1/files?parent_id=...` 访问。
 
-    Old path: GET /api/v1/file/root_folder
-    New path: GET /api/v1/files?parent_id=<root_id>
+    旧路径：`GET /api/v1/file/root_folder`
+    新路径：`GET /api/v1/files?parent_id=<root_id>`
     """
     logging.warning("API endpoint /api/v1/file/root_folder is deprecated. Please use /api/v1/files with appropriate parent_id instead.")
-    # Forward to the new API implementation with empty parent_id to get root
+    # 转发到新的 API 实现，并通过空 `parent_id` 获取根目录
     return await file_api.list_files()
 
 
@@ -407,13 +407,13 @@ async def deprecated_file_root_folder():
 @add_tenant_id_to_kwargs
 async def deprecated_file_create(tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/files instead.
+    已弃用：请改用 `POST /api/v1/files`。
 
-    Old path: POST /api/v1/file/create
-    New path: POST /api/v1/files
+    旧路径：`POST /api/v1/file/create`
+    新路径：`POST /api/v1/files`
     """
     logging.warning("API endpoint /api/v1/file/create is deprecated. Please use POST /api/v1/files instead.")
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await file_api.create_or_upload(tenant_id=tenant_id)
 
 
@@ -423,13 +423,13 @@ async def deprecated_file_create(tenant_id=None):
 @add_tenant_id_to_kwargs
 async def deprecated_file_upload(tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/files (with multipart/form-data) instead.
+    已弃用：请改用 `POST /api/v1/files`（使用 multipart/form-data）。
 
-    Old path: POST /api/v1/file/upload
-    New path: POST /api/v1/files
+    旧路径：`POST /api/v1/file/upload`
+    新路径：`POST /api/v1/files`
     """
     logging.warning("API endpoint /api/v1/file/upload is deprecated. Please use POST /api/v1/files with multipart/form-data instead.")
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await file_api.create_or_upload(tenant_id=tenant_id)
 
 
@@ -438,10 +438,10 @@ async def deprecated_file_upload(tenant_id=None):
 @login_required
 async def deprecated_file_convert():
     """
-    Deprecated: Use POST /api/v1/files/link-to-datasets instead.
+    已弃用：请改用 `POST /api/v1/files/link-to-datasets`。
 
-    Old path: POST /api/v1/file/convert
-    New path: POST /api/v1/files/link-to-datasets
+    旧路径：`POST /api/v1/file/convert`
+    新路径：`POST /api/v1/files/link-to-datasets`
     """
     logging.warning("API endpoint /api/v1/file/convert is deprecated. Please use POST /api/v1/files/link-to-datasets instead.")
     return await file2document_api.convert()
@@ -453,13 +453,13 @@ async def deprecated_file_convert():
 @add_tenant_id_to_kwargs
 async def deprecated_file_mv(tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/files/move instead.
+    已弃用：请改用 `POST /api/v1/files/move`。
 
-    Old path: POST /api/v1/file/mv
-    New path: POST /api/v1/files/move
+    旧路径：`POST /api/v1/file/mv`
+    新路径：`POST /api/v1/files/move`
     """
     logging.warning("API endpoint /api/v1/file/mv is deprecated. Please use POST /api/v1/files/move instead.")
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await file_api.move(tenant_id=tenant_id)
 
 
@@ -469,18 +469,18 @@ async def deprecated_file_mv(tenant_id=None):
 @add_tenant_id_to_kwargs
 async def deprecated_file_rename(tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/files/move with new_name instead.
+    已弃用：请改用携带 `new_name` 的 `POST /api/v1/files/move`。
 
-    Old path: POST /api/v1/file/rename
-    New path: POST /api/v1/files/move
+    旧路径：`POST /api/v1/file/rename`
+    新路径：`POST /api/v1/files/move`
     """
     logging.warning("API endpoint /api/v1/file/rename is deprecated. Please use POST /api/v1/files/move with `new_name` instead.")
-    # Transform the old API format to new format
+    # 将旧 API 请求格式转换为新格式
     req = await request.get_json()
-    # Old API used `file_id` and `name`, new API uses `src_file_ids` and `new_name`
+    # 旧 API 使用 `file_id` 和 `name`，新 API 使用 `src_file_ids` 和 `new_name`
     src_file_ids = [req.get("file_id")]
     new_name = req.get("name")
-    # Call the underlying service directly with transformed data
+    # 使用转换后的参数直接调用底层服务
     try:
         success, result = await file_api_service.move_files(tenant_id, src_file_ids, None, new_name)
         if success:
@@ -498,19 +498,19 @@ async def deprecated_file_rename(tenant_id=None):
 @add_tenant_id_to_kwargs
 async def deprecated_file_rm(tenant_id=None):
     """
-    Deprecated: Use DELETE /api/v1/files instead.
+    已弃用：请改用 `DELETE /api/v1/files`。
 
-    Old path: POST /api/v1/file/rm
-    New path: DELETE /api/v1/files
+    旧路径：`POST /api/v1/file/rm`
+    新路径：`DELETE /api/v1/files`
     """
     logging.warning("API endpoint /api/v1/file/rm is deprecated. Please use DELETE /api/v1/files instead.")
-    # Transform POST with body to DELETE behavior
-    # The new API expects a JSON body with `ids`
+    # 将旧的 POST + body 形式转成新的 DELETE 语义
+    # 新 API 期望 JSON 请求体里带 `ids`
     return await file_api.delete(tenant_id=tenant_id)
 
 
 # =============================================================================
-# Related Questions API
+# 相关推荐问题接口
 # =============================================================================
 
 
@@ -518,18 +518,18 @@ async def deprecated_file_rm(tenant_id=None):
 @login_required
 async def deprecated_related_questions():
     """
-    Deprecated: Use POST /api/v1/chat/recommendation instead.
+    已弃用：请改用 `POST /api/v1/chat/recommendation`。
 
-    Old path: POST /api/v1/sessions/related_questions
-    New path: POST /api/v1/chat/recommendation
+    旧路径：`POST /api/v1/sessions/related_questions`
+    新路径：`POST /api/v1/chat/recommendation`
     """
     logging.warning("API endpoint /api/v1/sessions/related_questions is deprecated. Please use /api/v1/chat/recommendation instead.")
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await chat_api.recommendation()
 
 
 # =============================================================================
-# Chunk Update API (PUT -> PATCH)
+# Chunk 更新接口（PUT -> PATCH）
 # =============================================================================
 
 
@@ -537,10 +537,11 @@ async def deprecated_related_questions():
 @login_required
 async def deprecated_update_chunk(dataset_id, document_id, chunk_id):
     """
-    Deprecated: Use PATCH /api/v1/datasets/{dataset_id}/documents/{document_id}/chunks/{chunk_id} instead.
+    已弃用：请改用
+    `PATCH /api/v1/datasets/{dataset_id}/documents/{document_id}/chunks/{chunk_id}`。
 
-    Old path: PUT /api/v1/datasets/{dataset_id}/documents/{document_id}/chunks/{chunk_id}
-    New path: PATCH /api/v1/datasets/{dataset_id}/documents/{document_id}/chunks/{chunk_id}
+    旧路径：`PUT /api/v1/datasets/{dataset_id}/documents/{document_id}/chunks/{chunk_id}`
+    新路径：`PATCH /api/v1/datasets/{dataset_id}/documents/{document_id}/chunks/{chunk_id}`
     """
     logging.warning(
         "API endpoint PUT /api/v1/datasets/%s/documents/%s/chunks/%s is deprecated. Please use PATCH instead.",
@@ -548,12 +549,12 @@ async def deprecated_update_chunk(dataset_id, document_id, chunk_id):
         document_id,
         chunk_id,
     )
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await chunk_api.update_chunk(dataset_id=dataset_id, document_id=document_id, chunk_id=chunk_id)
 
 
 # =============================================================================
-# File Upload Info API
+# 文件上传信息接口
 # =============================================================================
 
 
@@ -561,16 +562,16 @@ async def deprecated_update_chunk(dataset_id, document_id, chunk_id):
 @login_required
 async def deprecated_file_upload_info():
     """
-    Deprecated: Use POST /api/v1/documents/upload instead.
+    已弃用：请改用 `POST /api/v1/documents/upload`。
 
-    Old path: POST /api/v1/file/upload_info
-    New path: POST /api/v1/documents/upload
+    旧路径：`POST /api/v1/file/upload_info`
+    新路径：`POST /api/v1/documents/upload`
     """
     from api.apps import current_user
 
     logging.warning("API endpoint /api/v1/file/upload_info is deprecated. Please use POST /api/v1/documents/upload instead.")
-    # Forward to the new API implementation
-    # Need to pass tenant_id explicitly since we're calling the function directly
+    # 转发到新的 API 实现
+    # 这里是直接调用函数，因此需要显式传入 tenant_id
     tenant_id = current_user.id
     return await document_api.upload_info(tenant_id=tenant_id)
 
@@ -579,10 +580,10 @@ async def deprecated_file_upload_info():
 @login_required
 async def deprecated_legacy_document_upload_info():
     """
-    Deprecated: Use POST /api/v1/documents/upload instead.
+    已弃用：请改用 `POST /api/v1/documents/upload`。
 
-    Old path: POST /v1/document/upload_info
-    New path: POST /api/v1/documents/upload
+    旧路径：`POST /v1/document/upload_info`
+    新路径：`POST /api/v1/documents/upload`
     """
     from api.apps import current_user
 
@@ -592,7 +593,7 @@ async def deprecated_legacy_document_upload_info():
 
 
 # =============================================================================
-# Document APIs
+# 文档接口
 # =============================================================================
 
 
@@ -600,17 +601,17 @@ async def deprecated_legacy_document_upload_info():
 @login_required
 async def deprecated_update_document(dataset_id, document_id):
     """
-    Deprecated: Use PATCH /api/v1/datasets/{dataset_id}/documents/{document_id} instead.
+    已弃用：请改用 `PATCH /api/v1/datasets/{dataset_id}/documents/{document_id}`。
 
-    Old path: PUT /api/v1/datasets/{dataset_id}/documents/{document_id}
-    New path: PATCH /api/v1/datasets/{dataset_id}/documents/{document_id}
+    旧路径：`PUT /api/v1/datasets/{dataset_id}/documents/{document_id}`
+    新路径：`PATCH /api/v1/datasets/{dataset_id}/documents/{document_id}`
     """
     logging.warning(
         "API endpoint PUT /api/v1/datasets/%s/documents/%s is deprecated. Please use PATCH instead.",
         dataset_id,
         document_id,
     )
-    # Forward to the new API implementation
+    # 转发到新的 API 实现
     return await document_api.update_document(dataset_id=dataset_id, document_id=document_id)
 
 
@@ -619,10 +620,10 @@ async def deprecated_update_document(dataset_id, document_id):
 @login_required
 async def deprecated_document_get(doc_id):
     """
-    Deprecated: Use GET /api/v1/documents/{doc_id}/preview instead.
+    已弃用：请改用 `GET /api/v1/documents/{doc_id}/preview`。
 
-    Old path: GET /api/v1/document/get/{doc_id}
-    New path: GET /api/v1/documents/{doc_id}/preview
+    旧路径：`GET /api/v1/document/get/{doc_id}`
+    新路径：`GET /api/v1/documents/{doc_id}/preview`
     """
     logging.warning(
         "API endpoint /api/v1/document/get/%s is deprecated. Please use /api/v1/documents/%s/preview instead.",
@@ -637,10 +638,10 @@ async def deprecated_document_get(doc_id):
 @login_required
 async def deprecated_document_download(doc_id):
     """
-    Deprecated: Use GET /api/v1/agents/attachments/{attachment_id}/download instead.
+    已弃用：请改用 `GET /api/v1/agents/attachments/{attachment_id}/download`。
 
-    Old path: GET /api/v1/document/download/{doc_id}
-    New path: GET /api/v1/agents/attachments/{doc_id}/download
+    旧路径：`GET /api/v1/document/download/{doc_id}`
+    新路径：`GET /api/v1/agents/attachments/{doc_id}/download`
     """
     logging.warning(
         "API endpoint /api/v1/document/download/%s is deprecated. Please use /api/v1/agents/attachments/%s/download instead.",
@@ -655,10 +656,10 @@ async def deprecated_document_download(doc_id):
 @login_required
 async def document_download_v1(attachment_id):
     """
-    Compatibility alias for document download under /v1.
+    `/v1` 下文档下载接口的兼容别名。
 
-    Old path: GET /v1/document/download/{attachment_id}
-    New path: GET /api/v1/agents/attachments/{attachment_id}/download
+    旧路径：`GET /v1/document/download/{attachment_id}`
+    新路径：`GET /api/v1/agents/attachments/{attachment_id}/download`
     """
     logging.warning(
         "API endpoint /v1/document/download/%s is deprecated. Please use /api/v1/agents/attachments/%s/download instead.",
@@ -669,7 +670,7 @@ async def document_download_v1(attachment_id):
 
 
 # =============================================================================
-# Agent Chat API
+# Agent 对话接口
 # =============================================================================
 
 
@@ -678,10 +679,10 @@ async def document_download_v1(attachment_id):
 @add_tenant_id_to_kwargs
 async def deprecated_agent_completions(agent_id, tenant_id=None):
     """
-    Deprecated: Use POST /api/v1/agents/chat/completions instead.
+    已弃用：请改用 `POST /api/v1/agents/chat/completions`。
 
-    Old path: POST /api/v1/agents/{agent_id}/completions
-    New path: POST /api/v1/agents/chat/completions
+    旧路径：`POST /api/v1/agents/{agent_id}/completions`
+    新路径：`POST /api/v1/agents/chat/completions`
     """
     logging.warning(
         "API endpoint /api/v1/agents/%s/completions is deprecated. Please use /api/v1/agents/chat/completions instead.",
@@ -692,7 +693,7 @@ async def deprecated_agent_completions(agent_id, tenant_id=None):
 
 def register_backward_compat_routes(app_instance):
     """
-    Register all backward compatibility routes with the app.
+    将所有兼容旧版的路由注册到应用实例上。
     """
     app_instance.register_blueprint(manager, url_prefix="/api/v1")
     app_instance.register_blueprint(legacy_v1_manager, url_prefix="/v1")

@@ -1,12 +1,30 @@
-"""DingTalk AI Table connector for RAGFlow. By the way, "notable" is a reference to the DingTalk AI Table.
+"""钉钉 AI 表（Notable）数据源连接器。
 
-This connector ingests records from DingTalk AI Table as documents.
-It first retrieves all sheets from a specified table, then fetches all records
-from each sheet.
+【这个文件是干什么的？】
+- 负责从钉钉 AI 表中读取表格记录，把每条记录转换成 JSON 文档供 RAGFlow 同步。
 
-API Documentation:
-- GetAllSheets: https://open.dingtalk.com/document/development/api-notable-getallsheets
-- ListRecords: https://open.dingtalk.com/document/development/api-notable-listrecords
+【在项目中的角色】
+- 它是一个业务表格类连接器：先枚举某个 table 下的全部 sheet，再分页读取每个 sheet 中的 record。
+
+【几个初学者需要知道的概念】
+- 这里的 “notable” 指的是钉钉 AI 表开放平台接口名称。
+- 一张 AI 表可能包含多个 sheet，因此文档 ID 需要同时带上 `table_id`、`sheet_id` 和 `record_id`。
+- 文档正文不是二进制附件，而是把字段字典序列化为 JSON 文本。
+- 鉴权依赖钉钉访问令牌和操作人 `operator_id`。
+- 当前所谓“增量同步”实际上仍是全量列记录后再按文档时间做窗口过滤；由于这里的更新时间目前取的是同步当下时间，所以更适合理解为全量重扫型连接器。
+
+【谁调用它？】
+- 一般由数据源同步任务、失效文档清理流程和配置校验逻辑调用。
+
+补充说明：
+- 对接系统：钉钉 AI 表（Notable）。
+- 数据类型：sheet 中的表记录字段。
+- 鉴权方式：钉钉 access token + operator_id。
+- 增量同步：当前实现不依赖服务端变更游标，主要是全量扫描后做时间窗口判断。
+
+接口文档：
+- `GetAllSheets`: https://open.dingtalk.com/document/development/api-notable-getallsheets
+- `ListRecords`: https://open.dingtalk.com/document/development/api-notable-listrecords
 """
 
 import json
@@ -27,32 +45,31 @@ from common.data_source.models import Document, GenerateDocumentsOutput, Generat
 
 logger = logging.getLogger(__name__)
 
-# Document ID prefix for DingTalk Notable
+# 钉钉 AI 表文档 ID 前缀，确保和其他连接器的文档命名空间隔离。
 _DINGTALK_AI_TABLE_DOC_ID_PREFIX = "dingtalk_ai_table:"
 
 
 class DingTalkAITableClientNotSetUpError(PermissionError):
-    """Exception raised when DingTalk Notable client is not initialized."""
+    """钉钉 AI 表客户端尚未初始化时抛出的异常。"""
 
     def __init__(self) -> None:
         super().__init__("DingTalk Notable client is not set up. Did you forget to call load_credentials()?")
 
 
 class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """
-    DingTalk AI Table (Notable) connector for accessing table records.
+    """用于访问钉钉 AI 表记录的连接器。
 
-    This connector:
-    1. Retrieves all sheets from a specified Notable table using GetAllSheets API
-    2. For each sheet, fetches all records using ListRecords API with pagination
-    3. Converts each record into a Document for RAGFlow ingestion
+    这个连接器会：
+    1. 用 `GetAllSheets` 取出指定 table 下的全部 sheet；
+    2. 对每个 sheet 用 `ListRecords` 分页拉取全部记录；
+    3. 把每条记录转换成 `Document`，交给 RAGFlow 后续流水线处理。
 
-    Required credentials:
-    - access_token: DingTalk access token (x-acs-dingtalk-access-token)
-    - operator_id: User's unionId for API calls
+    必需凭证：
+    - `access_token`: 钉钉访问令牌（`x-acs-dingtalk-access-token`）
+    - `operator_id`: 发起 API 调用的用户 `unionId`
 
-    Configuration:
-    - table_id: The Notable table ID (e.g., 'qnYxxx')
+    关键配置：
+    - `table_id`: AI 表 ID，例如 `qnYxxx`
     """
 
     def __init__(
@@ -61,13 +78,12 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
         operator_id: str,
         batch_size: int = INDEX_BATCH_SIZE,
     ) -> None:
-        """
-        Initialize the DingTalk Notable connector.
+        """初始化钉钉 AI 表连接器。
 
-        Args:
-            table_id: The Notable table ID
-            operator_id: User's unionId for API calls
-            batch_size: Number of records per batch for document generation
+        参数：
+            table_id: AI 表 ID
+            operator_id: 调用接口所用用户的 `unionId`
+            batch_size: 每批生成文档的记录数
         """
         self.table_id = table_id
         self.operator_id = operator_id
@@ -79,21 +95,20 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
         return f"{_DINGTALK_AI_TABLE_DOC_ID_PREFIX}{self.table_id}:{sheet_id}:{record_id}"
 
     def _create_client(self) -> NotableClient:
-        """Create DingTalk Notable API client."""
+        """创建钉钉 AI 表 API 客户端。"""
         config = open_api_models.Config()
         config.protocol = "https"
         config.region_id = "central"
         return NotableClient(config)
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """
-        Load DingTalk credentials.
+        """加载钉钉凭证。
 
-        Args:
-            credentials: Dictionary containing 'access_token'
+        参数：
+            credentials: 包含 `access_token` 的字典
 
-        Returns:
-            None
+        返回：
+            `None`
         """
         access_token = credentials.get("access_token")
         if not access_token:
@@ -105,25 +120,25 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
 
     @property
     def client(self) -> NotableClient:
-        """Get the DingTalk AITable client."""
+        """获取钉钉 AI 表客户端。"""
         if self._client is None:
             raise DingTalkAITableClientNotSetUpError()
         return self._client
 
     @property
     def access_token(self) -> str:
-        """Get the access token."""
+        """获取当前访问令牌。"""
         if self._access_token is None:
             raise ConnectorMissingCredentialError("DingTalk access_token not loaded")
         return self._access_token
 
     def validate_connector_settings(self) -> None:
-        """Validate DingTalk connector settings by trying to get all sheets."""
+        """通过尝试读取全部 sheet 来校验连接器配置。"""
         if self._client is None or self._access_token is None:
             raise ConnectorMissingCredentialError("DingTalk Notable")
 
         try:
-            # Try to get sheets to validate credentials
+            # 直接调用读取 sheet 接口，验证 token、operator_id 和 table_id 是否可用。
             headers = notable_models.GetAllSheetsHeaders()
             headers.x_acs_dingtalk_access_token = self._access_token
 
@@ -142,12 +157,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
             raise ConnectorValidationError(f"DingTalk Notable credential validation failed: {e}")
 
     def _get_all_sheets(self) -> list[dict[str, Any]]:
-        """
-        Retrieve all sheets from the Notable table.
-
-        Returns:
-            List of sheet information dictionaries
-        """
+        """获取 AI 表中的全部 sheet。"""
         headers = notable_models.GetAllSheetsHeaders()
         headers.x_acs_dingtalk_access_token = self._access_token
 
@@ -186,17 +196,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
         next_token: str | None = None,
         max_results: int = 100,
     ) -> tuple[list[dict[str, Any]], str | None]:
-        """
-        List records from a specific sheet with pagination.
-
-        Args:
-            sheet_id: The sheet ID
-            next_token: Token for pagination
-            max_results: Maximum number of results per page
-
-        Returns:
-            Tuple of (records list, next_token or None if no more)
-        """
+        """分页获取某个 sheet 下的记录。"""
         headers = notable_models.ListRecordsHeaders()
         headers.x_acs_dingtalk_access_token = self._access_token
 
@@ -238,15 +238,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
             raise
 
     def _get_all_records(self, sheet_id: str) -> list[dict[str, Any]]:
-        """
-        Retrieve all records from a sheet with pagination.
-
-        Args:
-            sheet_id: The sheet ID
-
-        Returns:
-            List of all records
-        """
+        """通过分页把一个 sheet 的全部记录都取回来。"""
         all_records = []
         next_token = None
 
@@ -269,37 +261,26 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
         sheet_id: str,
         sheet_name: str,
     ) -> Document:
-        """
-        Convert a Notable record to a Document.
-
-        Args:
-            record: The record dictionary
-            sheet_id: The sheet ID
-            sheet_name: The sheet name
-
-        Returns:
-            Document object
-        """
+        """把一条 AI 表记录转换成 `Document`。"""
         record_id = record.get("id", "unknown")
         fields = record.get("fields", {})
 
         doc_id = self._document_id(sheet_id, str(record_id))
 
-        # Convert fields to JSON string for blob content
+        # 钉钉 AI 表的字段本质是结构化记录，这里直接序列化成 JSON 文本正文。
         content = json.dumps(fields, ensure_ascii=False, indent=2)
         blob = content.encode("utf-8")
 
-        # Create semantic identifier from record fields
-        # Try to find a meaningful title/name field
+        # 尽量从字段里挑一个较短、可读性较好的字符串作为展示名称。
         semantic_identifier = f"{sheet_name} - Record {record_id}"
 
-        # Try to find a title-like field
+        # 这里是启发式挑选“看起来像标题”的字段。
         for key, value in fields.items():
             if isinstance(value, str) and len(value) > 0 and len(value) < 100:
                 semantic_identifier = f"{sheet_name} - {value[:50]}"
                 break
 
-        # Metadata
+        # 元数据里保留表、sheet、record 三层定位信息。
         metadata: dict[str, str | list[str]] = {
             "table_id": self.table_id,
             "sheet_id": sheet_id,
@@ -307,7 +288,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
             "record_id": record_id,
         }
 
-        # Create document
+        # 最终输出一个 JSON 文档。
         doc = Document(
             id=doc_id,
             source=DocumentSource.DINGTALK_AI_TABLE,
@@ -325,10 +306,9 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
         self,
         callback: Any = None,
     ) -> GenerateSlimDocumentOutput:
-        """
-        Enumerate current record IDs for all sheets without building document blobs.
+        """列出所有 sheet 的当前记录 ID，但不构造完整文档正文。
 
-        IDs match :meth:`_convert_record_to_document` / full ingest.
+        这里返回的 ID 与 `_convert_record_to_document` / 全量同步保持一致。
         """
         del callback
         logger.info(
@@ -364,17 +344,8 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
         start: SecondsSinceUnixEpoch | None = None,
         end: SecondsSinceUnixEpoch | None = None,
     ) -> GenerateDocumentsOutput:
-        """
-        Yield documents from all sheets in the table.
-
-        Args:
-            start: Optional start timestamp for filtering
-            end: Optional end timestamp for filtering
-
-        Yields:
-            Lists of Document objects
-        """
-        # Get all sheets
+        """从整张 AI 表的所有 sheet 中产出文档批次。"""
+        # 先取出当前表下的全部 sheet。
         sheets = self._get_all_sheets()
 
         batch: list[Document] = []
@@ -383,7 +354,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
             sheet_id = sheet["id"]
             sheet_name = sheet["name"]
 
-            # Get all records from this sheet
+            # 再把该 sheet 中的所有记录都拉回来。
             records = self._get_all_records(sheet_id)
 
             for record in records:
@@ -393,7 +364,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
                     sheet_name=sheet_name,
                 )
 
-                # Apply time filtering if specified
+                # 当前实现没有服务端更新时间字段，这里的时间过滤只能基于生成出来的文档时间做。
                 if start is not None or end is not None:
                     doc_time = doc.doc_updated_at.timestamp() if doc.doc_updated_at else None
                     if doc_time is not None:
@@ -412,12 +383,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
             yield batch
 
     def load_from_state(self) -> GenerateDocumentsOutput:
-        """
-        Load all documents from the DingTalk Notable table.
-
-        Yields:
-            Lists of Document objects
-        """
+        """执行一次全量加载。"""
         return self._yield_documents_from_table()
 
     def poll_source(
@@ -425,16 +391,7 @@ class DingTalkAITableConnector(LoadConnector, PollConnector, SlimConnectorWithPe
         start: SecondsSinceUnixEpoch,
         end: SecondsSinceUnixEpoch,
     ) -> GenerateDocumentsOutput:
-        """
-        Poll for documents within a time range.
-
-        Args:
-            start: Start timestamp
-            end: End timestamp
-
-        Yields:
-            Lists of Document objects
-        """
+        """按时间窗口轮询文档。"""
         return self._yield_documents_from_table(start=start, end=end)
 
 
@@ -443,7 +400,7 @@ if __name__ == "__main__":
 
     logging.basicConfig(level=logging.DEBUG)
 
-    # Example usage
+    # 示例用法
     table_id = os.environ.get("DINGTALK_AI_TABLE_BASE_ID", "")
     operator_id = os.environ.get("DINGTALK_OPERATOR_ID", "")
     access_token = os.environ.get("DINGTALK_ACCESS_TOKEN", "")

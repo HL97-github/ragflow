@@ -1,26 +1,25 @@
 """
-Thanks to https://github.com/onyx-dot-app/onyx
+================================================================================
+统一导出 `common.data_source` 包对外暴露的 Connector、核心数据模型和常用异常。
+================================================================================
 
-Content of this directory is under the "MIT Expat" license as defined below.
+【这个文件是干什么的？】
+  统一导出 `common.data_source` 包对外暴露的 Connector、核心数据模型和常用异常。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+【在项目中的角色】
+  它是数据源接入层的公共入口，方便上层代码以统一路径导入常见 Connector 与基础类型。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+【几个初学者需要知道的概念】
+  - Connector 表示一个外部系统的数据拉取实现。
+  - `Document`、`TextSection`、`ImageSection` 是连接器产出的标准结构。
+  - 连接器异常主要用于凭证缺失、配置校验和权限不足等场景。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+【谁调用它？】
+  API 配置流程、索引任务装配代码，以及需要通过统一入口引用数据源能力的模块。
+================================================================================
 """
+
+# 致谢：该目录中的部分实现参考了 https://github.com/onyx-dot-app/onyx ，原文件声明适用 MIT Expat 许可证。
 
 from .blob_connector import BlobStorageConnector
 from .rss_connector import RSSConnector

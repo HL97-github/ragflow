@@ -1,3 +1,27 @@
+"""
+================================================================================
+Telegram 渠道适配器（把 Telegram 消息桥接到 RAGFlow 助手）
+================================================================================
+
+【这个文件是干什么的？】
+  实现 Telegram 机器人的接入逻辑：通过 long polling 接收更新事件，把私聊、群组、
+  频道等消息归一成统一 `IncomingMessage`，再将 RAGFlow 生成的回复发送回对应聊天。
+
+【在项目中的角色】
+  - 它是统一 `Channel` 抽象在 Telegram 平台上的实现。
+  - 上层只负责渠道生命周期和对话路由；Telegram SDK 的初始化、拉取更新、发送回复都在这里完成。
+
+【几个初学者需要知道的概念】
+  - long polling：客户端持续向 Telegram 拉取更新，而不是暴露一个对外 webhook 地址。
+  - chat_type：Telegram 有 private、group、supergroup、channel 等聊天类型，这里会统一映射。
+  - 桥接：平台消息会先归一为统一结构，再进入 RAGFlow 的会话与问答流程。
+
+【谁调用它？】
+  - `api.channels.telegram.__init__` 导入本模块后，会把 `_build` 注册进渠道注册表。
+  - `api.channels.bootstrap` 会创建 `TelegramChannel`，并给它挂上统一消息处理器。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import logging

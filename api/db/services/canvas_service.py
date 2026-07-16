@@ -61,7 +61,7 @@ class DataFlowTemplateService(CommonService):
     """数据流画布专用模板 Service。"""
 
     """
-    Alias of CanvasTemplateService
+    CanvasTemplateService 的别名。
     """
 
     model = CanvasTemplate
@@ -94,13 +94,13 @@ class UserCanvasService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_agents_by_tenant_ids(cls, tenant_ids, user_id):
-        # will get all permitted agents, be cautious
+        # 会获取所有有权限访问的 Agent，请谨慎使用
         fields = [cls.model.id, cls.model.avatar, cls.model.title, cls.model.permission, cls.model.canvas_type, cls.model.canvas_category]
-        # find team agents and owned agents
+        # 查找团队 Agent 和自有 Agent
         agents = cls.model.select(*fields).where((cls.model.user_id.in_(tenant_ids) & (cls.model.permission == TenantPermission.TEAM.value)) | (cls.model.user_id == user_id))
-        # sort by create_time, asc
+        # 按 create_time 升序排序
         agents.order_by(cls.model.create_time.asc())
-        # maybe cause slow query by deep paginate, optimize later
+        # 深分页可能较慢，后续再优化
         offset, limit = 0, 50
         res = []
         while True:
@@ -196,7 +196,7 @@ class UserCanvasService(CommonService):
         if tags:
             tag_list = [t.strip() for t in tags if t and t.strip()] if isinstance(tags, (list, tuple)) else [t.strip() for t in str(tags).split(",") if t.strip()]
             if tag_list:
-                # Wrap value with commas so 'ml' doesn't match 'ml-ops'.
+                # 在值两端补逗号，避免 `ml` 误匹配到 `ml-ops`。
                 wrapped = fn.CONCAT(",", cls.model.tags, ",")
                 clauses = [wrapped.contains(f",{t},") for t in tag_list]
                 agents = agents.where(reduce(or_, clauses))
@@ -211,7 +211,7 @@ class UserCanvasService(CommonService):
 
         agents_list = list(agents.dicts())
 
-        # Get latest release time for each canvas
+        # 获取每个画布最近一次发布时间
         if agents_list:
             canvas_ids = [a["id"] for a in agents_list]
             release_times = (
@@ -229,7 +229,7 @@ class UserCanvasService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_tags(cls, joined_tenant_ids, user_id, canvas_category=None):
-        """Return {tag: agent_count} aggregated across agents visible to the user."""
+        """返回当前用户可见 Agent 范围内聚合出的 {tag: agent_count}。"""
         query = cls.model.select(cls.model.tags).where(((cls.model.user_id.in_(joined_tenant_ids)) & (cls.model.permission == TenantPermission.TEAM.value)) | (cls.model.user_id == user_id))
         if canvas_category:
             query = query.where(cls.model.canvas_category == canvas_category)
@@ -248,8 +248,8 @@ class UserCanvasService(CommonService):
         )
         return counts
 
-    # Tag storage is a single comma-separated CharField(max_length=512);
-    # commas inside a tag would corrupt the encoding, so strip them on write.
+    # 标签存储在单个以逗号分隔的 CharField(max_length=512) 中；
+    # 标签内部如果含逗号会破坏编码，因此写入前需要去掉。
     TAGS_FIELD_MAX = 512
     TAG_MAX_LEN = 64
 
@@ -261,8 +261,8 @@ class UserCanvasService(CommonService):
             cleaned = [str(t).replace(",", " ").strip() for t in tags if t and str(t).strip()]
         else:
             cleaned = [t.strip() for t in str(tags or "").split(",") if t.strip()]
-        # Dedupe (case-insensitive, preserve order), cap individual tag length,
-        # then truncate the joined value so it always fits the column.
+        # 去重（大小写不敏感并保持顺序），限制单个标签长度，
+        # 然后再截断拼接后的整体字符串，确保一定能放进列里。
         seen = set()
         normalized = []
         used = 0
@@ -349,7 +349,7 @@ async def completion(tenant_id, agent_id, session_id=None, **kwargs):
         session_id = get_uuid()
         canvas = Canvas(dsl, tenant_id, task_id=session_id, canvas_id=cvs.id, custom_header=custom_header)
         canvas.reset()
-        # Get the version title based on release_mode
+        # 根据 release_mode 获取版本标题
         version_title = await thread_pool_exec(UserCanvasVersionService.get_latest_version_title, cvs.id, release_mode=release_mode == "true")
         conv = {"id": session_id, "dialog_id": cvs.id, "user_id": user_id, "message": [], "source": "agent", "dsl": dsl, "reference": [], "version_title": version_title}
         await thread_pool_exec(API4ConversationService.save, **conv)
@@ -363,7 +363,7 @@ async def completion(tenant_id, agent_id, session_id=None, **kwargs):
         "files": files,
         "user_id": user_id,
         "inputs": inputs,
-        # Forwarded to upstream LLM providers as the `user` field for session correlation.
+        # 作为 `user` 字段透传给上游 LLM 提供方，用于会话关联。
         "session_id": session_id,
     }
     if chat_template_kwargs is not None:
@@ -408,7 +408,7 @@ async def completion_openai(tenant_id, agent_id, question, session_id=None, stre
             async for ans in completion(tenant_id=tenant_id, agent_id=agent_id, session_id=session_id, query=question, user_id=user_id, **kwargs):
                 if isinstance(ans, str):
                     try:
-                        ans = json.loads(ans[5:])  # remove "data:"
+                        ans = json.loads(ans[5:])  # 去掉 "data:" 前缀
                     except Exception as e:
                         logging.exception(f"Agent OpenAI-Compatible completion_openai parse answer failed: {e}")
                         continue

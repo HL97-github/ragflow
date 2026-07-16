@@ -1,4 +1,27 @@
-"""OneDrive data source connector"""
+"""OneDrive 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责通过 Microsoft Graph 读取 OneDrive / OneDrive for Business 中的文件变化，并把可索引文件转换为同步流水线可消费的数据。
+
+【在项目中的角色】
+- 它是带 checkpoint 的文件型连接器，核心价值是保存每个 drive 的 delta link，让后续增量同步只拉取变化项。
+
+【几个初学者需要知道的概念】
+- Microsoft Graph 的 delta query 会返回 `@odata.nextLink` 和 `@odata.deltaLink`。
+- `nextLink` 表示“这一轮还有下一页”，`deltaLink` 表示“下一次同步从这里续传”。
+- 一个租户里可能有多个 drive，所以 checkpoint 要按 drive 维度保存。
+- 这里主要面向文件元数据与增量扫描；当前 `Document.blob` 为空字节，重点在变化发现而非立即下载内容。
+- 只处理一组受支持的办公文档/文本扩展名。
+
+【谁调用它？】
+- 一般由带 checkpoint 的同步任务、权限同步流程或清理流程调用。
+
+补充说明：
+- 对接系统：Microsoft OneDrive / OneDrive for Business。
+- 数据类型：Graph 返回的 drive item 文件元数据。
+- 鉴权方式：Azure AD 应用的 client credentials（`tenant_id/client_id/client_secret`）。
+- 增量同步：依赖 Microsoft Graph delta query + 每个 drive 的 `deltaLink`。
+"""
 
 import logging
 from typing import Any, Generator
@@ -25,7 +48,7 @@ logger = logging.getLogger(__name__)
 _GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 _GRAPH_SCOPE = ["https://graph.microsoft.com/.default"]
 
-# File extensions we support for ingestion
+# 仅处理当前接入链路支持解析的扩展名。
 _SUPPORTED_EXTENSIONS = {
     ".pdf",
     ".docx",
@@ -41,7 +64,7 @@ _SUPPORTED_EXTENSIONS = {
 
 
 def _normalize_folder_path(folder_path: str | None) -> str | None:
-    """Normalize Graph path-based addressing segment (root:{path}:/delta)."""
+    """规范化 Graph 路径寻址片段，供 `root:{path}:/delta` 使用。"""
     if folder_path is None:
         return None
     path = folder_path.strip()
@@ -56,18 +79,16 @@ def _normalize_folder_path(folder_path: str | None) -> str | None:
 
 
 class OneDriveCheckpoint(ConnectorCheckpoint):
-    """OneDrive-specific checkpoint tracking delta links per drive."""
+    """OneDrive 专用 checkpoint，按 drive 记录 delta link。"""
 
     delta_links: dict[str, str] | None = None
 
 
 class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync):
-    """
-    OneDrive / OneDrive for Business connector.
+    """OneDrive / OneDrive for Business 连接器。
 
-    Uses Microsoft Graph delta queries so incremental syncs only fetch
-    changed items.  Requires application permissions:
-      - Files.Read.All
+    借助 Microsoft Graph 的 delta query，只拉取发生变化的条目。
+    需要 Azure AD 应用具备 `Files.Read.All` 应用权限。
     """
 
     def __init__(
@@ -81,7 +102,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
         self._tenant_id: str | None = None
 
     # ------------------------------------------------------------------
-    # Auth
+    # 鉴权
     # ------------------------------------------------------------------
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
@@ -109,15 +130,15 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
         return None
 
     # ------------------------------------------------------------------
-    # Validation
+    # 配置校验
     # ------------------------------------------------------------------
 
     def validate_connector_settings(self) -> None:
         if not self._access_token:
             raise ConnectorMissingCredentialError("OneDrive")
 
-        # Probe: list the first page of drives in the tenant.
-        # Requires Files.Read.All.
+        # 探测请求：读取租户中的 drive 首页。
+        # 这里能验证 token 是否有效，以及是否具备 Files.Read.All 权限。
         resp = self._get(f"{_GRAPH_BASE}/drives?$top=1")
         if resp.status_code == 401:
             raise ConnectorMissingCredentialError("OneDrive access token is invalid or expired.")
@@ -131,7 +152,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
             raise ConnectorValidationError("Unexpected response format from Microsoft Graph /drives.")
 
     # ------------------------------------------------------------------
-    # Checkpoint helpers
+    # Checkpoint 辅助方法
     # ------------------------------------------------------------------
 
     def build_dummy_checkpoint(self) -> OneDriveCheckpoint:
@@ -144,15 +165,15 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
             return self.build_dummy_checkpoint()
 
     # ------------------------------------------------------------------
-    # Core data loading
+    # 核心加载逻辑
     # ------------------------------------------------------------------
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Any:
-        """Return documents modified at or after *start* (epoch seconds).
+        """返回在 `start` 之后更新的文档。
 
-        Kept for callers that prefer the time-window interface; internally
-        defers to the same delta-walk used by load_from_checkpoint and
-        filters in-window items by lastModifiedDateTime.
+        这是给偏好“时间窗口接口”的调用方使用的外观方法；
+        内部仍复用与 `load_from_checkpoint` 相同的 delta 遍历逻辑，
+        再按 `lastModifiedDateTime` 做窗口过滤。
         """
         return self._iter_documents(since_epoch=start)
 
@@ -162,14 +183,14 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> Any:
-        """Resume from *checkpoint*'s delta_links and apply the start filter.
+        """从 checkpoint 的 `delta_links` 续跑，并叠加 `start` 下界过滤。
 
-        The delta_links map carries per-drive @odata.deltaLink values from the
-        previous run; when present the walk resumes from those links instead
-        of crawling each drive's root, which is what makes incremental syncs
-        cheap. The start_time is still applied as a lastModifiedDateTime
-        floor so callers that pass a window (and have no persisted delta
-        link yet) don't have to re-process everything.
+        `delta_links` 里保存的是每个 drive 上一次同步得到的
+        `@odata.deltaLink`。有了它，下一轮就不必重新从 drive 根目录全量爬取，
+        这正是增量同步成本低的关键。
+
+        同时仍保留 `start_time` 的过滤能力，这样即使调用方暂时还没有持久化
+        delta link，也不必重复处理整个盘里的历史文件。
         """
         if not isinstance(checkpoint, OneDriveCheckpoint):
             checkpoint = self.build_dummy_checkpoint()
@@ -188,13 +209,10 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
         self,
         callback: Any = None,
     ) -> Generator[list[SlimDocument], None, None]:
-        """Yield batches of slim documents for prune / permission sync.
+        """按批返回瘦文档，用于清理失效索引或权限同步。
 
-        The prune collector in rag/svr/sync_data_source._collect_prune_snapshot
-        calls list.extend(batch) on each yielded value and then accesses
-        `.id` on every retained item (see
-        api/db/services/connector_service.cleanup_stale_documents_for_task).
-        Yielding SlimDocument batches matches both contracts.
+        调用方既会对每一批执行 `list.extend(batch)`，也会在后续读取每个对象的
+        `.id`。因此这里必须返回 `list[SlimDocument]`，而不是普通字典列表。
         """
         if not self._access_token:
             raise ConnectorMissingCredentialError("OneDrive")
@@ -221,7 +239,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
             yield batch
 
     # ------------------------------------------------------------------
-    # Internal helpers
+    # 内部辅助方法
     # ------------------------------------------------------------------
 
     def _get(self, url: str) -> requests.Response:
@@ -232,9 +250,10 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
         )
 
     def _get_json(self, url: str, *, context: str) -> dict:
-        """GET *url* and decode JSON. Raise on non-2xx so the caller never
-        treats a 429 / 5xx as an empty page and silently advances the
-        checkpoint past missing data.
+        """请求 `url` 并解析 JSON。
+
+        遇到非 2xx 状态码时直接抛错，避免调用方把 429/5xx 误当成“空页”，
+        从而错误推进 checkpoint，造成数据缺失。
         """
         resp = self._get(url)
         if not resp.ok:
@@ -253,7 +272,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
             raise UnexpectedValidationError(f"OneDrive Graph response is not JSON ({context}): {exc}")
 
     def _list_drive_ids(self) -> list[str]:
-        """Return all drive IDs visible to the service principal."""
+        """返回当前服务主体可见的全部 drive ID。"""
         ids: list[str] = []
         url: str | None = f"{_GRAPH_BASE}/drives"
         while url:
@@ -267,7 +286,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
             return delta_link
         base = f"{_GRAPH_BASE}/drives/{drive_id}/root/delta"
         if self.folder_path:
-            # Use /drive/root:/{path}:/delta for scoped delta
+            # 如果配置了子目录，则把增量范围限制在该目录下，而不是整盘。
             base = f"{_GRAPH_BASE}/drives/{drive_id}/root:{self.folder_path}:/delta"
         return base
 
@@ -276,11 +295,10 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
         checkpoint: OneDriveCheckpoint | None = None,
         since_epoch: float | None = None,
     ):
-        """
-        Generator that yields batches of Document objects.
+        """按批产出 `Document`。
 
-        Uses Graph delta queries.  When *checkpoint* is supplied its
-        delta links are used; otherwise a full crawl is performed.
+        底层依赖 Graph delta query。有 checkpoint 时优先使用其中的 delta link；
+        没有时则从头执行一次全量遍历。
         """
         from datetime import datetime, timezone
 
@@ -301,7 +319,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
                 data = self._get_json(url, context=f"delta drive={drive_id}")
 
                 for item in data.get("value", []):
-                    # Skip folders and deleted items
+                    # delta 返回的既可能是文件，也可能是文件夹或删除标记，这里只保留实际文件。
                     if "file" not in item or item.get("deleted"):
                         continue
 
@@ -319,7 +337,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
                         except ValueError:
                             pass
 
-                    # For poll_source: skip items outside the time window
+                    # `poll_source` 模式下，需要把时间窗之外的项目过滤掉。
                     if since_epoch and modified_ts and modified_ts < since_epoch:
                         continue
 
@@ -352,7 +370,7 @@ class OneDriveConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPerm
         if batch:
             yield batch
 
-        # Update checkpoint
+        # 当前轮所有 drive 的最新 delta link 会写回 checkpoint，供下次增量同步复用。
         if checkpoint is not None:
             checkpoint.delta_links = delta_links
             checkpoint.has_more = False

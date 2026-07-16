@@ -1,3 +1,24 @@
+"""
+================================================================================
+负责把数据库或环境中的 Google 凭证解析成可直接调用 API 的认证对象。
+================================================================================
+
+【这个文件是干什么的？】
+  负责把数据库或环境中的 Google 凭证解析成可直接调用 API 的认证对象。
+
+【在项目中的角色】
+  它连接“凭证存储格式”和“Google SDK 运行时对象”，并处理 OAuth token 刷新后的回写信息。
+
+【几个初学者需要知道的概念】
+  - Google 连接器既支持 OAuth 用户授权，也支持 Service Account 代理。
+  - OAuth token 可能过期，因此加载阶段就可能触发刷新。
+  - 为了安全，某些交互式 OAuth 凭证不会把 client secret 持久化回数据库。
+
+【谁调用它？】
+  Google Drive / Gmail Connector，以及创建 Google API service 对象之前的凭证加载流程。
+================================================================================
+"""
+
 import json
 import logging
 from typing import Any
@@ -19,13 +40,12 @@ from common.data_source.google_util.oauth_flow import ensure_oauth_token_dict
 
 
 def sanitize_oauth_credentials(oauth_creds: OAuthCredentials) -> str:
-    """we really don't want to be persisting the client id and secret anywhere but the
-    environment.
+    """我们非常不希望把 client id 和 client secret 持久化到环境变量以外的地方。
 
     Returns a string of serialized json.
     """
 
-    # strip the client id and secret
+    # 去掉 client id 和 client secret。
     oauth_creds_json_str = oauth_creds.to_json()
     oauth_creds_sanitized_json: dict[str, Any] = json.loads(oauth_creds_json_str)
     oauth_creds_sanitized_json.pop("client_id", None)
@@ -38,7 +58,7 @@ def get_google_creds(
     credentials: dict[str, str],
     source: DocumentSource,
 ) -> tuple[ServiceAccountCredentials | OAuthCredentials, dict[str, str] | None]:
-    """Checks for two different types of credentials.
+    """检查并加载两类不同的 Google 凭证。
     (1) A credential which holds a token acquired via a user going through
     the Google OAuth flow.
     (2) A credential which holds a service account key JSON file, which
@@ -53,7 +73,7 @@ def get_google_creds(
     service_creds = None
     new_creds_dict = None
     if DB_CREDENTIALS_DICT_TOKEN_KEY in credentials:
-        # OAUTH
+        # OAuth 凭证。
         authentication_method: str = credentials.get(
             DB_CREDENTIALS_AUTHENTICATION_METHOD,
             GoogleOAuthAuthenticationMethod.UPLOADED,
@@ -71,10 +91,10 @@ def get_google_creds(
             credentials_dict_str = json.dumps(credentials_dict)
             regenerated_from_client_secret = True
 
-        # only send what get_google_oauth_creds needs
+        # 这里只传 `get_google_oauth_creds()` 真正需要的字段。
         authorized_user_info = {}
 
-        # oauth_interactive is sanitized and needs credentials from the environment
+        # `oauth_interactive` 存储的是脱敏后的信息，因此 client 信息要从环境变量补。
         if authentication_method == GoogleOAuthAuthenticationMethod.OAUTH_INTERACTIVE:
             authorized_user_info["client_id"] = OAUTH_GOOGLE_DRIVE_CLIENT_ID
             authorized_user_info["client_secret"] = OAUTH_GOOGLE_DRIVE_CLIENT_SECRET
@@ -90,11 +110,11 @@ def get_google_creds(
         token_json_str = json.dumps(authorized_user_info)
         oauth_creds = get_google_oauth_creds(token_json_str=token_json_str, source=source)
 
-        # tell caller to update token stored in DB if the refresh token changed
+        # 如果 refresh token 发生变化，则通知调用方把新 token 回写到数据库。
         if oauth_creds:
             should_persist = regenerated_from_client_secret or oauth_creds.refresh_token != authorized_user_info["refresh_token"]
             if should_persist:
-                # if oauth_interactive, sanitize the credentials so they don't get stored in the db
+                # 如果是 `oauth_interactive`，需要先脱敏，避免把敏感字段写回数据库。
                 if authentication_method == GoogleOAuthAuthenticationMethod.OAUTH_INTERACTIVE:
                     oauth_creds_json_str = sanitize_oauth_credentials(oauth_creds)
                 else:
@@ -106,7 +126,7 @@ def get_google_creds(
                     DB_CREDENTIALS_AUTHENTICATION_METHOD: authentication_method,
                 }
     elif DB_CREDENTIALS_DICT_SERVICE_ACCOUNT_KEY in credentials:
-        # SERVICE ACCOUNT
+        # Service Account 凭证。
         service_account_key_json_str = credentials[DB_CREDENTIALS_DICT_SERVICE_ACCOUNT_KEY]
         service_account_key = json.loads(service_account_key_json_str)
 
@@ -126,7 +146,7 @@ def get_google_creds(
 
 
 def get_google_oauth_creds(token_json_str: str, source: DocumentSource) -> OAuthCredentials | None:
-    """creds_json only needs to contain client_id, client_secret and refresh_token to
+    """`creds_json` 只需要包含 `client_id`、`client_secret` 和 `refresh_token`，即可
     refresh the creds.
 
     expiry and token are optional ... however, if passing in expiry, token

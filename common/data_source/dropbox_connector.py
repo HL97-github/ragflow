@@ -1,4 +1,27 @@
-"""Dropbox connector"""
+"""Dropbox 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责连接 Dropbox，递归列出目录中的文件，下载文件内容并转换成可被 RAGFlow 索引的 `Document`。
+
+【在项目中的角色】
+- 它属于文件型数据源连接器，实现了全量加载、按时间窗口轮询，以及瘦文档快照能力。
+
+【几个初学者需要知道的概念】
+- Dropbox API 会分别返回文件元数据 `FileMetadata` 和目录元数据 `FolderMetadata`。
+- 连接器先完整收集文件列表，再批量下载文件内容，避免一边遍历一边打乱重名文件判断。
+- `semantic_identifier` 是给用户看的文档名；若发生重名，会退化为相对路径。
+- 增量同步依赖 `client_modified` 时间字段，而不是事件订阅。
+- 鉴权通过访问令牌 `dropbox_access_token` 完成。
+
+【谁调用它？】
+- 一般由同步任务或连接器服务创建实例并调用。
+
+补充说明：
+- 对接系统：Dropbox。
+- 数据类型：Dropbox 文件内容与文件元数据。
+- 鉴权方式：OAuth 访问令牌。
+- 增量同步：比较 `client_modified` 与传入的 `start/end` 时间窗口。
+"""
 
 import logging
 from datetime import timezone
@@ -22,14 +45,14 @@ logger = logging.getLogger(__name__)
 
 
 class DropboxConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """Dropbox connector for accessing Dropbox files and folders"""
+    """用于访问 Dropbox 文件与文件夹的连接器。"""
 
     def __init__(self, batch_size: int = INDEX_BATCH_SIZE) -> None:
         self.batch_size = batch_size
         self.dropbox_client: Dropbox | None = None
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Load Dropbox credentials"""
+        """加载 Dropbox 凭证。"""
         access_token = credentials.get("dropbox_access_token")
         if not access_token:
             raise ConnectorMissingCredentialError("Dropbox access token is required")
@@ -38,7 +61,7 @@ class DropboxConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return None
 
     def validate_connector_settings(self) -> None:
-        """Validate Dropbox connector settings"""
+        """校验 Dropbox 连接器配置是否可用。"""
         if self.dropbox_client is None:
             raise ConnectorMissingCredentialError("Dropbox")
 
@@ -55,14 +78,14 @@ class DropboxConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             raise ConnectorValidationError(f"Unexpected error during Dropbox settings validation: {e}")
 
     def _download_file(self, path: str) -> bytes:
-        """Download a single file from Dropbox."""
+        """从 Dropbox 下载单个文件。"""
         if self.dropbox_client is None:
             raise ConnectorMissingCredentialError("Dropbox")
         _, resp = self.dropbox_client.files_download(path)
         return resp.content
 
     def _get_shared_link(self, path: str) -> str:
-        """Create a shared link for a file in Dropbox."""
+        """为 Dropbox 文件创建或获取共享链接。"""
         if self.dropbox_client is None:
             raise ConnectorMissingCredentialError("Dropbox")
 
@@ -83,19 +106,19 @@ class DropboxConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         start: SecondsSinceUnixEpoch | None,
         end: SecondsSinceUnixEpoch | None,
     ) -> GenerateDocumentsOutput:
-        """Yield files in batches from a specified Dropbox folder, including subfolders."""
+        """从指定 Dropbox 路径递归产出文件批次，包含所有子目录。"""
         if self.dropbox_client is None:
             raise ConnectorMissingCredentialError("Dropbox")
 
         all_files: list[FileMetadata] = []
         self._collect_file_entries_recursive(path, start, end, all_files)
 
-        # Count filename occurrences
+        # 先统计重名次数，后续可决定语义名称是否需要带路径。
         filename_counts: dict[str, int] = {}
         for entry in all_files:
             filename_counts[entry.name] = filename_counts.get(entry.name, 0) + 1
 
-        # Process files in batches
+        # 再按批次下载并构建 Document。
         batch: list[Document] = []
         for entry in all_files:
             try:
@@ -130,7 +153,7 @@ class DropboxConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         end: SecondsSinceUnixEpoch | None,
         all_files: list[FileMetadata],
     ) -> None:
-        """Recursively collect all files matching time criteria."""
+        """递归收集满足时间条件的文件元数据。"""
         if self.dropbox_client is None:
             raise ConnectorMissingCredentialError("Dropbox")
 
@@ -194,7 +217,7 @@ class DropboxConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             yield batch
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> GenerateDocumentsOutput:
-        """Poll Dropbox for recent file changes"""
+        """按时间窗口轮询 Dropbox 中最近更新的文件。"""
         if self.dropbox_client is None:
             raise ConnectorMissingCredentialError("Dropbox")
 
@@ -202,7 +225,7 @@ class DropboxConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             yield batch
 
     def load_from_state(self) -> GenerateDocumentsOutput:
-        """Load files from Dropbox state"""
+        """执行一次全量加载。"""
         return self._yield_files_recursive("", None, None)
 
 

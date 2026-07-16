@@ -1,3 +1,28 @@
+"""Gmail 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责通过 Google API 读取 Gmail 邮件线程，把线程内消息整理成文本文档，供 RAGFlow 建库或增量同步使用。
+
+【在项目中的角色】
+- 它是一个邮件类连接器，既支持全量加载，也支持按时间窗口轮询，还支持瘦文档快照与权限同步信息输出。
+
+【几个初学者需要知道的概念】
+- Gmail 的核心对象既可以按 message 看，也可以按 thread 看；这里选择“线程”为主要文档粒度。
+- 线程里的多封邮件会被拼接成一个 `Document`，发件人/收件人会转换成 owner 或 external access 信息。
+- 如果账号是 Google Workspace 管理员，这里还可以先枚举域内用户，再逐个邮箱抓取线程。
+- 增量同步依赖 Gmail 查询语法构造时间窗口，而不是 webhook 或历史游标。
+- 鉴权既可能来自 OAuth 用户凭证，也可能来自服务账号凭证，实际由 `get_google_creds` 统一处理。
+
+【谁调用它？】
+- 一般由同步任务、权限同步流程和 Gmail 数据源配置校验流程调用。
+
+补充说明：
+- 对接系统：Gmail / Google Workspace。
+- 数据类型：邮件线程、邮件头、正文文本、参与者信息。
+- 鉴权方式：Google OAuth 凭证或服务账号凭证。
+- 增量同步：通过 Gmail 查询条件按时间范围筛选线程。
+"""
+
 import logging
 from typing import Any
 from google.oauth2.credentials import Credentials as OAuthCredentials
@@ -13,7 +38,7 @@ from common.data_source.interfaces import LoadConnector, PollConnector, SecondsS
 from common.data_source.models import BasicExpertInfo, Document, ExternalAccess, GenerateDocumentsOutput, GenerateSlimDocumentOutput, SlimDocument, TextSection
 from common.data_source.utils import build_time_range_query, clean_email_and_extract_name, get_message_body, is_mail_service_disabled_error, gmail_time_str_to_utc, sanitize_filename
 
-# Constants for Gmail API fields
+# Gmail API 字段裁剪常量：只请求需要的字段，减少网络开销。
 THREAD_LIST_FIELDS = "nextPageToken, threads(id)"
 PARTS_FIELDS = "parts(body(data), mimeType)"
 PAYLOAD_FIELDS = f"payload(headers, {PARTS_FIELDS})"
@@ -25,7 +50,7 @@ EMAIL_FIELDS = ["cc", "bcc", "from", "to"]
 
 
 def _get_owners_from_emails(emails: dict[str, str | None]) -> list[BasicExpertInfo]:
-    """Convert email dictionary to list of BasicExpertInfo objects."""
+    """把邮箱字典转换为 `BasicExpertInfo` 列表。"""
     owners = []
     for email, names in emails.items():
         if names:
@@ -40,7 +65,7 @@ def _get_owners_from_emails(emails: dict[str, str | None]) -> list[BasicExpertIn
 
 
 def message_to_section(message: dict[str, Any]) -> tuple[TextSection, dict[str, str]]:
-    """Convert Gmail message to text section and metadata."""
+    """把 Gmail 单条消息转换成文本分段和元数据。"""
     link = f"https://mail.google.com/mail/u/0/#inbox/{message['id']}"
 
     payload = message.get("payload", {})
@@ -70,7 +95,7 @@ def message_to_section(message: dict[str, Any]) -> tuple[TextSection, dict[str, 
 
 
 def thread_to_document(full_thread: dict[str, Any], email_used_to_fetch_thread: str) -> Document | None:
-    """Convert Gmail thread to Document object."""
+    """把 Gmail 线程转换成 `Document`。"""
     all_messages = full_thread.get("messages", [])
     if not all_messages:
         return None
@@ -140,7 +165,7 @@ def thread_to_document(full_thread: dict[str, Any], email_used_to_fetch_thread: 
 
 
 class GmailConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """Gmail connector for synchronizing emails from Gmail accounts."""
+    """用于同步 Gmail 邮件线程的连接器。"""
 
     def __init__(self, batch_size: int = INDEX_BATCH_SIZE) -> None:
         self.batch_size = batch_size
@@ -149,27 +174,27 @@ class GmailConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @property
     def primary_admin_email(self) -> str:
-        """Get primary admin email."""
+        """获取主管理员邮箱。"""
         if self._primary_admin_email is None:
             raise RuntimeError("Primary admin email missing, should not call this property before calling load_credentials")
         return self._primary_admin_email
 
     @property
     def google_domain(self) -> str:
-        """Get Google domain from email."""
+        """从主管理员邮箱中提取 Google 域名。"""
         if self._primary_admin_email is None:
             raise RuntimeError("Primary admin email missing, should not call this property before calling load_credentials")
         return self._primary_admin_email.split("@")[-1]
 
     @property
     def creds(self) -> OAuthCredentials | ServiceAccountCredentials:
-        """Get Google credentials."""
+        """获取当前加载的 Google 凭证。"""
         if self._creds is None:
             raise RuntimeError("Creds missing, should not call this property before calling load_credentials")
         return self._creds
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, str] | None:
-        """Load Gmail credentials."""
+        """加载 Gmail 所需的 Google 凭证。"""
         primary_admin_email = credentials[DB_CREDENTIALS_PRIMARY_ADMIN_KEY]
         self._primary_admin_email = primary_admin_email
 
@@ -180,7 +205,7 @@ class GmailConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return new_creds_dict
 
     def _get_all_user_emails(self) -> list[str]:
-        """Get all user emails for Google Workspace domain."""
+        """获取 Google Workspace 域下全部用户邮箱。"""
         try:
             admin_service = get_admin_service(self.creds, self.primary_admin_email)
             emails = []
@@ -206,7 +231,7 @@ class GmailConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         time_range_start: SecondsSinceUnixEpoch | None = None,
         time_range_end: SecondsSinceUnixEpoch | None = None,
     ) -> GenerateDocumentsOutput:
-        """Fetch Gmail threads within time range."""
+        """抓取指定时间范围内的 Gmail 线程。"""
         query = build_time_range_query(time_range_start, time_range_end)
         doc_batch = []
 
@@ -249,7 +274,7 @@ class GmailConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             yield doc_batch
 
     def load_from_state(self) -> GenerateDocumentsOutput:
-        """Load all documents from Gmail."""
+        """执行一次 Gmail 全量加载。"""
         try:
             yield from self._fetch_threads()
         except Exception as e:
@@ -258,7 +283,7 @@ class GmailConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             raise e
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> GenerateDocumentsOutput:
-        """Poll Gmail for documents within time range."""
+        """按时间窗口轮询 Gmail 线程。"""
         try:
             yield from self._fetch_threads(start, end)
         except Exception as e:
@@ -270,7 +295,7 @@ class GmailConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self,
         callback=None,
     ) -> GenerateSlimDocumentOutput:
-        """Retrieve slim documents for permission synchronization."""
+        """获取瘦文档列表，用于权限同步或失效文档清理。"""
         query = build_time_range_query()
         doc_batch = []
 

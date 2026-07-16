@@ -1,3 +1,24 @@
+"""
+================================================================================
+封装 Google Drive 文件枚举与遍历逻辑，包括我的云端硬盘、共享给我、共享盘以及文件夹递归抓取。
+================================================================================
+
+【这个文件是干什么的？】
+  封装 Google Drive 文件枚举与遍历逻辑，包括我的云端硬盘、共享给我、共享盘以及文件夹递归抓取。
+
+【在项目中的角色】
+  它负责“找到有哪些文件需要处理”，是 Google Drive Connector 抓取链路的前半段。
+
+【几个初学者需要知道的概念】
+  - Drive 的文件发现和文件下载是两个不同阶段。
+  - 共享盘、个人盘、共享给我的文件在 API 查询方式上并不完全一致。
+  - 为了断点续跑，遍历过程会和阶段状态（stage / page token / traversed ids）配合。
+
+【谁调用它？】
+  Google Drive Connector，以及与其配套的 Checkpoint/阶段恢复逻辑。
+================================================================================
+"""
+
 import logging
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
@@ -22,18 +43,18 @@ FOLDER_FIELDS = "nextPageToken, files(id, name, permissions, modifiedTime, webVi
 
 
 class DriveFileFieldType(Enum):
-    """Enum to specify which fields to retrieve from Google Drive files"""
+    """指定从 Google Drive 文件对象中拉取哪些字段。"""
 
-    SLIM = "slim"  # Minimal fields for basic file info
-    STANDARD = "standard"  # Standard fields including content metadata
-    WITH_PERMISSIONS = "with_permissions"  # Full fields including permissions
+    SLIM = "slim"  # 仅保留基础文件信息所需的最小字段
+    STANDARD = "standard"  # 标准字段集合，包含内容相关元数据
+    WITH_PERMISSIONS = "with_permissions"  # 完整字段集合，包含权限信息
 
 
 def generate_time_range_filter(
     start: SecondsSinceUnixEpoch | None = None,
     end: SecondsSinceUnixEpoch | None = None,
 ) -> str:
-    """Build a Google Drive API query filter clause for the given time range.
+    """为给定时间范围构造 Google Drive API 查询过滤条件。
 
     Checks both modifiedTime and createdTime so that files uploaded with
     older modification timestamps are still discovered on incremental syncs.
@@ -52,7 +73,7 @@ def _get_folders_in_parent(
     service: Resource,
     parent_id: str | None = None,
 ) -> Iterator[GoogleDriveFileType]:
-    # Follow shortcuts to folders
+    # 同时跟进指向文件夹的快捷方式。
     query = f"(mimeType = '{DRIVE_FOLDER_TYPE}' or mimeType = '{DRIVE_SHORTCUT_TYPE}')"
     query += " and trashed = false"
 
@@ -73,7 +94,7 @@ def _get_folders_in_parent(
 
 
 def _get_fields_for_file_type(field_type: DriveFileFieldType) -> str:
-    """Get the appropriate fields string based on the field type enum"""
+    """根据字段类型枚举返回对应的 fields 字符串。"""
     if field_type == DriveFileFieldType.SLIM:
         return SLIM_FILE_FIELDS
     elif field_type == DriveFileFieldType.WITH_PERMISSIONS:
@@ -120,7 +141,7 @@ def crawl_folders_for_files(
     end: SecondsSinceUnixEpoch | None = None,
 ) -> Iterator[RetrievedDriveFile]:
     """
-    This function starts crawling from any folder. It is slower though.
+    从任意文件夹开始递归抓取文件。该方式更通用，但通常也更慢。
     """
     logging.info("Entered crawl_folders_for_files with parent_id: " + parent_id)
     if parent_id not in traversed_parent_ids:
@@ -143,17 +164,15 @@ def crawl_folders_for_files(
                     parent_id=parent_id,
                     completion_stage=DriveRetrievalStage.FOLDER_FILES,
                 )
-            # Only mark a folder as done if it was fully traversed without errors
-            # This usually indicates that the owner of the folder was impersonated.
-            # In cases where this never happens, most likely the folder owner is
-            # not part of the Google Workspace in question (or for oauth, the authenticated
-            # user doesn't own the folder)
+            # 只有当文件夹被完整遍历且过程中没有报错时，才标记为完成。
+            # 这通常意味着我们成功模拟到了该文件夹所有者的身份。
+            # 如果始终做不到，往往说明文件夹所有者不在当前 Google Workspace 内，
+            # 或者在 OAuth 场景下，当前认证用户并不是该文件夹的所有者。
             if found_files:
                 update_traversed_ids_func(parent_id)
         except Exception as e:
             if isinstance(e, HttpError) and e.status_code == 403:
-                # don't yield an error here because this is expected behavior
-                # when a user doesn't have access to a folder
+                # 这里不产出错误对象，因为用户无权访问某个文件夹本就是预期情况
                 logging.debug(f"Error getting files in parent {parent_id}: {e}")
             else:
                 logging.error(f"Error getting files in parent {parent_id}: {e}")
@@ -201,8 +220,8 @@ def get_files_in_shared_drive(
         kwargs[PAGE_TOKEN_KEY] = page_token
 
     if cache_folders:
-        # If we know we are going to folder crawl later, we can cache the folders here
-        # Get all folders being queried and add them to the traversed set
+        # 如果后面确定还会做文件夹递归，这里可以顺手把文件夹 ID 先缓存起来。
+        # 把本轮查询涉及到的文件夹都加入已遍历集合。
         folder_query = f"mimeType = '{DRIVE_FOLDER_TYPE}'"
         folder_query += " and trashed = false"
         for folder in execute_paginated_retrieval(
@@ -218,7 +237,7 @@ def get_files_in_shared_drive(
         ):
             update_traversed_ids_func(folder["id"])
 
-    # Get all files in the shared drive
+    # 拉取共享盘中的所有文件。
     file_query = f"mimeType != '{DRIVE_FOLDER_TYPE}'"
     file_query += " and trashed = false"
     file_query += generate_time_range_filter(start, end)
@@ -236,12 +255,12 @@ def get_files_in_shared_drive(
         q=file_query,
         **kwargs,
     ):
-        # If we found any files, mark this drive as traversed. When a user has access to a drive,
-        # they have access to all the files in the drive. Also, not a huge deal if we re-traverse
-        # empty drives.
-        # NOTE: ^^ the above is not actually true due to folder restrictions:
+        # 只要找到过文件，就把该共享盘标记为已遍历。过去的假设是：只要用户能访问共享盘，
+        # 理论上也能访问其中所有文件；即便偶尔重复遍历空盘，也问题不大。
+        # 但这只是经验性近似。
+        # 注意：由于文件夹级权限限制，上面的假设并不总成立：
         # https://support.google.com/a/users/answer/12380484?hl=en
-        # So we may have to change this logic for people who use folder restrictions.
+        # 因此如果用户真的使用了文件夹级限制，这段逻辑未来可能需要调整。
         update_traversed_ids_func(drive_id)
         yield file
 
@@ -263,8 +282,8 @@ def get_all_files_in_my_drive_and_shared(
         kwargs[PAGE_TOKEN_KEY] = page_token
 
     if cache_folders:
-        # If we know we are going to folder crawl later, we can cache the folders here
-        # Get all folders being queried and add them to the traversed set
+        # 如果后面确定还会做文件夹递归，这里可以顺手把文件夹 ID 先缓存起来。
+        # 把本轮查询涉及到的文件夹都加入已遍历集合。
         folder_query = f"mimeType = '{DRIVE_FOLDER_TYPE}'"
         folder_query += " and trashed = false"
         if not include_shared_with_me:
@@ -282,7 +301,7 @@ def get_all_files_in_my_drive_and_shared(
         if found_folders:
             update_traversed_ids_func(get_root_folder_id(service))
 
-    # Then get the files
+    # 然后再去拉文件。
     file_query = f"mimeType != '{DRIVE_FOLDER_TYPE}'"
     file_query += " and trashed = false"
     if not include_shared_with_me:
@@ -304,7 +323,7 @@ def get_all_files_for_oauth(
     service: GoogleDriveService,
     include_files_shared_with_me: bool,
     include_my_drives: bool,
-    # One of the above 2 should be true
+    # 上面两个开关里至少应有一个为 True
     include_shared_drives: bool,
     field_type: DriveFileFieldType,
     max_num_pages: int,
@@ -344,8 +363,8 @@ def get_all_files_for_oauth(
     )
 
 
-# Just in case we need to get the root folder id
+# 预留：有时需要拿到根目录 ID。
 def get_root_folder_id(service: Resource) -> str:
-    # we don't paginate here because there is only one root folder per user
+    # 这里不做分页，因为每个用户只有一个根目录。
     # https://developers.google.com/drive/api/guides/v2-to-v3-reference
     return service.files().get(fileId="root", fields=GoogleFields.ID.value).execute()[GoogleFields.ID.value]

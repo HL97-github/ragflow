@@ -48,7 +48,7 @@ from memory.utils.prompt_util import PromptAssembler
 class MemoryService(CommonService):
     """Memory 记忆库实体 CRUD。"""
 
-    # Service class for manage memory operations
+    # 管理 Memory（记忆）相关操作的服务类
     model = Memory
 
     @classmethod
@@ -132,14 +132,14 @@ class MemoryService(CommonService):
     @classmethod
     @DB.connection_context()
     def create_memory(cls, tenant_id: str, name: str, memory_type: List[str], embd_id: str, llm_id: str, tenant_embd_id: str | None = None, tenant_llm_id: str | None = None):
-        # Deduplicate name within tenant
+        # 同一租户内名称去重
         memory_name = duplicate_name(cls.query, name=name, tenant_id=tenant_id)
         if len(memory_name) > MEMORY_NAME_LIMIT:
             return False, f"Memory name {memory_name} exceeds limit of {MEMORY_NAME_LIMIT}."
 
         timestamp = current_timestamp()
         format_time = get_format_time()
-        # build create dict
+        # 组装创建用的字段字典
         memory_info = {
             "id": get_uuid(),
             "name": memory_name,

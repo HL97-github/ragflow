@@ -1,4 +1,24 @@
-"""Google Drive connector"""
+"""
+================================================================================
+Google Drive 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 对接 Google Drive / Shared Drive API，抓取文件并转换成内部文档。
+
+【在项目中的角色】
+  - 它负责 Google Drive 数据源的主流程，包括 OAuth/Service Account 鉴权、分页、并发、断点续跑和权限同步。
+
+【几个初学者需要知道的概念】
+  - My Drive / Shared Drive：Google Drive 的两类主要文件容器。
+- Service Account Impersonation：服务账号代表组织内用户执行读取操作。
+- Checkpoint：记录当前阶段、用户、盘符/文件夹、翻页 token 等状态。
+- SlimDocument：只保留 ID/权限信息的轻量对象。
+
+【谁调用它？】
+  - 由索引任务、权限同步任务、连接器运行器调用。
+================================================================================
+"""
 
 import copy
 import logging
@@ -141,7 +161,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             specific_requests_made = True
         self.specific_requests_made = specific_requests_made
 
-        # NOTE: potentially modified in load_credentials if using service account
+        # 注意：如果使用服务账号，这些开关可能会在 `load_credentials` 中被调整
         self.include_files_shared_with_me = False if specific_requests_made else include_files_shared_with_me
         self.include_my_drives = False if specific_requests_made else include_my_drives
         self.include_shared_drives = False if specific_requests_made else include_shared_drives
@@ -161,7 +181,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         self._creds_dict: dict[str, Any] | None = None
         self._all_drive_ids_cache: set[str] | None = None
 
-        # ids of folders and shared drives that have been traversed
+        # 记录已经遍历过的文件夹和共享盘 ID
         self._retrieved_folder_and_drive_ids: set[str] = set()
 
         self.allow_images = False
@@ -192,7 +212,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             raise RuntimeError("Creds missing, should not call this property before calling load_credentials")
         return self._creds
 
-    # TODO: ensure returned new_creds_dict is actually persisted when this is called?
+    # TODO: 这里返回的新凭证字典是否一定会被持久化，需要后续再确认
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
         try:
             self._primary_admin_email = credentials[DB_CREDENTIALS_PRIMARY_ADMIN_KEY]
@@ -204,10 +224,10 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             source=DocumentSource.GOOGLE_DRIVE,
         )
 
-        # Service account connectors don't have a specific setting determining whether
-        # to include "shared with me" for each user, so we default to true unless the connector
-        # is in specific folders/drives mode. Note that shared files are only picked up during
-        # the My Drive stage, so this does nothing if the connector is set to only index shared drives.
+        # 服务账号模式下，没有按用户单独配置“是否包含共享给我的文件”这一项
+        # 因此只要不是特定 drive/folder 模式，就默认开启这部分抓取
+        # 注意：共享给我的文件只会在 My Drive 阶段被纳入
+        # 如果只同步 Shared Drive，这个设置实际上不会生效
         if isinstance(self._creds, ServiceAccountCredentials) and not self.specific_requests_made:
             self.include_files_shared_with_me = True
 
@@ -223,10 +243,10 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         if self._specific_user_emails:
             return self._specific_user_emails
 
-        # Start with primary admin email
+        # 先从主管理员邮箱开始
         user_emails = [self.primary_admin_email]
 
-        # Only fetch additional users if using service account
+        # 只有服务账号模式才会继续枚举组织内其他用户
         if isinstance(self.creds, OAuthCredentials):
             return user_emails
 
@@ -235,7 +255,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             user_email=self.primary_admin_email,
         )
 
-        # Get admins first since they're more likely to have access to most files
+        # 先取管理员，因为他们更可能拥有更多文件访问权
         for is_admin in [True, False]:
             query = "isAdmin=true" if is_admin else "isAdmin=false"
             for user in execute_paginated_retrieval(
@@ -309,8 +329,8 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                         continue
 
                     if status == DriveIdStatus.AVAILABLE:
-                        # add to processed drive ids so if this user fails to retrieve once
-                        # they won't try again on the next checkpoint run
+                        # 先把 drive 标记为该用户已尝试，避免失败后在下一轮反复撞同一个对象
+                        # 
                         completion.processed_drive_ids.add(drive_id)
                         return drive_id
                     elif status == DriveIdStatus.IN_PROGRESS:
@@ -318,17 +338,17 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                         future_work = drive_id
 
                 if future_work:
-                    # in this case, all drive ids are either finished or in progress.
-                    # This thread will pick up one of the in progress ones in case it fails.
-                    # This is a much simpler approach than waiting for a failure picking it up,
-                    # at the cost of some repeated work until all shared drives are retrieved.
-                    # we avoid apocalyptic cases like all threads focusing on one huge drive
-                    # because the drive id is added to _retrieved_folder_and_drive_ids after any thread
-                    # manages to retrieve any file from it (unfortunately, this is also the reason we currently
-                    # sometimes fail to retrieve restricted access folders/files)
+                    # 这里说明当前所有 drive 要么已完成，要么正在被其他线程处理
+                    # 当前线程会接手其中一个“处理中”的 drive，作为失败兜底
+                    # 这样做比等待失败后再抢占更简单
+                    # 代价是可能出现少量重复工作，直到所有共享盘完成
+                    # 这里尽量避免出现“所有线程都盯着同一个超大 drive”这种极端情况，
+                    # 因为只要任一线程从该 drive 成功取到任意文件，
+                    # 这个 drive_id 就会被加入 `_retrieved_folder_and_drive_ids`。
+                    # 但这同时也是当前偶尔漏掉受限文件夹/文件的原因之一。
                     completion.processed_drive_ids.add(future_work)
                     return future_work
-            return None  # no work available, return None
+            return None  # 没有可分配的工作了，返回 None
 
         return get_available_drive_id
 
@@ -351,25 +371,25 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             resuming = False
         drive_service = get_drive_service(self.creds, user_email)
 
-        # validate that the user has access to the drive APIs by performing a simple
-        # request and checking for a 401
+        # 先做一次轻量探测，确认该用户确实能访问 Drive API
+        # 如果收到 401，说明这个身份不可用
         try:
             self.logger.debug(f"Getting root folder id for user {user_email}")
             get_root_folder_id(drive_service)
         except HttpError as e:
             if e.status_code == 401:
-                # fail gracefully, let the other impersonations continue
-                # one user without access shouldn't block the entire connector
+                # 这里选择优雅失败，不阻塞其他 impersonation 继续运行
+                # 单个用户没有权限，不应该拖垮整个连接器
                 self.logger.warning(f"User '{user_email}' does not have access to the drive APIs.")
-                # mark this user as done so we don't try to retrieve anything for them
-                # again
+                # 把该用户标记为完成，避免后续重复尝试
+                # 
                 curr_stage.stage = DriveRetrievalStage.DONE
                 return
             raise
         except RefreshError as e:
             self.logger.warning(f"User '{user_email}' could not refresh their token. Error: {e}")
-            # mark this user as done so we don't try to retrieve anything for them
-            # again
+            # 把该用户标记为完成，避免后续重复尝试
+            # 
             yield RetrievedDriveFile(
                 completion_stage=DriveRetrievalStage.DONE,
                 drive_file={},
@@ -378,10 +398,10 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             )
             curr_stage.stage = DriveRetrievalStage.DONE
             return
-        # if we are including my drives, try to get the current user's my
-        # drive if any of the following are true:
-        # - include_my_drives is true
-        # - the current user's email is in the requested emails
+        # 如果需要抓取 My Drive，就从当前 impersonated 用户的个人盘开始
+        # 满足以下任一条件都会抓取：
+        # - 显式开启 `include_my_drives`
+        # - 当前用户邮箱在指定的邮箱白名单里
         if curr_stage.stage == DriveRetrievalStage.MY_DRIVE_FILES:
             if self.include_my_drives or user_email in self._requested_my_drive_emails:
                 self.logger.info(
@@ -406,13 +426,13 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                     if isinstance(file_or_token, str):
                         self.logger.debug(f"Done with max num pages for user {user_email}")
                         checkpoint.completion_map[user_email].next_page_token = file_or_token
-                        return  # done with the max num pages, return checkpoint
+                        return  # 达到最大页数，先返回 checkpoint
                     yield file_or_token
 
             checkpoint.completion_map[user_email].next_page_token = None
             curr_stage.stage = DriveRetrievalStage.SHARED_DRIVE_FILES
             curr_stage.current_folder_or_drive_id = None
-            return  # resume from next stage on the next run
+            return  # 下一轮从下一个阶段继续
 
         if curr_stage.stage == DriveRetrievalStage.SHARED_DRIVE_FILES:
 
@@ -424,7 +444,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                         field_type=field_type,
                         max_num_pages=SHARED_DRIVE_PAGES_PER_CHECKPOINT,
                         update_traversed_ids_func=self._update_traversed_parent_ids,
-                        cache_folders=not bool(drive_start),  # only cache folders for 0 or None
+                        cache_folders=not bool(drive_start),  # 仅在 0 或 None 时缓存文件夹
                         start=drive_start,
                         end=end,
                         page_token=curr_stage.next_page_token,
@@ -434,13 +454,13 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                     parent_id=drive_id,
                 )
 
-            # resume from a checkpoint
+            # 从 checkpoint 中断点续跑
             if resuming and (drive_id := curr_stage.current_folder_or_drive_id):
                 resume_start = curr_stage.completed_until
                 for file_or_token in _yield_from_drive(drive_id, resume_start):
                     if isinstance(file_or_token, str):
                         checkpoint.completion_map[user_email].next_page_token = file_or_token
-                        return  # done with the max num pages, return checkpoint
+                        return  # 达到最大页数，先返回 checkpoint
                     yield file_or_token
 
             drive_id = get_new_drive_id(user_email)
@@ -451,22 +471,22 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 for file_or_token in _yield_from_drive(drive_id, start):
                     if isinstance(file_or_token, str):
                         checkpoint.completion_map[user_email].next_page_token = file_or_token
-                        return  # done with the max num pages, return checkpoint
+                        return  # 达到最大页数，先返回 checkpoint
                     yield file_or_token
                 curr_stage.current_folder_or_drive_id = None
-                return  # get a new drive id on the next run
+                return  # 下一轮再领取新的 drive id
 
             checkpoint.completion_map[user_email].next_page_token = None
             curr_stage.stage = DriveRetrievalStage.FOLDER_FILES
             curr_stage.current_folder_or_drive_id = None
-            return  # resume from next stage on the next run
+            return  # 下一轮从下一个阶段继续
 
-        # In the folder files section of service account retrieval we take extra care
-        # to not retrieve duplicate docs. In particular, we only add a folder to
-        # retrieved_folder_and_drive_ids when all users are finished retrieving files
-        # from that folder, and maintain a set of all file ids that have been retrieved
-        # for each folder. This might get rather large; in practice we assume that the
-        # specific folders users choose to index don't have too many files.
+        # 在服务账号的文件夹抓取阶段，需要额外小心避免重复取数
+        # 其中一个关键点是：只有在文件夹真正完成后才把它记为已遍历
+        # 
+        # 同时维护已抓取文件 ID 集合来去重
+        # 这套集合可能会变大，但默认假设用户选择的目录规模可控
+        # 
         if curr_stage.stage == DriveRetrievalStage.FOLDER_FILES:
 
             def _yield_from_folder_crawl(folder_id: str, folder_start: SecondsSinceUnixEpoch | None) -> Iterator[RetrievedDriveFile]:
@@ -482,7 +502,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 ):
                     yield retrieved_file
 
-            # resume from a checkpoint
+            # 从 checkpoint 中断点续跑
             last_processed_folder = None
             if resuming:
                 folder_id = curr_stage.current_folder_or_drive_id
@@ -494,9 +514,9 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 last_processed_folder = folder_id
 
             skipping_seen_folders = last_processed_folder is not None
-            # NOTE: this assumes a small number of folders to crawl. If someone
-            # really wants to specify a large number of folders, we should use
-            # binary search to find the first unseen folder.
+            # 注意：这里默认待爬取文件夹数量不大。
+            # 如果未来真的要支持大量指定文件夹，
+            # 应该改成二分查找第一个尚未处理的文件夹。
             num_completed_folders = 0
             for folder_id in sorted_filtered_folder_ids:
                 if skipping_seen_folders:
@@ -510,7 +530,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 curr_stage.current_folder_or_drive_id = folder_id
 
                 if num_completed_folders >= FOLDERS_PER_CHECKPOINT:
-                    return  # resume from this folder on the next run
+                    return  # 下一轮从这个文件夹继续
 
                 self.logger.info(f"Getting files in folder '{folder_id}' as '{user_email}'")
                 yield from _yield_from_folder_crawl(folder_id, start)
@@ -525,13 +545,12 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         start: SecondsSinceUnixEpoch | None = None,
         end: SecondsSinceUnixEpoch | None = None,
     ) -> Iterator[RetrievedDriveFile]:
-        """
-        The current implementation of the service account retrieval does some
-        initial setup work using the primary admin email, then runs MAX_DRIVE_WORKERS
-        concurrent threads, each of which impersonates a different user and retrieves
-        files for that user. Technically, the actual work each thread does is "yield the
-        next file retrieved by the user", at which point it returns to the thread pool;
-        see parallel_yield for more details.
+        """服务账号模式下的抓取调度逻辑。
+
+        当前实现会先用主管理员做初始化，然后启动最多 `MAX_DRIVE_WORKERS`
+        个并发线程，每个线程 impersonate 一个不同用户去取文件。
+        更准确地说，每个线程做的是“产出该用户取到的下一个文件”，
+        然后把控制权交回线程池；更细节的行为可参考 `parallel_yield`。
         """
         if checkpoint.completion_stage == DriveRetrievalStage.START:
             checkpoint.completion_stage = DriveRetrievalStage.USER_EMAILS
@@ -547,9 +566,9 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
 
         sorted_drive_ids, sorted_folder_ids = self._determine_retrieval_ids(checkpoint, DriveRetrievalStage.MY_DRIVE_FILES)
 
-        # Setup initial completion map on first connector run
+        # 首次运行时初始化每个用户的完成状态
         for email in all_org_emails:
-            # don't overwrite existing completion map on resuming runs
+            # 断点续跑时不要覆盖已有 completion_map
             if email in checkpoint.completion_map:
                 continue
             checkpoint.completion_map[email] = StageCompletion(
@@ -558,8 +577,8 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 processed_drive_ids=set(),
             )
 
-        # we've found all users and drives, now time to actually start
-        # fetching stuff
+        # 用户和 drive 都准备好后，才真正进入抓取阶段
+        # 
         self.logger.info(f"Found {len(all_org_emails)} users to impersonate")
         self.logger.debug(f"Users: {all_org_emails}")
         self.logger.info(f"Found {len(sorted_drive_ids)} drives to retrieve")
@@ -569,15 +588,15 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
 
         drive_id_getter = self.make_drive_id_getter(sorted_drive_ids, checkpoint)
 
-        # only process emails that we haven't already completed retrieval for
+        # 只处理还没完成抓取的用户邮箱
         non_completed_org_emails = [user_email for user_email, stage_completion in checkpoint.completion_map.items() if stage_completion.stage != DriveRetrievalStage.DONE]
 
         self.logger.debug(f"Non-completed users remaining: {len(non_completed_org_emails)}")
 
-        # don't process too many emails before returning a checkpoint. This is
-        # to resolve the case where there are a ton of emails that don't have access
-        # to the drive APIs. Without this, we could loop through these emails for
-        # more than 3 hours, causing a timeout and stalling progress.
+        # 每次 checkpoint 前不要处理过多邮箱
+        # 否则在大量无权限账号场景下，可能长时间空转
+        # 
+        # 极端时会跑超时并卡住整体进度
         email_batch_takes_us_to_completion = True
         MAX_EMAILS_TO_PROCESS_BEFORE_CHECKPOINTING = MAX_DRIVE_WORKERS
         if len(non_completed_org_emails) > MAX_EMAILS_TO_PROCESS_BEFORE_CHECKPOINTING:
@@ -598,7 +617,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         ]
         yield from parallel_yield(user_retrieval_gens, max_workers=MAX_DRIVE_WORKERS)
 
-        # if there are more emails to process, don't mark as complete
+        # 如果还有邮箱没处理完，本轮不要把整体标记成完成
         if not email_batch_takes_us_to_completion:
             return
 
@@ -639,7 +658,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 raise ValueError("drive ids to retrieve not set in checkpoint")
             if checkpoint.folder_ids_to_retrieve is None:
                 raise ValueError("folder ids to retrieve not set in checkpoint")
-            # When loading from a checkpoint, load the previously cached drive and folder ids
+            # 从 checkpoint 恢复时，直接读取之前缓存好的 drive 和 folder id
             sorted_drive_ids = checkpoint.drive_ids_to_retrieve
             sorted_folder_ids = checkpoint.folder_ids_to_retrieve
 
@@ -661,7 +680,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                     drive_id=drive_id,
                     field_type=field_type,
                     max_num_pages=SHARED_DRIVE_PAGES_PER_CHECKPOINT,
-                    cache_folders=not bool(drive_start),  # only cache folders for 0 or None
+                    cache_folders=not bool(drive_start),  # 仅在 0 或 None 时缓存文件夹
                     update_traversed_ids_func=self._update_traversed_parent_ids,
                     start=drive_start,
                     end=end,
@@ -672,7 +691,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 parent_id=drive_id,
             )
 
-        # If we are resuming from a checkpoint, we need to finish retrieving the files from the last drive we retrieved
+        # 如果是断点续跑，先把上次停下来的那个共享盘取完
         if checkpoint.completion_map[self.primary_admin_email].stage == DriveRetrievalStage.SHARED_DRIVE_FILES:
             drive_id = checkpoint.completion_map[self.primary_admin_email].current_folder_or_drive_id
             if drive_id is None:
@@ -681,7 +700,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             for file_or_token in _yield_from_drive(drive_id, resume_start):
                 if isinstance(file_or_token, str):
                     checkpoint.completion_map[self.primary_admin_email].next_page_token = file_or_token
-                    return  # done with the max num pages, return checkpoint
+                    return  # 达到最大页数，先返回 checkpoint
                 yield file_or_token
             checkpoint.completion_map[self.primary_admin_email].next_page_token = None
 
@@ -693,7 +712,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             for file_or_token in _yield_from_drive(drive_id, start):
                 if isinstance(file_or_token, str):
                     checkpoint.completion_map[self.primary_admin_email].next_page_token = file_or_token
-                    return  # done with the max num pages, return checkpoint
+                    return  # 达到最大页数，先返回 checkpoint
                 yield file_or_token
             checkpoint.completion_map[self.primary_admin_email].next_page_token = None
 
@@ -712,8 +731,8 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         retrieval process, we recursively descend the file tree and retrieve all
         files in the folder(s).
         """
-        # Even if no folders were requested, we still check if any drives were requested
-        # that could be folders.
+        # 即使没有显式请求 folder，也要检查是否有被当作 drive 传入、
+        # 但实际上更像 folder 的对象。
         remaining_folders = folder_ids_to_retrieve - self._retrieved_folder_and_drive_ids
 
         def _yield_from_folder_crawl(folder_id: str, folder_start: SecondsSinceUnixEpoch | None) -> Iterator[RetrievedDriveFile]:
@@ -728,20 +747,20 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 end=end,
             )
 
-        # resume from a checkpoint
-        # TODO: actually checkpoint folder retrieval. Since we moved towards returning from
-        # generator functions to indicate when a checkpoint should be returned, this code
-        # shouldn't be used currently. Unfortunately folder crawling is quite difficult to checkpoint
-        # effectively (likely need separate folder crawling and file retrieval stages),
-        # so we'll revisit this later.
+        # 从 checkpoint 中断点续跑
+        # TODO：真正把文件夹递归抓取做成可 checkpoint。
+        # 现在整体更偏向“通过生成器 return 来表达应何时返回 checkpoint”，
+        # 所以这段逻辑目前实际上不太会被用到。
+        # 但文件夹递归要做好断点续跑本身就比较难，
+        # 可能需要拆成独立的“文件夹遍历阶段”和“文件抓取阶段”。
         if checkpoint.completion_map[self.primary_admin_email].stage == DriveRetrievalStage.FOLDER_FILES and (
             folder_id := checkpoint.completion_map[self.primary_admin_email].current_folder_or_drive_id
         ):
             resume_start = checkpoint.completion_map[self.primary_admin_email].completed_until
             yield from _yield_from_folder_crawl(folder_id, resume_start)
 
-        # the times stored in the completion_map aren't used due to the crawling behavior
-        # instead, the traversed_parent_ids are used to determine what we have left to retrieve
+        # 由于递归爬取的行为特点，这里不会真正使用 completion_map 里的时间值，
+        # 而是依赖 traversed_parent_ids 判断还剩哪些对象没抓取。
         for folder_id in remaining_folders:
             self.logger.info(f"Getting files in folder '{folder_id}' as '{self.primary_admin_email}'")
             yield from _yield_from_folder_crawl(folder_id, start)
@@ -751,7 +770,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             self.logger.warning(f"Some folders/drives were not retrieved. IDs: {remaining_folders}")
 
     def _adjust_start_for_query(self, start: SecondsSinceUnixEpoch | None) -> SecondsSinceUnixEpoch | None:
-        """Subtract the configured time buffer from start to create an overlap window for incremental syncs."""
+        """从起始时间中减去配置好的缓冲秒数，为增量同步制造一个重叠窗口。"""
         if not start or start <= 0:
             return start
         if self.time_buffer_seconds <= 0:
@@ -765,9 +784,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         checkpoint: GoogleDriveCheckpoint,
         include_permissions: bool,
     ) -> CheckpointOutput:
-        """
-        Entrypoint for the connector; first run is with an empty checkpoint.
-        """
+        """连接器入口。首次运行时会传入一个空 checkpoint。"""
         if self._creds is None or self._primary_admin_email is None:
             raise RuntimeError("Credentials missing, should not call this method before calling load_credentials")
 
@@ -872,7 +889,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         if checkpoint.completion_stage == DriveRetrievalStage.OAUTH_FILES:
             completion = checkpoint.completion_map[self.primary_admin_email]
             all_files_start = start
-            # if resuming from a checkpoint
+            # 如果是从 checkpoint 恢复
             if completion.stage == DriveRetrievalStage.OAUTH_FILES:
                 all_files_start = completion.completed_until
 
@@ -885,15 +902,15 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             ):
                 if isinstance(file_or_token, str):
                     checkpoint.completion_map[self.primary_admin_email].next_page_token = file_or_token
-                    return  # done with the max num pages, return checkpoint
+                    return  # 达到最大页数，先返回 checkpoint
                 yield file_or_token
             checkpoint.completion_stage = DriveRetrievalStage.DRIVE_IDS
             checkpoint.completion_map[self.primary_admin_email].next_page_token = None
-            return  # create a new checkpoint
+            return  # 这里返回一个新的 checkpoint
 
         all_requested = self.include_files_shared_with_me and self.include_my_drives and self.include_shared_drives
         if all_requested:
-            # If all 3 are true, we already yielded from get_all_files_for_oauth
+            # 如果这 3 个开关都为 True，前面已经通过 `get_all_files_for_oauth` 全量产出过了
             checkpoint.completion_stage = DriveRetrievalStage.DONE
             return
 
@@ -910,11 +927,11 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             ):
                 if isinstance(file_or_token, str):
                     checkpoint.completion_map[self.primary_admin_email].next_page_token = file_or_token
-                    return  # done with the max num pages, return checkpoint
+                    return  # 达到最大页数，先返回 checkpoint
                 yield file_or_token
             checkpoint.completion_stage = DriveRetrievalStage.FOLDER_FILES
             checkpoint.completion_map[self.primary_admin_email].next_page_token = None
-            return  # create a new checkpoint
+            return  # 这里返回一个新的 checkpoint
 
         if checkpoint.completion_stage == DriveRetrievalStage.FOLDER_FILES:
             yield from self._oauth_retrieval_folders(
@@ -959,7 +976,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
         field_type = DriveFileFieldType.WITH_PERMISSIONS if include_permissions else DriveFileFieldType.STANDARD
 
         try:
-            # Prepare a partial function with the credentials and admin email
+            # 先把凭证、管理员邮箱等公共参数绑定到转换函数上
             convert_func = partial(
                 convert_drive_item_to_document,
                 self.creds,
@@ -974,7 +991,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                     else None
                 ),
             )
-            # Fetch files in batches
+            # 分批抓取并处理文件
             batches_complete = 0
             files_batch: list[RetrievedDriveFile] = []
 
@@ -982,7 +999,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 files_batch: list[RetrievedDriveFile],
             ) -> Iterator[Document | ConnectorFailure]:
                 nonlocal batches_complete
-                # Process the batch using run_functions_tuples_in_parallel
+                # 用并行执行器批量把 Drive 文件转换成内部文档
                 func_with_args = [
                     (
                         convert_func,
@@ -1017,7 +1034,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                     files_batch.append(retrieved_file)
                     continue
 
-                # handle retrieval errors
+                # 单独处理抓取阶段的错误，避免中断整批任务
                 failure_stage = retrieved_file.completion_stage.value
                 failure_message = f"retrieval failure during stage: {failure_stage},"
                 failure_message += f"user: {retrieved_file.user_email},"
@@ -1076,9 +1093,9 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             if doc := build_slim_document(
                 self.creds,
                 file.drive_file,
-                # for now, always fetch permissions for slim runs
-                # TODO: move everything to load_from_checkpoint
-                # and only fetch permissions if needed
+                # 目前 slim 文档流程始终会顺手抓权限信息
+                # TODO: 后续可以把这部分进一步收敛到 load_from_checkpoint 流程
+                # 只在确实需要时才取权限
                 PermissionSyncContext(
                     primary_admin_email=self.primary_admin_email,
                     google_domain=self.google_domain,
@@ -1123,8 +1140,8 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
             drive_service.files().list(pageSize=1, fields="files(id)").execute()
 
             if isinstance(self._creds, ServiceAccountCredentials):
-                # default is ~17mins of retries, don't do that here since this is called from
-                # the UI
+                # 默认重试总时长大约有 17 分钟；
+                # 这里是从 UI 侧触发的校验，不适合走那么长的重试链路
                 get_root_folder_id(drive_service)
 
         except HttpError as e:
@@ -1137,7 +1154,7 @@ class GoogleDriveConnector(SlimConnectorWithPermSync, CheckpointedConnectorWithP
                 raise ConnectorValidationError(f"Unexpected Google Drive error (status={status_code}): {e}")
 
         except Exception as e:
-            # Check for scope-related hints from the error message
+            # 从错误消息里额外识别 scope 缺失的线索
             if MISSING_SCOPES_ERROR_STR in str(e):
                 raise InsufficientPermissionsError("Google Drive credentials are missing required scopes.")
             raise ConnectorValidationError(f"Unexpected error during Google Drive validation: {e}")
@@ -1176,12 +1193,12 @@ class CheckpointOutputWrapper:
         None,
         None,
     ]:
-        # grabs the final return value and stores it in the `next_checkpoint` variable
+        # 捕获生成器最终返回值，并把它存到 `next_checkpoint`
         def _inner_wrapper(
             checkpoint_connector_generator: CheckpointOutput,
         ) -> CheckpointOutput:
             self.next_checkpoint = yield from checkpoint_connector_generator
-            return self.next_checkpoint  # not used
+            return self.next_checkpoint  # 调用方不会直接使用该返回值
 
         for document_or_failure in _inner_wrapper(checkpoint_connector_generator):
             if isinstance(document_or_failure, Document):
@@ -1227,7 +1244,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.DEBUG)
 
     try:
-        # Get credentials from environment
+        # 从环境变量读取凭证
         email = os.environ.get("GOOGLE_DRIVE_PRIMARY_ADMIN_EMAIL", "yongtengrey@gmail.com")
         creds = get_credentials_from_env(email, oauth=True)
         print("Credentials loaded successfully")

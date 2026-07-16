@@ -14,6 +14,29 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+杂项工具函数（图片下载、哈希、线程池执行等）
+================================================================================
+
+【这个文件是干什么的？】
+  汇集一组不易归到单一类别的通用工具，包括 UUID 生成、头像下载、字节格式化、
+  “只执行一次”装饰器、线程池执行封装，以及按需安装 torch。
+
+【在项目中的角色】
+  - 给 OAuth 登录、依赖预热、异步调用封装、文本 / 文件辅助处理提供基础能力。
+  - 其中 `download_img()` 还集成了 SSRF 防护和重定向限制，属于安全敏感路径。
+
+【几个初学者需要知道的概念】
+  - `ContextVar` 在线程池里默认不会自动传播，这里显式复制上下文。
+  - `once` 装饰器可保证某个初始化逻辑只执行一次。
+  - Data URI 是把二进制图片直接编码成 `data:image/...;base64,...` 形式的字符串。
+
+【谁调用它？】
+  - OAuth 用户头像下载、运行期依赖安装、异步桥接到线程池的各种服务逻辑。
+================================================================================
+"""
+
 import asyncio
 import base64
 import contextvars
@@ -25,29 +48,28 @@ import subprocess
 import sys
 import threading
 import uuid
-from urllib.parse import urljoin
-
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urljoin
 
 logger = logging.getLogger(__name__)
 
 
 def get_uuid():
+    """生成一个基于时间的 UUID 十六进制字符串。"""
     return uuid.uuid1().hex
 
 
-# OAuth avatar fetch: bounded size; each redirect hop is SSRF-checked and DNS-pinned
-# (see common.ssrf_guard).
+# OAuth 头像下载的保护阈值：限制响应体大小，每次跳转都会再次做 SSRF 校验并固定 DNS。
 _OAUTH_AVATAR_MAX_BYTES = int(os.environ.get("RAGFLOW_OAUTH_AVATAR_MAX_BYTES", str(5 * 1024 * 1024)))
 _OAUTH_AVATAR_MAX_REDIRECTS = int(os.environ.get("RAGFLOW_OAUTH_AVATAR_MAX_REDIRECTS", "5"))
 _REDIRECT_STATUS = frozenset({301, 302, 303, 307, 308})
 
 
 async def download_img(url):
-    """Fetch an image URL and return a data URI, or empty string on failure / SSRF block.
+    """
+    下载图片 URL，并返回 Data URI；失败或被 SSRF 防护拦截时返回空字符串。
 
-    URLs must resolve only to globally routable addresses; redirects are followed
-    only up to ``_OAUTH_AVATAR_MAX_REDIRECTS`` with each target validated.
+    只允许访问公网地址，并限制最大重定向次数和响应大小。
     """
     if not url:
         return ""
@@ -60,8 +82,7 @@ async def download_img(url):
     current_url = url
     redirect_hops = 0
 
-    # Match common/http_client.py defaults without importing http_client (avoids
-    # pulling settings and keeps this path usable in lightweight test envs).
+    # 与 common/http_client.py 的默认值保持一致，但不直接 import，避免轻量环境被 settings 依赖拖重。
     request_timeout = float(os.environ.get("HTTP_CLIENT_TIMEOUT", "15"))
     proxy = os.environ.get("HTTP_CLIENT_PROXY")
     user_agent = os.environ.get("HTTP_CLIENT_USER_AGENT", "ragflow-http-client")
@@ -83,7 +104,7 @@ async def download_img(url):
             headers["User-Agent"] = user_agent
 
         async def _stream_one_get() -> tuple[str, str | None]:
-            """Return ``('redirect', new_url)``, ``('data', data_uri)``, or ``('fail', None)``."""
+            """返回 `('redirect', new_url)`、`('data', data_uri)` 或 `('fail', None)`。"""
             with pin_dns_global(hostname, pin_ip):
                 async with httpx.AsyncClient(
                     timeout=timeout,
@@ -114,11 +135,7 @@ async def download_img(url):
                             if len(body) + len(chunk) > _OAUTH_AVATAR_MAX_BYTES:
                                 logger.warning(
                                     # codeql[py/clear-text-logging-sensitive-data]
-                                    # False positive: current_url was dropped
-                                    # from the format args in this branch to
-                                    # avoid leaking OAuth tokens embedded in
-                                    # the URL query string. Only the static
-                                    # threshold value is logged.
+                                    # 误报：这里故意不打印原始 URL，避免 OAuth token 进入日志。
                                     "download_img response exceeded max size: max_bytes=%s",
                                     _OAUTH_AVATAR_MAX_BYTES,
                                 )
@@ -155,9 +172,7 @@ async def download_img(url):
         return str(payload)
 
     # codeql[py/clear-text-logging-sensitive-data]
-    # False positive: current_url was already dropped from the format
-    # args in this branch to avoid leaking OAuth tokens. Only the
-    # hop count and configured max are logged.
+    # 误报：这里同样故意不打印带 token 的原始 URL。
     logger.warning(
         "download_img redirect hop limit exceeded: redirect_hops=%s max_redirects=%s",
         redirect_hops,
@@ -167,13 +182,12 @@ async def download_img(url):
 
 
 def hash_str2int(line: str, mod: int = 10**8) -> int:
+    """把字符串稳定地映射成一个整数哈希值。"""
     return int(hashlib.sha1(line.encode("utf-8")).hexdigest(), 16) % mod
 
 
 def convert_bytes(size_in_bytes: int) -> str:
-    """
-    Format size in bytes.
-    """
+    """把字节数格式化成更易读的 `KB / MB / GB` 字符串。"""
     if size_in_bytes == 0:
         return "0 B"
 
@@ -195,26 +209,9 @@ def convert_bytes(size_in_bytes: int) -> str:
 
 def once(func):
     """
-    A thread-safe decorator that ensures the decorated function runs exactly once,
-    caching and returning its result for all subsequent calls. This prevents
-    race conditions in multi-thread environments by using a lock to protect
-    the execution state.
+    线程安全地保证被装饰函数只执行一次，并缓存其结果。
 
-    Args:
-        func (callable): The function to be executed only once.
-
-    Returns:
-        callable: A wrapper function that executes `func` on the first call
-                  and returns the cached result thereafter.
-
-    Example:
-        @once
-        def compute_expensive_value():
-            print("Computing...")
-            return 42
-
-        # First call: executes and prints
-        # Subsequent calls: return 42 without executing
+    适合昂贵初始化、依赖安装等只需要跑一次的逻辑。
     """
     executed = False
     result = None
@@ -233,6 +230,7 @@ def once(func):
 
 @once
 def pip_install_torch():
+    """按设备类型按需安装 torch；CPU 模式下直接跳过。"""
     device = os.getenv("DEVICE", "cpu")
     if device == "cpu":
         return
@@ -242,14 +240,14 @@ def pip_install_torch():
 
 
 async def thread_pool_exec(func, *args, **kwargs):
-    # loop.run_in_executor() submits the callable without propagating the caller's
-    # contextvars (unlike asyncio.to_thread, which copies the context). Copy the
-    # current context and run the callable inside it so ContextVars set by the
-    # caller (e.g. tracing / per-request state) are visible in the worker thread.
-    #
-    # Use a short-lived executor per call instead of a shared singleton. Python
-    # 3.13's executor reuse can deadlock in this environment when the same helper
-    # is awaited repeatedly inside one event loop.
+    """
+    在线程池中执行同步函数，并显式传播当前 `ContextVar` 上下文。
+
+    这里不用共享全局 executor，而是每次创建短生命周期线程池，以规避当前环境下
+    Python 3.13 反复复用 executor 可能出现的死锁问题。
+    """
+    # `loop.run_in_executor()` 默认不会传播调用方的 contextvars，
+    # 所以这里复制一份上下文，确保 tracing / request state 等信息在线程里可见。
     loop = asyncio.get_running_loop()
     ctx = contextvars.copy_context()
     with ThreadPoolExecutor(max_workers=1) as executor:

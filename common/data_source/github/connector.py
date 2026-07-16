@@ -1,3 +1,25 @@
+"""
+================================================================================
+GitHub 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 对接 GitHub API，抓取仓库里的 Pull Request 和 Issue，并转换成内部 `Document`。
+
+【在项目中的角色】
+  - 它是 GitHub 数据源的核心实现，负责鉴权、分页、限流重试、增量抓取和断点续传。
+
+【几个初学者需要知道的概念】
+  - PR / Issue：GitHub 中常见的协作对象，这里都会被当作文档索引。
+- Offset Pagination：传统按页码翻页。
+- Cursor Pagination：某些大数据集场景下 GitHub 会要求改用游标翻页。
+- Checkpoint：记录当前仓库、阶段、页码、游标等状态，便于任务中断后继续。
+
+【谁调用它？】
+  - 一般由连接器运行器、索引任务、权限同步流程调用。
+================================================================================
+"""
+
 import copy
 import logging
 from collections.abc import Callable
@@ -56,19 +78,19 @@ _MAX_NUM_RATE_LIMIT_RETRIES = 5
 
 ONE_DAY = timedelta(days=1)
 SLIM_BATCH_SIZE = 100
-# Cases
-# X (from start) standard run, no fallback to cursor-based pagination
-# X (from start) standard run errors, fallback to cursor-based pagination
-#  X error in the middle of a page
-#  X no errors: run to completion
-# X (from checkpoint) standard run, no fallback to cursor-based pagination
-# X (from checkpoint) continue from cursor-based pagination
-#  - retrying
-#  - no retrying
+# 以下注释记录的是分页/重试场景的覆盖思路
+# X（从起点开始）标准运行，不回退到基于 cursor 的分页
+# X（从起点开始）标准运行报错，回退到基于 cursor 的分页
+#  X 在一页中间报错
+#  X 无报错，跑到完成
+# X（从 checkpoint 开始）标准运行，不回退到基于 cursor 的分页
+# X（从 checkpoint 开始）从基于 cursor 的分页继续
+#  - 重试
+#  - 不重试
 
-# things to check:
-# checkpoint state on return
-# checkpoint progress (no infinite loop)
+# 调试这段逻辑时，重点关注：
+# 返回时的 checkpoint 状态
+# checkpoint 是否持续推进（避免死循环）
 
 
 class DocMetadata(BaseModel):
@@ -111,21 +133,20 @@ def _paginate_until_error(
     if cursor_url:
         set_nextUrl(pag_list, nextUrl_key, cursor_url)
     elif retrying:
-        # if we are retrying, we want to skip the objects retrieved
-        # over previous calls. Unfortunately, this WILL retrieve all
-        # pages before the one we are resuming from, so we really
-        # don't want this case to be hit often
+        # 如果是在重试，我们希望跳过之前调用里已经拿到的对象。
+        # 但遗憾的是，这会重新取回恢复点之前的所有页面，
+        # 因此这种路径最好不要频繁触发。
         logging.warning("Retrying from a previous cursor-based pagination call. This will retrieve all pages before the one we are resuming from, which may take a while and consume many API calls.")
         pag_list = cast(PaginatedList[PullRequest | Issue], pag_list[prev_num_objs:])
         num_objs = 0
 
     try:
-        # this for loop handles cursor-based pagination
+        # 这个 for 循环负责处理基于 cursor 的分页
         for issue_or_pr in pag_list:
             num_objs += 1
             yield issue_or_pr
-            # used to store the current cursor url in the checkpoint. This value
-            # is updated during iteration over pag_list.
+            # 用于把当前 cursor URL 写入 checkpoint；
+            # 该值会在遍历 pag_list 的过程中持续更新。
             cursor_url_callback(get_nextUrl(pag_list, nextUrl_key), num_objs)
 
             if num_objs % CURSOR_LOG_FREQUENCY == 0:
@@ -141,14 +162,14 @@ def _paginate_until_error(
             yield from _paginate_until_error(git_objs, None, prev_num_objs, cursor_url_callback, retrying=True)
             return
 
-        # for no cursor url or if we reach this point after a retry, raise the error
+        # 如果没有 cursor URL，或这是重试后仍失败，就直接抛错
         raise
 
 
 def _get_batch_rate_limited(
-    # We pass in a callable because we want git_objs to produce a fresh
-    # PaginatedList each time it's called to avoid using the same object for cursor-based pagination
-    # from a partial offset-based pagination call.
+    # 这里传入 callable，是为了让 git_objs 每次都生成一个全新的
+    # PaginatedList，避免在 offset 分页执行到一半后，
+    # 回退到 cursor 分页时继续复用同一个对象。
     git_objs: Callable[[], PaginatedList],
     page_num: int,
     cursor_url: str | None,
@@ -161,13 +182,12 @@ def _get_batch_rate_limited(
         raise RuntimeError("Re-tried fetching batch too many times. Something is going wrong with fetching objects from Github")
     try:
         if cursor_url:
-            # when this is set, we are resuming from an earlier
-            # cursor-based pagination call.
+            # 只要这里有值，说明当前是在恢复之前的 cursor 分页调用
             yield from _paginate_until_error(git_objs, cursor_url, prev_num_objs, cursor_url_callback)
             return
         objs = list(git_objs().get_page(page_num))
-        # fetch all data here to disable lazy loading later
-        # this is needed to capture the rate limit exception here (if one occurs)
+        # 在这里先把数据全部取出来，避免后续懒加载
+        # 这样如果触发限流异常，也能在这里被统一捕获
         for obj in objs:
             if hasattr(obj, "raw_data"):
                 getattr(obj, "raw_data")
@@ -186,10 +206,9 @@ def _get_batch_rate_limited(
     except GithubException as e:
         if not (e.status == 422 and ("cursor" in (e.message or "") or "cursor" in (e.data or {}).get("message", ""))):
             raise
-        # Fallback to a cursor-based pagination strategy
-        # This can happen for "large datasets," but there's no documentation
-        # On the error on the web as far as we can tell.
-        # Error message:
+        # 回退到基于 cursor 的分页策略
+        # 这通常发生在“大数据集”场景，但公开文档里几乎没有明确说明。
+        # 典型报错如下：
         # "Pagination with the page parameter is not supported for large datasets,
         # please use cursor based pagination (after/before)"
         yield from _paginate_until_error(git_objs, cursor_url, prev_num_objs, cursor_url_callback)
@@ -226,12 +245,11 @@ def _convert_pr_to_document(pull_request: PullRequest, repo_external_access: Ext
         source=DocumentSource.GITHUB,
         external_access=repo_external_access,
         semantic_identifier=f"{pull_request.number}:{name}",
-        # updated_at is UTC time but is timezone unaware, explicitly add UTC
-        # as there is logic in indexing to prevent wrong timestamped docs
-        # due to local time discrepancies with UTC
+        # updated_at 虽然表示 UTC 时间，但对象本身不带时区信息；
+        # 这里显式补上 UTC，避免索引逻辑因本地时区差异误判时间戳。
         doc_updated_at=(pull_request.updated_at.replace(tzinfo=timezone.utc) if pull_request.updated_at else None),
         extension=".md",
-        # this metadata is used in perm sync
+        # 这些 metadata 会被权限同步流程复用
         size_bytes=len(file_content_byte) if file_content_byte else 0,
         primary_owners=[],
         doc_metadata=doc_metadata.model_dump(),
@@ -277,9 +295,9 @@ def _convert_issue_to_document(issue: Issue, repo_external_access: ExternalAcces
         extension=".md",
         external_access=repo_external_access,
         semantic_identifier=f"{issue.number}:{name}",
-        # updated_at is UTC time but is timezone unaware
+        # updated_at 表示 UTC 时间，但原对象不带时区信息
         doc_updated_at=issue.updated_at.replace(tzinfo=timezone.utc),
-        # this metadata is used in perm sync
+        # 这些 metadata 会被权限同步流程复用
         doc_metadata=doc_metadata.model_dump(),
         size_bytes=len(file_content_byte) if file_content_byte else 0,
         primary_owners=[_get_userinfo(issue.user) if issue.user else None],
@@ -316,14 +334,12 @@ class GithubConnectorCheckpoint(ConnectorCheckpoint):
     cached_repo_ids: list[int] | None = None
     cached_repo: SerializedRepository | None = None
 
-    # Used for the fallback cursor-based pagination strategy
+    # 用于回退到 cursor 分页策略时保存状态
     num_retrieved: int
     cursor_url: str | None = None
 
     def reset(self) -> None:
-        """
-        Resets curr_page, num_retrieved, and cursor_url to their initial values (0, 0, None)
-        """
+        """把当前页、已取数量和游标 URL 重置为初始状态。"""
         self.curr_page = 0
         self.num_retrieved = 0
         self.cursor_url = None
@@ -333,8 +349,8 @@ def make_cursor_url_callback(
     checkpoint: GithubConnectorCheckpoint,
 ) -> Callable[[str | None, int], None]:
     def cursor_url_callback(cursor_url: str | None, num_objs: int) -> None:
-        # we want to maintain the old cursor url so code after retrieval
-        # can determine that we are using the fallback cursor-based pagination strategy
+        # 这里保留旧的 cursor URL，方便后续逻辑判断当前是否走了游标分页回退路径
+        # 并据此决定后续如何推进 checkpoint
         if cursor_url:
             checkpoint.cursor_url = cursor_url
         checkpoint.num_retrieved = num_objs
@@ -359,7 +375,7 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
         self.github_client: Github | None = None
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        # defaults to 30 items per page, can be set to as high as 100
+        # GitHub 默认每页 30 条，这里显式提升到最多 100 条
         token = credentials["github_access_token"]
         auth = Auth.Token(token)
 
@@ -388,17 +404,17 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
             return self.get_github_repo(github_client, attempt_num + 1)
 
     def get_github_repos(self, github_client: Github, attempt_num: int = 0) -> list[Repository.Repository]:
-        """Get specific repositories based on comma-separated repo_name string."""
+        """根据逗号分隔的仓库名字符串获取指定仓库。"""
         if attempt_num > _MAX_NUM_RATE_LIMIT_RETRIES:
             raise RuntimeError("Re-tried fetching repos too many times. Something is going wrong with fetching objects from Github")
 
         try:
             repos = []
-            # Split repo_name by comma and strip whitespace
+            # 按逗号拆分仓库名，并去掉两侧空白
             repo_names = [name.strip() for name in (cast(str, self.repositories)).split(",")]
 
             for repo_name in repo_names:
-                if repo_name:  # Skip empty strings
+                if repo_name:  # 跳过空字符串
                     try:
                         repo = github_client.get_repo(f"{self.repo_owner}/{repo_name}")
                         repos.append(repo)
@@ -415,13 +431,13 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
             raise RuntimeError("Re-tried fetching repos too many times. Something is going wrong with fetching objects from Github")
 
         try:
-            # Try to get organization first
+            # 优先按组织来解析 owner
             try:
                 org = github_client.get_organization(self.repo_owner)
                 return list(org.get_repos())
 
             except GithubException:
-                # If not an org, try as a user
+                # 如果不是组织，再按普通用户处理
                 user = github_client.get_user(self.repo_owner)
                 return list(user.get_repos())
         except RateLimitExceededException:
@@ -446,18 +462,18 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
 
         checkpoint = copy.deepcopy(checkpoint)
 
-        # First run of the connector, fetch all repos and store in checkpoint
+        # 连接器首次运行时，先拉取仓库列表并写入 checkpoint
         if checkpoint.cached_repo_ids is None:
             repos = []
             if self.repositories:
                 if "," in self.repositories:
-                    # Multiple repositories specified
+                    # 显式指定了多个仓库
                     repos = self.get_github_repos(self.github_client)
                 else:
-                    # Single repository (backward compatibility)
+                    # 只指定了一个仓库
                     repos = [self.get_github_repo(self.github_client)]
             else:
-                # All repositories
+                # 未指定仓库时，遍历 owner 下全部仓库
                 repos = self.get_all_repos(self.github_client)
             if not repos:
                 checkpoint.has_more = False
@@ -472,13 +488,13 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
             )
             checkpoint.stage = GithubConnectorStage.PRS
             checkpoint.curr_page = 0
-            # save checkpoint with repo ids retrieved
+            # 先把仓库 ID 列表写入 checkpoint
             return checkpoint
 
         if checkpoint.cached_repo is None:
             raise ValueError("No repo saved in checkpoint")
 
-        # Deserialize the repository from the checkpoint
+        # 从 checkpoint 里反序列化出当前仓库对象
         repo = deserialize_repository(checkpoint.cached_repo, self.github_client)
 
         cursor_url_callback = make_cursor_url_callback(checkpoint)
@@ -496,17 +512,17 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
                 cursor_url_callback,
                 self.github_client,
             )
-            checkpoint.curr_page += 1  # NOTE: not used for cursor-based fallback
+            checkpoint.curr_page += 1  # 注意：cursor 回退路径下不会真正使用它
             done_with_prs = False
             num_prs = 0
             pr = None
             for pr in pr_batch:
                 num_prs += 1
-                # we iterate backwards in time, so at this point we stop processing prs
+                # 因为结果按更新时间倒序，所以一旦早于起点，就可以停止处理 issue
                 if start is not None and pr.updated_at and pr.updated_at.replace(tzinfo=timezone.utc) <= start:
                     done_with_prs = True
                     break
-                # Skip PRs updated after the end date
+                # 跳过晚于结束时间的 issue
                 if end is not None and pr.updated_at and pr.updated_at.replace(tzinfo=timezone.utc) > end:
                     continue
                 try:
@@ -521,25 +537,25 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
                     )
                     continue
 
-            # If we reach this point with a cursor url in the checkpoint, we were using
-            # the fallback cursor-based pagination strategy. That strategy tries to get all
-            # PRs, so having curosr_url set means we are done with prs. However, we need to
-            # return AFTER the checkpoint reset to avoid infinite loops.
+            # 如果这里 checkpoint 里带有 cursor_url，说明前面走过游标分页回退路径
+            # 该回退路径会尽量把这类大数据集完整拿完
+            # 因此保留 cursor_url 也意味着当前 PR 阶段已经处理完成
+            # 但必须在重置 checkpoint 之后再返回，否则可能进入死循环
 
-            # if we found any PRs on the page and there are more PRs to get, return the checkpoint.
-            # In offset mode, while indexing without time constraints, the pr batch
-            # will be empty when we're done.
+            # 当前页如果拿到了 PR，且看起来后面还有数据，则先返回 checkpoint 以便下次续跑
+            # 在普通页码分页模式下，如果没有时间约束，空页通常意味着已经取完
+            # 因此这里用是否空页作为结束信号之一
             used_cursor = checkpoint.cursor_url is not None
             if num_prs > 0 and not done_with_prs and not used_cursor:
                 return checkpoint
 
-            # if we went past the start date during the loop or there are no more
-            # prs to get, we move on to issues
+            # 如果已经越过起始时间，或者 issue 取完，就切到下一个仓库
+            # 
             checkpoint.stage = GithubConnectorStage.ISSUES
             checkpoint.reset()
 
             if used_cursor:
-                # save the checkpoint after changing stage; next run will continue from issues
+                # 先把切换阶段后的 checkpoint 保存下来，下次从 issue 阶段继续
                 return checkpoint
 
         checkpoint.stage = GithubConnectorStage.ISSUES
@@ -563,16 +579,16 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
             for issue in issue_batch:
                 num_issues += 1
                 issue = cast(Issue, issue)
-                # we iterate backwards in time, so at this point we stop processing prs
+                # 因为结果按更新时间倒序，所以一旦早于起点，就可以停止处理 issue
                 if start is not None and issue.updated_at.replace(tzinfo=timezone.utc) <= start:
                     done_with_issues = True
                     break
-                # Skip PRs updated after the end date
+                # 跳过晚于结束时间的 issue
                 if end is not None and issue.updated_at.replace(tzinfo=timezone.utc) > end:
                     continue
 
                 if issue.pull_request is not None:
-                    # PRs are handled separately
+                    # 这里跳过作为 PR 镜像出现的 issue，避免重复处理
                     continue
 
                 try:
@@ -590,13 +606,13 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
                     )
                     continue
 
-            # if we found any issues on the page, and we're not done, return the checkpoint.
-            # don't return if we're using cursor-based pagination to avoid infinite loops
+            # 当前页如果拿到了 issue 且还没取完，就先返回 checkpoint
+            # 如果走的是游标分页回退路径，则不要在这里返回，以免循环不前
             if num_issues > 0 and not done_with_issues and not checkpoint.cursor_url:
                 return checkpoint
 
-            # if we went past the start date during the loop or there are no more
-            # issues to get, we move on to the next repo
+            # 如果已经越过起始时间，或者 issue 取完，就切到下一个仓库
+            # 
             checkpoint.stage = GithubConnectorStage.PRS
             checkpoint.reset()
 
@@ -627,12 +643,12 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
         include_permissions: bool = False,
     ) -> CheckpointOutput[GithubConnectorCheckpoint]:
         start_datetime = datetime.fromtimestamp(start, tz=timezone.utc)
-        # add a day for timezone safety
+        # 为了时区边界更稳妥，这里把结束时间向后放一天
         end_datetime = datetime.fromtimestamp(end, tz=timezone.utc) + ONE_DAY
 
-        # Move start time back by 3 hours, since some Issues/PRs are getting dropped
-        # Could be due to delayed processing on GitHub side
-        # The non-updated issues since last poll will be shortcut-ed and not embedded
+        # 这里曾考虑把起始时间回拨 3 小时，避免 GitHub 侧延迟导致漏数
+        # 可能与 GitHub 后台处理延迟有关
+        # 如果不做缓冲，部分未再次更新的对象可能在轮询中被跳过
         # adjusted_start_datetime = start_datetime - timedelta(hours=3)
 
         adjusted_start_datetime = start_datetime
@@ -676,12 +692,12 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
         try:
             if self.repositories:
                 if "," in self.repositories:
-                    # Multiple repositories specified
+                    # 显式指定了多个仓库
                     repo_names = [name.strip() for name in self.repositories.split(",")]
                     if not repo_names:
                         raise ConnectorValidationError("Invalid connector settings: No valid repository names provided.")
 
-                    # Validate at least one repository exists and is accessible
+                    # 至少确认有一个仓库存在且可访问
                     valid_repos = False
                     validation_errors = []
 
@@ -694,7 +710,7 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
                             logging.info(f"Successfully accessed repository: {self.repo_owner}/{repo_name}")
                             test_repo.get_contents("")
                             valid_repos = True
-                            # If at least one repo is valid, we can proceed
+                            # 只要有一个仓库可用，就可以继续
                             break
                         except GithubException as e:
                             validation_errors.append(f"Repository '{repo_name}': {e.data.get('message', str(e))}")
@@ -704,18 +720,18 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
                         error_msg += ", ".join(validation_errors)
                         raise ConnectorValidationError(error_msg)
                 else:
-                    # Single repository (backward compatibility)
+                    # 只指定了一个仓库
                     test_repo = self.github_client.get_repo(f"{self.repo_owner}/{self.repositories}")
                     test_repo.get_contents("")
             else:
-                # Try to get organization first
+                # 优先按组织来解析 owner
                 try:
                     org = self.github_client.get_organization(self.repo_owner)
                     total_count = org.get_repos().totalCount
                     if total_count == 0:
                         raise ConnectorValidationError(f"Found no repos for organization: {self.repo_owner}. Does the credential have the right scopes?")
                 except GithubException as e:
-                    # Check for missing SSO
+                    # 检查是否缺少 SSO 授权
                     MISSING_SSO_ERROR_MESSAGE = "You must grant your Personal Access token access to this organization".lower()
                     if MISSING_SSO_ERROR_MESSAGE in str(e).lower():
                         SSO_GUIDE_LINK = (
@@ -726,10 +742,10 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
                         raise ConnectorValidationError(
                             f"Your GitHub token is missing authorization to access the `{self.repo_owner}` organization. Please follow the guide to authorize your token: {SSO_GUIDE_LINK}"
                         )
-                    # If not an org, try as a user
+                    # 如果不是组织，再按普通用户处理
                     user = self.github_client.get_user(self.repo_owner)
 
-                    # Check if we can access any repos
+                    # 检查是否至少能访问到一个仓库
                     total_count = user.get_repos().totalCount
                     if total_count == 0:
                         raise ConnectorValidationError(f"Found no repos for user: {self.repo_owner}. Does the credential have the right scopes?")
@@ -805,7 +821,7 @@ class GithubConnector(CheckpointedConnectorWithPermSyncGH[GithubConnectorCheckpo
 
 
 if __name__ == "__main__":
-    # Initialize the connector
+    # 初始化连接器
     connector = GithubConnector(
         repo_owner="EvoAgentX",
         repositories="EvoAgentX",
@@ -820,18 +836,18 @@ if __name__ == "__main__":
             connector.github_client,
         )
 
-    # Create a time range from epoch to now
+    # 构造从 epoch 到当前时间的范围
     end_time = datetime.now(timezone.utc)
     start_time = datetime.fromtimestamp(0, tz=timezone.utc)
     time_range = (start_time, end_time)
 
-    # Initialize the runner with a batch size of 10
+    # 用 batch size=10 初始化 runner
     runner: ConnectorRunner[GithubConnectorCheckpoint] = ConnectorRunner(connector, batch_size=10, include_permissions=False, time_range=time_range)
 
-    # Get initial checkpoint
+    # 获取初始 checkpoint
     checkpoint = connector.build_dummy_checkpoint()
 
-    # Run the connector
+    # 运行连接器
     while checkpoint.has_more:
         for doc_batch, failure, next_checkpoint in runner.run(checkpoint):
             if doc_batch:

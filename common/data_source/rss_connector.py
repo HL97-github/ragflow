@@ -1,3 +1,28 @@
+"""RSS 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责抓取 RSS/Atom feed，把每个条目转换成 RAGFlow 可索引的纯文本 `Document`。
+
+【在项目中的角色】
+- 它是一个轻量内容订阅类连接器，支持全量读取 feed 条目、按发布时间/更新时间做轮询，以及瘦文档快照。
+
+【几个初学者需要知道的概念】
+- RSS/Atom feed 里的每个 entry 通常包含标题、链接、摘要、正文片段、分类和时间字段。
+- 连接器会优先读取 `content`，没有时再退回 `summary/description`。
+- 文档 ID 不是直接用标题，而是基于稳定键（id/link/title/feed_url）计算哈希，减少标题变化带来的误判。
+- 为了避免 SSRF 风险，抓取 feed 前会校验 URL，并对重定向链逐跳校验和 DNS 固定。
+- 增量同步依赖 entry 的 `updated/published` 时间字段，而不是平台回调。
+
+【谁调用它？】
+- 一般由同步任务、轮询任务以及配置校验逻辑调用。
+
+补充说明：
+- 对接系统：任意 RSS/Atom 订阅源。
+- 数据类型：feed entry 的标题、正文、链接、作者、分类、时间等。
+- 鉴权方式：当前无专门鉴权，保留了 `load_credentials` 以兼容统一接口。
+- 增量同步：比较条目的发布时间/更新时间与 `start/end` 时间窗口。
+"""
+
 import hashlib
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -92,7 +117,7 @@ class RSSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             yield batch
 
     def _validate_feed_url(self) -> tuple[str, str]:
-        """Validate ``self.feed_url`` and return ``(hostname, resolved_ip)``."""
+        """校验 `feed_url`，并返回 `(hostname, resolved_ip)`。"""
         if not self.feed_url:
             raise ValueError("feed_url is required")
 
@@ -108,13 +133,12 @@ class RSSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                 raise ValueError("RSS feed contains no entries")
             return self._cached_feed
 
-        # Validate once to get the pinned IP for the initial request.
+        # 先做一次 URL 安全校验，并拿到首跳请求所需的固定 IP。
         current_hostname, current_ip = self._validate_feed_url()
         current_url = self.feed_url
 
-        # Follow redirects manually: each hop is validated and DNS-pinned
-        # *before* the connection is made, closing the TOCTOU rebinding window
-        # that existed when allow_redirects=True was used with post-hoc checks.
+        # 手动跟随重定向：每一跳都先校验、再做 DNS 固定，然后再发请求，
+        # 这样能避免 `allow_redirects=True` + 事后校验带来的 TOCTOU/重绑定风险。
         response: requests.Response | None = None
         for _ in range(_MAX_REDIRECTS + 1):
             with _pin_dns(current_hostname, current_ip):
@@ -132,7 +156,7 @@ class RSSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                 break  # broken redirect; let raise_for_status() handle it
 
             redirect_url = urljoin(current_url, location)
-            # Validate redirect target before following it.
+            # 跟随重定向前，先校验重定向目标是否安全。
             current_hostname, current_ip = assert_url_is_safe(redirect_url)
             current_url = redirect_url
         else:

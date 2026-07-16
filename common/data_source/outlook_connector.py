@@ -1,4 +1,27 @@
-"""Outlook / Microsoft 365 mail data source connector"""
+"""Outlook / Microsoft 365 邮件数据源连接器。
+
+【这个文件是干什么的？】
+- 负责通过 Microsoft Graph 读取 Outlook / Microsoft 365 邮箱中的邮件，并把邮件消息转换成 RAGFlow 可索引的文档。
+
+【在项目中的角色】
+- 它是一个带 checkpoint 的邮件类连接器，核心能力是按用户邮箱保存 delta link，让后续同步只抓取变化消息。
+
+【几个初学者需要知道的概念】
+- Outlook 邮件增量同步依赖 Graph 的 message delta API，而不是单纯按时间全量扫描。
+- 如果没有显式指定 `user_ids`，连接器会先枚举租户用户，再逐个邮箱同步。
+- `folder` 默认是 `inbox`，也可以换成别的邮件文件夹。
+- 邮件正文可能是 HTML，这里会做一个轻量的 HTML 转纯文本处理。
+- 瘦文档快照同样走 delta 列表接口，用于清理索引或权限同步。
+
+【谁调用它？】
+- 一般由带 checkpoint 的同步任务、权限同步流程和连接器服务调用。
+
+补充说明：
+- 对接系统：Outlook / Microsoft 365 / Exchange Online。
+- 数据类型：邮件消息、收发件人、正文、会话等元数据。
+- 鉴权方式：Azure AD 应用的 client credentials。
+- 增量同步：依赖每个邮箱的 `@odata.deltaLink`。
+"""
 
 import logging
 from datetime import datetime, timezone
@@ -31,18 +54,15 @@ logger = logging.getLogger(__name__)
 _GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 _GRAPH_SCOPE = ["https://graph.microsoft.com/.default"]
 
-# Default folder when none specified; "inbox" is a well-known folder ID.
+# 默认同步 `inbox`；它是 Graph 里的已知文件夹标识。
 _DEFAULT_FOLDER = "inbox"
 
 
 def _redact(value: str | None) -> str:
-    """Return a privacy-preserving representation of a UPN / email / object id.
+    """返回适合日志输出的脱敏标识。
 
-    Used for log lines so a single failure trace doesn't leak the entire
-    list of mailbox owners. The first two characters of the local part are
-    preserved as a debugging hint; the rest of the local part and the
-    domain are masked. For non-email values (GUIDs, object IDs) we keep
-    the first 4 chars to disambiguate which mailbox failed.
+    这样即使日志里出现错误堆栈，也不会把完整邮箱地址或对象 ID 直接泄露出来。
+    对邮箱地址会保留本地部分前两位；对非邮箱值则保留前四位，便于排查。
     """
     if not value:
         return "<empty>"
@@ -57,17 +77,17 @@ def _redact(value: str | None) -> str:
 
 
 class OutlookCheckpoint(ConnectorCheckpoint):
-    """Outlook-specific checkpoint tracking delta links per user mailbox."""
+    """Outlook 专用 checkpoint，按用户邮箱保存 delta link。"""
 
     delta_links: dict[str, str] | None = None
 
 
 def _strip_html(html: str) -> str:
-    """Tiny HTML-to-text fallback. Avoids pulling in BeautifulSoup just for this."""
+    """一个轻量的 HTML 转文本兜底实现，避免仅为此引入 BeautifulSoup。"""
     if not html:
         return ""
     text = html
-    # remove script/style blocks crudely
+    # 先粗略移除 script/style 块，避免把脚本或样式文本带入正文。
     for tag in ("script", "style"):
         while True:
             start = text.lower().find(f"<{tag}")
@@ -78,7 +98,7 @@ def _strip_html(html: str) -> str:
                 text = text[:start]
                 break
             text = text[:start] + text[end + len(tag) + 3 :]
-    # drop remaining tags
+    # 再把剩余 HTML 标签整体剥离。
     out: list[str] = []
     in_tag = False
     for ch in text:
@@ -94,17 +114,15 @@ def _strip_html(html: str) -> str:
 
 
 class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync):
-    """
-    Outlook / Microsoft 365 mail connector.
+    """Outlook / Microsoft 365 邮件连接器。
 
-    Uses Microsoft Graph delta queries against
-    `/users/{id}/mailFolders/{folder}/messages/delta`, persisting per-user
-    delta links so incremental syncs only fetch changed messages.
+    通过 Microsoft Graph 的
+    `/users/{id}/mailFolders/{folder}/messages/delta`
+    接口获取变化消息，并为每个邮箱持久化 delta link，从而只同步新增或变更的邮件。
 
-    Required Azure AD application permission:
-      - Mail.Read
-      - User.Read.All  (only needed when no explicit user_ids are provided,
-                       so the connector can enumerate mailboxes)
+    需要的 Azure AD 应用权限：
+      - `Mail.Read`
+      - `User.Read.All`（仅当未显式传 `user_ids`、需要自动枚举邮箱时才需要）
     """
 
     def __init__(
@@ -115,13 +133,13 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
     ) -> None:
         self.batch_size = batch_size
         self.folder = folder or _DEFAULT_FOLDER
-        # Optional list of UPNs / object IDs to limit which mailboxes are synced.
+        # 可选：把同步范围限制在指定 UPN / object ID 的邮箱集合内。
         self.user_ids = user_ids or []
         self._access_token: str | None = None
         self._tenant_id: str | None = None
 
     # ------------------------------------------------------------------
-    # Auth
+    # 鉴权
     # ------------------------------------------------------------------
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
@@ -149,14 +167,14 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
         return None
 
     # ------------------------------------------------------------------
-    # Validation
+    # 配置校验
     # ------------------------------------------------------------------
 
     def validate_connector_settings(self) -> None:
         if not self._access_token:
             raise ConnectorMissingCredentialError("Outlook")
 
-        # Probe: list one user (or check explicit user mailbox).
+        # 探测请求：要么读取一个用户，要么校验显式指定的邮箱是否存在。
         probe_url = f"{_GRAPH_BASE}/users/{self.user_ids[0]}" if self.user_ids else f"{_GRAPH_BASE}/users?$top=1"
         resp = self._get(probe_url)
 
@@ -170,7 +188,7 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
             raise UnexpectedValidationError(f"Outlook validation failed (HTTP {resp.status_code}): {resp.text[:200]}")
 
     # ------------------------------------------------------------------
-    # Checkpoint helpers
+    # Checkpoint 辅助方法
     # ------------------------------------------------------------------
 
     def build_dummy_checkpoint(self) -> OutlookCheckpoint:
@@ -183,14 +201,14 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
             return self.build_dummy_checkpoint()
 
     # ------------------------------------------------------------------
-    # Core data loading
+    # 核心加载逻辑
     # ------------------------------------------------------------------
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Any:
-        """Return messages received at or after *start* (epoch seconds).
+        """返回在 `start` 之后接收的邮件消息。
 
-        Kept for callers that prefer the time-window interface; internally
-        defers to the same delta-walk used by load_from_checkpoint.
+        这是给偏好时间窗口接口的调用方使用的外观方法；
+        内部仍复用与 `load_from_checkpoint` 相同的 delta 遍历逻辑。
         """
         return self._iter_documents(since_epoch=start)
 
@@ -200,14 +218,13 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> Any:
-        """Resume from *checkpoint*'s delta_links and apply the start floor.
+        """从 checkpoint 的 `delta_links` 续跑，并叠加 `start` 下界。
 
-        The delta_links map carries per-user @odata.deltaLink values from the
-        previous run; when present the walk resumes from those links instead
-        of crawling each mailbox from the root, which is what makes
-        incremental syncs cheap. The start_time is still applied as a
-        receivedDateTime floor so callers that pass a window (and have no
-        persisted delta link yet) don't re-process everything.
+        `delta_links` 保存的是每个邮箱上一次同步得到的 `@odata.deltaLink`。
+        有了它，下一轮就不必再从邮箱根部重新扫描，这也是增量同步高效的关键。
+
+        同时仍保留 `receivedDateTime` 的时间下界过滤，确保即便暂时没有持久化的
+        delta link，也不需要重扫全部历史邮件。
         """
         if not isinstance(checkpoint, OutlookCheckpoint):
             checkpoint = self.build_dummy_checkpoint()
@@ -226,14 +243,10 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
         self,
         callback: Any = None,
     ) -> Generator[list[SlimDocument], None, None]:
-        """Yield batches of slim documents for prune / permission sync.
+        """按批返回瘦文档，用于清理失效索引或权限同步。
 
-        The prune collector in rag/svr/sync_data_source._collect_prune_snapshot
-        does file_list.extend(batch) and then
-        cleanup_stale_documents_for_task reads `.id` on every retained item
-        (api/db/services/connector_service.py:174). Yielding plain dicts
-        appended dict keys to file_list and then failed attribute access;
-        yielding list[SlimDocument] honors both contracts.
+        调用方既会执行 `file_list.extend(batch)`，也会在后续读取每个对象的 `.id`，
+        所以这里必须返回 `list[SlimDocument]`。
         """
         if not self._access_token:
             raise ConnectorMissingCredentialError("Outlook")
@@ -260,7 +273,7 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
             yield batch
 
     # ------------------------------------------------------------------
-    # Internal helpers
+    # 内部辅助方法
     # ------------------------------------------------------------------
 
     def _get(self, url: str) -> requests.Response:
@@ -271,9 +284,10 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
         )
 
     def _get_json(self, url: str, *, context: str) -> dict:
-        """GET *url* and decode JSON. Raise on non-2xx so the caller never
-        treats a 429 / 5xx as an empty page and silently advances the
-        checkpoint past missing data.
+        """请求 `url` 并解析 JSON。
+
+        遇到非 2xx 状态码时直接抛错，避免把 429/5xx 错误误当成空页，
+        从而错误推进 checkpoint。
         """
         resp = self._get(url)
         if not resp.ok:
@@ -291,7 +305,7 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
             raise UnexpectedValidationError(f"Outlook Graph response is not JSON ({context}): {exc}")
 
     def _list_user_ids(self) -> list[str]:
-        """Return mailbox identifiers to sync."""
+        """返回需要同步的邮箱标识列表。"""
         if self.user_ids:
             return list(self.user_ids)
 
@@ -300,7 +314,7 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
         while url:
             data = self._get_json(url, context="list users")
             for user in data.get("value", []):
-                # Skip users with no mailbox provisioned.
+                # 没有实际邮箱的用户无需进入邮件同步。
                 if user.get("mail") or user.get("userPrincipalName"):
                     ids.append(user["id"])
             url = data.get("@odata.nextLink")
@@ -380,7 +394,7 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
         checkpoint: OutlookCheckpoint | None = None,
         since_epoch: float | None = None,
     ):
-        """Generator that yields batches of Document objects."""
+        """按批产出 `Document` 对象。"""
         delta_links: dict[str, str] = {}
         if checkpoint and checkpoint.delta_links:
             delta_links = dict(checkpoint.delta_links)
@@ -396,7 +410,7 @@ class OutlookConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermS
                 data = self._get_json(url, context=f"delta user={_redact(user_id)}")
 
                 for msg in data.get("value", []):
-                    # Skip removed/deleted messages signalled by delta semantics
+                    # delta 语义下会显式返回删除标记，这里只保留仍存在的消息。
                     if msg.get("@removed"):
                         continue
 

@@ -1,3 +1,24 @@
+"""
+================================================================================
+提供 Google 相关并发流程会用到的线程安全字典工具。
+================================================================================
+
+【这个文件是干什么的？】
+  提供 Google 相关并发流程会用到的线程安全字典工具。
+
+【在项目中的角色】
+  它解决多线程抓取/同步时共享状态的并发读写问题，尤其适合 Checkpoint 和阶段状态缓存。
+
+【几个初学者需要知道的概念】
+  - 普通 `dict` 不是完整的线程安全抽象。
+  - 这里通过锁把常见的读写、更新、取值操作包装成原子操作。
+  - `MutableMapping` 让它在类型上尽量像一个普通字典。
+
+【谁调用它？】
+  Google Drive 的 Checkpoint/阶段状态模型，以及需要在线程池中安全共享字典状态的代码。
+================================================================================
+"""
+
 import collections.abc
 import copy
 import threading
@@ -19,15 +40,15 @@ class ThreadSafeDict(MutableMapping[KT, VT]):
     Implements the MutableMapping interface to provide a complete dictionary-like interface.
 
     Example usage:
-        # Create a thread-safe dictionary
+        # 创建一个线程安全字典。
         safe_dict: ThreadSafeDict[str, int] = ThreadSafeDict()
 
-        # Basic operations (atomic)
+        # 基础原子操作。
         safe_dict["key"] = 1
         value = safe_dict["key"]
         del safe_dict["key"]
 
-        # Bulk operations (atomic)
+        # 批量原子操作。
         safe_dict.update({"key1": 1, "key2": 2})
     """
 
@@ -48,7 +69,7 @@ class ThreadSafeDict(MutableMapping[KT, VT]):
             del self._dict[key]
 
     def __iter__(self) -> Iterator[KT]:
-        # Return a snapshot of keys to avoid potential modification during iteration
+        # 返回 key 的快照，避免迭代过程中被并发修改。
         with self.lock:
             return iter(list(self._dict.keys()))
 
@@ -70,12 +91,12 @@ class ThreadSafeDict(MutableMapping[KT, VT]):
         return ThreadSafeDict(copy.deepcopy(self._dict))
 
     def clear(self) -> None:
-        """Remove all items from the dictionary atomically."""
+        """以原子方式清空字典中的所有条目。"""
         with self.lock:
             self._dict.clear()
 
     def copy(self) -> dict[KT, VT]:
-        """Return a shallow copy of the dictionary atomically."""
+        """以原子方式返回字典的浅拷贝。"""
         with self.lock:
             return self._dict.copy()
 
@@ -86,39 +107,39 @@ class ThreadSafeDict(MutableMapping[KT, VT]):
     def get(self, key: KT, default: VT | _T) -> VT | _T: ...
 
     def get(self, key: KT, default: Any = None) -> Any:
-        """Get a value with a default, atomically."""
+        """以原子方式读取值，并支持默认值。"""
         with self.lock:
             return self._dict.get(key, default)
 
     def pop(self, key: KT, default: Any = None) -> Any:
-        """Remove and return a value with optional default, atomically."""
+        """以原子方式删除并返回某个值，可指定默认值。"""
         with self.lock:
             if default is None:
                 return self._dict.pop(key)
             return self._dict.pop(key, default)
 
     def setdefault(self, key: KT, default: VT) -> VT:
-        """Set a default value if key is missing, atomically."""
+        """若 key 缺失，则以原子方式写入默认值。"""
         with self.lock:
             return self._dict.setdefault(key, default)
 
     def update(self, *args: Any, **kwargs: VT) -> None:
-        """Update the dictionary atomically from another mapping or from kwargs."""
+        """以原子方式用另一个映射或 kwargs 更新字典。"""
         with self.lock:
             self._dict.update(*args, **kwargs)
 
     def items(self) -> collections.abc.ItemsView[KT, VT]:
-        """Return a view of (key, value) pairs atomically."""
+        """以原子方式返回 `(key, value)` 视图。"""
         with self.lock:
             return collections.abc.ItemsView(self)
 
     def keys(self) -> collections.abc.KeysView[KT]:
-        """Return a view of keys atomically."""
+        """以原子方式返回 key 视图。"""
         with self.lock:
             return collections.abc.KeysView(self)
 
     def values(self) -> collections.abc.ValuesView[VT]:
-        """Return a view of values atomically."""
+        """以原子方式返回 value 视图。"""
         with self.lock:
             return collections.abc.ValuesView(self)
 
@@ -129,7 +150,7 @@ class ThreadSafeDict(MutableMapping[KT, VT]):
     def atomic_get_set(self, key: KT, value_callback: Callable[[VT | _T], VT], default: VT | _T) -> tuple[VT | _T, VT]: ...
 
     def atomic_get_set(self, key: KT, value_callback: Callable[[Any], VT], default: Any = None) -> tuple[Any, VT]:
-        """Replace a value from the dict with a function applied to the previous value, atomically.
+        """以原子方式用回调计算后的新值替换旧值。
 
         Returns:
             A tuple of the previous value and the new value.

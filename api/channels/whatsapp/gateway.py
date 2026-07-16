@@ -1,3 +1,28 @@
+"""
+================================================================================
+WhatsApp 网关进程管理器（按需托管本地 gateway 辅助服务）
+================================================================================
+
+【这个文件是干什么的？】
+  管理 WhatsApp gateway 辅助进程的启停、依赖安装与运行状态同步。它不会直接处理
+  聊天消息，而是确保 `api/channels/whatsapp/channel.py` 依赖的本地 Node.js 网关
+  能在需要时启动，在不需要时停止。
+
+【在项目中的角色】
+  - 它是 WhatsApp 渠道背后的运行支撑模块。
+  - `bootstrap.py` 会根据当前是否存在启用中的 WhatsApp 渠道，调用这里同步 gateway 进程状态。
+
+【几个初学者需要知道的概念】
+  - 辅助进程：Python 主进程之外再拉起的一个 Node.js 服务，用来桥接 WhatsApp 协议。
+  - 按需运行：只有当系统里真的启用了 WhatsApp 渠道时，才需要启动这个 gateway。
+  - 自动安装依赖：若启用自动安装且 `node_modules` 不存在，会尝试执行 `npm install`。
+
+【谁调用它？】
+  - `api.channels.bootstrap` 会调用 `sync_whatsapp_gateway()`。
+  - `api.channels.whatsapp.channel` 依赖该 gateway 提供的 HTTP / WebSocket 接口完成消息桥接。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import asyncio

@@ -13,10 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Shared SSRF-guard utilities.
+"""
+================================================================================
+SSRF 防护工具（URL / Host 校验与 DNS 固定）
+================================================================================
 
-Uses only the standard library so it can be imported from both ``api/`` and
-``common/`` without pulling in any heavyweight dependencies.
+【这个文件是干什么的？】
+  提供一组通用 SSRF 防护工具，用于校验 URL/Host 是否安全可访问，并通过 DNS pinning
+  降低 DNS rebinding / TOCTOU 一类攻击风险。
+
+【在项目中的角色】
+  - 任何要访问外部 URL、下载头像、请求第三方 API 的逻辑，都可以先经过这里做安全校验。
+  - 统一封装“只允许公网地址”“禁止私网 / 回环地址”“请求期间固定解析结果”等规则。
+
+【几个初学者需要知道的概念】
+  - SSRF（Server-Side Request Forgery）指攻击者诱导服务端去访问不该访问的地址。
+  - DNS rebinding 是指校验和真正连接之间，域名解析结果被替换成另一个地址。
+  - TOCTOU 是 “Time Of Check To Time Of Use”，即检查时和使用时不是同一个目标。
+
+【谁调用它？】
+  - 需要访问外部 URL、数据库 host、对象存储 host 的下载器、连接器或客户端模块。
+================================================================================
 """
 
 import ipaddress
@@ -30,9 +47,8 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# DNS pinning — closes the TOCTOU / rebinding window between SSRF validation
-# and the actual TCP connection.  The monkey-patch is a no-op for any host
-# that has no active pin, so it cannot affect unrelated code.
+# DNS 固定（pinning）：用于关闭 SSRF 校验与真正建连之间的 TOCTOU / rebinding 窗口。
+# monkey-patch 只会对已固定的主机生效，不会影响其他普通 DNS 查询。
 # ---------------------------------------------------------------------------
 
 _tl = threading.local()
@@ -42,13 +58,14 @@ _orig_getaddrinfo = socket.getaddrinfo
 
 
 def _getaddrinfo_with_pins(host, port, *args, **kwargs):
-    # Thread-local pins (synchronous callers: requests.get in the same thread)
+    """优先返回被固定的 DNS 结果，否则回退到原始 `getaddrinfo`。"""
+    # 线程局部固定：适合同线程同步调用场景，例如 requests.get。
     local_pins: dict = getattr(_tl, "dns_pins", {})
     if host in local_pins:
         ip = local_pins[host]
         family = socket.AF_INET6 if ":" in ip else socket.AF_INET
         return [(family, socket.SOCK_STREAM, 6, "", (ip, port or 0))]
-    # Process-global pins (async callers whose DNS resolves in executor threads)
+    # 进程级固定：适合异步调用，DNS 解析可能在 executor 线程里发生。
     with _global_pin_lock:
         ip = _global_dns_pins.get(host)
     if ip is not None:
@@ -62,10 +79,10 @@ socket.getaddrinfo = _getaddrinfo_with_pins
 
 @contextmanager
 def pin_dns(hostname: str, ip: str):
-    """Pin *hostname* → *ip* in the current thread for the duration of this context.
+    """
+    在当前线程内把 `hostname -> ip` 临时固定住。
 
-    Use for synchronous ``requests.get()`` callers to prevent DNS rebinding
-    between SSRF validation and the actual TCP connection.
+    适合同线程同步请求，防止 SSRF 校验之后到真正 TCP 建连之前发生 DNS rebinding。
     """
     pins = _tl.__dict__.setdefault("dns_pins", {})
     pins[hostname] = ip
@@ -77,10 +94,10 @@ def pin_dns(hostname: str, ip: str):
 
 @contextmanager
 def pin_dns_global(hostname: str, ip: str):
-    """Pin *hostname* → *ip* across all threads for the duration of this context.
+    """
+    在所有线程范围内临时固定 `hostname -> ip`。
 
-    Use for async callers (e.g. asyncio-based crawlers) where DNS resolution
-    may happen in thread-pool executor threads rather than the calling thread.
+    适合异步调用，因为底层 DNS 解析可能不发生在发起请求的那个线程里。
     """
     with _global_pin_lock:
         _global_dns_pins[hostname] = ip
@@ -96,16 +113,17 @@ _ALLOW_ANY_HOST_ENV = "ALLOW_ANY_HOST"
 
 
 def _allow_any_host() -> bool:
+    """判断是否通过环境变量显式绕过 host 安全校验。"""
     return os.environ.get(_ALLOW_ANY_HOST_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _effective_ip(
     ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
 ) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
-    """Return the IPv4 equivalent for IPv4-mapped IPv6 addresses, unchanged otherwise.
+    """
+    把 IPv4-mapped IPv6 地址折叠成真正的 IPv4；其他情况保持不变。
 
-    Without this normalization ``::ffff:127.0.0.1`` would pass ``is_global``
-    as an IPv6Address in some Python versions, bypassing the loopback check.
+    否则像 `::ffff:127.0.0.1` 这样的地址，在某些 Python 版本里可能绕过 loopback 检查。
     """
     if isinstance(ip, ipaddress.IPv6Address):
         mapped = ip.ipv4_mapped
@@ -119,22 +137,15 @@ def assert_url_is_safe(
     *,
     allowed_schemes: frozenset[str] = _DEFAULT_ALLOWED_SCHEMES,
 ) -> tuple[str, str]:
-    """Raise ``ValueError`` if *url* is not safe to fetch (SSRF guard).
+    """
+    若 URL 不安全，则抛出 `ValueError`；安全时返回 `(hostname, resolved_ip)`。
 
-    Checks performed in order:
+    校验顺序：
+    1. scheme 必须在允许列表中
+    2. 必须存在 hostname
+    3. `getaddrinfo` 返回的每一个地址都必须是公网可路由地址
 
-    1. Scheme is in *allowed_schemes*.
-    2. Hostname is present.
-    3. **Every** address returned by ``getaddrinfo`` is globally routable
-       (``ip.is_global``).  This is an allowlist approach: it catches private,
-       loopback, link-local, reserved, multicast, and all other
-       special-purpose ranges rather than individual deny-list flags.
-       IPv4-mapped IPv6 addresses (e.g. ``::ffff:127.0.0.1``) are normalised
-       to their IPv4 form via :func:`_effective_ip` before the check.
-
-    Returns ``(hostname, resolved_ip)`` — the first validated public IP string
-    — so the caller can **pin** that address in its HTTP client and prevent
-    DNS-rebinding attacks (the hostname is resolved exactly once).
+    返回的 `resolved_ip` 可供调用方继续做 DNS pinning，确保“检查到的地址”与“真正连接的地址”一致。
     """
     parsed = urlparse(url)
     scheme = parsed.scheme
@@ -188,13 +199,10 @@ def assert_url_is_safe(
 
 
 def assert_host_is_safe(host: str) -> str:
-    """Raise ``ValueError`` if *host* resolves to a non-public IP (SSRF guard for raw host/port connections).
+    """
+    若 host 解析到非公网地址，则抛出 `ValueError`。
 
-    This is the host-level counterpart of :func:`assert_url_is_safe`, intended
-    for callers that connect via database drivers or other non-HTTP protocols
-    where there is no URL to parse.
-
-    Returns the first validated public IP string so the caller can pin it if needed.
+    这是 `assert_url_is_safe()` 的 host 级版本，适合数据库驱动或非 HTTP 协议这类“只有 host/port，没有完整 URL”的场景。
     """
     host = host.strip()
     if not host:

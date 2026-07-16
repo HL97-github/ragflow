@@ -1,4 +1,24 @@
-"""Slack connector"""
+"""
+================================================================================
+Slack 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 对接 Slack，抓取频道消息和线程回复，并把它们整理成内部文档。
+
+【在项目中的角色】
+  - 它负责 Slack 数据源的读取、消息过滤、线程展开、轻量文档生成与基础校验。
+
+【几个初学者需要知道的概念】
+  - Channel：Slack 频道。
+- Thread：某条消息及其回复组成的讨论串。
+- SlimDocument：只保存文档 ID 的轻量对象。
+- Checkpoint：这里接口保留了，但当前实现是简化版，没有完整断点续跑。
+
+【谁调用它？】
+  - 索引任务、增量轮询任务、权限同步/裁剪流程。
+================================================================================
+"""
 
 import itertools
 import logging
@@ -35,7 +55,7 @@ from common.data_source.models import (
 )
 from common.data_source.utils import make_paginated_slack_api_call, SlackTextCleaner, expert_info_from_slack_id, get_message_link
 
-# Disallowed message subtypes list
+# 不参与索引的消息 subtype 列表
 _DISALLOWED_MSG_SUBTYPES = {
     "channel_join",
     "channel_leave",
@@ -56,15 +76,15 @@ _DISALLOWED_MSG_SUBTYPES = {
 
 
 def default_msg_filter(message: MessageType) -> SlackMessageFilterReason | None:
-    """Default message filter"""
-    # Filter bot messages
+    """默认消息过滤器。"""
+    # 过滤机器人消息
     if message.get("bot_id") or message.get("app_id"):
         bot_profile_name = message.get("bot_profile", {}).get("name")
         if bot_profile_name == "DanswerBot Testing":
             return None
         return SlackMessageFilterReason.BOT
 
-    # Filter non-informative content
+    # 过滤信息量很低或系统性质的消息
     if message.get("subtype", "") in _DISALLOWED_MSG_SUBTYPES:
         return SlackMessageFilterReason.DISALLOWED
 
@@ -100,7 +120,7 @@ def get_channels(
     if get_private:
         channel_types.append("private_channel")
 
-    # First try to get public and private channels
+    # 先尝试同时读取公开频道和私有频道
     try:
         channels = _collect_paginated_channels(
             client=client,
@@ -130,8 +150,8 @@ def get_channel_messages(
     latest: str | None = None,
     callback: Any = None,
 ) -> Generator[list[MessageType], None, None]:
-    """Get all messages in a channel"""
-    # Join channel so bot can access messages
+    """读取一个频道中的全部消息。"""
+    # 如果机器人尚未加入频道，先加入，才能读取历史消息
     if not channel["is_member"]:
         client.conversations_join(
             channel=channel["id"],
@@ -194,8 +214,8 @@ def thread_to_doc(
 
     doc_sem_id = f"{initial_sender_name} in #{channel['name']}: {snippet}".replace("\n", " ")
 
-    # The Document model is blob-based (no sections), so flatten the thread's
-    # cleaned messages into a single UTF-8 text blob.
+    # `Document` 模型是基于 blob 的（没有 sections），
+    # 因此这里把线程中的清洗后消息压平成单个 UTF-8 文本 blob。
     content = "\n\n".join(cleaned_messages)
     blob = content.encode("utf-8")
 
@@ -224,7 +244,7 @@ def filter_channels(
     if regex_enabled:
         return [channel for channel in all_channels if any(re.fullmatch(channel_to_connect, channel["name"]) for channel_to_connect in channels_to_connect)]
 
-    # Validate all specified channels are valid
+    # 校验用户指定的频道名是否都有效
     all_channel_names = {channel["name"] for channel in all_channels}
     for channel in channels_to_connect:
         if channel not in all_channel_names:
@@ -252,9 +272,9 @@ def _get_messages(
     latest: str | None = None,
     limit: int = _SLACK_LIMIT,
 ) -> tuple[list[MessageType], bool]:
-    """Get messages (Slack returns from newest to oldest)"""
+    """抓取消息列表（Slack 返回顺序是从新到旧）。"""
 
-    # Must join channel to read messages
+    # 读取历史前必须确保机器人已加入频道
     if not channel["is_member"]:
         try:
             client.conversations_join(
@@ -295,12 +315,12 @@ def _message_to_doc(
     channel_access: Any | None,
     msg_filter_func: Callable[[MessageType], SlackMessageFilterReason | None] = default_msg_filter,
 ) -> tuple[Document | None, SlackMessageFilterReason | None]:
-    """Convert message to document"""
+    """把单条消息或线程转换成内部文档。"""
     filtered_thread: ThreadType | None = None
     filter_reason: SlackMessageFilterReason | None = None
     thread_ts = message.get("thread_ts")
     if thread_ts:
-        # If thread_ts exists, need to process thread
+        # 如果存在 `thread_ts`，说明这是线程消息，需要把整条线程展开
         if thread_ts in seen_thread_ts:
             return None, None
 
@@ -392,7 +412,7 @@ def _get_all_doc_ids(
 
     for channel in filtered_channels:
         channel_id = channel["id"]
-        external_access = None  # Simplified version, not handling permissions
+        external_access = None  # 简化版本：这里不处理权限信息
         channel_message_batches = get_channel_messages(
             client=client,
             channel=channel,
@@ -421,7 +441,7 @@ class SlackConnector(
     CredentialsConnector,
     CheckpointedConnectorWithPermSync,
 ):
-    """Slack connector"""
+    """Slack 连接器。"""
 
     def __init__(
         self,
@@ -429,7 +449,7 @@ class SlackConnector(
         channel_regex_enabled: bool = False,
         batch_size: int = INDEX_BATCH_SIZE,
         num_threads: int = SLACK_NUM_THREADS,
-        use_redis: bool = False,  # Simplified version, not using Redis
+        use_redis: bool = False,  # 简化版本：这里不使用 Redis 参与状态管理
     ) -> None:
         self.channels = channels
         self.channel_regex_enabled = channel_regex_enabled
@@ -451,15 +471,15 @@ class SlackConnector(
         self._channels = [channel.removeprefix("#") for channel in channels] if channels else None
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Load credentials"""
+        """加载凭证。"""
         raise NotImplementedError("Use set_credentials_provider with this connector.")
 
     def set_credentials_provider(self, credentials_provider: Any) -> None:
-        """Set credentials provider"""
+        """设置凭证提供方。"""
         credentials = credentials_provider.get_credentials()
         bot_token = credentials["slack_bot_token"]
 
-        # Simplified version, not using Redis
+        # 简化版本：这里不使用 Redis 参与状态管理
         connection_error_retry_handler = ConnectionErrorRetryHandler(
             max_retry_count=MAX_RETRIES,
             interval_calculator=FixedValueRetryIntervalCalculator(),
@@ -473,7 +493,7 @@ class SlackConnector(
 
         self.client = WebClient(token=bot_token, retry_handlers=[connection_error_retry_handler])
 
-        # For fast response requests
+        # 为快速响应场景额外准备一个低超时客户端
         self.fast_client = WebClient(token=bot_token, timeout=FAST_TIMEOUT)
         self.text_cleaner = SlackTextCleaner(client=self.client)
         self.credentials_provider = credentials_provider
@@ -498,12 +518,10 @@ class SlackConnector(
         latest: str | None = None,
         callback: Any = None,
     ) -> Generator[list[Document], None, None]:
-        """Iterate the configured channels and yield batches of thread documents.
+        """遍历配置好的频道，并按批次产出线程文档。
 
-        The checkpoint interface is not implemented in this connector, so both
-        full and incremental syncs run through this generator. ``oldest`` /
-        ``latest`` are Slack epoch-second strings used to bound the
-        conversations history for incremental polling.
+        这个连接器目前没有真正实现 checkpoint，因此全量和增量都会走同一个生成器。
+        `oldest` / `latest` 是 Slack 使用的 epoch 秒字符串，用来限定增量轮询的时间窗口。
         """
         if self.client is None or self.text_cleaner is None:
             raise ConnectorMissingCredentialError("Slack")
@@ -552,7 +570,7 @@ class SlackConnector(
             yield batch
 
     def load_from_state(self) -> Generator[list[Document], None, None]:
-        """Full sync: ingest every accessible channel message/thread."""
+        """全量同步：抓取所有可访问频道里的消息和线程。"""
         return self._fetch_document_batches()
 
     def poll_source(
@@ -560,7 +578,7 @@ class SlackConnector(
         start: SecondsSinceUnixEpoch,
         end: SecondsSinceUnixEpoch,
     ) -> Generator[list[Document], None, None]:
-        """Incremental sync bounded by a [start, end] epoch-seconds window."""
+        """增量同步：只抓取 `[start, end]` 时间窗口内的数据。"""
         return self._fetch_document_batches(oldest=str(start), latest=str(end))
 
     def load_from_checkpoint(
@@ -569,8 +587,8 @@ class SlackConnector(
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> CheckpointOutput:
-        """Load documents from checkpoint"""
-        # Simplified version, not implementing full checkpoint functionality
+        """从 checkpoint 加载文档。"""
+        # 简化版本：这里还没有实现完整断点续跑能力
         logging.warning("Checkpoint functionality not implemented in simplified version")
         return []
 
@@ -580,32 +598,32 @@ class SlackConnector(
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> CheckpointOutput:
-        """Load documents from checkpoint (with permission sync)"""
-        # Simplified version, not implementing full checkpoint functionality
+        """从 checkpoint 加载文档（权限同步版本）。"""
+        # 简化版本：这里还没有实现完整断点续跑能力
         logging.warning("Checkpoint functionality not implemented in simplified version")
         return []
 
     def build_dummy_checkpoint(self) -> ConnectorCheckpoint:
-        """Build dummy checkpoint"""
+        """构造一个占位用的 checkpoint。"""
         return ConnectorCheckpoint()
 
     def validate_checkpoint_json(self, checkpoint_json: str) -> ConnectorCheckpoint:
-        """Validate checkpoint JSON"""
+        """校验 checkpoint JSON。"""
         return ConnectorCheckpoint()
 
     def validate_connector_settings(self) -> None:
-        """Validate connector settings"""
+        """校验连接器配置是否可用。"""
         if self.fast_client is None:
             raise ConnectorMissingCredentialError("Slack credentials not loaded.")
 
         try:
-            # 1) Validate workspace connection
+            # 1) 先确认 token 能连上当前工作区
             auth_response = self.fast_client.auth_test()
             if not auth_response.get("ok", False):
                 error_msg = auth_response.get("error", "Unknown error from Slack auth_test")
                 raise ConnectorValidationError(f"Failed Slack auth_test: {error_msg}")
 
-            # 2) Confirm listing channels functionality works
+            # 2) 再确认列出频道的权限和接口正常
             test_resp = self.fast_client.conversations_list(limit=1, types=["public_channel"])
             if not test_resp.get("ok", False):
                 error_msg = test_resp.get("error", "Unknown error from Slack")
@@ -615,7 +633,7 @@ class SlackConnector(
                     raise CredentialExpiredError(f"Invalid or expired Slack bot token ({error_msg}).")
                 raise UnexpectedValidationError(f"Slack API returned a failure: {error_msg}")
 
-            # 3) Confirm users:read scope is available (required by thread_to_doc)
+            # 3) 最后确认具备 `users:read`，否则无法把发言人解析出来
             users_resp = self.fast_client.users_info(user="USLACKBOT")
             if not users_resp.get("ok", False):
                 error_msg = users_resp.get("error", "")
@@ -646,7 +664,7 @@ class SlackConnector(
 
 
 if __name__ == "__main__":
-    # Example usage
+    # 使用示例
     import os
 
     slack_channel = os.environ.get("SLACK_CHANNEL")
@@ -654,7 +672,7 @@ if __name__ == "__main__":
         channels=[slack_channel] if slack_channel else None,
     )
 
-    # Simplified version, directly using credentials dictionary
+    # 简化版本：直接使用凭证字典
     credentials = {"slack_bot_token": os.environ.get("SLACK_BOT_TOKEN", "test-token")}
 
     class SimpleCredentialsProvider:

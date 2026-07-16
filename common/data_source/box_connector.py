@@ -1,4 +1,27 @@
-"""Box connector"""
+"""Box 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责连接 Box 网盘，递归遍历指定文件夹，把文件下载为 RAGFlow 可索引的 `Document`。
+
+【在项目中的角色】
+- 它是 `common.data_source` 里的一个文件型连接器实现，给同步任务提供“全量加载”“时间窗口轮询”“瘦文档快照”三类能力。
+
+【几个初学者需要知道的概念】
+- Box 里的对象分为文件和文件夹，代码通过递归遍历整棵目录树。
+- `Document` 是进入后续解析/切分/索引流水线的统一数据结构。
+- `SlimDocument` 只保留 ID，常用于权限同步或清理已经失效的索引文档。
+- 增量同步这里不是依赖 Box 的事件流，而是按文件时间字段做时间窗过滤。
+- 鉴权依赖外部传入的 Box SDK `auth` 对象，本文件只负责消费，不负责 OAuth 流程本身。
+
+【谁调用它？】
+- 一般由数据源同步任务、连接器服务或调度器实例化后调用。
+
+补充说明：
+- 对接系统：Box 云盘。
+- 数据类型：主要是 Box 文件二进制内容及其元数据。
+- 鉴权方式：调用方先完成 Box 授权，再把 `auth` 传给 `BoxClient`。
+- 增量同步：使用文件创建/内容创建时间，与 `start/end` 时间窗口比较。
+"""
 
 import logging
 from datetime import datetime, timezone
@@ -54,9 +77,11 @@ class BoxConnector(LoadConnector, PollConnector):
             for entry in result.entries:
                 if entry.type == "file":
                     file = self.box_client.files.get_file_by_id(entry.id)
+                    # 当出现重名文件时，使用相对目录路径帮助后续区分语义名称。
                     semantic_identifier = f"{relative_folder_path} / {file.name}" if relative_folder_path else file.name
                     yield file, semantic_identifier
                 elif entry.type == "folder":
+                    # 继续深度优先遍历子文件夹。
                     child_relative_path = f"{relative_folder_path} / {entry.name}" if relative_folder_path else entry.name
                     yield from self._iter_files_recursive(
                         folder_id=entry.id,
@@ -119,8 +144,9 @@ class BoxConnector(LoadConnector, PollConnector):
             yield batch
 
     def _box_datetime_to_epoch_seconds(self, dt: datetime) -> SecondsSinceUnixEpoch:
-        """Convert a Box SDK datetime to Unix epoch seconds (UTC).
-        Only supports datetime; any non-datetime should be filtered out by caller.
+        """把 Box SDK 的时间对象转换为 Unix 时间戳秒数（UTC）。
+
+        这里只接受 `datetime`；如果调用方传来别的类型，应当先在外层过滤掉。
         """
         if not isinstance(dt, datetime):
             raise TypeError(f"box_datetime_to_epoch_seconds expects datetime, got {type(dt)}")

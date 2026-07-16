@@ -14,6 +14,27 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+版本号读取工具（优先读 VERSION，其次回退到 git describe）
+================================================================================
+
+【这个文件是干什么的？】
+  负责获取当前 RAGFlow 的版本信息，并在模块内做一次缓存。
+
+【在项目中的角色】
+  - 给接口、日志、诊断页面或命令行提供统一版本号来源。
+  - 部署环境若带有 `VERSION` 文件，优先使用它；开发环境则可回退到 git 标签描述。
+
+【几个初学者需要知道的概念】
+  - `git describe` 会根据最近的 tag 和当前提交，生成一个便于识别的版本字符串。
+  - 模块级缓存可避免每次都重复读文件或执行子进程命令。
+
+【谁调用它？】
+  - 需要显示或记录当前程序版本的启动、接口或运维相关逻辑。
+================================================================================
+"""
+
 import os
 import subprocess
 
@@ -21,6 +42,7 @@ RAGFLOW_VERSION_INFO = "unknown"
 
 
 def get_ragflow_version() -> str:
+    """返回当前版本号，优先读 `VERSION` 文件，否则回退到 git 信息。"""
     global RAGFLOW_VERSION_INFO
     if RAGFLOW_VERSION_INFO != "unknown":
         return RAGFLOW_VERSION_INFO
@@ -34,8 +56,9 @@ def get_ragflow_version() -> str:
 
 
 def get_closest_tag_and_count():
+    """使用 `git describe` 生成最接近当前提交的版本描述。"""
     try:
-        # Get the current commit hash
+        # 读取当前提交对应的最近版本标签信息。
         version_info = subprocess.check_output(["git", "describe", "--tags", "--match=v*", "--first-parent", "--always"]).strip().decode("utf-8")
         return version_info
     except Exception:

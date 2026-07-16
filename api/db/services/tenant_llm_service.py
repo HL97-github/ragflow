@@ -139,7 +139,7 @@ class TenantLLMService(CommonService):
         if len(arr) > 2:
             return "@".join(arr[0:-1]), arr[-1]
 
-        # model name must be xxx@yyy
+        # 模型名必须是 xxx@yyy 这种格式
         try:
             model_factories = settings.FACTORY_LLM_INFOS
             model_providers = set([f["name"] for f in model_factories])
@@ -180,7 +180,7 @@ class TenantLLMService(CommonService):
 
         model_config = cls.get_api_key(tenant_id, mdlnm, llm_type)
         mdlnm, fid = TenantLLMService.split_model_name_and_factory(mdlnm)
-        if not model_config:  # for some cases seems fid mismatch
+        if not model_config:  # 某些情况下可能是 fid 不匹配
             model_config = cls.get_api_key(tenant_id, mdlnm, llm_type)
         if model_config:
             model_config = model_config.to_dict()
@@ -197,7 +197,7 @@ class TenantLLMService(CommonService):
             raise LookupError(f"Model({mdlnm}@{fid}) not authorized")
 
         llm = LLMService.query(llm_name=mdlnm) if not fid else LLMService.query(llm_name=mdlnm, fid=fid)
-        if not llm and fid:  # for some cases seems fid mismatch
+        if not llm and fid:  # 某些情况下可能是 fid 不匹配
             llm = LLMService.query(llm_name=mdlnm)
         if "is_tools" not in model_config and llm:
             model_config["is_tools"] = llm[0].is_tools
@@ -332,8 +332,8 @@ class TenantLLMService(CommonService):
     @DB.connection_context()
     def ensure_mineru_from_env(cls, tenant_id: str) -> str | None:
         """
-        Ensure a MinerU OCR model exists for the tenant if env variables are present.
-        Return the existing or newly created llm_name, or None if env not set.
+        如果存在环境变量，则确保该租户下存在一个 MinerU OCR 模型。
+        返回已有或新创建的 llm_name；若未配置环境变量则返回 None。
         """
         cfg = cls._collect_mineru_env_config()
         if not cfg:
@@ -394,8 +394,8 @@ class TenantLLMService(CommonService):
     @DB.connection_context()
     def ensure_paddleocr_from_env(cls, tenant_id: str) -> str | None:
         """
-        Ensure a PaddleOCR model exists for the tenant if env variables are present.
-        Return the existing or newly created llm_name, or None if env not set.
+        如果存在环境变量，则确保该租户下存在一个 PaddleOCR 模型。
+        返回已有或新创建的 llm_name；若未配置环境变量则返回 None。
         """
         cfg = cls._collect_paddleocr_env_config()
         if not cfg:
@@ -456,8 +456,8 @@ class TenantLLMService(CommonService):
     @DB.connection_context()
     def ensure_opendataloader_from_env(cls, tenant_id: str) -> str | None:
         """
-        Ensure an OpenDataLoader OCR model exists for the tenant if env variables are present.
-        Return the existing or newly created llm_name, or None if env not set.
+        如果存在环境变量，则确保该租户下存在一个 OpenDataLoader OCR 模型。
+        返回已有或新创建的 llm_name；若未配置环境变量则返回 None。
         """
         cfg = cls._collect_opendataloader_env_config()
         if not cfg:
@@ -556,38 +556,38 @@ class LLM4Tenant:
                         trace_id = self.langfuse.create_trace_id()
                         self.trace_context = {"trace_id": trace_id}
             except Exception:
-                # Skip langfuse tracing if connection fails
+                # 如果连接失败，则跳过 langfuse tracing
                 pass
 
     def close(self):
-        """Release resources held by this LLM4Tenant instance.
+        """释放当前 LLM4Tenant 实例持有的资源。
 
-        IMPORTANT: do NOT call ``langfuse.flush()`` or ``langfuse.shutdown()``
-        here. ``close()`` runs once per task, synchronously, on the asyncio
-        event-loop thread of the task executor. Two problems follow:
+        重要：不要在这里调用 ``langfuse.flush()`` 或 ``langfuse.shutdown()``
+        。``close()`` 会在每个任务结束时、同步地运行在 asyncio
+        任务执行器的事件循环线程上，因此会带来两个问题：
 
-        - ``flush()`` blocks on an unbounded ``queue.join()`` in the underlying
-          OpenTelemetry span processor. If the exporter cannot drain (slow or
-          unreachable Langfuse, or an already-shutdown processor) it never
-          returns.
-        - ``shutdown()`` permanently tears down the process-wide Langfuse /
-          OpenTelemetry tracer provider that every ``LLMBundle`` shares. After
-          the first task shuts it down, every subsequent ``flush()`` blocks
-          forever.
+        - ``flush()`` 会阻塞在底层无界的 ``queue.join()`` 上
+          。如果 OpenTelemetry span 处理器无法把数据导出完毕（例如很慢或
+          无法访问 Langfuse，或者处理器已被关闭），它就永远不会
+          返回。
+        - ``shutdown()`` 会永久关闭整个进程级别的 Langfuse /
+          OpenTelemetry tracer provider，而所有 ``LLMBundle`` 都共享它。
+          一旦第一个任务把它关掉，后续的 ``flush()`` 都会阻塞
+          到永久。
 
-        Because this runs on the event loop, a single stuck ``flush()`` freezes
-        the entire task executor: all in-flight parse tasks stop making
-        progress and no new tasks are ever picked up (observed as document
-        parsing being stuck with every executor thread parked on a lock).
+        由于这里运行在事件循环线程中，一次卡死的 ``flush()`` 就会冻结
+        整个任务执行器：所有进行中的解析任务都会停止推进，
+        新任务也无法再被拉起（表现为文档
+        解析卡住，所有执行线程都停在锁上）。
 
-        Langfuse already exports spans from its own background processor and
-        flushes at process exit, so releasing the reference is sufficient here.
+        Langfuse 本身已经会在后台处理器中导出 span，
+        并在进程退出时 flush，因此这里只需要释放引用即可。
         """
-        # Drop the Langfuse reference WITHOUT flushing/shutting down the shared
-        # client (see the docstring above for why this would deadlock).
+        # 仅丢弃 Langfuse 引用，不要对共享客户端执行 flush/shutdown
+        # （原因见上方 docstring，会导致死锁）。
         self.langfuse = None
 
-        # Release underlying model instance if it has a close method
+        # 如果底层模型实例提供 close 方法，则释放之
         if self.mdl and callable(getattr(self.mdl, "close", None)):
             try:
                 self.mdl.close()

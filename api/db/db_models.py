@@ -182,7 +182,7 @@ class BaseModel(Model):
     update_date = DateTimeField(null=True, index=True)
 
     def to_json(self):
-        # This function is obsolete
+        # 该函数已废弃
         return self.to_dict()
 
     def to_dict(self):
@@ -226,7 +226,7 @@ class BaseModel(Model):
                     if len(f_v) == 2:
                         for i, v in enumerate(f_v):
                             if isinstance(v, str) and f_n in auto_date_timestamp_field():
-                                # time type: %Y-%m-%d %H:%M:%S
+                                # 时间类型格式：%Y-%m-%d %H:%M:%S
                                 f_v[i] = date_string_to_timestamp(v)
                         lt_value = f_v[0]
                         gt_value = f_v[1]
@@ -262,7 +262,7 @@ class BaseModel(Model):
 
         return super().insert(__data, **insert)
 
-    # update and insert will call this method
+    # update 和 insert 都会调用该方法
     @classmethod
     def _normalize_data(cls, data, kwargs):
         normalized = super()._normalize_data(data, kwargs)
@@ -355,7 +355,7 @@ class RetryingPooledPostgresqlDatabase(PooledPostgresqlDatabase):
             try:
                 return super().execute_sql(sql, params, commit)
             except (OperationalError, InterfaceError) as e:
-                # PostgreSQL specific error codes
+                # PostgreSQL 特有错误码
                 # 57P01: admin_shutdown
                 # 57P02: crash_shutdown
                 # 57P03: cannot_connect_now
@@ -426,7 +426,7 @@ class RetryingPooledOceanBaseDatabase(PooledMySQLDatabase):
             try:
                 return super().execute_sql(sql, params, commit)
             except (OperationalError, InterfaceError) as e:
-                # OceanBase/MySQL specific error codes
+                # OceanBase/MySQL 特有错误码
                 # 2013: Lost connection to MySQL server during query
                 # 2006: MySQL server has gone away
                 error_codes = [2013, 2006]
@@ -530,7 +530,7 @@ def with_retry(max_retries=3, retry_delay=1.0):
                     return func(*args, **kwargs)
                 except Exception as e:
                     last_exception = e
-                    # get self and method name for logging
+                    # 获取 self 和方法名，用于日志记录
                     self_obj = args[0] if args else None
                     func_name = func.__name__
                     lock_name = getattr(self_obj, "lock_name", "unknown") if self_obj else "unknown"
@@ -606,7 +606,7 @@ class MysqlDatabaseLock:
 
     @with_retry(max_retries=3, retry_delay=1.0)
     def lock(self):
-        # SQL parameters only support %s format placeholders
+        # SQL 参数只支持 `%s` 形式的占位符
         cursor = self.db.execute_sql("SELECT GET_LOCK(%s, %s)", (self.lock_name, self.timeout))
         ret = cursor.fetchone()
         if ret[0] == 0:
@@ -816,7 +816,7 @@ class LLMFactories(DataBaseModel):
 
 
 class LLM(DataBaseModel):
-    # LLMs dictionary
+    # LLM 字典表
     llm_name = CharField(max_length=128, null=False, help_text="LLM name", index=True)
     model_type = CharField(max_length=128, null=False, help_text="LLM, Text Embedding, Image2Text, ASR", index=True)
     fid = CharField(max_length=128, null=False, help_text="LLM factory id", index=True)
@@ -971,10 +971,10 @@ class FileCommit(DataBaseModel):
     file_count = IntegerField(default=0, help_text="number of files in this commit")
     tree_state = LongTextField(null=True, help_text="JSON snapshot of the full folder tree at this commit")
     # ---- Artifact-commit extension ----
-    # Populated only for commits recorded via
+    # 仅在通过以下方式记录提交时填充：
     # ``FileCommitService.record_page_edit`` (i.e. artifact-page saves).
-    # For workspace file commits both fields stay null and the ``message``
-    # column carries the commit body.
+    # 对于工作区文件提交，这两个字段都保持为空，``message``
+    # 列则承载提交正文。
     title = CharField(max_length=255, null=True, help_text="commit title (artifact-page edits)")
     comments = TextField(null=True, help_text="commit body/description (artifact-page edits)")
 
@@ -994,7 +994,7 @@ class FileCommitItem(DataBaseModel):
     old_name = CharField(max_length=255, null=True, help_text="old file name (for rename)")
     new_name = CharField(max_length=255, null=True, help_text="new file name (for rename)")
     # ---- Artifact-commit extension ----
-    # Populated only for artifact-page saves recorded via
+    # 仅对以下方式记录的 artifact 页面保存进行填充：
     # ``FileCommitService.record_page_edit``.
     diff = LongTextField(null=True, help_text="pre-computed unified diff (artifact-page edits)")
     content_after_storage = CharField(max_length=16, null=True, help_text="'minio' | 'es' — where the post-save blob lives", index=True)
@@ -1005,15 +1005,15 @@ class FileCommitItem(DataBaseModel):
     class Meta:
         db_table = "file_commit_item"
         indexes = (
-            (("commit_id", "file_id"), True),  # unique composite index
+            (("commit_id", "file_id"), True),  # 唯一联合索引
         )
 
 
 # ``ArtifactCommit`` retired — artifact page history is now stored under
 # ``FileCommit`` + ``FileCommitItem`` via ``FileCommitService.record_page_edit``
 # (see the artifact-commit extension columns on those models above).
-# Pre-existing ``artifact_commit`` rows are intentionally left in place;
-# no code path reads them.
+# 旧有的 ``artifact_commit`` 行会被有意保留；
+# 当前没有任何代码路径会读取它们。
 
 
 class Task(DataBaseModel):
@@ -1219,13 +1219,13 @@ class Search(DataBaseModel):
             "similarity_threshold": 0.2,
             "vector_similarity_weight": 0.3,
             "use_kg": False,
-            # rerank settings
+            # rerank 设置
             "rerank_id": "",
             "top_k": 1024,
-            # chat settings
+            # chat 设置
             "summary": False,
             "chat_id": "",
-            # Leave it here for reference, don't need to set default values
+            # 这里只做参考展示，不需要设置默认值
             "llm_setting": {
                 # "temperature": 0.1,
                 # "top_p": 0.3,
@@ -1484,7 +1484,7 @@ def alter_db_rename_column(migrator, table_name, old_column_name, new_column_nam
     try:
         migrate(migrator.rename_column(table_name, old_column_name, new_column_name))
     except Exception:
-        # rename fail will lead to a weired error.
+        # 重命名失败会导致一些奇怪错误。
         # logging.critical(f"Failed to rename {settings.DATABASE_TYPE.upper()}.{table_name} column {old_column_name} to {new_column_name}, error: {ex}")
         pass
 
@@ -1528,7 +1528,7 @@ def ensure_model_indexes(migrator):
 
 def migrate_add_unique_email(migrator):
     """Deduplicates user emails and add UNIQUE constraint to email column (idempotent)"""
-    # step 0: check existing index state on user.email and prepare for unique constraint
+    # 第 0 步：检查 user.email 上现有索引状态，并为唯一约束做准备
     try:
         if settings.DATABASE_TYPE.upper() == "POSTGRES":
             cursor = DB.execute_sql("""
@@ -1542,8 +1542,8 @@ def migrate_add_unique_email(migrator):
                 logging.info("UNIQUE index on user.email already exists, skipping migration")
                 return
         else:
-            # Fetch the first index on email: tells us both the name and whether it's unique.
-            # non_unique=0 means unique, non_unique=1 means non-unique.
+            # 取出 email 上的第一个索引：可同时拿到索引名和是否唯一。
+            # non_unique=0 表示唯一索引，non_unique=1 表示非唯一索引。
             cursor = DB.execute_sql("""
                 SELECT index_name, non_unique
                 FROM information_schema.statistics
@@ -1558,18 +1558,18 @@ def migrate_add_unique_email(migrator):
                 if non_unique == 0:
                     logging.info("UNIQUE index on user.email already exists, skipping migration")
                     return
-                # Non-unique index exists (e.g. from old peewee index=True); drop it so
-                # the upcoming ADD UNIQUE INDEX does not hit MySQL error 1061 "Duplicate key name".
+                # 如果存在非唯一索引（例如旧版 peewee 的 index=True 产物），先删除，避免
+                # 后续 ADD UNIQUE INDEX 命中 MySQL 1061 “Duplicate key name”。
                 DB.execute_sql(f"ALTER TABLE `user` DROP INDEX `{index_name}`")
                 logging.info(f"Dropped non-unique index '{index_name}' on user.email before adding unique index")
     except Exception as ex:
         logging.warning(f"Failed to check/prepare email index on user table: {ex}, continuing with migration")
 
-    # step 1: rename duplicate rows so the UNIQUE constraint can be applied
+    # 第 1 步：重命名重复行，确保可以应用 UNIQUE 约束
     try:
         duplicates = User.select(User.email).group_by(User.email).having(fn.COUNT(User.id) > 1).tuples()
         for (dup_email,) in duplicates:
-            # Keep the superuser row, or the oldest row if there is no superuser
+            # 优先保留超级用户那行；如果没有超级用户，就保留最早的一行
             rows = list(User.select(User.id).where(User.email == dup_email).order_by(User.is_superuser.desc(), User.create_time.asc()).tuples())
             for (uid,) in rows[1:]:
                 new_email = f"{dup_email}_DUPLICATE_{uid[:8]}"
@@ -1579,12 +1579,12 @@ def migrate_add_unique_email(migrator):
         logging.critical("Failed to deduplicate user.email before adding UNIQUE constraint: %s", ex)
         return
 
-    # step 2: add UNIQUE index via migrator
+    # 第 2 步：通过 migrator 添加 UNIQUE 索引
     try:
         migrate(migrator.add_index("user", ("email",), unique=True))
     except (OperationalError, ProgrammingError) as ex:
         msg = str(ex)
-        # MySQL 1061 "Duplicate key name" or PostgreSQL "already exists" -> already migrated
+        # MySQL 1061 “Duplicate key name” 或 PostgreSQL “already exists” 说明已迁移过
         if "1061" in msg or "Duplicate key name" in msg or "already exists" in msg.lower():
             pass
         else:
@@ -1789,7 +1789,7 @@ def migrate_db():
     alter_db_add_column(migrator, "api_4_conversation", "name", CharField(max_length=255, null=True, help_text="conversation name", index=False))
     alter_db_add_column(migrator, "api_4_conversation", "exp_user_id", CharField(max_length=255, null=True, help_text="exp_user_id", index=True))
     alter_db_add_column(migrator, "sync_logs", "task_type", CharField(max_length=32, null=False, default="sync", index=True))
-    # Migrate system_settings.value from CharField to TextField for longer sandbox configs
+    # 将 system_settings.value 从 CharField 迁移为 TextField，以支持更长的 sandbox 配置
     alter_db_column_type(migrator, "system_settings", "value", TextField(null=False, help_text="Configuration value (JSON, string, etc.)"))
     alter_db_add_column(migrator, "document", "content_hash", CharField(max_length=32, null=True, help_text="xxhash128 of document content for change detection", default="", index=True))
     alter_db_add_column(migrator, "user_canvas_version", "release", BooleanField(null=False, help_text="is released", default=False, index=True))
@@ -1808,12 +1808,12 @@ def migrate_db():
     alter_db_add_column(migrator, "file_commit_item", "content_after_location", CharField(max_length=512, null=True))
     alter_db_add_column(migrator, "file_commit_item", "slug_kwd", CharField(max_length=512, null=True, index=True))
     alter_db_add_column(migrator, "file_commit_item", "page_type_kwd", CharField(max_length=32, null=True, index=True))
-    # Drop both the explicit "idx_*" name from later migrations AND the
-    # Peewee-auto-derived "<table-as-classname>_<col1>_<col2>" name from the
-    # original TenantModelInstance definition (commit dc4b82523). Databases
-    # created before #15460 dropped the model's `indexes = ((...,), True)`
-    # tuple still carry the auto-named compound unique index, which makes a
-    # second instance with an empty api_key (e.g. Ollama) fail with
+    # 同时删除后续迁移里显式命名的 `idx_*` 索引，以及
+    # Peewee 自动推导出的 `<table-as-classname>_<col1>_<col2>` 形式索引名，
+    # 这些都来自最初的 TenantModelInstance 定义（commit dc4b82523）。
+    # 在 #15460 删除模型 `indexes = ((...,), True)` 之前创建的数据库，
+    # 仍然保留着自动命名的联合唯一索引，这会导致
+    # 第二个 api_key 为空的实例（例如 Ollama）创建失败，并报出
     # "Duplicate entry ... for key 'tenantmodelinstance_api_key_provider_id'"
     # — see #15699.
     legacy_indexes = [
@@ -1833,7 +1833,7 @@ def migrate_db():
         except Exception as ex:
             logging.critical(f"Failed to drop index {index_name} on {table_name}: {ex}")
     logging.disable(logging.NOTSET)
-    # this is after re-enabling logging to allow logging changed user emails
+    # 这里在重新启用日志之后执行，便于记录被修改过的用户邮箱
     migrate_add_unique_email(migrator)
     migrate_model_type_names()
     ensure_model_indexes(migrator)

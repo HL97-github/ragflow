@@ -34,10 +34,10 @@
 
 
 """
-Document Metadata Service
+文档元数据服务。
 
-Manages document-level metadata storage in ES/Infinity.
-This is the SOLE source of truth for document metadata - MySQL meta_fields column has been removed.
+负责在 ES/Infinity 中存储与管理文档级元数据。
+这是文档元数据唯一的事实来源，MySQL 中的 meta_fields 列已移除。
 """
 
 import json
@@ -54,11 +54,10 @@ from common.doc_store.doc_store_base import OrderByExpr
 
 
 def _es_response_total(response: Any) -> Optional[int]:
-    """Extract the exact total hit count from an ES search response.
+    """从 ES 搜索响应中提取精确的命中总数。
 
-    Returns ``None`` when the field is missing or in an unexpected shape
-    — callers should treat that as "cannot verify" rather than "no
-    overflow".
+    当字段缺失或结构不符合预期时返回 ``None``；调用方应将其视为
+    “无法确认”，而不是“没有超限”。
     """
     if not isinstance(response, dict):
         try:
@@ -78,7 +77,7 @@ def _es_response_total(response: Any) -> Optional[int]:
         if isinstance(value, float):
             return int(value)
     elif isinstance(total, int):
-        # Legacy shape: some clients return the count directly.
+        # 兼容旧格式：某些客户端会直接返回计数值。
         return total
     return None
 
@@ -86,31 +85,31 @@ def _es_response_total(response: Any) -> Optional[int]:
 class DocMetadataService:
     """文档级 metadata 在向量库中的索引读写。"""
 
-    """Service for managing document metadata in ES/Infinity"""
+    """在 ES/Infinity 中管理文档元数据的服务。"""
 
     @staticmethod
     def _get_doc_meta_index_name(tenant_id: str) -> str:
         """
-        Get the index name for document metadata.
+        获取文档元数据索引名称。
 
-        Args:
-            tenant_id: Tenant ID
+        参数：
+            tenant_id: 租户 ID
 
-        Returns:
-            Index name for document metadata
+        返回：
+            文档元数据索引名称
         """
         return f"ragflow_doc_meta_{tenant_id}"
 
     @staticmethod
     def _extract_metadata(flat_meta: Dict) -> Dict:
         """
-        Extract metadata from ES/Infinity document format.
+        从 ES/Infinity 文档格式中提取元数据。
 
-        Args:
-            flat_meta: Raw document from ES/Infinity with meta_fields field
+        参数：
+            flat_meta: 来自 ES/Infinity、带有 meta_fields 字段的原始文档
 
-        Returns:
-            Simple metadata dictionary
+        返回：
+            简化后的元数据字典
         """
         if not flat_meta or not isinstance(flat_meta, dict):
             return {}
@@ -119,7 +118,7 @@ class DocMetadataService:
         if not meta_fields:
             return {}
 
-        # Parse JSON string if needed
+        # 如有需要，解析 JSON 字符串
         if isinstance(meta_fields, str):
             import json
 
@@ -128,7 +127,7 @@ class DocMetadataService:
             except json.JSONDecodeError:
                 return {}
 
-        # Already a dict, return as-is
+        # 已经是字典，直接返回
         if isinstance(meta_fields, dict):
             return meta_fields
 
@@ -137,50 +136,50 @@ class DocMetadataService:
     @staticmethod
     def _extract_doc_id(doc: Dict, hit: Dict = None) -> str:
         """
-        Extract document ID from various formats.
+        从多种格式中提取文档 ID。
 
-        Args:
-            doc: Document dictionary (from DataFrame or list format)
-            hit: Hit dictionary (from ES format with _id field)
+        参数：
+            doc: 文档字典（来自 DataFrame 或列表格式）
+            hit: 命中字典（来自带 _id 字段的 ES 格式）
 
-        Returns:
-            Document ID or empty string
+        返回：
+            文档 ID，若不存在则返回空字符串
         """
         if hit:
-            # ES format: doc is in _source, id is in _id
+            # ES 格式：文档内容在 _source 中，ID 在 _id 中
             return hit.get("_id", "")
-        # DataFrame or list format: check multiple possible fields
+        # DataFrame 或列表格式：检查多个可能的字段
         return doc.get("doc_id") or doc.get("_id") or doc.get("id", "")
 
     @classmethod
     def _iter_search_results(cls, results):
         """
-        Iterate over search results in various formats (DataFrame, ES, OceanBase, list).
+        遍历多种格式的搜索结果（DataFrame、ES、OceanBase、list）。
 
-        Yields:
-            Tuple of (doc_id, doc_dict) for each document
+        生成：
+            每个文档对应的 (doc_id, doc_dict) 元组
 
-        Args:
-            results: Search results from ES/Infinity/OceanBase in any format
+        参数：
+            results: 任意格式的 ES/Infinity/OceanBase 搜索结果
         """
-        # Handle tuple return from Infinity: (DataFrame, int)
-        # Check this FIRST because pandas DataFrames also have __getitem__
+        # 处理 Infinity 返回的元组：(DataFrame, int)
+        # 先检查这一分支，因为 pandas DataFrame 也实现了 __getitem__
         if isinstance(results, tuple) and len(results) == 2:
-            results = results[0]  # Extract DataFrame from tuple
+            results = results[0]  # 从元组中取出 DataFrame
 
-        # Check if results is a pandas DataFrame (from Infinity)
+        # 检查结果是否为 pandas DataFrame（来自 Infinity）
         if hasattr(results, "iterrows"):
-            # Handle pandas DataFrame - use iterrows() to iterate over rows
+            # 处理 pandas DataFrame，使用 iterrows() 遍历各行
             for _, row in results.iterrows():
-                doc = dict(row)  # Convert Series to dict
+                doc = dict(row)  # 将 Series 转为 dict
                 doc_id = cls._extract_doc_id(doc)
                 if doc_id:
                     yield doc_id, doc
 
-        # Check if ES format (has 'hits' key)
-        # Note: ES returns ObjectApiResponse which is dict-like but not isinstance(dict)
+        # 检查是否为 ES 格式（带有 'hits' 键）
+        # 注意：ES 返回的 ObjectApiResponse 类似 dict，但不满足 isinstance(dict)
         elif hasattr(results, "get") and "hits" in results:
-            # ES format: {"hits": {"hits": [{"_source": {...}, "_id": "..."}]}}
+            # ES 格式：{"hits": {"hits": [{"_source": {...}, "_id": "..."}]}}
             hits = results.get("hits", {}).get("hits", [])
             for hit in hits:
                 doc = hit.get("_source", {})
@@ -188,7 +187,7 @@ class DocMetadataService:
                 if doc_id:
                     yield doc_id, doc
 
-        # Handle list of dicts or other formats
+        # 处理由 dict 组成的列表或其他格式
         elif isinstance(results, list):
             for res in results:
                 if isinstance(res, dict):
@@ -201,9 +200,9 @@ class DocMetadataService:
                     if doc_id:
                         yield doc_id, doc
 
-        # Check if OceanBase SearchResult format
+        # 检查是否为 OceanBase SearchResult 格式
         elif hasattr(results, "chunks") and hasattr(results, "total"):
-            # OceanBase format: SearchResult(total=int, chunks=[{...}, {...}])
+            # OceanBase 格式：SearchResult(total=int, chunks=[{...}, {...}])
             for doc in results.chunks:
                 doc_id = cls._extract_doc_id(doc)
                 if doc_id:
@@ -212,15 +211,15 @@ class DocMetadataService:
     @classmethod
     def _search_metadata(cls, kb_id: str, condition: Dict = None):
         """
-        Common search logic for metadata queries.
-        Uses pagination internally to retrieve data from the index.
+        元数据查询的通用搜索逻辑。
+        内部使用分页从索引中拉取数据。
 
-        Args:
-            kb_id: Knowledge base ID
-            condition: Optional search condition (defaults to {"kb_id": kb_id})
+        参数：
+            kb_id: 知识库 ID
+            condition: 可选搜索条件（默认是 {"kb_id": kb_id}）
 
-        Returns:
-            Search results from ES/Infinity, or empty list if index doesn't exist
+        返回：
+            来自 ES/Infinity 的搜索结果；若索引不存在则返回空列表
         """
         kb = Knowledgebase.get_by_id(kb_id)
         if not kb:
@@ -229,7 +228,7 @@ class DocMetadataService:
         tenant_id = kb.tenant_id
         index_name = cls._get_doc_meta_index_name(tenant_id)
 
-        # Check if metadata index exists, create if it doesn't
+        # 检查元数据索引是否存在，不存在则创建
         if not settings.docStoreConn.index_exist(index_name, ""):
             logging.debug(f"Metadata index {index_name} does not exist, creating it")
             result = settings.docStoreConn.create_doc_meta_idx(index_name)
@@ -241,7 +240,7 @@ class DocMetadataService:
         if condition is None:
             condition = {"kb_id": kb_id}
 
-        # Add sort by id for ES to enable search_after on large data
+        # 对 ES 增加按 id 排序，便于大数据量场景使用 search_after
         order_by = OrderByExpr()
         if not settings.DOC_ENGINE_INFINITY:
             order_by.asc("id")
@@ -263,38 +262,38 @@ class DocMetadataService:
                 knowledgebase_ids=[kb_id],
             )
 
-            # Handle different result formats
+            # 处理不同的结果格式
             if results is None:
                 break
 
-            # Extract docs from results
+            # 从结果中提取文档
             page_docs = []
-            total_count = None  # Used for Infinity to determine if more results exist
+            total_count = None  # Infinity 用它判断是否还有更多结果
 
-            # Check for Infinity format first (DataFrame, total) tuple
+            # 先检查 Infinity 格式的 (DataFrame, total) 元组
             if isinstance(results, tuple) and len(results) == 2:
                 df, total_count = results
                 if hasattr(df, "iterrows"):
-                    # Pandas DataFrame from Infinity
+                    # 来自 Infinity 的 Pandas DataFrame
                     page_docs = df.to_dict("records")
                 else:
                     page_docs = list(df) if df else []
-            # Check for ES format (dict with 'hits' key)
+            # 检查是否为 ES 格式（带 'hits' 键的 dict）
             elif hasattr(results, "get") and "hits" in results:
                 hits_obj = results.get("hits", {})
                 hits = hits_obj.get("hits", [])
                 page_docs = []
                 for hit in hits:
                     doc = hit.get("_source", {})
-                    doc["id"] = hit.get("_id", "")  # Add _id as 'id' for _extract_doc_id to work
+                    doc["id"] = hit.get("_id", "")  # 将 _id 补成 'id'，便于 _extract_doc_id 正常工作
                     page_docs.append(doc)
-                # Extract total count from ES response
+                # 从 ES 响应中提取总数
                 total_hits = hits_obj.get("total", {})
                 if isinstance(total_hits, dict):
                     total_count = total_hits.get("value", len(page_docs))
                 else:
                     total_count = total_hits if total_hits else len(page_docs)
-            # Handle list/iterable results
+            # 处理列表或可迭代结果
             elif hasattr(results, "__iter__") and not isinstance(results, dict):
                 page_docs = list(results)
             else:
@@ -306,13 +305,13 @@ class DocMetadataService:
             all_results.extend(page_docs)
             page += 1
 
-            # Determine if there are more results to fetch
-            # For Infinity: use total_count if available
+            # 判断是否还有更多结果需要继续拉取
+            # 对 Infinity：若 total_count 可用则使用它
             if total_count is not None:
                 if len(all_results) >= total_count:
                     break
             else:
-                # For ES or other: check if we got fewer than page_size
+                # 对 ES 或其他引擎：若本页少于 page_size，则说明已拉取完
                 if len(page_docs) < page_size:
                     break
 
@@ -322,17 +321,17 @@ class DocMetadataService:
     @classmethod
     def _split_combined_values(cls, meta_fields: Dict) -> Dict:
         """
-        Post-process metadata to split combined values by common delimiters.
+        对元数据做后处理，按常见分隔符拆分合并值。
 
-        For example: "关羽、孙权、张辽" -> ["关羽", "孙权", "张辽"]
-        This fixes LLM extraction where multiple values are extracted as one combined value.
-        Also removes duplicates after splitting.
+        例如："关羽、孙权、张辽" -> ["关羽", "孙权", "张辽"]
+        这用于修正 LLM 抽取时把多个值合并成一个字符串的情况，
+        并在拆分后去重。
 
-        Args:
-            meta_fields: Metadata dictionary
+        参数：
+            meta_fields: 元数据字典
 
-        Returns:
-            Processed metadata with split values
+        返回：
+            拆分处理后的元数据
         """
         if not meta_fields or not isinstance(meta_fields, dict):
             return meta_fields
@@ -340,24 +339,24 @@ class DocMetadataService:
         processed = {}
         for key, value in meta_fields.items():
             if isinstance(value, list):
-                # Process each item in the list
+                # 处理列表中的每个元素
                 new_values = []
                 for item in value:
                     if isinstance(item, str):
-                        # Split by common delimiters: Chinese comma (、), regular comma (,), pipe (|), semicolon (;), Chinese semicolon (；)
-                        # Also handle mixed delimiters and spaces
+                        # 按常见分隔符拆分：顿号（、）、逗号（,）、竖线（|）、分号（;）和中文分号（；）
+                        # 同时处理混合分隔符与空白字符
                         split_items = re.split(r"[、,，;；|]+", item.strip())
-                        # Trim whitespace and filter empty strings
+                        # 去掉首尾空白并过滤空字符串
                         split_items = [s.strip() for s in split_items if s.strip()]
                         if split_items:
                             new_values.extend(split_items)
                         else:
-                            # Keep original if no split happened
+                            # 如果没有发生拆分，则保留原值
                             new_values.append(item)
                     else:
                         new_values.append(item)
-                # Remove duplicates while preserving order.
-                # Use string-based dedupe to support unhashable values (e.g. dict entries).
+                # 去重并保持原始顺序。
+                # 使用基于字符串的去重方式，以支持不可哈希值（如字典项）。
                 processed[key] = dedupe_list(new_values)
             else:
                 processed[key] = value
@@ -370,17 +369,17 @@ class DocMetadataService:
     @DB.connection_context()
     def insert_document_metadata(cls, doc_id: str, meta_fields: Dict) -> bool:
         """
-        Insert document metadata into ES/Infinity.
+        将文档元数据写入 ES/Infinity。
 
-        Args:
-            doc_id: Document ID
-            meta_fields: Metadata dictionary
+        参数：
+            doc_id: 文档 ID
+            meta_fields: 元数据字典
 
-        Returns:
-            True if successful, False otherwise
+        返回：
+            成功返回 True，否则返回 False
         """
         try:
-            # Get document with tenant_id (need to join with Knowledgebase)
+            # 获取带 tenant_id 的文档（需要关联 Knowledgebase）
             doc_query = Document.select(Document, Knowledgebase.tenant_id).join(Knowledgebase, on=(Knowledgebase.id == Document.kb_id)).where(Document.id == doc_id)
 
             doc = doc_query.first()
@@ -388,36 +387,36 @@ class DocMetadataService:
                 logging.warning(f"Document {doc_id} not found for metadata insertion")
                 return False
 
-            # Extract document fields
-            doc_obj = doc  # This is the Document object
-            tenant_id = doc.knowledgebase.tenant_id  # Get tenant_id from joined Knowledgebase
+            # 提取文档字段
+            doc_obj = doc  # 这是 Document 对象
+            tenant_id = doc.knowledgebase.tenant_id  # 从关联出来的 Knowledgebase 中获取 tenant_id
             kb_id = doc_obj.kb_id
 
-            # Prepare metadata document
+            # 组装元数据文档
             doc_meta = {
                 "id": doc_obj.id,
                 "kb_id": kb_id,
             }
 
-            # Store metadata as JSON object in meta_fields column (same as MySQL structure)
+            # 将元数据以 JSON 对象形式存入 meta_fields 字段（与 MySQL 结构一致）
             if meta_fields:
-                # Post-process to split combined values by common delimiters
+                # 后处理：按常见分隔符拆分合并值
                 meta_fields = cls._split_combined_values(meta_fields)
                 doc_meta["meta_fields"] = meta_fields
             else:
                 doc_meta["meta_fields"] = {}
 
-            # Ensure index/table exists (per-tenant for both ES and Infinity)
+            # 确保索引/表存在（ES 和 Infinity 都按租户隔离）
             index_name = cls._get_doc_meta_index_name(tenant_id)
 
-            # Check if table exists
+            # 检查表是否存在
             table_exists = settings.docStoreConn.index_exist(index_name, kb_id)
             logging.debug(f"Metadata table exists check: {index_name} -> {table_exists}")
 
-            # Create index if it doesn't exist
+            # 若不存在则创建索引
             if not table_exists:
                 logging.debug(f"Creating metadata table: {index_name}")
-                # Both ES and Infinity now use per-tenant metadata tables
+                # ES 和 Infinity 现在都使用按租户划分的元数据表
                 result = settings.docStoreConn.create_doc_meta_idx(index_name)
                 logging.debug(f"Table creation result: {result}")
                 if result is False:
@@ -426,24 +425,24 @@ class DocMetadataService:
             else:
                 logging.debug(f"Metadata table already exists: {index_name}")
 
-            # Insert into ES/Infinity
+            # 写入 ES/Infinity
             result = settings.docStoreConn.insert([doc_meta], index_name, kb_id)
 
             if result:
                 logging.error(f"Failed to insert metadata for document {doc_id}: {result}")
                 return False
-            # Force refresh so metadata is immediately searchable.
-            # Both Elasticsearch and OpenSearch backends expose refresh_idx;
-            # Infinity does not need a manual refresh.
+            # 强制刷新，使元数据能被立即检索到。
+            # Elasticsearch 和 OpenSearch 后端都暴露了 refresh_idx；
+            # Infinity 不需要手动刷新。
             if not settings.DOC_ENGINE_INFINITY:
                 refresh_idx = getattr(settings.docStoreConn, "refresh_idx", None)
                 if callable(refresh_idx):
                     if refresh_idx(index_name):
                         logging.debug(f"Refreshed metadata index: {index_name}")
                     else:
-                        # A failed refresh can leave just-inserted metadata
-                        # invisible to subsequent reads; surface it so operators
-                        # can correlate stale-read complaints with the cause.
+                        # 刷新失败会导致刚插入的元数据
+                        # 在后续读取中不可见；记录出来便于运维排查
+                        # 把“读到旧数据”的投诉与具体原因关联起来。
                         logging.warning(f"Failed to refresh metadata index {index_name} on backend {type(settings.docStoreConn).__name__}; metadata may not be immediately searchable")
                 else:
                     logging.debug(f"Backend {type(settings.docStoreConn).__name__} has no refresh_idx; skipping")
@@ -459,20 +458,20 @@ class DocMetadataService:
     @DB.connection_context()
     def update_document_metadata(cls, doc_id: str, meta_fields: Dict) -> bool:
         """
-        Update document metadata in ES/Infinity.
+        在 ES/Infinity 中更新文档元数据。
 
-        For Elasticsearch: Uses partial update to directly update the meta_fields field.
-        For Infinity: Falls back to delete+insert (Infinity doesn't support partial updates well).
+        对 Elasticsearch：使用局部更新，直接更新 `meta_fields` 字段。
+        对 Infinity：回退为 delete+insert（Infinity 对局部更新支持较弱）。
 
-        Args:
-            doc_id: Document ID
-            meta_fields: Metadata dictionary
+        参数：
+            doc_id: 文档 ID
+            meta_fields: 元数据字典
 
-        Returns:
-            True if successful, False otherwise
+        返回：
+            成功返回 True，否则返回 False
         """
         try:
-            # Get document with tenant_id
+            # 获取包含 tenant_id 的文档
             doc_query = Document.select(Document, Knowledgebase.tenant_id).join(Knowledgebase, on=(Knowledgebase.id == Document.kb_id)).where(Document.id == doc_id)
 
             doc = doc_query.first()
@@ -480,23 +479,23 @@ class DocMetadataService:
                 logging.warning(f"Document {doc_id} not found for metadata update")
                 return False
 
-            # Extract fields
+            # 提取字段
             doc_obj = doc
             tenant_id = doc.knowledgebase.tenant_id
             kb_id = doc_obj.kb_id
             index_name = cls._get_doc_meta_index_name(tenant_id)
 
-            # Post-process to split combined values
+            # 后处理：拆分组合值
             processed_meta = cls._split_combined_values(meta_fields)
 
             logging.debug(f"[update_document_metadata] Updating doc_id: {doc_id}, kb_id: {kb_id}, meta_fields: {processed_meta}")
 
-            # For Elasticsearch, use efficient partial update
+            # 对 Elasticsearch，使用更高效的局部更新
             if not settings.DOC_ENGINE_INFINITY and not settings.DOC_ENGINE_OCEANBASE:
-                # Check if index exists first
+                # 先检查索引是否存在
                 index_exists = settings.docStoreConn.index_exist(index_name, "")
                 if not index_exists:
-                    # Index doesn't exist - create it and insert directly
+                    # 索引不存在：先创建，再直接插入
                     logging.debug(f"[update_document_metadata] Index {index_name} does not exist, creating and inserting")
                     result = settings.docStoreConn.create_doc_meta_idx(index_name)
                     if result is False:
@@ -504,32 +503,32 @@ class DocMetadataService:
                         return False
                     return cls.insert_document_metadata(doc_id, processed_meta)
 
-                # Index exists - check if document exists
+                # 索引已存在：继续检查文档是否存在
                 try:
                     doc_exists = settings.docStoreConn.get(doc_id, index_name, [kb_id])
                     if doc_exists:
-                        # Document exists - replace meta_fields entirely.
-                        # Using update with a `doc` body would deep-merge the meta_fields
-                        # object and retain old keys that should be removed, so we delegate
-                        # to a backend-provided scripted assignment that fully overwrites it.
+                        # 文档已存在：整体替换 meta_fields。
+                        # 若使用带 `doc` 的 update，会对 meta_fields 做深度合并
+                        # 导致本应删除的旧键被保留，因此这里委托给后端
+                        # 提供的脚本赋值逻辑，以保证完整覆盖。
                         replace_meta_fields = getattr(settings.docStoreConn, "replace_meta_fields", None)
                         if callable(replace_meta_fields) and replace_meta_fields(index_name, doc_id, processed_meta):
                             logging.debug(f"Successfully updated metadata for document {doc_id} via {type(settings.docStoreConn).__name__}.replace_meta_fields")
                             return True
                         logging.warning(f"replace_meta_fields unavailable or failed on backend {type(settings.docStoreConn).__name__}; falling back to delete+insert")
-                        # Mirror the Infinity fallback below so a failed scripted
-                        # replace still guarantees full overwrite semantics rather
-                        # than leaking through the "document not found" branch.
+                        # 与下面 Infinity 的回退逻辑保持一致；若脚本替换失败，
+                        # 仍要保证完整覆盖语义，而不是
+                        # 误落入“文档不存在”的处理分支。
                         cls.delete_document_metadata(doc_id, kb_id, tenant_id)
                         return cls.insert_document_metadata(doc_id, processed_meta)
                 except Exception as e:
                     logging.debug(f"Document {doc_id} not found in index, will insert: {e}")
 
-                # Document doesn't exist - insert new
+                # 文档不存在：插入新记录
                 logging.debug(f"[update_document_metadata] Document {doc_id} not found, inserting new")
                 return cls.insert_document_metadata(doc_id, processed_meta)
 
-            # For Infinity or as fallback: use delete+insert
+            # 对 Infinity 或作为兜底方案：使用 delete+insert
             logging.debug(f"[update_document_metadata] Using delete+insert method for doc_id: {doc_id}")
             cls.delete_document_metadata(doc_id, kb_id, tenant_id)
             return cls.insert_document_metadata(doc_id, processed_meta)
@@ -542,22 +541,22 @@ class DocMetadataService:
     @DB.connection_context()
     def delete_document_metadata(cls, doc_id: str, kb_id: str, tenant_id: str = None) -> bool:
         """
-        Delete document metadata from ES/Infinity.
-        Also drops the metadata table if it becomes empty (efficiently).
-        If document has no metadata in the table, this is a no-op.
+        从 ES/Infinity 删除文档元数据。
+        若元数据表在删除后为空，也会高效地将其删除。
+        如果该文档在表中没有元数据，则这是一次空操作。
 
-        Args:
-            doc_id: Document ID
-            kb_id: Knowledge base ID
-            tenant_id: Tenant ID, if not provided, get it from kb_id
+        参数：
+            doc_id: 文档 ID
+            kb_id: 知识库 ID
+            tenant_id: 租户 ID；若未提供，则从 kb_id 反查
 
-        Returns:
-            True if successful (or no metadata to delete), False otherwise
+        返回：
+            成功返回 True（包括本就无元数据可删的情况），否则返回 False
         """
         try:
             logging.debug(f"[METADATA DELETE] Starting metadata deletion for document: {doc_id}")
 
-            # Get tenant_id from kb_id if not provided
+            # 如果未提供 tenant_id，则从 kb_id 反查
             if tenant_id is None:
                 kb = Knowledgebase.get_or_none(Knowledgebase.id == kb_id)
                 if not kb:
@@ -568,37 +567,37 @@ class DocMetadataService:
             index_name = cls._get_doc_meta_index_name(tenant_id)
             logging.debug(f"[delete_document_metadata] Deleting doc_id: {doc_id}, kb_id: {kb_id}, index: {index_name}")
 
-            # Check if metadata table exists before attempting deletion
-            # This is the key optimization - no table = no metadata = nothing to delete
+            # 删除前先检查元数据表是否存在
+            # 这是关键优化：没有表就没有元数据，也就无需删除
             if not settings.docStoreConn.index_exist(index_name, ""):
                 logging.debug(f"Metadata table {index_name} does not exist, skipping metadata deletion for document {doc_id}")
-                return True  # No metadata to delete is considered success
+                return True  # 没有元数据可删也视为成功
 
-            # Try to get the metadata to confirm it exists before deleting
-            # This is more efficient than attempting delete on non-existent records
+            # 删除前先尝试读取元数据，确认其确实存在
+            # 这比直接删除不存在的记录更高效
             try:
                 existing_metadata = settings.docStoreConn.get(
                     doc_id,
                     index_name,
-                    [""],  # Empty list for metadata tables
+                    [""],  # 元数据表使用空列表
                 )
                 logging.debug(f"[METADATA DELETE] Get result: {existing_metadata is not None}")
                 if not existing_metadata:
                     logging.debug(f"[METADATA DELETE] Document {doc_id} has no metadata in table, skipping deletion")
                     return True  # No metadata to delete is success
             except Exception as e:
-                # If get fails, document might not exist in metadata table, which is fine
+                # 如果 get 失败，可能只是元数据表里没有该文档，这没关系
                 logging.error(f"[METADATA DELETE] Get failed: {e}")
-                # Continue to check/drop table if needed
+                # 如有需要，继续执行检查/删表逻辑
 
-            # Delete from ES/Infinity (only if metadata exists)
-            # For metadata tables, pass kb_id for the delete operation
-            # The delete() method will detect it's a metadata table and skip the kb_id filter
+            # 从 ES/Infinity 删除（仅在元数据存在时执行）
+            # 对元数据表，删除时仍传入 kb_id
+            # delete() 会识别这是元数据表，并跳过 kb_id 过滤
             logging.debug(f"[METADATA DELETE] Deleting metadata with condition: {{'id': '{doc_id}'}}")
             deleted_count = settings.docStoreConn.delete(
                 {"id": doc_id},
                 index_name,
-                kb_id,  # Pass actual kb_id (delete() will handle metadata tables correctly)
+                kb_id,  # 传入真实 kb_id（delete() 会正确处理元数据表）
             )
             logging.debug(f"[METADATA DELETE] Deleted count: {deleted_count}")
             return True
@@ -610,29 +609,29 @@ class DocMetadataService:
     @classmethod
     def _drop_empty_metadata_table(cls, index_name: str, tenant_id: str) -> None:
         """
-        Check if metadata table is empty and drop it if so.
-        Uses optimized count query instead of full search.
-        This prevents accumulation of empty metadata tables.
+        检查元数据表是否为空；若为空则将其删除。
+        这里使用优化后的 count 查询，而不是全量搜索。
+        这样可以避免空元数据表不断堆积。
 
-        Args:
-            index_name: Metadata table/index name
-            tenant_id: Tenant ID
+        参数：
+            index_name: 元数据表/索引名称
+            tenant_id: 租户 ID
         """
         try:
             logging.debug(f"[DROP EMPTY TABLE] Starting empty table check for: {index_name}")
 
-            # Check if table exists first (cheap operation)
+            # 先检查表是否存在（低成本操作）
             if not settings.docStoreConn.index_exist(index_name, ""):
                 logging.debug(f"[DROP EMPTY TABLE] Metadata table {index_name} does not exist, skipping")
                 return
 
             logging.debug(f"[DROP EMPTY TABLE] Table {index_name} exists, checking if empty...")
 
-            # Use the backend-native count primitive when available (ES + OS).
-            # No need to refresh since delete operation already uses refresh=True.
-            # The invocation lives inside the try/except so a future backend
-            # whose count_idx raises (instead of returning the -1 sentinel)
-            # still falls through to the search-based empty-table check.
+            # 若后端提供原生 count 能力（ES + OS），优先使用。
+            # 无需额外 refresh，因为删除操作本身已经使用了 refresh=True。
+            # 该调用放在 try/except 内，这样未来若某个后端
+            # 的 count_idx 抛异常（而不是返回 -1 哨兵值），
+            # 仍会回退到基于 search 的空表检查。
             count_idx = getattr(settings.docStoreConn, "count_idx", None)
             try:
                 count_value = count_idx(index_name) if callable(count_idx) else -1
@@ -642,7 +641,7 @@ class DocMetadataService:
                 is_empty = count_value == 0
             except Exception as e:
                 logging.warning(f"[DROP EMPTY TABLE] Count API failed, falling back to search: {e}")
-                # Fallback to search if count fails
+                # 如果 count 失败，则回退到 search
                 results = settings.docStoreConn.search(
                     select_fields=["id"],
                     highlight_fields=[],
@@ -650,27 +649,27 @@ class DocMetadataService:
                     match_expressions=[],
                     order_by=OrderByExpr(),
                     offset=0,
-                    limit=1,  # Only need 1 result to know if table is non-empty
+                    limit=1,  # 只需 1 条结果即可判断表是否非空
                     index_names=index_name,
-                    knowledgebase_ids=[""],  # Metadata tables don't filter by KB
+                    knowledgebase_ids=[""],  # 元数据表不按 KB 过滤
                 )
 
                 logging.debug(f"[DROP EMPTY TABLE] Search results type: {type(results)}, results: {results}")
 
-                # Check if empty based on return type (fallback search only)
+                # 根据返回类型判断是否为空（仅用于 search 回退路径）
                 if isinstance(results, tuple) and len(results) == 2:
-                    # Infinity returns (DataFrame, int)
+                    # Infinity 返回 (DataFrame, int)
                     df, total = results
                     logging.debug(f"[DROP EMPTY TABLE] Infinity format - total: {total}, df length: {len(df) if hasattr(df, '__len__') else 'N/A'}")
                     is_empty = total == 0 or (hasattr(df, "__len__") and len(df) == 0)
                 elif hasattr(results, "get") and "hits" in results:
-                    # ES format - MUST check this before hasattr(results, '__len__')
-                    # because ES response objects also have __len__
+                    # ES 格式：必须在 hasattr(results, '__len__') 之前先判断
+                    # 因为 ES 响应对象同样实现了 __len__
                     total = results.get("hits", {}).get("total", {})
                     hits = results.get("hits", {}).get("hits", [])
 
-                    # ES 7.x+: total is a dict like {'value': 0, 'relation': 'eq'}
-                    # ES 6.x: total is an int
+                    # ES 7.x+：total 是类似 {'value': 0, 'relation': 'eq'} 的字典
+                    # ES 6.x：total 是整数
                     if isinstance(total, dict):
                         total_count = total.get("value", 0)
                     else:
@@ -679,7 +678,7 @@ class DocMetadataService:
                     logging.debug(f"[DROP EMPTY TABLE] ES format - total: {total_count}, hits count: {len(hits)}")
                     is_empty = total_count == 0 or len(hits) == 0
                 elif hasattr(results, "__len__"):
-                    # DataFrame or list (check this AFTER ES format)
+                    # DataFrame 或 list（需放在 ES 格式判断之后）
                     result_len = len(results)
                     logging.debug(f"[DROP EMPTY TABLE] List/DataFrame format - length: {result_len}")
                     is_empty = result_len == 0
@@ -695,23 +694,23 @@ class DocMetadataService:
                 logging.debug(f"[DROP EMPTY TABLE] Metadata table {index_name} still has documents, keeping it")
 
         except Exception as e:
-            # Log but don't fail - metadata deletion was successful
+            # 记录日志但不视为失败，因为元数据删除本身已经成功
             logging.error(f"[DROP EMPTY TABLE] Failed to check/drop empty metadata table {index_name}: {e}")
 
     @classmethod
     @DB.connection_context()
     def get_document_metadata(cls, doc_id: str) -> Dict:
         """
-        Get document metadata from ES/Infinity.
+        从 ES/Infinity 获取文档元数据。
 
-        Args:
-            doc_id: Document ID
+        参数：
+            doc_id: 文档 ID
 
-        Returns:
-            Metadata dictionary, empty dict if not found
+        返回：
+            文档元数据字典；若不存在则返回空字典
         """
         try:
-            # Get document with tenant_id
+            # 获取包含 tenant_id 的文档
             doc_query = Document.select(Document, Knowledgebase.tenant_id).join(Knowledgebase, on=(Knowledgebase.id == Document.kb_id)).where(Document.id == doc_id)
 
             doc = doc_query.first()
@@ -719,17 +718,17 @@ class DocMetadataService:
                 logging.warning(f"Document {doc_id} not found")
                 return {}
 
-            # Extract fields
+            # 提取字段
             doc_obj = doc
             tenant_id = doc.knowledgebase.tenant_id
             kb_id = doc_obj.kb_id
             index_name = cls._get_doc_meta_index_name(tenant_id)
 
-            # Try to get metadata from ES/Infinity
+            # 尝试从 ES/Infinity 获取元数据
             metadata_doc = settings.docStoreConn.get(doc_id, index_name, [kb_id])
 
             if metadata_doc:
-                # Extract and unflatten metadata
+                # 提取并展开扁平化元数据
                 return cls._extract_metadata(metadata_doc)
 
             return {}
@@ -742,22 +741,23 @@ class DocMetadataService:
     @DB.connection_context()
     def get_flatted_meta_by_kbs(cls, kb_ids: List[str]) -> Dict:
         """
-        Get flattened metadata for documents in knowledge bases.
+        获取知识库中文档的扁平化元数据。
 
-        - Parses stringified JSON meta_fields when possible and skips non-dict or unparsable values.
-        - Expands list values into individual entries.
-          Example: {"tags": ["foo","bar"], "author": "alice"} ->
-            meta["tags"]["foo"] = [doc_id], meta["tags"]["bar"] = [doc_id], meta["author"]["alice"] = [doc_id]
-        Prefer for metadata_condition filtering and scenarios that must respect list semantics.
+        - 尽量解析字符串形式的 JSON `meta_fields`，并跳过非字典值或无法解析的值。
+        - 会把列表值展开成单个条目。
+          例如：`{"tags": ["foo", "bar"], "author": "alice"}` ->
+          `meta["tags"]["foo"] = [doc_id]`、`meta["tags"]["bar"] = [doc_id]`、
+          `meta["author"]["alice"] = [doc_id]`
+        - 适用于 `metadata_condition` 过滤，以及必须严格遵守列表语义的场景。
 
-        Args:
-            kb_ids: List of knowledge base IDs
+        参数：
+            kb_ids: 知识库 ID 列表
 
-        Returns:
-            Metadata dictionary in format: {field_name: {value: [doc_ids]}}
+        返回：
+            格式为 `{field_name: {value: [doc_ids]}}` 的元数据字典
         """
         try:
-            # Get tenant_id from first KB
+            # 从第一个 KB 中获取 tenant_id
             kb = Knowledgebase.get_by_id(kb_ids[0])
             if not kb:
                 return {}
@@ -770,7 +770,7 @@ class DocMetadataService:
             if not settings.DOC_ENGINE_INFINITY:
                 order_by.asc("id")
 
-            # Paginate to support datasets with more than 10,000 documents.
+            # 使用分页以支持文档数超过 10,000 的数据集。
             page_size = 1000
             offset = 0
             all_results = []
@@ -801,7 +801,7 @@ class DocMetadataService:
                     break
                 offset += page_size
 
-            # Aggregate metadata over all retrieved results
+            # 对所有拉取结果聚合元数据
             meta = {}
             for doc_id, doc in all_results:
                 doc_meta = cls._extract_metadata(doc)
@@ -842,18 +842,17 @@ class DocMetadataService:
         logic: str = "and",
         limit: int = 10000,
     ) -> Optional[List[str]]:
-        """Run a metadata filter directly against ES or Infinity, returning matching doc IDs.
+        """直接在 ES 或 Infinity 上执行元数据过滤，并返回匹配的文档 ID。
 
-        Returns ``None`` to signal "push-down not viable, use the in-memory
-        ``meta_filter`` fallback". Reasons for ``None``:
+        返回 `None` 表示“下推不可行，请退回到内存中的 `meta_filter` 逻辑”。
+        返回 `None` 的常见原因包括：
 
-        - kb_ids or filters is empty
-        - One of the user filters cannot be expressed in ES DSL or Infinity SQL
-        - The request itself failed (network, mapping, missing index)
+        - `kb_ids` 或 `filters` 为空
+        - 用户过滤条件中有一项无法表示成 ES DSL 或 Infinity SQL
+        - 请求执行本身失败（例如网络、mapping 或索引缺失问题）
 
-        On success returns the deduplicated, ordered list of document IDs the
-        query matched. Callers can union or intersect this with their own
-        base ``doc_ids`` rather than fetching the entire metadata table.
+        成功时返回去重且有序的文档 ID 列表。调用方可以把该结果与
+        自己已有的基础 `doc_ids` 做并集或交集，而不必整表拉取元数据。
         """
         if not kb_ids or not filters:
             logging.debug("Metadata filter skipped: empty kb_ids or filters")
@@ -887,7 +886,7 @@ class DocMetadataService:
         logic: str,
         limit: int,
     ) -> Optional[List[str]]:
-        """ES push-down path for metadata filtering."""
+        """元数据过滤的 ES 下推路径。"""
         from common.metadata_es_filter import (
             UnsupportedMetaFilter,
             build_meta_filter_query,
@@ -912,9 +911,9 @@ class DocMetadataService:
             **query_body,
             "size": limit,
             "_source": ["id"],
-            # Make hits.total.value exact. ES otherwise caps the tracked
-            # total at 10,000 with relation="gte", which would let
-            # overflow slip through undetected.
+            # 让 hits.total.value 返回精确值。否则 ES 会把跟踪总数
+            # 截断到 10,000，并把 relation 标成 "gte"，
+            # 这样结果溢出时会悄悄漏检。
             "track_total_hits": True,
         }
 
@@ -936,14 +935,11 @@ class DocMetadataService:
         if len(unique) >= limit:
             logging.warning(f"ES metadata filter hit limit {limit} for KBs {kb_ids}")
 
-        # Detect silent truncation: the push-down is a fast path, not
-        # the system of record. When the query matched more than
-        # ``limit`` docs, the slice we built here is necessarily a
-        # strict subset of the truth, and the caller treats any
-        # non-None result as definitive. Bail out and let the caller
-        # fall back to the in-memory ``meta_filter`` (correct, just
-        # slower for very large result sets) instead of silently
-        # dropping docs.
+        # 检测静默截断：下推只是加速路径，不是事实来源。
+        # 当匹配结果超过 `limit` 时，这里拿到的切片必然只是
+        # 全量结果的真子集；而调用方会把任何非 None 的结果
+        # 当成最终结论。此时应显式退回到内存版 `meta_filter`
+        #（虽然在超大结果集上更慢，但结果正确），避免静默丢文档。
         total = _es_response_total(response)
         if total is not None and total > limit:
             logging.warning(f"ES metadata filter result exceeds push-down cap, falling back to in-memory: total={total}, cap={limit}, kb_ids={kb_ids}")
@@ -960,7 +956,7 @@ class DocMetadataService:
         filters: List[Dict],
         logic: str,
     ) -> Optional[List[str]]:
-        """Infinity push-down path for metadata filtering."""
+        """元数据过滤的 Infinity 下推路径。"""
         from common.metadata_infinity_filter import (
             build_infinity_filter,
             extract_doc_ids,
@@ -994,13 +990,13 @@ class DocMetadataService:
     @classmethod
     def get_metadata_keys_by_kbs(cls, kb_ids: List[str]) -> List[str]:
         """
-        Get unique metadata field names across multiple knowledge bases.
+        获取多个知识库中的唯一元数据字段名。
 
-        Args:
-            kb_ids: List of knowledge base IDs
+        参数：
+            kb_ids: 知识库 ID 列表
 
-        Returns:
-            Sorted list of unique metadata field names
+        返回：
+            排序后的唯一元数据字段名列表
         """
         if not kb_ids:
             return []
@@ -1024,15 +1020,16 @@ class DocMetadataService:
     @classmethod
     def get_metadata_for_documents(cls, doc_ids: Optional[List[str]], kb_id: str) -> Dict[str, Dict]:
         """
-        Get metadata fields for specific documents.
-        Returns a mapping of doc_id -> meta_fields
+        获取指定文档的元数据字段。
 
-        Args:
-            doc_ids: List of document IDs (if None, gets all documents with metadata for the KB)
-            kb_id: Knowledge base ID
+        返回 `doc_id -> meta_fields` 的映射。
 
-        Returns:
-            Dictionary mapping doc_id to meta_fields dict
+        参数：
+            doc_ids: 文档 ID 列表；若为 `None`，则获取该知识库下所有带元数据的文档
+            kb_id: 知识库 ID
+
+        返回：
+            `doc_id` 到 `meta_fields` 字典的映射
         """
         try:
             condition = {"kb_id": kb_id}
@@ -1042,12 +1039,12 @@ class DocMetadataService:
             if not results:
                 return {}
 
-            # Build mapping: doc_id -> meta_fields
+            # 构建映射：doc_id -> meta_fields
             meta_mapping = {}
 
-            # Use helper to iterate over results
+            # 使用辅助函数遍历结果
             for doc_id, doc in cls._iter_search_results(results):
-                # Extract metadata (handles both JSON strings and dicts)
+                # 提取元数据（同时兼容 JSON 字符串与 dict）
                 doc_meta = cls._extract_metadata(doc)
                 if doc_meta:
                     meta_mapping[doc_id] = doc_meta
@@ -1063,30 +1060,30 @@ class DocMetadataService:
     @DB.connection_context()
     def get_metadata_summary(cls, kb_id: str, doc_ids=None) -> Dict:
         """
-        Get metadata summary for documents in a knowledge base.
+        获取知识库中文档的元数据汇总信息。
 
-        Args:
-            kb_id: Knowledge base ID
-            doc_ids: Optional list of document IDs to filter by
+        参数：
+            kb_id: 知识库 ID
+            doc_ids: 可选的文档 ID 列表，用于进一步过滤
 
-        Returns:
-            Dictionary with metadata field statistics in format:
+        返回：
+            元数据字段统计字典，格式如下：
             {
                 "field_name": {
                     "type": "string" | "number" | "list" | "time",
-                    "values": [("value1", count1), ("value2", count2), ...]  # sorted by count desc
+                    "values": [("value1", count1), ("value2", count2), ...]  # 按计数降序排列
                 }
             }
         """
 
         def _is_time_string(value: str) -> bool:
-            """Check if a string value is an ISO 8601 datetime (e.g., '2026-02-03T00:00:00')."""
+            """检查字符串值是否为 ISO 8601 日期时间（例如 '2026-02-03T00:00:00'）。"""
             if not isinstance(value, str):
                 return False
             return bool(re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$", value))
 
         def _meta_value_type(value):
-            """Determine the type of a metadata value."""
+            """判断元数据值的类型。"""
             if value is None:
                 return None
             if isinstance(value, list):
@@ -1107,25 +1104,25 @@ class DocMetadataService:
             if not results:
                 return {}
 
-            # Aggregate metadata
+            # 聚合元数据
             summary = {}
             type_counter = {}
 
             logging.debug(f"[METADATA SUMMARY] KB: {kb_id}, doc_ids: {doc_ids}")
 
-            # Use helper to iterate over results in any format
+            # 使用辅助函数遍历结果 in any format
             for doc_id, doc in cls._iter_search_results(results):
                 doc_meta = cls._extract_metadata(doc)
 
                 for k, v in doc_meta.items():
-                    # Track type counts for this field
+                    # 统计该字段各类型出现次数
                     value_type = _meta_value_type(v)
                     if value_type:
                         if k not in type_counter:
                             type_counter[k] = {}
                         type_counter[k][value_type] = type_counter[k].get(value_type, 0) + 1
 
-                    # Aggregate value counts
+                    # 聚合字段值计数
                     values = v if isinstance(v, list) else [v]
                     for vv in values:
                         if vv is None:
@@ -1135,7 +1132,7 @@ class DocMetadataService:
                             summary[k] = {}
                         summary[k][sv] = summary[k].get(sv, 0) + 1
 
-            # Build result with type information and sorted values
+            # 组装最终结果，补充类型信息并按计数排序
             result = {}
             for k, v in summary.items():
                 values = sorted([(val, cnt) for val, cnt in v.items()], key=lambda x: x[1], reverse=True)
@@ -1156,27 +1153,27 @@ class DocMetadataService:
     @DB.connection_context()
     def batch_update_metadata(cls, kb_id: str, doc_ids: List[str], updates=None, deletes=None) -> int:
         """
-        Batch update metadata for documents in a knowledge base.
+        批量更新知识库中文档的元数据。
 
-        Args:
-            kb_id: Knowledge base ID
-            doc_ids: List of document IDs to update
-            updates: List of update operations, each with:
-                - key: field name to update
-                - value: new value
-                - match (optional): only update if current value matches this
-            deletes: List of delete operations, each with:
-                - key: field name to delete from
-                - value (optional): specific value to delete (if not provided, deletes the entire field)
+        参数：
+            kb_id: 知识库 ID
+            doc_ids: 需要更新的文档 ID 列表
+            updates: 更新操作列表，每项包含：
+                - key: 要更新的字段名
+                - value: 新值
+                - match（可选）: 仅当当前值匹配该值时才更新
+            deletes: 删除操作列表，每项包含：
+                - key: 要删除的字段名
+                - value（可选）: 要删除的具体值；若未提供，则删除整个字段
 
-        Returns:
-            Number of documents updated
+        返回：
+            实际更新的文档数量
 
-        Examples:
+        示例：
             updates = [{"key": "author", "value": "John"}]
-            updates = [{"key": "tags", "value": "new", "match": "old"}]  # Replace "old" with "new" in tags list
-            deletes = [{"key": "author"}]  # Delete entire author field
-            deletes = [{"key": "tags", "value": "obsolete"}]  # Remove "obsolete" from tags list
+            updates = [{"key": "tags", "value": "new", "match": "old"}]  # 将 tags 列表中的 "old" 替换为 "new"
+            deletes = [{"key": "author"}]  # 删除整个 author 字段
+            deletes = [{"key": "tags", "value": "obsolete"}]  # 从 tags 列表中移除 "obsolete"
         """
         updates = updates or []
         deletes = deletes or []
@@ -1184,7 +1181,7 @@ class DocMetadataService:
             return 0
 
         def _normalize_meta(meta):
-            """Normalize metadata to a dict."""
+            """把元数据规范化为字典。"""
             if isinstance(meta, str):
                 try:
                     meta = json.loads(meta)
@@ -1195,11 +1192,11 @@ class DocMetadataService:
             return deepcopy(meta)
 
         def _str_equal(a, b):
-            """Compare two values as strings."""
+            """按字符串语义比较两个值。"""
             return str(a) == str(b)
 
         def _apply_updates(meta):
-            """Apply update operations to metadata."""
+            """将更新操作应用到元数据上。"""
             changed = False
             for upd in updates:
                 key = upd.get("key")
@@ -1219,14 +1216,14 @@ class DocMetadataService:
 
                 if isinstance(meta[key], list):
                     if not match_provided:
-                        # No match provided, append new_value to the list
+                        # 未提供 match 时，把新值追加到列表中
                         if isinstance(new_value, list):
                             meta[key] = dedupe_list(meta[key] + new_value)
                         else:
                             meta[key] = dedupe_list(meta[key] + [new_value])
                         changed = True
                     else:
-                        # Replace items matching match_value with new_value
+                        # 把匹配 match_value 的条目替换成 new_value
                         replaced = False
                         new_list = []
                         for item in meta[key]:
@@ -1249,7 +1246,7 @@ class DocMetadataService:
             return changed
 
         def _apply_deletes(meta):
-            """Apply delete operations to metadata."""
+            """将删除操作应用到元数据上。"""
             changed = False
             for d in deletes:
                 key = d.get("key")
@@ -1284,11 +1281,11 @@ class DocMetadataService:
 
             logging.debug(f"[batch_update_metadata] Searching for doc_ids: {doc_ids}")
 
-            # Use helper to iterate over results
+            # 使用辅助函数遍历结果
             for doc_id, doc in cls._iter_search_results(results):
                 found_doc_ids.add(doc_id)
 
-                # Get current metadata
+                # 获取当前元数据
                 current_meta = cls._extract_metadata(doc)
                 meta = _normalize_meta(current_meta)
                 original_meta = deepcopy(meta)
@@ -1296,34 +1293,34 @@ class DocMetadataService:
                 logging.debug(f"[batch_update_metadata] Doc {doc_id}: current_meta={current_meta}, meta={meta}")
                 logging.debug(f"[batch_update_metadata] Updates to apply: {updates}, Deletes: {deletes}")
 
-                # Apply updates and deletes
+                # 应用更新与删除操作
                 changed = _apply_updates(meta)
                 logging.debug(f"[batch_update_metadata] After _apply_updates: changed={changed}, meta={meta}")
                 changed = _apply_deletes(meta) or changed
                 logging.debug(f"[batch_update_metadata] After _apply_deletes: changed={changed}, meta={meta}")
 
-                # Update if changed
+                # 仅在确有变更时执行更新
                 if changed and meta != original_meta:
                     logging.debug(f"[batch_update_metadata] Updating doc_id: {doc_id}, meta: {meta}")
-                    # If metadata is empty, delete the row entirely instead of keeping empty metadata
+                    # 若元数据已为空，则直接删掉整行，不保留空元数据记录
                     if not meta:
                         cls.delete_document_metadata(doc_id, kb_id, tenant_id=None)
                     else:
                         cls.update_document_metadata(doc_id, meta)
                     updated_docs += 1
 
-            # Handle documents that don't have metadata rows yet
-            # These documents weren't in the search results, so we need to insert new metadata for them
+            # 处理尚未拥有元数据行的文档
+            # 这些文档未出现在查询结果中，因此需要补插入新的元数据
             doc_ids_set = set(doc_ids)
             missing_doc_ids = doc_ids_set - found_doc_ids
             if missing_doc_ids and updates:
                 logging.debug(f"[batch_update_metadata] Inserting new metadata for documents without metadata rows: {missing_doc_ids}")
                 for doc_id in missing_doc_ids:
-                    # Apply updates to create new metadata
+                    # 通过应用 updates 生成新的元数据
                     meta = {}
                     _apply_updates(meta)
                     if meta:
-                        # Only insert if there's actual metadata to add
+                        # 只有确实生成了元数据时才插入
                         cls.update_document_metadata(doc_id, meta)
                         updated_docs += 1
                         logging.debug(f"[batch_update_metadata] Inserted metadata for doc_id: {doc_id}, meta: {meta}")

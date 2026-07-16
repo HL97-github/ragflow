@@ -40,7 +40,7 @@
 ================================================================================
 """
 
-# Standard library imports
+# 标准库导入
 import base64
 import os
 import re
@@ -54,14 +54,14 @@ from io import BytesIO
 import pdfplumber
 from PIL import Image
 
-# Local imports
+# 本地模块导入
 from api.constants import FILE_NAME_LEN_LIMIT, IMG_BASE64_PREFIX
 from api.db import FileType
 
-# Robustness and resource limits: reject oversized inputs to avoid DoS and OOM.
-MAX_BLOB_SIZE_THUMBNAIL = 50 * 1024 * 1024  # 50 MiB for thumbnail generation
-MAX_BLOB_SIZE_PDF = 100 * 1024 * 1024  # 100 MiB for PDF repair / read
-GHOSTSCRIPT_TIMEOUT_SEC = 120  # Timeout for Ghostscript subprocess
+# 健壮性与资源限制：拒绝超大输入，避免 DoS 与 OOM。
+MAX_BLOB_SIZE_THUMBNAIL = 50 * 1024 * 1024  # 缩略图生成最大输入 50 MiB
+MAX_BLOB_SIZE_PDF = 100 * 1024 * 1024  # PDF 修复/读取最大输入 100 MiB
+GHOSTSCRIPT_TIMEOUT_SEC = 120  # Ghostscript 子进程超时秒数
 
 LOCK_KEY_pdfplumber = "global_shared_lock_pdfplumber"
 if LOCK_KEY_pdfplumber not in sys.modules:
@@ -107,13 +107,13 @@ def filename_type(filename):
 
 def thumbnail_img(filename, blob):
     """
-    Generate thumbnail image bytes for PDF, image, or PPT. MySQL LongText max length is 65535.
+    为 PDF、图片或 PPT 生成缩略图字节串。注意 MySQL LongText 最大长度是 65535。
 
-    Robustness and edge cases:
-    - Rejects None, empty, or oversized blob to avoid DoS/OOM.
-    - Uses basename for type detection (handles paths like "a/b/c.pdf").
-    - Catches corrupt or malformed files and returns None instead of raising.
-    - Normalizes PIL image mode (e.g. RGBA -> RGB) for safe PNG export.
+    健壮性与边界处理：
+    - 拒绝 ``None``、空内容或超大 blob，避免 DoS / OOM。
+    - 类型识别只使用 basename，可处理 ``a/b/c.pdf`` 这类路径。
+    - 遇到损坏或格式异常文件时返回 ``None``，而不是抛异常。
+    - 规范化 PIL 图像模式（如 RGBA -> RGB），确保能安全导出 PNG。
     """
     if blob is None:
         return None
@@ -163,7 +163,7 @@ def thumbnail_img(filename, blob):
         except Exception:
             return None
 
-    # PPT/PPTX thumbnail would require a licensed library; skip and return None.
+    # PPT/PPTX 缩略图依赖带许可证的库；这里直接跳过并返回 None。
     if re.match(r".*\.(ppt|pptx)$", filename):
         return None
 
@@ -180,7 +180,7 @@ def thumbnail(filename, blob):
 
 
 def repair_pdf_with_ghostscript(input_bytes):
-    """Attempt to repair corrupt PDF bytes via Ghostscript. Returns original bytes on failure or timeout."""
+    """尝试用 Ghostscript 修复损坏的 PDF 字节；失败或超时时返回原始字节。"""
     if input_bytes is None or len(input_bytes) == 0:
         return input_bytes if input_bytes is not None else b""
     if len(input_bytes) > MAX_BLOB_SIZE_PDF:
@@ -223,12 +223,12 @@ def repair_pdf_with_ghostscript(input_bytes):
 
 def read_potential_broken_pdf(blob):
     """
-    Return PDF bytes, optionally repaired via Ghostscript if initially unreadable.
+    返回 PDF 字节；若首次无法读取，则可选地尝试用 Ghostscript 修复。
 
-    Edge cases and robustness:
-    - None blob returns b"" to avoid callers receiving None.
-    - Empty blob returned as-is.
-    - Oversized blob (> MAX_BLOB_SIZE_PDF) returned as-is without repair to avoid DoS.
+    边界与健壮性处理：
+    - ``blob is None`` 时返回 ``b""``，避免调用方拿到 ``None``。
+    - 空 blob 原样返回。
+    - 超大 blob（> ``MAX_BLOB_SIZE_PDF``）不做修复，直接返回，避免 DoS。
     """
     if blob is None:
         return b""
@@ -262,13 +262,13 @@ def read_potential_broken_pdf(blob):
 
 
 def sanitize_path(raw_path: str | None) -> str:
-    """Normalize and sanitize a user-provided path segment.
+    """规范化并清洗用户传入的路径片段。
 
-    - Converts backslashes to forward slashes
-    - Strips leading/trailing slashes
-    - Removes '.' and '..' segments
-    - Restricts characters to A-Za-z0-9, underscore, dash, and '/'
-    - Returns "" for None, empty, or non-string input (robustness).
+    - 将反斜杠统一转为正斜杠
+    - 去掉首尾斜杠
+    - 删除 ``.`` 与 ``..`` 段
+    - 仅保留 ``A-Za-z0-9``、下划线、连字符和 ``/``
+    - 对 ``None``、空串或非字符串输入返回 ``""``，增强健壮性
     """
     if raw_path is None or not isinstance(raw_path, str):
         return ""

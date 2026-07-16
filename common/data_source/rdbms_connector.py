@@ -1,4 +1,21 @@
-"""RDBMS (MySQL/PostgreSQL/MSSQL) data source connector for importing data from relational databases."""
+"""
+【这个文件是干什么的？】
+实现关系型数据库数据源连接器，把 MySQL、PostgreSQL、Microsoft SQL Server 中的查询结果或整表记录转换成 RAGFlow 内部统一的 `Document` 文档对象。
+
+【在项目中的角色】
+它是 `common.data_source` 目录下负责“表格型结构化数据接入”的 Connector 之一，为数据库类数据源提供全量同步、基于时间列的增量同步，以及轻量 ID 快照同步能力。
+
+【几个初学者需要知道的概念】
+1. Connector：把外部系统的数据抓取下来，并转换成项目内部统一格式的组件。
+2. `content_columns`：哪些列会被拼成文档正文，供后续切分、索引和检索使用。
+3. `metadata_columns`：哪些列只作为附加元数据保存，不直接拼进正文。
+4. `id_column`：稳定文档 ID 的来源；如果没配，就退化为对正文做哈希。
+5. `timestamp_column`：增量同步游标列，表示“从哪个时间点之后继续同步”。
+6. slim document：只保留文档 ID 等轻量信息，用来和库内已有数据做对账，识别已删除记录。
+
+【谁调用它？】
+通常由连接器配置/运行编排代码（例如 `connector_runner`、API 层的连接器服务与同步任务）实例化并调用。
+"""
 
 import copy
 import hashlib
@@ -24,7 +41,7 @@ from common.data_source.models import Document, SlimDocument
 
 
 class DatabaseType(str, Enum):
-    """Supported database types."""
+    """支持的数据库类型。"""
 
     MYSQL = "mysql"
     POSTGRESQL = "postgresql"
@@ -33,16 +50,16 @@ class DatabaseType(str, Enum):
 
 class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
     """
-    Import rows from MySQL, PostgreSQL or Microsoft SQL Server into documents.
+    把 MySQL、PostgreSQL 或 Microsoft SQL Server 中的行记录导入为文档。
 
-    The flow is:
-    1. Connect to the configured database.
-    2. Read rows from a custom SQL query, or from every table when no query is provided.
-    3. Build document content from the selected content columns.
-    4. Copy the selected metadata columns into document metadata.
-    5. Use the configured ID column as the stable document ID, or hash the content when no ID column is set.
-    6. For incremental sync, treat the timestamp column as an ordered cursor and only compare values by size.
-    7. For deleted-file sync, read a slim snapshot of current row IDs and let the sync worker remove stale documents.
+    整体流程如下：
+    1. 连接到配置好的数据库。
+    2. 如果提供了自定义 SQL，就执行该 SQL；否则遍历库中的所有表。
+    3. 从选定的内容列中拼出文档正文。
+    4. 把选定的元数据列复制到文档 metadata 中。
+    5. 如果配置了 ID 列，就用它生成稳定文档 ID；否则对正文做哈希。
+    6. 增量同步时，把时间戳列视为有序游标，用它界定同步窗口。
+    7. 删除对账时，抓取当前所有行 ID 的轻量快照，让同步器清理已经过期的文档。
     """
 
     def __init__(
@@ -59,27 +76,27 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         batch_size: int = INDEX_BATCH_SIZE,
     ) -> None:
         """
-        Initialize the RDBMS connector.
+        初始化 RDBMS 连接器。
 
         Args:
-            db_type: Database type ('mysql', 'postgresql', or 'mssql')
-            host: Database host
-            port: Database port
-            database: Database name
-            query: SQL query to execute (e.g., "SELECT * FROM products WHERE status = 'active'")
-            content_columns: Comma-separated column names to use for document content
-            metadata_columns: Comma-separated column names to use as metadata (optional)
-            id_column: Column to use as unique document ID (optional, will generate hash if not provided)
-            timestamp_column: Column to use for incremental sync (optional, must be datetime/timestamp type)
-            batch_size: Number of documents per batch
+            db_type: 数据库类型（`mysql`、`postgresql` 或 `mssql`）
+            host: 数据库主机
+            port: 数据库端口
+            database: 数据库名
+            query: 要执行的 SQL 查询，例如 `SELECT * FROM products WHERE status = 'active'`
+            content_columns: 逗号分隔的列名，这些列会被拼接成文档正文
+            metadata_columns: 逗号分隔的列名，这些列会写入 metadata（可选）
+            id_column: 用作唯一文档 ID 的列（可选；未提供时会自动生成哈希）
+            timestamp_column: 用于增量同步的时间列（可选；应为 datetime/timestamp 类型）
+            batch_size: 每批输出的文档数量
         """
         self.db_type = DatabaseType(db_type.lower())
         self.host = host.strip()
         self.port = port
         self.database = database.strip()
         self.query = self._sanitize_query(query)
-        # content_columns is optional: when empty, every column returned by the
-        # query is used as document content (see _content_columns_for_row).
+        # `content_columns` 允许为空：为空时，查询返回的所有列都会参与正文拼接
+        # （具体规则见 `_content_columns_for_row`）。
         self.content_columns = [c.strip() for c in (content_columns or "").split(",") if c.strip()]
         self.metadata_columns = [c.strip() for c in (metadata_columns or "").split(",") if c.strip()]
         self.id_column = id_column.strip() if id_column else None
@@ -92,38 +109,37 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self._sync_config: Dict[str, Any] | None = None
         self._pending_sync_cursor_value: Any = None
 
-    # Language labels that may leak in when a query is pasted from a
-    # markdown ```sql code fence.
+    # 用户从 Markdown 的 ```sql 代码块中粘贴查询时，前面可能混入语言标签。
     _FENCE_LANGUAGES = {"sql", "tsql", "t-sql", "mssql", "mysql", "postgresql", "psql"}
 
     @classmethod
     def _sanitize_query(cls, raw: Optional[str]) -> str:
-        """Clean a user-supplied SQL query.
+        """清洗用户输入的 SQL 查询。
 
-        Tolerates queries pasted straight from a markdown code block, e.g.
-        a surrounding ``` ... ``` fence or a leading bare ``sql`` language
-        label on its own line.
+        允许用户直接粘贴 Markdown 代码块中的查询，例如：
+        1. 外层包着 ``` ... ``` 围栏；
+        2. 第一行单独写了 `sql` 这样的语言标签。
         """
         query = (raw or "").strip()
         if not query:
             return ""
-        # Strip a surrounding ``` ... ``` markdown fence.
+        # 去掉外层的 ``` ... ``` Markdown 围栏。
         if query.startswith("```"):
             query = query[3:]
             if query.endswith("```"):
                 query = query[:-3]
             query = query.strip()
-        # Drop a leading line that is only a code-fence language label.
+        # 去掉只包含代码块语言标签的首行。
         head, _, tail = query.partition("\n")
         if tail and head.strip().lower() in cls._FENCE_LANGUAGES:
             query = tail.strip()
         return query
 
     def _content_columns_for_row(self, row_dict: Dict[str, Any]) -> list[str]:
-        """Resolve which columns make up the document content for a row.
+        """确定某一行应由哪些列组成文档正文。
 
-        When no content columns are configured, every column returned by the
-        query is used, excluding the structural id/timestamp columns.
+        如果没有显式配置内容列，就使用查询返回的所有列，但会排除结构性字段
+        （例如 ID 列和时间戳列）。
         """
         if self.content_columns:
             return self.content_columns
@@ -131,7 +147,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return [col for col in row_dict.keys() if col not in excluded]
 
     def load_credentials(self, credentials: Dict[str, Any]) -> Dict[str, Any] | None:
-        """Load database credentials."""
+        """加载数据库凭证。"""
         logging.debug(f"Loading credentials for {self.db_type} database: {self.database}")
 
         required_keys = ["username", "password"]
@@ -143,7 +159,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return None
 
     def _get_connection(self):
-        """Create and return a database connection."""
+        """创建并返回数据库连接。"""
         if self._connection is not None:
             return self._connection
 
@@ -202,7 +218,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return self._connection
 
     def _close_connection(self):
-        """Close the database connection."""
+        """关闭数据库连接。"""
         if self._connection is not None:
             try:
                 self._connection.close()
@@ -211,7 +227,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             self._connection = None
 
     def _get_tables(self) -> list[str]:
-        """Get list of all tables in the database."""
+        """获取数据库中所有表的名称。"""
         connection = self._get_connection()
         cursor = connection.cursor()
 
@@ -228,11 +244,10 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             cursor.close()
 
     def _get_base_queries(self) -> list[str]:
-        """Return the list of base SQL queries to execute.
+        """返回需要执行的基础 SQL 查询列表。
 
-        When a custom query is configured, returns it as a single-element list.
-        Otherwise returns a ``SELECT * FROM <table>`` query for every table in
-        the database.
+        如果配置了自定义查询，就只返回这一条。
+        否则会为数据库中的每张表生成一条 `SELECT * FROM <table>`。
         """
         if self.query:
             return [self.query.rstrip(";")]
@@ -240,12 +255,12 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @staticmethod
     def _strip_trailing_order_by(query: str) -> str:
-        """Remove a trailing top-level ORDER BY clause.
+        """移除结尾处、位于最外层的 `ORDER BY` 子句。
 
-        SQL Server rejects ORDER BY inside a derived table
-        ("SELECT ... FROM (<query>) AS src"), and row order is irrelevant for
-        ingestion. A parenthesised ORDER BY (e.g. an OVER(...) window clause)
-        is left untouched because it is not at depth 0.
+        SQL Server 不允许在派生表中直接出现 `ORDER BY`
+        （例如 `SELECT ... FROM (<query>) AS src`），而采集过程本身又不依赖原始行顺序。
+        因此这里只移除最外层的 `ORDER BY`。如果 `ORDER BY` 位于括号内部
+        （例如窗口函数 `OVER(...)` 中），则不会动它。
         """
         cleaned = query.rstrip().rstrip(";").rstrip()
         for match in reversed(list(re.finditer(r"\border\s+by\b", cleaned, re.IGNORECASE))):
@@ -255,21 +270,21 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return cleaned
 
     def _wrap_query(self, base_query: str, select_clause: str = "*") -> str:
-        """Wrap *base_query* as a derived table so WHERE / SELECT clauses can be appended.
+        """把 *base_query* 包成派生表，以便后续拼接 `WHERE` / `SELECT`。
 
-        Strips any trailing top-level ORDER BY before wrapping because SQL Server
-        rejects ORDER BY inside a derived-table subquery.
+        在包裹前会先移除最外层的 `ORDER BY`，因为 SQL Server 不接受
+        带 `ORDER BY` 的派生表子查询。
         """
         inner = self._strip_trailing_order_by(base_query)
         return f"SELECT {select_clause} FROM ({inner}) AS ragflow_src"
 
     @staticmethod
     def serialize_cursor_value(value: Any) -> Any:
-        """Serialize a cursor value to a JSON-safe representation.
+        """把游标值序列化成 JSON 可安全保存的形式。
 
-        Primitive types (int, float, str) are returned as-is. ``datetime``
-        objects are wrapped in a typed dict so they survive a JSON round-trip:
-        ``{"__ragflow_rdbms_cursor_type__": "datetime", "value": "<isoformat>"}``.
+        基础类型（`int`、`float`、`str`）原样返回；
+        `datetime` 会被包装成带类型标记的字典，以便写入 JSON 后还能正确恢复：
+        `{"__ragflow_rdbms_cursor_type__": "datetime", "value": "<isoformat>"}`。
         """
         if isinstance(value, datetime):
             return {
@@ -280,21 +295,21 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @staticmethod
     def deserialize_cursor_value(value: Any) -> Any:
-        """Deserialize a cursor value produced by :meth:`serialize_cursor_value`.
+        """反序列化由 :meth:`serialize_cursor_value` 生成的游标值。
 
-        Recognises the ``__ragflow_rdbms_cursor_type__`` wrapper and converts it
-        back to a ``datetime``. Any other value is returned unchanged.
+        如果识别到 `__ragflow_rdbms_cursor_type__` 这层包装，就恢复成 `datetime`；
+        其余值保持不变。
         """
         if isinstance(value, dict) and value.get("__ragflow_rdbms_cursor_type__") == "datetime":
             return datetime.fromisoformat(value["value"])
         return value
 
     def _format_sql_value(self, value: Any) -> str:
-        """Format a Python value as a SQL literal suitable for embedding in a WHERE clause.
+        """把 Python 值格式化成适合直接嵌入 `WHERE` 子句的 SQL 字面量。
 
-        Handles ``datetime``, ``bool``, numeric, and string types with
-        database-specific formatting where needed (e.g. MySQL datetime format vs.
-        ISO-8601 for PostgreSQL/MSSQL, boolean literals for PostgreSQL).
+        会处理 `datetime`、`bool`、数值和字符串，并在必要时做数据库方言差异处理，
+        例如 MySQL 的时间格式与 PostgreSQL/MSSQL 使用的 ISO-8601 形式不同，
+        PostgreSQL 的布尔值也要渲染为 `TRUE` / `FALSE`。
         """
         if isinstance(value, datetime):
             if value.tzinfo is None:
@@ -320,19 +335,18 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         start: Any = None,
         end: Any = None,
     ) -> str:
-        """Build a query that filters rows by the configured timestamp column.
+        """构造按时间列过滤记录的查询。
 
-        When no timestamp column is set, or neither bound is provided, the base
-        query is returned verbatim (no derived-table wrapping) so that trailing
-        clauses such as ORDER BY remain valid for all database backends.
-        Otherwise the base query is wrapped as a derived table and a WHERE clause
-        with ``> start`` and/or ``<= end`` conditions is appended.
+        当未配置时间列，或没有提供任何时间边界时，直接原样返回基础查询，
+        不额外包派生表，这样像 `ORDER BY` 之类的尾部子句就仍然能在所有数据库后端上合法执行。
+        否则会把基础查询包成派生表，并追加带有 `>= start` 和/或 `<= end`
+        条件的 `WHERE` 子句。
         """
         if not self.timestamp_column or (start is None and end is None):
-            # No incremental filter to apply: run the user's query verbatim so
-            # trailing clauses such as ORDER BY stay valid. Wrapping it as a
-            # derived table ("SELECT * FROM (... ORDER BY ...) AS src") is
-            # rejected by SQL Server.
+            # 没有增量过滤条件时，直接按用户原始查询执行，
+            # 这样尾部 `ORDER BY` 等子句仍然合法。
+            # 如果包成派生表（`SELECT * FROM (... ORDER BY ...) AS src`），
+            # SQL Server 会直接拒绝。
             return base_query
 
         conditions = []
@@ -347,26 +361,25 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return query
 
     def _build_max_timestamp_query(self, base_query: str) -> str:
-        """Build a query that returns the maximum value of the timestamp column."""
+        """构造返回时间列最大值的查询。"""
         return f"SELECT MAX(ragflow_src.{self.timestamp_column}) FROM ({base_query}) AS ragflow_src"
 
     def _build_slim_query(self, base_query: str) -> str:
-        """Build a lightweight query that fetches only the columns needed to identify documents.
+        """构造轻量查询，只抓取识别文档所需的列。
 
-        Selects the id column when configured, falls back to the content columns,
-        or selects every column when neither is set (the whole row is hashed to
-        derive the document id).
+        优先选择 ID 列；如果没有 ID 列，就退回到内容列；
+        如果两者都没配，则查询整行，因为此时需要对整行内容做哈希来推导文档 ID。
         """
         columns = [self.id_column] if self.id_column else self.content_columns
         if not columns:
-            # No id column and no explicit content columns: the slim snapshot
-            # hashes the whole row, so it needs every column.
+            # 既没有 ID 列，也没有显式内容列时，轻量快照需要对整行做哈希，
+            # 因此必须把所有列都查出来。
             return self._wrap_query(base_query, "*")
         select_clause = ", ".join(f"ragflow_src.{column}" for column in columns)
         return self._wrap_query(base_query, select_clause)
 
     def _build_content(self, row_dict: Dict[str, Any]) -> str:
-        """Build the document content string from the resolved content columns of a row."""
+        """根据当前行解析出的内容列，拼出最终文档正文。"""
         content_parts = []
         for col in self._content_columns_for_row(row_dict):
             if col not in row_dict or row_dict[col] is None:
@@ -378,10 +391,10 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return "\n\n".join(content_parts)
 
     def _build_document_id_from_row(self, row_dict: Dict[str, Any]) -> str:
-        """Derive a stable document id from a database row.
+        """根据数据库行生成稳定的文档 ID。
 
-        Uses ``<db_type>:<database>:<id_column_value>`` when an id column is
-        configured, otherwise falls back to an MD5 hash of the document content.
+        如果配置了 ID 列，就使用 `<db_type>:<database>:<id_column_value>`；
+        否则退化为对文档正文做 MD5 哈希。
         """
         if self.id_column and self.id_column in row_dict and row_dict[self.id_column] is not None:
             return f"{self.db_type}:{self.database}:{row_dict[self.id_column]}"
@@ -394,9 +407,9 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         row: Union[tuple, list, Dict[str, Any]],
         column_names: list[str],
     ) -> Document:
-        """Convert a database row to a Document."""
-        # pyodbc.Row (SQL Server) is neither a tuple nor a dict and does not
-        # support string-keyed lookup, so always normalise to a plain dict.
+        """把数据库行转换成 `Document`。"""
+        # `pyodbc.Row`（SQL Server 常见返回类型）既不是 tuple 也不是 dict，
+        # 还不支持按字符串键访问，因此这里统一先规范化成普通 dict。
         row_dict = row if isinstance(row, dict) else dict(zip(column_names, row))
         content = self._build_content(row_dict)
         metadata = {}
@@ -441,7 +454,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self,
         query: str,
     ) -> Generator[list[Document], None, None]:
-        """Generate documents from a single query."""
+        """从单条查询结果中生成文档批次。"""
         connection = self._get_connection()
         cursor = connection.cursor()
 
@@ -477,10 +490,10 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self,
         query: str,
     ) -> Generator[list[SlimDocument], None, None]:
-        """Yield batches of :class:`SlimDocument` objects from *query*.
+        """从 *query* 产出一批批 :class:`SlimDocument`。
 
-        Only the document id is populated; no content is fetched. Used during
-        permission sync to detect and remove stale documents.
+        这里只填充文档 ID，不拉正文内容。主要用于权限同步或删除对账，
+        以识别并移除已经过期的文档。
         """
         connection = self._get_connection()
         cursor = connection.cursor()
@@ -508,11 +521,10 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             cursor.close()
 
     def get_max_cursor_value(self) -> Any:
-        """Return the maximum value of the timestamp column across all base queries.
+        """返回所有基础查询中时间列的最大值。
 
-        Returns ``None`` when no timestamp column is configured or the result set
-        is empty.  Used to snapshot the upper bound of the sync window before
-        fetching documents.
+        如果没有配置时间列，或查询结果为空，则返回 `None`。
+        该值用于在真正拉文档前，先记录本轮同步窗口的上界。
         """
         if not self.timestamp_column:
             return None
@@ -541,7 +553,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         start: Any = None,
         end: Any = None,
     ) -> Generator[list[Document], None, None]:
-        """Generate documents from database query results."""
+        """根据数据库查询结果生成文档批次。"""
         base_queries = self._get_base_queries()
         if not self.query:
             logging.info(f"No query specified. Loading all {len(base_queries)} tables.")
@@ -554,7 +566,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             self._close_connection()
 
     def load_from_state(self) -> Generator[list[Document], None, None]:
-        """Load all documents from the database (full sync)."""
+        """从数据库加载全部文档（全量同步）。"""
         logging.debug(f"Loading all records from {self.db_type} database: {self.database}")
         return self._yield_documents()
 
@@ -562,7 +574,7 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self,
         callback: Any = None,
     ) -> Generator[list[SlimDocument], None, None]:
-        """Yield slim snapshots of all current documents for stale-document reconciliation."""
+        """产出当前全部文档的轻量快照，用于识别并清理过期文档。"""
         del callback
 
         base_queries = self._get_base_queries()
@@ -576,11 +588,10 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             self._close_connection()
 
     def prepare_sync_state(self, connector_id: str, config: Dict[str, Any]) -> None:
-        """Snapshot the current maximum cursor value before documents are fetched.
+        """在抓取文档前，先快照当前最大游标值。
 
-        Must be called before :meth:`load_from_cursor_range` so the upper bound
-        of the sync window is captured atomically and can be persisted afterwards
-        via :meth:`persist_sync_state`.
+        必须在 :meth:`load_from_cursor_range` 之前调用，这样才能以“近似原子”的方式
+        记录本轮同步窗口上界，并在成功后通过 :meth:`persist_sync_state` 持久化。
         """
         self._sync_connector_id = connector_id
         self._sync_config = copy.deepcopy(config)
@@ -590,16 +601,16 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self._pending_sync_cursor_value = self.get_max_cursor_value()
 
     def get_saved_sync_cursor_value(self) -> Any:
-        """Return the cursor value that was persisted at the end of the previous sync run."""
+        """返回上一次同步结束时持久化保存的游标值。"""
         if self._sync_config is None:
             return None
         return self.deserialize_cursor_value(self._sync_config.get("sync_cursor_value"))
 
     def persist_sync_state(self) -> None:
-        """Write the pending cursor value back to the connector config in the database.
+        """把待提交的游标值写回数据库中的连接器配置。
 
-        No-op when no timestamp column is configured or :meth:`prepare_sync_state`
-        was not called.
+        如果没有配置时间列，或者之前没有调用 :meth:`prepare_sync_state`，
+        则这里什么也不做。
         """
         if not self.timestamp_column or self._sync_connector_id is None or self._sync_config is None:
             return
@@ -617,10 +628,10 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         end_value: Any = None,
         start_id: Any = None,
     ) -> Generator[list[Document], None, None]:
-        """Yield documents whose timestamp column falls in ``[start_value, end_value]``.
+        """产出时间列落在 ``[start_value, end_value]`` 范围内的文档。
 
-        Returns an empty iterator when *end_value* is ``None`` or the range is
-        empty (``end_value < start_value``).
+        如果 *end_value* 为 `None`，或者区间为空（`end_value < start_value`），
+        则返回空迭代器。
         """
         if end_value is None:
             self._close_connection()
@@ -631,14 +642,14 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return self._yield_documents(start_value, end_value)
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Generator[list[Document], None, None]:
-        """Poll for new/updated documents since the last sync (incremental sync)."""
+        """轮询自上次同步以来新增或更新的文档（增量同步）。"""
         if not self.timestamp_column:
             logging.warning("No timestamp column configured for incremental sync. Falling back to full sync.")
             return self.load_from_state()
         return self._yield_documents(start, end)
 
     def validate_connector_settings(self) -> None:
-        """Validate connector settings by testing the connection."""
+        """通过测试连接来校验连接器配置。"""
         if not self._credentials:
             raise ConnectorMissingCredentialError("RDBMS credentials not loaded.")
 
@@ -648,8 +659,8 @@ class RDBMSConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         if not self.database:
             raise ConnectorValidationError("Database name is required.")
 
-        # content_columns is intentionally optional: an empty value means
-        # "use every column returned by the query" (see _content_columns_for_row).
+        # `content_columns` 故意设计为可选：为空时表示
+        # “使用查询返回的全部列”（见 `_content_columns_for_row`）。
 
         try:
             connection = self._get_connection()

@@ -19,13 +19,23 @@
 Search App（搜索应用）REST API
 ================================================================================
 
-【本模块管什么？】
-  管理独立的「搜索应用」：创建、配置、删除，以及基于知识库的问答检索（流式）。
+【这个文件是干什么的？】
+  提供独立搜索应用的创建、更新、删除、查询和问答检索接口。
 
-【URL 前缀】
-  完整路径：/api/v1/searches/...
+【在项目中的角色】
+  - 支撑 `/api/v1/searches/...` 这一组搜索应用接口。
+  - 负责把搜索应用配置与异步问答检索流程连接起来。
+
+【几个初学者需要知道的概念】
+  - Search App：一种偏检索/问答的轻量应用，可绑定多个知识库。
+  - `kb_ids`：搜索应用要检索的知识库 ID 列表。
+  - Vector Similarity Weight：向量相似度权重，会影响向量检索和全文检索的混合比例。
+
+【谁调用它？】
+  - 搜索应用配置页和搜索问答页。
 ================================================================================
 """
+
 import json
 import logging
 from numbers import Real
@@ -240,7 +250,7 @@ async def completion(search_id):
     if not kb_ids:
         return get_data_error_result(message="`kb_ids` is required.")
 
-    # check if the kb_ids is accessible for this user
+    # 检查这些 `kb_ids` 对当前用户是否可访问
     for kb_id in kb_ids:
         if not KnowledgebaseService.accessible(kb_id=kb_id, user_id=uid):
             return get_data_error_result(message=f"You don't own the dataset {kb_id}")

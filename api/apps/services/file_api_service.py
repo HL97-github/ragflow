@@ -19,11 +19,23 @@
 文件管理 API 业务服务
 ================================================================================
 
-【本模块管什么？】
-  对应 ``file_api.py``：上传、建文件夹、列表、移动/重命名、删除、取内容下载等。
-  会做团队权限校验，删除时还可能联动清理关联文档与外部技能索引。
+【这个文件是干什么的？】
+  实现文件柜相关的业务编排逻辑，包括上传文件、创建目录、列目录、删除文件、移动文件和联动清理技能索引。
+
+【在项目中的角色】
+  - 作为 `file_api.py` 的服务层，把单次文件 API 请求拆解成多个数据库/存储操作。
+  - 在删除或移动文件时补上权限校验、目录初始化和外部系统清理等附加步骤。
+
+【几个初学者需要知道的概念】
+  - Service 层：比路由层更懂业务流程，但通常不直接暴露 HTTP 细节。
+  - Storage Impl：底层对象存储实现，真正保存文件内容的地方。
+  - Skill Index：某些文件会映射到 Go 侧技能索引，删除时要顺带清理。
+
+【谁调用它？】
+  - `api/apps/restful_apis/file_api.py`。
 ================================================================================
 """
+
 import logging
 import os
 import pathlib
@@ -167,7 +179,7 @@ def get_parent_folder(file_id: str, user_id: str = None):
     if not e:
         return False, "Folder not found!"
 
-    # Permission check
+    # 权限校验
     if user_id and not check_file_team_permission(file, user_id):
         return False, "No authorization."
 
@@ -183,7 +195,7 @@ def get_all_parent_folders(file_id: str, user_id: str = None):
     if not e:
         return False, "Folder not found!"
 
-    # Permission check
+    # 权限校验
     if user_id and not check_file_team_permission(file, user_id):
         return False, "No authorization."
 
@@ -197,16 +209,16 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
     success_count = 0
 
     def _get_space_uuid_by_name(tenant_id, space_name, authorization):
-        """Get space UUID by space name from Go backend"""
+        """从 Go 后端按空间名查找空间 UUID。"""
         try:
             import requests
 
             host = getattr(settings, "HOST_IP", "127.0.0.1")
-            # Go service runs on port+4 (9384 by default)
+            # Go 服务默认运行在主端口 + 4（默认即 9384）
             port = getattr(settings, "HOST_PORT", 9380) + 4
             service_url = f"http://{host}:{port}"
 
-            # List all spaces and find the one matching the name
+            # 列出所有空间，并找到名称匹配的那一个
             url = f"{service_url}/api/v1/skills/spaces"
             headers = {"Content-Type": "application/json"}
             if authorization:
@@ -226,22 +238,22 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
         return None
 
     def _delete_skill_index(tenant_id, space_name, skill_name, authorization):
-        """Delete skill index from Go backend.
+        """删除 Go 后端里的技能索引。
 
-        Returns:
-            bool: True if deletion succeeded (HTTP 200), False otherwise.
+        返回：
+            bool：删除成功（HTTP 200）时返回 True，否则返回 False。
         """
         try:
             import requests
             from urllib.parse import quote
 
-            # Construct service URL from settings
+            # 根据配置拼出服务 URL
             host = getattr(settings, "HOST_IP", "127.0.0.1")
-            # Go service runs on port+4 (9384 by default)
+            # Go 服务默认运行在主端口 + 4（默认即 9384）
             port = getattr(settings, "HOST_PORT", 9380) + 4
             service_url = f"http://{host}:{port}"
 
-            # Get space UUID from space name
+            # 根据空间名获取空间 UUID
             space_uuid = _get_space_uuid_by_name(tenant_id, space_name, authorization)
             space_id = space_uuid if space_uuid else space_name
 
@@ -265,7 +277,7 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
                         )
                         return False
                 except ValueError as json_err:
-                    # JSON decode error - treat as failure
+                    # JSON 解析失败时按删除失败处理
                     logging.error(f"Failed to parse delete response JSON: space={space_name}, skill={skill_name}, error={json_err}, raw_response={response.text}")
                     return False
             else:
@@ -316,10 +328,11 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
         return 0
 
     def _find_ancestor_skill_space(folder_id, tenant_id):
-        """Walk up the folder hierarchy to find an ancestor with source_type == 'skill_space'.
+        """沿着文件夹层级向上查找 `source_type == "skill_space"` 的祖先节点。
 
         Returns:
-            tuple: (success, folder) where folder has source_type == 'skill_space', or (False, None)
+            tuple: 若找到则返回 `(success, folder)`，其中 `folder` 的
+            `source_type == "skill_space"`；否则返回 `(False, None)`。
         """
         visited = set()
         current_id = folder_id
@@ -330,7 +343,7 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
                 return False, None
             if folder.source_type == "skill_space":
                 return True, folder
-            # Move to parent
+            # 继续向父目录回溯
             current_id = folder.parent_id
         return False, None
 
@@ -460,8 +473,8 @@ async def move_files(uid: str, src_file_ids: list, dest_file_id: str = None, new
         for file in files:
             if file.type == FileType.FOLDER.value and file.id == dest_folder.id:
                 return False, "Cannot move a folder to itself."
-        # Check if any source folder is an ancestor of the destination folder
-        # to prevent infinite recursion in _move_entry_recursive
+        # 检查源目录是否是目标目录的祖先，
+        # 避免 `_move_entry_recursive` 出现无限递归
         dest_ancestors = FileService.get_all_parent_folders(dest_folder.id)
         dest_ancestor_ids = {f.id for f in dest_ancestors}
         for file in files:
@@ -496,7 +509,7 @@ async def move_files(uid: str, src_file_ids: list, dest_file_id: str = None, new
             FileService.delete_by_id(source_file_entry.id)
             return
 
-        # Non-folder file
+        # 非目录文件
         need_storage_move = dest_folder_entry.id != source_file_entry.parent_id
         updates = {}
 
@@ -538,7 +551,7 @@ async def move_files(uid: str, src_file_ids: list, dest_file_id: str = None, new
             for file in files:
                 _move_entry_recursive(file, dest_folder, override_name=new_name)
         else:
-            # Pure rename: no storage operation needed
+            # 纯重命名：不需要操作底层存储
             file = files[0]
             if not FileService.update_by_id(file.id, {"name": new_name}):
                 return False, "Database error (File rename)!"

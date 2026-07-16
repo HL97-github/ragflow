@@ -1,3 +1,28 @@
+"""Moodle 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责连接 Moodle 学习平台，读取课程、章节和模块内容，并把资源文件、论坛、页面、作业说明、测验说明、书籍内容等转成 RAGFlow 文档。
+
+【在项目中的角色】
+- 它是一个业务系统类连接器，适合把 LMS 里的教学内容同步到知识库，同时支持全量加载、按时间轮询和瘦文档快照。
+
+【几个初学者需要知道的概念】
+- Moodle 的结构通常是：课程（course）-> 章节（section）-> 模块（module）。
+- 不同模块类型对应不同处理逻辑，例如 `resource` 下载文件，`forum` 汇总讨论，`book` 抓章节 HTML。
+- 增量同步不是用平台事件流，而是比较模块及其内容对象上的时间字段，例如 `timemodified`。
+- 鉴权依赖 Moodle Web Service token。
+- 瘦文档快照不会下载内容，只列出当前可能被索引的模块 ID。
+
+【谁调用它？】
+- 一般由数据源同步任务、失效文档清理流程和连接器校验逻辑调用。
+
+补充说明：
+- 对接系统：Moodle LMS。
+- 数据类型：课程资源文件、论坛讨论、页面 HTML、活动描述、书籍章节等。
+- 鉴权方式：Moodle API token。
+- 增量同步：比较模块/内容的时间戳与 `start/end` 时间窗口。
+"""
+
 from __future__ import annotations
 
 import logging
@@ -34,7 +59,7 @@ logger = logging.getLogger(__name__)
 
 
 class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """Moodle LMS connector for accessing course content"""
+    """用于访问 Moodle 课程内容的连接器。"""
 
     def __init__(self, moodle_url: str, batch_size: int = INDEX_BATCH_SIZE) -> None:
         self.moodle_url = moodle_url.rstrip("/")
@@ -42,7 +67,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self.moodle_client: Optional[MoodleClient] = None
 
     def _add_token_to_url(self, file_url: str) -> str:
-        """Append Moodle token to URL if missing"""
+        """如果下载地址里还没有 token，就自动补上。"""
         if not self.moodle_client:
             return file_url
         token = getattr(self.moodle_client, "token", "")
@@ -52,7 +77,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return f"{file_url}{delimiter}token={token}"
 
     def _log_error(self, context: str, error: Exception, level: str = "warning") -> None:
-        """Simplified logging wrapper"""
+        """简化的日志封装。"""
         msg = f"{context}: {error}"
         if level == "error":
             logger.error(msg)
@@ -60,7 +85,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             logger.warning(msg)
 
     def _get_latest_timestamp(self, *timestamps: int) -> int:
-        """Return latest valid timestamp"""
+        """返回一组时间戳里最新且有效的那个。"""
         return max((t for t in timestamps if t and t > 0), default=0)
 
     def _yield_in_batches(self, generator: Generator[Document, None, None]) -> Generator[list[Document], None, None]:
@@ -99,7 +124,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             raise ConnectorValidationError(f"Unexpected validation error: {e}")
 
     # -------------------------------------------------------------------------
-    # Data loading & polling
+    # 数据加载与轮询
     # -------------------------------------------------------------------------
 
     def load_from_state(self) -> Generator[list[Document], None, None]:
@@ -128,11 +153,10 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @staticmethod
     def _slim_doc_id_for_module(module) -> Optional[str]:
-        """Return the indexed document id for a Moodle module, or None.
+        """返回某个 Moodle 模块在索引中的文档 ID；若不应索引则返回 `None`。
 
-        The id format must match the ones produced by the _process_*
-        helpers below. Module types that we never ingest (label, url) and
-        modules with no id return None.
+        这里的 ID 规则必须与下面各个 `_process_*` 方法产出的 ID 完全一致。
+        像 `label`、`url` 这类本来就不接入的模块，会直接返回 `None`。
         """
         mtype = getattr(module, "modname", None)
         mid = getattr(module, "id", None)
@@ -156,11 +180,10 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self,
         callback: Any = None,
     ) -> GenerateSlimDocumentOutput:
-        """List the ids of every Moodle module that could be indexed.
+        """列出当前所有可被索引的 Moodle 模块 ID。
 
-        This is a lightweight pass over courses and modules with no file
-        downloads. The caller compares the returned ids against the index
-        and removes any indexed document whose id is not in this list.
+        这是一次轻量扫描，不会下载资源文件。调用方会把返回的 ID 集合与索引现状对比，
+        删除那些“索引里有、但 Moodle 当前已不存在”的文档。
         """
         del callback
         if not self.moodle_client:
@@ -293,7 +316,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             ext = os.path.splitext(file_name)[1] or ".bin"
             semantic_id = f"{course.fullname} / {section.name} / {file_name}"
 
-            # Create metadata dictionary with relevant information
+            # 尽量把课程、章节、模块、文件等上下文信息都带进 metadata，便于排查来源。
             metadata = {
                 "moodle_url": self.moodle_url,
                 "course_id": getattr(course, "id", None),
@@ -353,7 +376,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             blob = "\n".join(markdown).encode("utf-8")
             semantic_id = f"{course.fullname} / {section.name} / {module.name}"
 
-            # Create metadata dictionary with relevant information
+            # 论坛文档除了正文，也保留讨论元数据，便于后续回溯来源。
             metadata = {
                 "moodle_url": self.moodle_url,
                 "course_id": getattr(course, "id", None),
@@ -420,7 +443,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             ext = os.path.splitext(file_name)[1] or ".html"
             semantic_id = f"{course.fullname} / {section.name} / {module.name}"
 
-            # Create metadata dictionary with relevant information
+            # 页面类资源同样带上课程和模块上下文。
             metadata = {
                 "moodle_url": self.moodle_url,
                 "course_id": getattr(course, "id", None),
@@ -473,7 +496,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         semantic_id = f"{course.fullname} / {section.name} / {mname}"
         blob = markdown.encode("utf-8")
 
-        # Create metadata dictionary with relevant information
+        # 活动类模块通常没有独立文件，核心信息来自说明文字和模块元数据。
         metadata = {
             "moodle_url": self.moodle_url,
             "course_id": getattr(course, "id", None),
@@ -532,7 +555,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                 html = resp.content.decode("utf-8", errors="ignore")
                 markdown_parts.append(md(html) + "\n\n---\n")
 
-                # Collect chapter information for metadata
+                # 记录章节元数据，便于后续定位具体书籍章节来源。
                 chapter_info.append(
                     {
                         "chapter_id": getattr(ch, "chapterid", None),
@@ -550,7 +573,7 @@ class MoodleConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         blob = "\n".join(markdown_parts).encode("utf-8")
         semantic_id = f"{course.fullname} / {section.name} / {module.name}"
 
-        # Create metadata dictionary with relevant information
+        # Book 会把章节信息一并写入 metadata，方便追踪同步结果。
         metadata = {
             "moodle_url": self.moodle_url,
             "course_id": getattr(course, "id", None),

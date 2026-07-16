@@ -1,4 +1,24 @@
-"""Checkpointed Jira connector that emits markdown blobs for each issue."""
+"""
+================================================================================
+Jira Issue 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 从 Jira 拉取 Issue、评论和可选附件，并把它们整理成内部文档。
+
+【在项目中的角色】
+  - 它是 Jira 数据源的核心适配层，负责查询 JQL、处理云端/私有部署差异、增量同步与断点续跑。
+
+【几个初学者需要知道的概念】
+  - JQL：Jira Query Language，用来筛选 issue。
+- Checkpoint：记录当前分页位置、游标和待补取的 issue ID。
+- Minute Precision：Jira 的 JQL 时间过滤通常只有分钟级精度，因此代码里还有秒级二次过滤。
+- SlimDocument：只保留 ID 的轻量对象，常用于权限同步。
+
+【谁调用它？】
+  - 由数据源同步任务、连接器运行器、权限同步流程调用。
+================================================================================
+"""
 
 from __future__ import annotations
 
@@ -69,7 +89,7 @@ _DEFAULT_ATTACHMENT_SIZE_LIMIT = 10 * 1024 * 1024  # 10MB
 
 
 class JiraCheckpoint(ConnectorCheckpoint):
-    """Checkpoint that tracks which slice of the current JQL result set was emitted."""
+    """记录当前 JQL 结果集已经输出到哪一段的 checkpoint。"""
 
     start_at: int = 0
     cursor: str | None = None
@@ -81,7 +101,7 @@ _TZ_OFFSET_PATTERN = re.compile(r"([+-])(\d{2})(:?)(\d{2})$")
 
 
 class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync):
-    """Retrieve Jira issues and emit them as Markdown documents."""
+    """Jira 连接器，把 issue 转成 Markdown 文档输出。"""
 
     def __init__(
         self,
@@ -132,11 +152,11 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
         self.time_buffer_seconds = max(0, buffer_value)
 
     # -------------------------------------------------------------------------
-    # Connector lifecycle helpers
+    # 连接器生命周期辅助逻辑
     # -------------------------------------------------------------------------
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Instantiate the Jira client using either an API token or username/password."""
+        """使用 API Token 或用户名/密码初始化 Jira 客户端。"""
         jira_url_for_client = self.jira_base_url
         if self.scoped_token:
             if is_atlassian_cloud_url(self.jira_base_url):
@@ -183,7 +203,7 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
         return None
 
     def validate_connector_settings(self) -> None:
-        """Validate connectivity by fetching basic Jira info."""
+        """通过拉取基础 Jira 信息来校验连接是否可用。"""
         if not self.jira_client:
             raise ConnectorMissingCredentialError("Jira")
 
@@ -210,7 +230,7 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
             self._handle_validation_error(exc)
 
     # -------------------------------------------------------------------------
-    # Checkpointed connector implementation
+    # 带断点续传的连接器实现
     # -------------------------------------------------------------------------
 
     def load_from_checkpoint(
@@ -219,7 +239,7 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
         end: SecondsSinceUnixEpoch,
         checkpoint: JiraCheckpoint,
     ) -> Generator[Document | ConnectorFailure, None, JiraCheckpoint]:
-        """Load Jira issues, emitting a Document per issue."""
+        """加载 Jira issue，并为每个 issue 产出一个 `Document`。"""
         try:
             return (yield from self._load_with_retry(start, end, checkpoint))
         except Exception as exc:
@@ -236,7 +256,7 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
         end: SecondsSinceUnixEpoch,
         checkpoint: JiraCheckpoint,
     ) -> Generator[Document | ConnectorFailure, None, JiraCheckpoint]:
-        """Permissions are not synced separately, so reuse the standard loader."""
+        """当前没有单独的权限同步逻辑，因此直接复用普通加载流程。"""
         return (yield from self.load_from_checkpoint(start=start, end=end, checkpoint=checkpoint))
 
     def _load_with_retry(
@@ -327,8 +347,8 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
 
             issue_updated = parse_jira_datetime(issue.raw.get("fields", {}).get("updated"))
             if start_cutoff is not None and issue_updated is not None and issue_updated.timestamp() <= start_cutoff:
-                # Jira JQL only supports minute precision, so we discard already-processed
-                # issues here based on the original second-level cutoff.
+                # Jira 的 JQL 只有分钟级精度，因此这里再按秒级阈值过滤一次，避免重复
+                # 
                 continue
 
             try:
@@ -362,22 +382,22 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
         return new_checkpoint
 
     def build_dummy_checkpoint(self) -> JiraCheckpoint:
-        """Create an empty checkpoint used to kick off ingestion."""
+        """创建一个空 checkpoint，作为首次抓取的起点。"""
         return JiraCheckpoint(has_more=True, start_at=0)
 
     def validate_checkpoint_json(self, checkpoint_json: str) -> JiraCheckpoint:
-        """Validate a serialized checkpoint."""
+        """校验序列化后的 checkpoint 字符串。"""
         return JiraCheckpoint.model_validate_json(checkpoint_json)
 
     # -------------------------------------------------------------------------
-    # Slim connector implementation
+    # 轻量文档（slim docs）实现
     # -------------------------------------------------------------------------
 
     def retrieve_all_slim_docs_perm_sync(
         self,
         callback: Any = None,  # noqa: ARG002 - callback interface hook
     ) -> Generator[list[SlimDocument], None, None]:
-        """Return lightweight references to Jira issues (used for permission syncing)."""
+        """返回 Jira issue 的轻量引用，主要用于权限同步。"""
         if not self.jira_client:
             raise ConnectorMissingCredentialError("Jira")
 
@@ -425,7 +445,7 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
             yield slim_batch
 
     # -------------------------------------------------------------------------
-    # Internal helpers
+    # 内部辅助方法
     # -------------------------------------------------------------------------
 
     def _build_jql(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> str:
@@ -456,7 +476,7 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
         return jql
 
     def _adjust_start_for_query(self, start: SecondsSinceUnixEpoch | None) -> SecondsSinceUnixEpoch | None:
-        """Apply a small overlap buffer to protect against minute-precision JQL boundaries."""
+        """对起始时间做一个小的重叠缓冲，降低分钟级边界带来的漏数风险。"""
         if start is None:
             return None
         start_value = float(start)
@@ -469,8 +489,8 @@ class JiraConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync
     def _format_jql_time(self, timestamp: SecondsSinceUnixEpoch) -> str:
         dt_utc = datetime.fromtimestamp(float(timestamp), tz=timezone.utc)
         dt_local = dt_utc.astimezone(self.timezone)
-        # Jira only accepts minute-precision timestamps in JQL, so we format accordingly
-        # and rely on a post-query second-level filter to avoid duplicates.
+        # Jira 的 JQL 只接受分钟精度时间，因此这里按分钟格式化
+        # 然后再依赖查询后的秒级过滤去重
         return dt_local.strftime("%Y-%m-%d %H:%M")
 
     def _issue_to_document(self, issue: Issue) -> Document | None:
@@ -858,7 +878,7 @@ def iterate_jira_documents(
     end: SecondsSinceUnixEpoch,
     iteration_limit: int = 100_000,
 ) -> Iterator[Document]:
-    """Yield documents without materializing the entire result set."""
+    """逐个产出文档，避免一次性把全部结果集加载进内存。"""
 
     checkpoint = connector.build_dummy_checkpoint()
     iterations = 0
@@ -892,7 +912,7 @@ def test_jira(
     end_ts: float | None = None,
     connector_options: dict[str, Any] | None = None,
 ) -> list[Document]:
-    """Programmatic entry point that mirrors the CLI workflow."""
+    """提供一个编程式入口，行为与命令行测试流程一致。"""
 
     connector_kwargs = connector_options.copy() if connector_options else {}
     connector = JiraConnector(

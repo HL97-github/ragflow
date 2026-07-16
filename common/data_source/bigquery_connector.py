@@ -1,14 +1,19 @@
-"""Google BigQuery data source connector for importing query/table rows into documents.
+"""
+【这个文件是干什么的？】
+实现 Google BigQuery 数据源连接器，把 BigQuery 表或自定义查询返回的行记录转换成 RAGFlow 的 `Document` 文档对象。
 
-This connector shares the user-facing row model of ``RDBMSConnector`` (MySQL/PostgreSQL):
-selected content columns become document text, selected metadata columns become metadata,
-an optional ID column produces stable document IDs, and an optional timestamp column enables
-cursor-based incremental sync plus deleted-row pruning.
+【在项目中的角色】
+它是 `common.data_source` 中面向云数仓/查询服务的一种 Connector。它延续了 `RDBMSConnector` 的文档建模方式，但额外处理了 BigQuery 特有的查询作业、计费保护、参数化游标和服务账号鉴权。
 
-Unlike the RDBMS connector, BigQuery is a Google Cloud query-job service. This implementation
-therefore uses the official ``google-cloud-bigquery`` client, service-account authentication,
-explicit billing controls (``maximum_bytes_billed``, ``job_timeout_ms``), dry-run validation,
-parameterized cursors with a resolved column type, and BigQuery-aware value serialization.
+【几个初学者需要知道的概念】
+1. BigQuery 不是传统长连接数据库，而是“提交查询作业，再异步取结果”的服务。
+2. `query` 模式和 `dataset_id + table_id` 模式二选一；前者更灵活，后者更适合整表读取。
+3. `maximum_bytes_billed` 是成本保护阈值，避免一次查询扫太多数据。
+4. `timestamp_column` 和 `id_column` 一起使用时，可以让增量同步在“同一时间戳有多行”时也尽量稳定推进。
+5. BigQuery 某些值（如 `date`、`time`、`Decimal`）不能直接安全写进 JSON，因此这里做了专门的游标序列化。
+
+【谁调用它？】
+通常由连接器运行编排层、连接器配置校验流程，以及同步任务在运行 BigQuery 数据源时实例化和调用。
 """
 
 import base64
@@ -36,19 +41,19 @@ from common.data_source.models import Document, SlimDocument
 try:
     from google.cloud import bigquery
     from google.oauth2 import service_account
-except ImportError:  # pragma: no cover - import guarded at runtime
+except ImportError:  # pragma: no cover - 运行时按条件导入
     bigquery = None
     service_account = None
 
 
-# Marker keys used to round-trip non-JSON-native cursor values through the
-# connector config (which is persisted as JSON).
+# 连接器配置会持久化为 JSON，这个标记键用于安全往返保存
+# 原生 JSON 不支持的游标类型。
 _CURSOR_TYPE_KEY = "__ragflow_bq_cursor_type__"
 
-# Default cost guard: 1 GiB. Users can raise this explicitly.
+# 默认成本保护阈值：1 GiB。用户可以显式调高。
 DEFAULT_MAXIMUM_BYTES_BILLED = 1024 * 1024 * 1024
 
-# Maps a BigQuery field type to the ScalarQueryParameter type used for cursors.
+# 把 BigQuery 字段类型映射为游标参数对应的 ScalarQueryParameter 类型。
 _CURSOR_PARAM_TYPE_MAP = {
     "TIMESTAMP": "TIMESTAMP",
     "DATETIME": "DATETIME",
@@ -64,20 +69,19 @@ _CURSOR_PARAM_TYPE_MAP = {
 
 
 class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """Import rows from a BigQuery table or custom query into documents.
+    """把 BigQuery 表或自定义查询结果导入为文档。
 
-    The flow mirrors ``RDBMSConnector``:
-    1. Authenticate with a service account and build a BigQuery client.
-    2. Read rows from a single configured table or a single custom SQL query.
-    3. Build document content from the selected content columns.
-    4. Copy the selected metadata columns into document metadata.
-    5. Use the configured ID column as the stable document ID, or hash the content.
-    6. For incremental sync, treat the timestamp column as an ordered cursor and filter by it.
-    7. For deleted-file sync, read a slim snapshot of current row IDs.
+    整体流程与 `RDBMSConnector` 基本一致：
+    1. 使用服务账号认证并创建 BigQuery Client。
+    2. 从单张配置表，或一条自定义 SQL 查询中读取行数据。
+    3. 从选定内容列中拼装文档正文。
+    4. 把选定元数据列写入文档 metadata。
+    5. 如果配置了 ID 列，就用它生成稳定文档 ID；否则对正文做哈希。
+    6. 增量同步时，把时间列作为有序游标来过滤数据。
+    7. 删除对账时，抓取当前行 ID 的轻量快照。
 
-    "Empty query means all tables" is intentionally NOT supported here: scanning every table
-    is dangerous and expensive in BigQuery. Either a custom ``query`` or both ``dataset_id``
-    and ``table_id`` must be provided.
+    这里故意不支持“空查询等于扫描所有表”这种行为，因为在 BigQuery 中这样做
+    既危险又昂贵。必须提供自定义 `query`，或者同时提供 `dataset_id` 与 `table_id`。
     """
 
     def __init__(
@@ -97,23 +101,23 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         job_timeout_ms: Optional[int] = None,
         use_query_cache: bool = True,
     ) -> None:
-        """Initialize the BigQuery connector.
+        """初始化 BigQuery 连接器。
 
         Args:
-            project_id: GCP project that owns the query jobs.
-            dataset_id: Dataset id (table mode).
-            table_id: Table id (table mode).
-            location: Default location for the client and query jobs (e.g. "US", "EU").
-            query: Custom GoogleSQL query (custom query mode). Takes precedence over table mode.
-            content_columns: Comma-separated column names used for document content.
-            metadata_columns: Comma-separated column names used as metadata (optional).
-            id_column: Column used as the stable document ID (optional; hash fallback otherwise).
-            timestamp_column: Column used for incremental cursor sync (optional).
-            batch_size: Number of documents per yielded batch.
-            page_size: BigQuery result page size (a fetch hint, not the batch size).
-            maximum_bytes_billed: Hard cost guard passed to every query job.
-            job_timeout_ms: Optional per-job timeout in milliseconds.
-            use_query_cache: Whether to allow BigQuery's query result cache.
+            project_id: 发起查询作业的 GCP 项目 ID。
+            dataset_id: 数据集 ID（整表模式）。
+            table_id: 表 ID（整表模式）。
+            location: Client 和查询作业默认使用的地域，例如 `US`、`EU`。
+            query: 自定义 GoogleSQL 查询（自定义查询模式）；如果提供，则优先于整表模式。
+            content_columns: 逗号分隔的列名，这些列会被拼成文档正文。
+            metadata_columns: 逗号分隔的列名，这些列会作为 metadata 保存（可选）。
+            id_column: 用作稳定文档 ID 的列（可选；未提供时退化为正文哈希）。
+            timestamp_column: 用于增量游标同步的时间列（可选）。
+            batch_size: 每次产出的文档批大小。
+            page_size: BigQuery 结果分页大小（只是拉取提示，不等于批大小）。
+            maximum_bytes_billed: 每个查询作业都要带上的硬性成本保护阈值。
+            job_timeout_ms: 可选的单个查询作业超时时间（毫秒）。
+            use_query_cache: 是否允许使用 BigQuery 查询结果缓存。
         """
         self.project_id = (project_id or "").strip()
         self.dataset_id = (dataset_id or "").strip()
@@ -139,12 +143,12 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         self._pending_sync_cursor_id: Any = None
 
     # ------------------------------------------------------------------ #
-    # Credentials & client
+    # 凭证与客户端
     # ------------------------------------------------------------------ #
     def load_credentials(self, credentials: Dict[str, Any]) -> Dict[str, Any] | None:
-        """Load BigQuery service-account credentials.
+        """加载 BigQuery 服务账号凭证。
 
-        Accepts ``service_account_json`` as either a dict or a JSON string.
+        `service_account_json` 既可以传字典，也可以传 JSON 字符串。
         """
         logging.debug("Loading credentials for BigQuery project: %s", self.project_id)
 
@@ -166,7 +170,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return None
 
     def _get_client(self):
-        """Create and cache a BigQuery client from the loaded service account."""
+        """基于已加载的服务账号创建并缓存 BigQuery Client。"""
         if self._client is not None:
             return self._client
 
@@ -194,10 +198,10 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return self._client
 
     # ------------------------------------------------------------------ #
-    # Query construction
+    # 查询构造
     # ------------------------------------------------------------------ #
     def _build_base_query(self) -> str:
-        """Return the single base query (custom query takes precedence over table mode)."""
+        """返回唯一的基础查询（自定义查询优先于整表模式）。"""
         if self.query:
             return self.query.rstrip(";")
         if self.dataset_id and self.table_id:
@@ -206,6 +210,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
 
     @staticmethod
     def _wrap_query(base_query: str, select_clause: str = "*") -> str:
+        """把基础查询包一层，便于后续追加 `SELECT` 或 `WHERE`。"""
         return f"SELECT {select_clause} FROM ({base_query}) AS ragflow_src"
 
     def _build_query_job_config(
@@ -213,6 +218,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         query_parameters: Optional[List[Any]] = None,
         dry_run: bool = False,
     ):
+        """构造 BigQuery 查询作业配置。"""
         config = bigquery.QueryJobConfig()
         config.use_legacy_sql = False
         config.use_query_cache = self.use_query_cache
@@ -228,6 +234,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return config
 
     def _resolve_schema(self, client: Any, dry_run_job: Any = None) -> List[Any]:
+        """解析当前基础查询对应的 schema。"""
         if not self.query and self.dataset_id and self.table_id:
             table = client.get_table(f"{self.project_id}.{self.dataset_id}.{self.table_id}")
             return table.schema
@@ -241,7 +248,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
             return dry_run_job.schema or []
 
     def _get_cursor_column_field_type(self) -> str:
-        """Resolve the BigQuery field type of the timestamp column."""
+        """解析时间列在 BigQuery 中的字段类型。"""
         client = self._get_client()
         schema = self._resolve_schema(client)
 
@@ -251,6 +258,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         raise ConnectorValidationError(f"BigQuery timestamp column '{self.timestamp_column}' was not found in the schema.")
 
     def _resolve_cursor_param_type(self) -> str:
+        """解析并缓存游标参数在 BigQuery 中应使用的类型。"""
         if self._cursor_param_type is not None:
             return self._cursor_param_type
         field_type = (self._get_cursor_column_field_type() or "").upper()
@@ -261,6 +269,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return param_type
 
     def _make_cursor_param(self, name: str, value: Any, param_type: str):
+        """构造一个 BigQuery 标量查询参数。"""
         return bigquery.ScalarQueryParameter(name, param_type, value)
 
     def _build_time_filtered_query(
@@ -270,6 +279,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         end: Any = None,
         start_id: Any = None,
     ) -> Tuple[str, List[Any]]:
+        """构造按时间窗口过滤的查询及其参数列表。"""
         wrapped = self._wrap_query(base_query)
         if not self.timestamp_column or (start is None and end is None):
             return wrapped, []
@@ -294,8 +304,10 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return wrapped, params
 
     def _build_max_timestamp_query(self, base_query: str) -> str:
+        """构造读取最大时间游标的查询。"""
         if self.id_column:
-            # We need both the max timestamp and the max id for that timestamp
+            # 需要同时拿到“最大时间戳”以及该时间戳下的最大 ID，
+            # 这样才能在同一时间戳有多条记录时稳定推进游标。
             return (
                 f"SELECT ragflow_src.{self.timestamp_column}, MAX(ragflow_src.{self.id_column}) "
                 f"FROM ({base_query}) AS ragflow_src "
@@ -307,17 +319,18 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return f"SELECT MAX(ragflow_src.{self.timestamp_column}), NULL FROM ({base_query}) AS ragflow_src"
 
     def _build_slim_query(self, base_query: str) -> str:
+        """构造轻量查询，只抓取识别文档所需的列。"""
         columns = [self.id_column] if self.id_column else self.content_columns
         select_clause = ", ".join(f"ragflow_src.{column}" for column in columns)
         return self._wrap_query(base_query, select_clause)
 
     # ------------------------------------------------------------------ #
-    # Cursor (de)serialization
+    # 游标序列化 / 反序列化
     # ------------------------------------------------------------------ #
     @staticmethod
     def serialize_cursor_value(value: Any) -> Any:
-        # Connector config is JSON, so datetime/date must be wrapped. Other
-        # scalar cursors (int/float/str) round-trip natively.
+        # 连接器配置会落成 JSON，因此 datetime/date/time/Decimal 需要包装。
+        # 其他标量游标（int/float/str）本身即可安全往返。
         if isinstance(value, datetime):
             return {_CURSOR_TYPE_KEY: "datetime", "value": value.isoformat()}
         if isinstance(value, date):
@@ -330,6 +343,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
 
     @staticmethod
     def deserialize_cursor_value(value: Any) -> Any:
+        """恢复由 `serialize_cursor_value()` 包装过的游标值。"""
         if isinstance(value, dict) and _CURSOR_TYPE_KEY in value:
             kind = value.get(_CURSOR_TYPE_KEY)
             if kind == "datetime":
@@ -343,13 +357,13 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return value
 
     # ------------------------------------------------------------------ #
-    # Value rendering
+    # 值渲染
     # ------------------------------------------------------------------ #
     @staticmethod
     def _render_content_value(value: Any) -> Optional[str]:
-        """Render a value for document content. Returns None to skip the value."""
+        """把字段值渲染为文档正文字符串；返回 `None` 表示跳过该值。"""
         if isinstance(value, (bytes, bytearray)):
-            # Binary content is not meaningful as document text; skip it.
+            # 二进制内容不适合作为文档正文，直接跳过。
             return None
         if isinstance(value, (datetime, date, time)):
             return value.isoformat()
@@ -359,6 +373,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
 
     @staticmethod
     def _render_metadata_value(value: Any) -> str:
+        """把字段值渲染为 metadata 可保存的字符串。"""
         if isinstance(value, (bytes, bytearray)):
             return base64.b64encode(bytes(value)).decode("ascii")
         if isinstance(value, (datetime, date, time)):
@@ -368,6 +383,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return str(value)
 
     def _build_content(self, row_dict: Dict[str, Any]) -> str:
+        """根据配置的内容列拼出文档正文。"""
         content_parts = []
         for col in self.content_columns:
             if col not in row_dict or row_dict[col] is None:
@@ -379,11 +395,13 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return "\n\n".join(content_parts)
 
     def _id_prefix(self) -> str:
+        """返回当前文档 ID 的统一前缀。"""
         if not self.query and self.dataset_id and self.table_id:
             return f"bigquery:{self.project_id}:{self.dataset_id}.{self.table_id}"
         return f"bigquery:{self.project_id}:query"
 
     def _build_document_id_from_row(self, row_dict: Dict[str, Any]) -> str:
+        """根据一行数据生成稳定的文档 ID。"""
         prefix = self._id_prefix()
         if self.id_column and self.id_column in row_dict and row_dict[self.id_column] is not None:
             return f"{prefix}:{row_dict[self.id_column]}"
@@ -392,6 +410,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return f"{prefix}:{content_hash}"
 
     def _row_to_document(self, row_dict: Dict[str, Any]) -> Document:
+        """把 BigQuery 的一行结果转换成 `Document`。"""
         content = self._build_content(row_dict)
         metadata = {}
         for col in self.metadata_columns:
@@ -426,13 +445,14 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         )
 
     # ------------------------------------------------------------------ #
-    # Query execution
+    # 查询执行
     # ------------------------------------------------------------------ #
     def _yield_rows_from_query(
         self,
         query: str,
         query_parameters: Optional[List[Any]] = None,
     ) -> Generator[list[Document], None, None]:
+        """执行查询并按批产出文档。"""
         client = self._get_client()
         logging.info("Executing BigQuery query: %s...", query[:200])
         job = client.query(
@@ -461,6 +481,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         self,
         query: str,
     ) -> Generator[list[SlimDocument], None, None]:
+        """执行轻量查询并按批产出 `SlimDocument`。"""
         client = self._get_client()
         logging.debug("Executing BigQuery slim query: %s...", query[:200])
         job = client.query(
@@ -486,11 +507,13 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         end: Any = None,
         start_id: Any = None,
     ) -> Generator[list[Document], None, None]:
+        """按给定游标范围产出文档批次。"""
         base_query = self._build_base_query()
         query, params = self._build_time_filtered_query(base_query, start, end, start_id)
         yield from self._yield_rows_from_query(query, params)
 
     def get_max_cursor_value(self) -> Tuple[Any, Any]:
+        """返回当前最大游标值，以及同一游标下的最大 ID。"""
         if not self.timestamp_column:
             return None, None
 
@@ -508,19 +531,18 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return row[0], row[1]
 
     # ------------------------------------------------------------------ #
-    # LoadConnector / PollConnector
+    # `LoadConnector` / `PollConnector` 接口实现
     # ------------------------------------------------------------------ #
     def load_from_state(self) -> Generator[list[Document], None, None]:
-        """Load all rows from the configured table/query (full sync)."""
+        """从配置的表或查询中加载全部行（全量同步）。"""
         logging.debug("Loading all records from BigQuery project: %s", self.project_id)
         return self._yield_documents()
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Generator[list[Document], None, None]:
-        """Poll for new/updated rows. Provided for interface completeness.
+        """轮询新增或更新的行；该方法主要是为了接口完整性而提供。
 
-        Orchestration drives full/incremental sync via ``load_from_state`` /
-        ``load_from_cursor_range``; this falls back to a full sync without a
-        timestamp column.
+        实际编排层主要通过 `load_from_state` / `load_from_cursor_range`
+        驱动全量或增量同步；如果没有时间列，这里会退回全量同步。
         """
         if not self.timestamp_column:
             logging.warning("No timestamp column configured for incremental sync. Falling back to full sync.")
@@ -535,6 +557,7 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         end_value: Any = None,
         start_id: Any = None,
     ) -> Generator[list[Document], None, None]:
+        """按游标区间加载文档。"""
         if end_value is None:
             return iter(())
         if start_value is not None and end_value < start_value:
@@ -545,13 +568,15 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         self,
         callback: Any = None,
     ) -> Generator[list[SlimDocument], None, None]:
+        """抓取当前全部文档的轻量快照，用于删除对账或权限同步。"""
         del callback
         yield from self._yield_slim_documents_from_query(self._build_slim_query(self._build_base_query()))
 
     # ------------------------------------------------------------------ #
-    # Sync-state persistence (success-only cursor)
+    # 同步状态持久化（成功后推进游标）
     # ------------------------------------------------------------------ #
     def prepare_sync_state(self, connector_id: str, config: Dict[str, Any]) -> None:
+        """在正式抓取前记录本轮待持久化的游标状态。"""
         self._sync_connector_id = connector_id
         self._sync_config = copy.deepcopy(config)
         if not self.timestamp_column:
@@ -561,16 +586,19 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         self._pending_sync_cursor_value, self._pending_sync_cursor_id = self.get_max_cursor_value()
 
     def get_saved_sync_cursor_value(self) -> Any:
+        """读取上次同步成功后保存的游标值。"""
         if self._sync_config is None:
             return None
         return self.deserialize_cursor_value(self._sync_config.get("sync_cursor_value"))
 
     def get_saved_sync_cursor_id(self) -> Any:
+        """读取上次同步成功后保存的游标 ID。"""
         if self._sync_config is None:
             return None
         return self._sync_config.get("sync_cursor_id")
 
     def persist_sync_state(self) -> None:
+        """把待提交的游标状态写回连接器配置。"""
         if not self.timestamp_column or self._sync_connector_id is None or self._sync_config is None:
             return
 
@@ -583,10 +611,10 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         self._sync_config = updated_conf
 
     # ------------------------------------------------------------------ #
-    # Validation
+    # 配置校验
     # ------------------------------------------------------------------ #
     def validate_connector_settings(self) -> None:
-        """Validate settings via SELECT 1 plus a dry-run of the configured base query."""
+        """通过 `SELECT 1` 和基础查询 dry-run 来校验配置是否正确。"""
         if not self._credentials:
             raise ConnectorMissingCredentialError("BigQuery credentials not loaded.")
         if not self.project_id:
@@ -599,14 +627,14 @@ class BigQueryConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         try:
             client = self._get_client()
 
-            # Cheap connectivity check.
+            # 成本很低的连通性检查。
             client.query(
                 "SELECT 1",
                 job_config=self._build_query_job_config(),
                 location=self.location or None,
             ).result()
 
-            # Free cost/validity check of the actual base query.
+            # 对真实基础查询做 dry-run，既能校验 SQL，也能估算扫描成本。
             dry_run_job = client.query(
                 self._wrap_query(self._build_base_query()),
                 job_config=self._build_query_job_config(dry_run=True),

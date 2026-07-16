@@ -86,51 +86,51 @@ class ConversationService(CommonService):
         conversation, while still separating histories when the channel is
         re-bound to a different dialog.
         """
-        # Use SHA-256 instead of MD5: CodeQL flags MD5 as a weak
-        # sensitive-data hashing primitive. The hash here is only
-        # used to derive a deterministic conversation id (not for
-        # authentication), but switching to SHA-256 keeps the call
-        # site consistent with our hashing policy. Truncating to 32
-        # hex chars preserves the existing ID length/shape.
+        # 使用 SHA-256 代替 MD5：CodeQL 会将 MD5 标记为弱
+        # 敏感数据哈希原语。这里的哈希仅用于
+        # 推导确定性的 conversation id（并非用于
+        # 身份认证），但切换到 SHA-256 能让该调用点
+        # 与我们的哈希策略保持一致。截断为 32 个
+        # 十六进制字符后，仍能保持现有 ID 的长度与形态。
         #
-        # We also keep the legacy MD5-derived id as a fallback lookup
-        # so existing rows created under the previous hashing scheme
-        # are still found on the first read after deploy — without
-        # that fallback the writer would create a duplicate
-        # conversation (splitting the channel's history).
+        # 我们同时保留旧的基于 MD5 生成的 id，作为兜底查询路径
+        # 这样旧哈希方案下创建的已有记录
+        # 在部署后的首次读取时仍能被找到；否则
+        # 缺少这个兜底分支会导致写入方创建重复的
+        # conversation（把同一频道的历史拆成两份）。
         sha256_id = hashlib.sha256(f"{dialog_id}:{channel_id}:{chat_id}".encode("utf-8")).hexdigest()[:32]
-        # codeql[py/weak-sensitive-data-hashing] Intentional: the
-        # MD5 here is a backward-compatibility lookup for rows
-        # created under the previous hashing scheme. The
-        # corresponding SHA-256 lookup is the new writer path; this
-        # MD5 is read-only and only used to find-and-migrate
-        # existing rows on first access. It is not used for
-        # authentication or any other security-sensitive purpose.
+        # codeql[py/weak-sensitive-data-hashing] 有意为之：这里的
+        # MD5 仅用于向后兼容地查找旧记录，
+        # 这些记录是在旧哈希方案下创建的。
+        # 对应的 SHA-256 查询才是新的写入路径；这里的
+        # MD5 只读，只用于查找并迁移
+        # 首次访问时的旧记录。它不会被用于
+        # 身份认证或任何其他安全敏感用途。
         legacy_id = hashlib.md5(f"{dialog_id}:{channel_id}:{chat_id}".encode("utf-8")).hexdigest()[:32]
         conv = cls.model.get_or_none(cls.model.id == sha256_id)
         if conv is not None:
-            # SHA row already present. A previous call may have
-            # crashed between the SHA insert and the legacy delete,
-            # leaving the MD5 row stranded — clean it up here so
-            # dialog_id listings don't show the channel chat twice.
+            # SHA 版本的记录已经存在。之前一次调用可能
+            # 在插入 SHA 记录和删除旧记录之间崩溃，
+            # 导致 MD5 行残留在库中，这里顺手清理掉，避免
+            # 按 dialog_id 列表查询时同一个频道会话出现两次。
             try:
                 cls.model.delete_by_id(legacy_id)
             except cls.model.DoesNotExist:
                 pass
             return conv
-        # Legacy hit: row was written under the old MD5 id. Migrate it
-        # forward: write a new row under the SHA-256 id (carrying over
-        # message/reference history) and then delete the legacy row so
-        # the listing paths (which select by dialog_id) don't show the
-        # same channel chat twice during the rollout window.
+        # 命中旧记录：该行是按旧 MD5 id 写入的。现在将其迁移
+        # 到新格式：在 SHA-256 id 下写入新记录（保留原有
+        # message/reference 历史），然后删除旧行，避免
+        # 依赖 dialog_id 的列表查询路径
+        # 在发布窗口内把同一个频道会话显示两次。
         #
-        # The cls.save and delete happen under @DB.connection_context()
-        # at the class level; the migration is not transactional with
-        # the cls.save because the new id write needs to be visible to
-        # a competing caller before the legacy delete runs, otherwise a
-        # racing reader would briefly see no row at all. Concurrent
-        # duplicate inserts are caught via IntegrityError and collapsed
-        # to a re-read of the SHA-256 row (see below).
+        # cls.save 和 delete 都运行在 @DB.connection_context() 下
+        # 的类级连接上下文中；这里的迁移与
+        # cls.save 不是一个事务整体，因为新的 id 写入需要先对
+        # 并发调用方可见，随后才能删除旧记录，否则
+        # 竞争中的读取方会短暂地看不到任何记录。并发
+        # 重复插入会通过 IntegrityError 被捕获并收敛为
+        # 重新读取 SHA-256 记录（见下文）。
         legacy = cls.model.get_or_none(cls.model.id == legacy_id)
         if legacy is not None:
             try:
@@ -142,16 +142,16 @@ class ConversationService(CommonService):
                     reference=list(legacy.reference or []),
                 )
             except IntegrityError:
-                # Another caller won the race and wrote the SHA-256
-                # row first. Re-read to return it. If the re-read
-                # still misses, this is a real constraint failure
+                # 另一个调用方赢得了竞争，已经写入了 SHA-256
+                # 记录。这里重新读取并返回；如果重新读取
+                # 仍然读不到，那就是真正的约束失败
                 # (e.g. schema mismatch) — re-raise rather than mask
-                # the error as a silent None.
+                # 不能把错误悄悄吞成 None。
                 #
-                # The race-winner may also have crashed between its
-                # SHA insert and its legacy delete; opportunistically
-                # clean that up here too (DoesNotExist is a no-op when
-                # the legacy row is already gone).
+                # 竞争胜出的调用方也可能在自己的
+                # SHA 插入与旧记录删除之间崩溃；这里顺手
+                # 再做一次清理（如果旧记录已不存在，DoesNotExist
+                # 就相当于 no-op）。
                 conv = cls.model.get_or_none(cls.model.id == sha256_id)
                 if conv is not None:
                     try:
@@ -161,9 +161,9 @@ class ConversationService(CommonService):
                     return conv
                 raise
             else:
-                # Migration succeeded; remove the legacy row so it no
-                # longer appears in dialog_id listings. Skip if it was
-                # already deleted (e.g. by a concurrent migrator).
+                # 迁移成功后，删除旧记录，使其不再
+                # 出现在按 dialog_id 的列表查询里；如果它已被
+                # 删除（例如被并发迁移者删掉），则直接跳过。
                 try:
                     cls.model.delete_by_id(legacy_id)
                 except cls.model.DoesNotExist:
@@ -178,9 +178,9 @@ class ConversationService(CommonService):
                 reference=[],
             )
         except IntegrityError:
-            # Concurrent caller already inserted the row; re-read.
-            # Same rule as above: a missing re-read means this is
-            # a real constraint failure, not a race — re-raise.
+            # 并发调用方已经插入了该记录；重新读取即可。
+            # 规则同上：如果重读仍然缺失，说明这不是竞争，
+            # 而是真正的约束失败，需要继续抛出。
             conv = cls.model.get_or_none(cls.model.id == sha256_id)
             if conv is not None:
                 return conv
@@ -286,7 +286,7 @@ async def async_completion(tenant_id, chat_id, question, name="New session", ses
     msg = []
     question = {"content": question, "role": "user", "id": str(uuid4())}
 
-    # Propagate runtime attachments so downstream chat flow can resolve file content.
+    # 透传运行时附件，让下游 chat 流程可以解析文件内容。
     if isinstance(kwargs.get("files"), list) and kwargs["files"]:
         question["files"] = kwargs["files"]
 

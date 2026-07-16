@@ -213,7 +213,7 @@ def get_tenant_default_model_by_type(tenant_id: str, model_type: str | enum.Enum
             raise Exception(f"Unknown model type {model_type}")
     if not model_name:
         raise Exception(f"No default {model_type} model is set.")
-    # Prefer resolving by tenant_model.id when available
+    # 如果可用，优先通过 tenant_model.id 解析
     if model_id:
         try:
             return get_model_config_by_id(tenant_id, model_type, model_id)
@@ -223,17 +223,17 @@ def get_tenant_default_model_by_type(tenant_id: str, model_type: str | enum.Enum
 
 
 def split_model_name(model_name: str):
-    # Parse model_name: {model_name} or {model_name}@{factory_name} or {model_name}@{instance_name}@{factory_name}
+    # 解析 model_name：支持 {model_name}、{model_name}@{factory_name}、{model_name}@{instance_name}@{factory_name}
     #
-    # The composite key is right-anchored on the provider: the *last* '@'-separated
-    # field is the factory/provider, the second-to-last is the instance (when
-    # present), and everything to the left is the bare model name. Some model
-    # names legitimately contain '@' characters themselves (e.g. LM Studio
-    # embedding model IDs such as `text-embedding-nomic-embed-text-v1.5@q8_0`),
-    # which produces composite keys like
+    # 组合键以 provider 为右锚点：最后一个 `@` 分隔段
+    # 表示 factory/provider，倒数第二段表示 instance（如果存在），
+    # 左边剩余的部分都是裸模型名。有些模型名本身
+    # 合法地包含 `@` 字符（例如 LM Studio
+    # 的 embedding 模型 ID，如 `text-embedding-nomic-embed-text-v1.5@q8_0`），
+    # 这会形成类似如下的组合键：
     # `text-embedding-nomic-embed-text-v1.5@q8_0@lmstudio@LM-Studio`.
-    # Use rsplit with maxsplit=2 from the right so any '@' characters embedded
-    # in the leftmost model-name component are preserved as part of that name.
+    # 因此这里从右往左用 rsplit(maxsplit=2)，确保嵌在
+    # 最左侧模型名中的 `@` 会被保留为名称本身的一部分。
     parts = model_name.rsplit("@", 2)
     n = len(parts)
     if n == 3:
@@ -281,13 +281,13 @@ def resolve_model_config(tenant_id, model_type: str | enum.Enum, model_ref: str)
 def get_model_config_from_provider_instance(tenant_id, model_type: str | enum.Enum, model_name: str):
     pure_model_name, instance_name, provider_name = split_model_name(model_name)
     model_type_val = model_type if isinstance(model_type, str) else model_type.value
-    # Builtin embedding model
+    # Builtin 内置 embedding 模型
     compose_profiles = os.getenv("COMPOSE_PROFILES", "")
     is_tei_builtin_embedding = (
         model_type_val == LLMType.EMBEDDING.value and "tei-" in compose_profiles and pure_model_name == os.getenv("TEI_MODEL", "") and (provider_name == "Builtin" or not provider_name)
     )
     if is_tei_builtin_embedding:
-        # configured local embedding model
+        # 已配置的本地 embedding 模型
         embedding_cfg = settings.EMBEDDING_CFG
         return {
             "llm_factory": "Builtin",
@@ -328,8 +328,8 @@ def get_model_config_from_provider_instance(tenant_id, model_type: str | enum.En
             "max_tokens": max_tokens,
         }
         if provider_name.lower() == "somark":
-            # SoMark/OCR factories read parser config (somark_*, parse_method, ...)
-            # from model_config["extra"]; see tenant_llm_service.LLMBundle OCR path.
+            # SoMark/OCR 工厂会从 parser 配置中读取参数（somark_*、parse_method 等）
+            # 即读取 model_config["extra"]；见 tenant_llm_service.LLMBundle 的 OCR 路径。
             model_config["extra"] = model_extra
 
         if api_key_payload is not None:
@@ -358,7 +358,7 @@ def get_model_config_by_id(tenant_id: str, model_type: str | enum.Enum, model_id
     if not ok:
         raise LookupError(f"Provider id={model_obj.provider_id} not found for model id={model_id}.")
 
-    # Validate that tenant_id owns the provider or is a joined tenant of the provider's owner.
+    # 校验 tenant_id 是否拥有该 provider，或是否属于 provider 所有者加入的租户。
     if tenant_id != provider_obj.tenant_id:
         joined_tenants = TenantService.get_joined_tenants_by_user_id(tenant_id)
         joined_tenant_ids = [t["tenant_id"] for t in joined_tenants]
@@ -397,7 +397,7 @@ def resolve_model_id(tenant_id: str, model_type: str | enum.Enum, model_name: st
     pure_model_name, instance_name, provider_name = split_model_name(model_name)
     model_type_val = model_type if isinstance(model_type, str) else model_type.value
 
-    # Builtin TEI embedding — no tenant_model row exists
+    # Builtin TEI embedding 没有对应的 tenant_model 行
     compose_profiles = os.getenv("COMPOSE_PROFILES", "")
     is_tei_builtin_embedding = (
         model_type_val == LLMType.EMBEDDING.value and "tei-" in compose_profiles and pure_model_name == os.getenv("TEI_MODEL", "") and (provider_name == "Builtin" or not provider_name)
@@ -419,7 +419,7 @@ def resolve_model_id(tenant_id: str, model_type: str | enum.Enum, model_name: st
     return model_obj.id
 
 
-# Mapping from model-name field → (LLMType, tenant_model id field)
+# 模型名称字段到 (LLMType, tenant_model id 字段) 的映射
 _MODEL_NAME_TO_ID_FIELD_MAP: dict[str, tuple[str, str]] = {
     "llm_id": (LLMType.CHAT, "tenant_llm_id"),
     "embd_id": (LLMType.EMBEDDING, "tenant_embd_id"),
@@ -442,7 +442,7 @@ def ensure_tenant_model_ids_for_params(tenant_id: str, params: dict) -> dict:
 
         req = await get_request_json()
         ensure_tenant_model_ids_for_params(current_user.id, req)
-        # req now has tenant_llm_id / tenant_embd_id etc. filled in
+        # 此时 req 会自动补齐 tenant_llm_id / tenant_embd_id 等字段
     """
     for name_field, (model_type, id_field) in _MODEL_NAME_TO_ID_FIELD_MAP.items():
         if name_field in params and id_field not in params:

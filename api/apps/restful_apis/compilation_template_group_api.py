@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+编译模板组管理接口
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块提供编译模板组的增删改查接口。模板组可以把多个模板按业务主题组织在
+  一起，方便用户重复使用。
+
+【在项目中的角色】
+  - 负责模板组请求参数校验。
+  - 暴露模板组列表、详情、创建、更新、删除接口。
+  - 把模板组持久化逻辑委托给 `CompilationTemplateGroupService`。
+
+【几个初学者需要知道的概念】
+  - 模板组：一个由多个编译模板组成的集合。
+  - `scope`：模板组的可见范围或筛选范围。
+  - `templates`：模板组内的子模板列表。
+
+【谁调用它？】
+  - 前端模板组管理页面。
+  - 需要保存和复用模板组合的业务流程。
+================================================================================
+"""
+
 
 from quart import Response, request
 
@@ -37,6 +62,7 @@ _GROUP_DESCRIPTION_MAX = 1024
 
 
 def _validate_group_payload(req: dict, require_all: bool = True) -> str:
+    """校验模板组请求体是否合法，返回空串表示通过。"""
     if require_all:
         for key in ("name", "templates"):
             if key not in req:
@@ -69,6 +95,7 @@ def _validate_group_payload(req: dict, require_all: bool = True) -> str:
 @manager.route("/compilation_template_groups", methods=["GET"])  # noqa: F821
 @login_required
 def list_groups() -> Response:
+    """分页列出当前用户可见的模板组。"""
     keywords = request.args.get("keywords", "")
     scope = request.args.get("scope", "")
     page_number = int(request.args.get("page", 0))
@@ -89,6 +116,7 @@ def list_groups() -> Response:
 @manager.route("/compilation_template_groups/<group_id>", methods=["GET"])  # noqa: F821
 @login_required
 def detail(group_id: str) -> Response:
+    """返回指定模板组的详情。"""
     try:
         group = CompilationTemplateGroupService.get_saved(group_id, current_user.id)
         if group is None:
@@ -102,6 +130,7 @@ def detail(group_id: str) -> Response:
 @login_required
 @validate_request("name", "templates")
 async def create() -> Response:
+    """创建一个新的模板组。"""
     req = await get_request_json()
     error = _validate_group_payload(req)
     if error:
@@ -128,6 +157,7 @@ async def create() -> Response:
 @manager.route("/compilation_template_groups/<group_id>", methods=["PUT"])  # noqa: F821
 @login_required
 async def update(group_id: str) -> Response:
+    """更新已有模板组的名称、描述或模板列表。"""
     req = await get_request_json()
     error = _validate_group_payload(req, require_all=False)
     if error:
@@ -163,6 +193,7 @@ async def update(group_id: str) -> Response:
 @manager.route("/compilation_template_groups/<group_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 def delete(group_id: str) -> Response:
+    """删除指定模板组。"""
     try:
         ok = CompilationTemplateGroupService.delete_group(group_id, current_user.id)
         if not ok:

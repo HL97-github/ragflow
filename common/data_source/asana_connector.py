@@ -1,3 +1,24 @@
+"""
+================================================================================
+Asana 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 对接 Asana，遍历项目中的任务与附件，并把附件转成内部文档。
+
+【在项目中的角色】
+  - 它提供 Asana 数据源的读取能力，尤其关注任务附件，因为真正入库的是附件文档。
+
+【几个初学者需要知道的概念】
+  - Workspace / Project / Task：Asana 的组织层级。
+- Poll：通过 `modified_since` 拉取增量任务。
+- Attachment-first：这里的最终文档主要来自任务附件，而不是任务正文。
+
+【谁调用它？】
+  - 索引任务、增量同步任务、轻量文档同步流程。
+================================================================================
+"""
+
 from collections.abc import Iterator
 import time
 from datetime import datetime, timezone
@@ -11,7 +32,7 @@ from common.data_source.models import Document, GenerateDocumentsOutput, Generat
 from common.data_source.utils import extract_size_bytes, get_file_ext
 
 
-# https://github.com/Asana/python-asana/tree/master?tab=readme-ov-file#documentation-for-api-endpoints
+# Asana Python SDK 文档：
 class AsanaTask:
     def __init__(
         self,
@@ -56,8 +77,10 @@ class AsanaAPI:
         self.task_count = 0
 
     def get_tasks(self, project_gids: list[str] | None, start_date: str) -> Iterator[AsanaTask]:
-        """Get all tasks from the projects with the given gids that were modified since the given date.
-        If project_gids is None, get all tasks from all projects in the workspace."""
+        """获取指定项目中自给定时间后被修改过的全部任务。
+
+        如果 `project_gids` 为 `None`，则抓取工作区中所有项目的任务。
+        """
         projects_list = self._get_project_gids_to_process(project_gids)
         start_seconds = int(time.mktime(datetime.now().timetuple()))
         for project_gid in projects_list:
@@ -68,7 +91,7 @@ class AsanaAPI:
             logging.warning(f"Encountered {self.api_error_count} API errors during task fetching")
 
     def get_task_ids(self, project_gids: list[str] | None, start_date: str) -> Iterator[str]:
-        """Get task gids without hydrating comments, users, or task text."""
+        """只获取任务 ID，不额外拉取评论、用户或正文详情。"""
         projects_list = self._get_project_gids_to_process(project_gids)
         for project_gid in projects_list:
             for task_id in self._get_task_ids_for_project(project_gid, start_date):
@@ -230,9 +253,7 @@ class AsanaAPI:
         return text
 
     def get_attachments(self, task_gid: str) -> list[dict]:
-        """
-        Fetch full attachment info (including download_url) for a task.
-        """
+        """抓取某个任务的完整附件信息（包括 `download_url`）。"""
         attachments: list[dict] = []
 
         try:

@@ -1,8 +1,26 @@
-"""Generic, configuration-driven REST API data source connector.
+"""通用 REST API 数据源连接器。
 
-Connect any REST API as a RAGFlow data source without code changes.
-All behaviour — URL, auth, pagination, field mapping — is controlled
-via the ``RestAPIConnectorConfig`` schema exposed by the UI.
+【这个文件是干什么的？】
+- 负责把“任意可配置的 REST API”接成 RAGFlow 数据源，不需要为每个外部系统单独写一份连接器代码。
+
+【在项目中的角色】
+- 它是一个配置驱动型通用连接器。URL、鉴权、分页、字段映射、轮询时间字段等行为都由配置决定，因此适合标准化程度高、返回 JSON 的接口系统。
+
+【几个初学者需要知道的概念】
+- 这里不是写死某个外部系统，而是通过 `RestAPIConnectorConfig` 描述“怎么请求 API、怎么取数组、怎么把字段拼成文档”。
+- 支持 `none` / `api_key_header` / `bearer` / `basic` 四种鉴权。
+- 支持 `page` / `offset` / `cursor` 三种分页方式。
+- 支持把响应里的 JSON 字段映射到文档正文、metadata 和轮询时间。
+- 为防止 SSRF，会在请求前校验 URL，并在重定向过程中逐跳校验、跨域剥离敏感鉴权头。
+
+【谁调用它？】
+- 一般由通用连接器配置界面、同步任务和配置校验逻辑调用。
+
+补充说明：
+- 对接系统：任意返回 JSON 的 REST API。
+- 数据类型：API 条目、JSON 字段、分页游标、时间字段等。
+- 鉴权方式：无鉴权 / API Key Header / Bearer / Basic。
+- 增量同步：依赖配置的 `poll_timestamp_field`，在内存中按时间窗口过滤。
 """
 
 from __future__ import annotations
@@ -63,10 +81,10 @@ class PaginationType:
 
 
 def _text_to_dict(v: Any) -> Dict[str, str]:
-    """Parse a dict, JSON string, or ``key=value`` text (one per line) into a dict.
+    """把字典、JSON 字符串或多行 `key=value` 文本解析成字典。
 
-    This is module-level because Pydantic ``@field_validator`` classmethods
-    on ``RestAPIConnectorConfig`` need to call it before any instance exists.
+    它之所以放在模块级，而不是类方法里，是因为 `RestAPIConnectorConfig`
+    的 Pydantic `@field_validator` 需要在实例创建前就调用它。
     """
     if v is None or v == "":
         return {}
@@ -92,7 +110,7 @@ def _text_to_dict(v: Any) -> Dict[str, str]:
 
 
 class RestAPIConnectorConfig(BaseModel):
-    """Validated schema for the REST API connector configuration."""
+    """REST API 连接器配置的校验后数据模型。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -166,19 +184,18 @@ class RestAPIConnectorConfig(BaseModel):
 
 
 class RestAPIConnector(LoadConnector, PollConnector):
-    """Configuration-driven REST API connector.
+    """配置驱动的 REST API 连接器。
 
-    Implements ``LoadConnector`` and ``PollConnector`` to fetch documents
-    from any REST API using user-provided configuration (URL, auth,
-    pagination, field mapping).
+    它实现了 `LoadConnector` 和 `PollConnector`，可根据用户提供的配置
+    （URL、鉴权、分页、字段映射等）从任意 REST API 中抓取文档。
     """
 
     @staticmethod
     def _validate_url_for_ssrf(url: str) -> None:
-        """Validate that the URL does not point to localhost or private/internal networks.
+        """校验 URL 不会指向 localhost 或私网/内网地址。
 
-        Raises:
-            ConnectorValidationError: If the URL is considered unsafe.
+        异常：
+            `ConnectorValidationError`: 当 URL 被判定为不安全时抛出。
         """
         parsed = urlparse(str(url))
 
@@ -193,7 +210,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
             logger.warning(msg)
             raise ConnectorValidationError(msg)
 
-        # Quick checks for obvious localhost-style hostnames.
+        # 先做一层明显风险主机名的快速拦截。
         lower_host = hostname.lower()
         if lower_host in ("localhost",):
             msg = f"REST API connector URL hostname {hostname!r} is not allowed (localhost is blocked)."
@@ -203,8 +220,8 @@ class RestAPIConnector(LoadConnector, PollConnector):
         try:
             addrinfo_list = socket.getaddrinfo(hostname, None)
         except OSError as exc:
-            # If resolution fails, log and let higher-level validation (if any) decide.
-            # We do not treat this as an SSRF condition by itself.
+            # 如果 DNS 解析失败，这里只记录日志，不把它直接当成 SSRF。
+            # 是否可访问交由更上层校验或真实请求决定。
             logger.info("DNS resolution failed for REST API connector URL %r: %s", url, exc)
             return
 
@@ -213,7 +230,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
             try:
                 ip_obj = ipaddress.ip_address(ip_str)
             except ValueError:
-                # Not an IP address we understand; skip.
+                # 不是可识别的 IP 字符串时跳过。
                 logger.debug("Skipping non-IP address resolved from %r: %r", hostname, ip_str)
                 continue
 
@@ -247,7 +264,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
         field_default_values: Optional[Dict[str, Any]] = None,
         content_template: Optional[str] = None,
     ) -> None:
-        # Validate URL against SSRF-style targets (localhost, private/internal ranges, etc.)
+        # 先对 URL 做 SSRF 风险校验，拦截 localhost、私网地址等危险目标。
         self._validate_url_for_ssrf(url)
 
         parsed = urlparse(str(url))
@@ -282,19 +299,19 @@ class RestAPIConnector(LoadConnector, PollConnector):
         self._auth_headers: Dict[str, str] = {}
         self._basic_auth: Optional[requests.auth.HTTPBasicAuth] = None
 
-    # -- Credentials --------------------------------------------------------
+    # -- 凭证处理 --------------------------------------------------------
 
     def load_credentials(self, credentials: Dict[str, Any]) -> Dict[str, Any] | None:
-        """Apply authentication credentials (no network call).
+        """应用鉴权凭证（这里不发网络请求）。
 
-        Use ``validate_config()`` to perform a live connectivity check.
+        如果需要做真实连通性检查，请调用 `validate_config()`。
         """
         self._credentials = credentials or {}
         self._build_auth()
         return None
 
     def _build_auth(self) -> None:
-        """Derive auth headers / basic-auth object from credentials."""
+        """根据凭证推导请求头或 Basic Auth 对象。"""
         self._auth_headers = {}
         self._basic_auth = None
 
@@ -337,14 +354,14 @@ class RestAPIConnector(LoadConnector, PollConnector):
 
         raise ConnectorValidationError(f"Unsupported auth_type: {self.auth_type}")
 
-    # -- Config validation (test connection) --------------------------------
+    # -- 配置校验（测试连接） --------------------------------
 
     @classmethod
     def parse_storage_config(cls, raw: Dict[str, Any]) -> RestAPIConnectorConfig:
-        """Parse connector config as stored on the connector row (no network I/O).
+        """解析数据库中存储的连接器配置（不触发网络请求）。
 
-        ``credentials`` live under ``raw`` but are excluded from the schema and
-        must be applied via ``load_credentials`` separately.
+        `credentials` 虽然也在 `raw` 里，但不属于这个 schema，需要后续单独通过
+        `load_credentials()` 注入。
         """
         body = {k: v for k, v in raw.items() if k != "credentials"}
         try:
@@ -364,7 +381,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
         *,
         max_pages: Optional[int] = None,
     ) -> RestAPIConnector:
-        """Build a connector from validated config (``__init__`` runs SSRF validation)."""
+        """根据已校验配置创建连接器实例（`__init__` 内会执行 SSRF 校验）。"""
         return cls(
             url=str(cfg.url),
             method=cfg.normalized_method(),
@@ -394,18 +411,17 @@ class RestAPIConnector(LoadConnector, PollConnector):
         config: Dict[str, Any],
         credentials: Optional[Dict[str, Any]] = None,
     ) -> RestAPIConnectorConfig:
-        """Validate config schema and optionally perform a live API call.
+        """校验配置 schema，并在需要时执行一次真实 API 调用。
 
-        Args:
-            config: Raw config dict from the UI / database.
-            credentials: Optional credentials dict; when provided a live
-                connectivity check is performed.
+        参数：
+            config: 来自 UI / 数据库的原始配置字典。
+            credentials: 可选凭证；提供后会执行一次真实连通性检查。
 
-        Returns:
-            The validated ``RestAPIConnectorConfig`` instance.
+        返回：
+            通过校验的 `RestAPIConnectorConfig` 实例。
 
-        Raises:
-            ConnectorValidationError: On schema or connectivity failure.
+        异常：
+            `ConnectorValidationError`: schema 或连通性校验失败时抛出。
         """
         cfg = cls.parse_storage_config(config)
         validation_cap = min(cfg.max_pages, 10)
@@ -428,14 +444,14 @@ class RestAPIConnector(LoadConnector, PollConnector):
 
         return cfg
 
-    # -- LoadConnector / PollConnector interface -----------------------------
+    # -- LoadConnector / PollConnector 接口 -----------------------------
 
     def load_from_state(self) -> Generator[List[Document], None, None]:
-        """Full fetch with pagination."""
+        """执行一次带分页的全量抓取。"""
         return self._yield_documents(time_window=None)
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Generator[List[Document], None, None]:
-        """Incremental fetch; filters by ``poll_timestamp_field`` if configured."""
+        """执行增量抓取；若配置了 `poll_timestamp_field`，会按时间窗口过滤。"""
         if not self.poll_timestamp_field:
             logging.warning("poll_source called without poll_timestamp_field; falling back to full fetch with in-memory filtering.")
         return self._yield_documents(
@@ -445,7 +461,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
             )
         )
 
-    # -- Document generation ------------------------------------------------
+    # -- 文档生成 ------------------------------------------------
 
     def _yield_documents(
         self,
@@ -470,10 +486,10 @@ class RestAPIConnector(LoadConnector, PollConnector):
         if batch:
             yield batch
 
-    # -- Pagination & page fetching -----------------------------------------
+    # -- 分页与页面抓取 -----------------------------------------
 
     def _iter_items(self) -> Iterable[Mapping[str, Any]]:
-        """Iterate over raw items across all pages."""
+        """遍历所有分页中的原始条目。"""
         page_count = 0
 
         page = int(self.pagination_config.get("start_page", 1))
@@ -536,7 +552,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
                 cursor = next_cursor
 
     def _page_iter_for_validation(self) -> Iterable[Mapping[str, Any]]:
-        """Single-page iterator used for connectivity checks."""
+        """仅拉取一页的迭代器，用于连通性校验。"""
         params: Dict[str, Any] = {}
         if self.pagination_type == PaginationType.PAGE:
             page = int(self.pagination_config.get("start_page", 1))
@@ -566,7 +582,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
         exceptions=(requests.ConnectionError, requests.Timeout, requests.HTTPError),
     )
     def _fetch_page(self, params: Dict[str, Any]) -> Any:
-        """Fetch a single page with retry and exponential backoff."""
+        """抓取单页数据，带重试与指数退避。"""
         headers = {**self._base_headers, **self._auth_headers}
 
         merged: Dict[str, Any] = {**self._url_params}
@@ -633,8 +649,8 @@ class RestAPIConnector(LoadConnector, PollConnector):
         except ValueError as exc:
             raise ConnectorValidationError("REST API response is not valid JSON") from exc
 
-    # Headers that carry auth state. Stripped on cross-origin redirects to
-    # prevent credential exfiltration to a third-party host. (Coderabbit MAJOR #3486038792)
+    # 这些请求头携带鉴权信息。
+    # 一旦发生跨域重定向，就会剥离它们，防止凭证被带到第三方主机。
     _AUTH_SENSITIVE_HEADER_KEYS = frozenset(
         {
             "authorization",
@@ -656,21 +672,20 @@ class RestAPIConnector(LoadConnector, PollConnector):
         body: Any = None,
         json_body: Any = None,
     ) -> requests.Response:
-        """Issue an HTTP request with per-hop SSRF validation and DNS pinning."""
+        """发起 HTTP 请求，并对每一跳执行 SSRF 校验与 DNS 固定。"""
         current_url = url
         current_method = method.upper()
         current_body = body
         current_json = json_body
         current_params = dict(params)
-        # Local auth handle: cleared when crossing origins, even though
-        # ``self._basic_auth`` may still hold the original credentials.
+        # 当前请求使用的本地 auth 句柄。
+        # 一旦发生跨域重定向会被清空，即使 `self._basic_auth` 仍保存着原始凭证。
         current_auth = self._basic_auth
         previous_netloc = urlparse(current_url).netloc
 
         for _ in range(_MAX_REDIRECTS + 1):
-            # Normalize SSRF validation failures to the connector's documented
-            # ConnectorValidationError so they don't leak ValueError out of
-            # _page_iter_for_validation(). (Coderabbit MAJOR #3486038789)
+            # 把 SSRF 校验失败统一包装成连接器层的 `ConnectorValidationError`，
+            # 避免裸 `ValueError` 泄漏到上层调用。
             try:
                 hostname, pin_ip = assert_url_is_safe(current_url)
             except ValueError as exc:
@@ -718,9 +733,8 @@ class RestAPIConnector(LoadConnector, PollConnector):
             current_url = urljoin(current_url, location)
             next_netloc = urlparse(current_url).netloc
 
-            # Coderabbit MAJOR #3486038792: strip credentials when the redirect
-            # crosses to a different origin so a public→private redirect chain
-            # cannot exfiltrate Bearer/Basic/API-key headers.
+            # 一旦重定向跨越到不同 origin，就剥离敏感鉴权信息，
+            # 防止 Bearer/Basic/API-key 通过重定向链泄露到第三方主机。
             if next_netloc and next_netloc != previous_netloc:
                 headers = {k: v for k, v in headers.items() if k.lower() not in self._AUTH_SENSITIVE_HEADER_KEYS}
                 current_auth = None
@@ -730,14 +744,14 @@ class RestAPIConnector(LoadConnector, PollConnector):
                 current_method = "GET"
                 current_body = None
                 current_json = None
-                # Clear carried params — only the new Location URL's query
-                # string should apply for the downgraded GET.
+                # 301/302/303 降级为 GET 时，旧请求携带的 params 不再沿用，
+                # 只保留新 Location URL 自带的查询串。
                 current_params = {}
 
         raise ConnectorValidationError(f"Exceeded {_MAX_REDIRECTS} redirects fetching {url!r}")
 
     def _build_url_with_templates(self, params: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
-        """Substitute ``{key}`` placeholders in the URL; return remaining query params."""
+        """替换 URL 中的 `{key}` 占位符，并返回剩余 query 参数。"""
         url = self.url
         query_params = dict(params)
         used_keys: List[str] = []
@@ -750,13 +764,15 @@ class RestAPIConnector(LoadConnector, PollConnector):
             query_params.pop(key, None)
         return url, query_params
 
-    # -- Pagination helpers -------------------------------------------------
+    # -- 分页辅助方法 -------------------------------------------------
 
     def _resolve_page_size(self) -> int:
-        """Determine per-page size from config, query params, or batch_size fallback.
+        """解析每页大小。
 
-        Priority: explicit ``page_size`` in pagination_config > value already
-        present in user query params for the same param name > batch_size.
+        优先级为：
+        `pagination_config.page_size`
+        > 用户显式 query 参数中的同名值
+        > `batch_size`
         """
         explicit = self.pagination_config.get("page_size")
         if explicit is not None:
@@ -792,10 +808,10 @@ class RestAPIConnector(LoadConnector, PollConnector):
     def _apply_cursor_pagination(self, params: Dict[str, Any], cursor: str) -> None:
         params[self.pagination_config.get("cursor_param", "cursor")] = cursor
 
-    # -- JSON extraction ----------------------------------------------------
+    # -- JSON 提取 ----------------------------------------------------
 
     def _extract_items(self, response_json: Any) -> List[Mapping[str, Any]]:
-        """Extract the items array from a JSON response."""
+        """从 JSON 响应中提取条目数组。"""
         if self.items_path and _jsonpath is not None:
             try:
                 matches = _jsonpath(response_json, self.items_path)
@@ -826,7 +842,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
         return [it for it in items if isinstance(it, Mapping)]
 
     def _extract_next_cursor(self, response_json: Any) -> Optional[str]:
-        """Extract cursor value for cursor-based pagination."""
+        """提取游标分页所需的下一个 cursor。"""
         cursor_path = self.pagination_config.get("next_cursor_path")
         if not cursor_path:
             field = self.pagination_config.get("next_cursor_field")
@@ -847,10 +863,10 @@ class RestAPIConnector(LoadConnector, PollConnector):
             return None
         return str(matches[0]) if matches[0] is not None else None
 
-    # -- Item → Document mapping --------------------------------------------
+    # -- 条目到 Document 的映射 --------------------------------------------
 
     def _item_to_document(self, item: Mapping[str, Any]) -> Document:
-        """Map a single API item to a ``Document``."""
+        """把单个 API 条目映射成 `Document`。"""
         raw_id = self._get_typed_field_value(self.id_field, item) if self.id_field else None
         if raw_id is None:
             raw_id = hash128(f"rest_api_item:{repr(item)}")
@@ -891,12 +907,12 @@ class RestAPIConnector(LoadConnector, PollConnector):
             metadata=metadata or None,
         )
 
-    # -- Field extraction ---------------------------------------------------
+    # -- 字段提取 ---------------------------------------------------
 
     def _extract_field(self, item: Mapping[str, Any], path: str) -> Any:
-        """Extract a value using dot-notation with optional array indexing.
+        """用点路径语法提取字段值，并支持数组索引。
 
-        Examples: ``country.name``, ``tags[0].label``, ``tags[*].label``
+        例如：`country.name`、`tags[0].label`、`tags[*].label`
         """
         values = self._extract_field_values(item, path)
         if not values:
@@ -904,7 +920,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
         return values[0] if len(values) == 1 else values
 
     def _extract_field_values(self, item: Mapping[str, Any], path: str) -> List[Any]:
-        """Return all raw values for a dot-notation field path with wildcards."""
+        """返回某个点路径下的全部原始值，支持通配数组展开。"""
         if not path:
             return []
 
@@ -948,7 +964,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
         return current_values
 
     def _get_typed_field_value(self, path: str, item: Mapping[str, Any]) -> Any:
-        """Extract a field value, applying type hints, defaults, and array joining."""
+        """提取字段值，并套用类型提示、默认值和数组拼接规则。"""
         values = self._extract_field_values(item, path)
         if not values:
             return self.field_default_values.get(path)
@@ -983,10 +999,10 @@ class RestAPIConnector(LoadConnector, PollConnector):
             return non_null[0]
         return ", ".join(self._coerce_to_text(v) for v in non_null)
 
-    # -- Timestamp parsing --------------------------------------------------
+    # -- 时间戳解析 --------------------------------------------------
 
     def _extract_timestamp(self, item: Mapping[str, Any]) -> Optional[datetime]:
-        """Extract and normalise a timestamp from ``poll_timestamp_field``."""
+        """从 `poll_timestamp_field` 中提取并标准化时间戳。"""
         if not self.poll_timestamp_field:
             return None
 
@@ -997,7 +1013,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
 
     @staticmethod
     def _parse_datetime(value: Any) -> Optional[datetime]:
-        """Parse a raw value into a UTC datetime, or return None."""
+        """把原始值解析成 UTC `datetime`；失败时返回 `None`。"""
         if value is None:
             return None
 
@@ -1025,16 +1041,16 @@ class RestAPIConnector(LoadConnector, PollConnector):
 
         return None
 
-    # -- Content template rendering -----------------------------------------
+    # -- 内容模板渲染 -----------------------------------------
 
     class _SafeDict(dict):
-        """Dict subclass that returns empty string for missing keys in format_map."""
+        """用于 `format_map` 的安全字典，缺失键时返回空字符串。"""
 
         def __missing__(self, key: str) -> str:
             return ""
 
     def _render_content_template(self, item: Mapping[str, Any]) -> str:
-        """Render content using a user-provided template with ``{field}`` placeholders."""
+        """使用用户提供的 `{field}` 模板渲染正文内容。"""
         template = self.content_template or ""
         values: Dict[str, str] = {}
         for field_path in set(self.content_fields + self.metadata_fields):
@@ -1053,11 +1069,11 @@ class RestAPIConnector(LoadConnector, PollConnector):
 
         return self._strip_html(rendered)
 
-    # -- Static helpers -----------------------------------------------------
+    # -- 静态辅助方法 -----------------------------------------------------
 
     @staticmethod
     def _strip_html(text: str) -> str:
-        """Remove basic HTML tags and normalise whitespace."""
+        """移除基础 HTML 标签，并标准化空白字符。"""
         if "<" not in text or ">" not in text:
             return text
         cleaned = re.sub(r"<[^>]+>", " ", text)
@@ -1065,7 +1081,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
 
     @staticmethod
     def _coerce_to_text(value: Any) -> str:
-        """Convert any value to a plain-text string."""
+        """把任意值转换为纯文本字符串。"""
         if value is None:
             return ""
         if isinstance(value, str):
@@ -1079,7 +1095,7 @@ class RestAPIConnector(LoadConnector, PollConnector):
 
     @staticmethod
     def _serialize_metadata_value(value: Any) -> Any:
-        """Serialise a metadata value for storage."""
+        """把 metadata 值序列化为可存储格式。"""
         if isinstance(value, datetime):
             if value.tzinfo is None:
                 value = value.replace(tzinfo=timezone.utc)

@@ -1,3 +1,25 @@
+"""
+================================================================================
+Bitbucket Cloud 拉取请求连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 定义 Bitbucket Cloud 连接器，把仓库中的 Pull Request 抓取并转换成内部 `Document`。
+
+【在项目中的角色】
+  - 它属于 `common.data_source` 接入层，负责把外部代码托管系统的数据整理成统一索引输入。
+
+【几个初学者需要知道的概念】
+  - Connector：把外部系统数据转成项目内部文档模型的适配器。
+  - Checkpoint：断点续传状态，记录已经处理到哪个仓库、哪一页。
+  - Incremental Sync：按 `updated_on` 时间窗口只抓增量 PR。
+  - SlimDocument：只保留文档 ID 的轻量对象，常用于权限同步或清理。
+
+【谁调用它？】
+  - 通常由连接器运行器、索引任务或数据源同步流程调用。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import copy
@@ -42,12 +64,12 @@ if TYPE_CHECKING:
 
 
 class BitbucketConnectorCheckpoint(ConnectorCheckpoint):
-    """Checkpoint state for resumable Bitbucket PR indexing.
+    """Bitbucket PR 断点状态。
 
-    Fields:
-        repos_queue: Materialized list of repository slugs to process.
-        current_repo_index: Index of the repository currently being processed.
-        next_url: Bitbucket "next" URL for continuing pagination within the current repo.
+    字段说明：
+        repos_queue: 已经展开好的仓库 slug 列表。
+        current_repo_index: 当前正在处理的仓库下标。
+        next_url: 当前仓库内继续翻页时要使用的 Bitbucket `next` 链接。
     """
 
     repos_queue: list[str] = []
@@ -59,13 +81,26 @@ class BitbucketConnector(
     CheckpointedConnector[BitbucketConnectorCheckpoint],
     SlimConnectorWithPermSync,
 ):
-    """Connector for indexing Bitbucket Cloud pull requests.
+    """Bitbucket Cloud 连接器，用来索引 Pull Request。
 
-    Args:
-        workspace: Bitbucket workspace ID.
-        repositories: Comma-separated list of repository slugs to index.
-        projects: Comma-separated list of project keys to index all repositories within.
-        batch_size: Max number of documents to yield per batch.
+    对接系统：
+    - Bitbucket Cloud。
+
+    拉取的数据：
+    - 仓库中的 PR，包含标题、正文、状态、作者、时间等元数据。
+
+    鉴权方式：
+    - 使用邮箱 + API Token。
+
+    增量 / checkpoint：
+    - 通过 `updated_on` 时间窗口做增量。
+    - 通过仓库队列、当前仓库位置和分页 `next_url` 记录断点。
+
+    参数：
+        workspace: Bitbucket workspace 标识。
+        repositories: 逗号分隔的仓库 slug 列表。
+        projects: 逗号分隔的项目 key 列表，会展开为项目下所有仓库。
+        batch_size: 每批最多产出的文档数量。
     """
 
     def __init__(
@@ -83,9 +118,9 @@ class BitbucketConnector(
         self.api_token: str | None = None
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Load API token-based credentials.
+        """加载基于 API Token 的凭证。
 
-        Expects a dict with keys: `bitbucket_email`, `bitbucket_api_token`.
+        期望传入的字典包含：`bitbucket_email`、`bitbucket_api_token`。
         """
         self.email = credentials.get("bitbucket_email")
         self.api_token = credentials.get("bitbucket_api_token")
@@ -94,7 +129,7 @@ class BitbucketConnector(
         return None
 
     def _client(self) -> httpx.Client:
-        """Build an authenticated HTTP client or raise if credentials missing."""
+        """构造带鉴权信息的 HTTP 客户端；如果缺少凭证则抛错。"""
         if not self.email or not self.api_token:
             raise ConnectorMissingCredentialError("Bitbucket")
         return build_auth_client(self.email, self.api_token)
@@ -122,10 +157,10 @@ class BitbucketConnector(
         start: SecondsSinceUnixEpoch | None = None,
         end: SecondsSinceUnixEpoch | None = None,
     ) -> dict[str, Any]:
-        """Build Bitbucket fetch params.
+        """构造 Bitbucket 拉取参数。
 
-        Always include OPEN, MERGED, and DECLINED PRs. If both ``start`` and
-        ``end`` are provided, apply a single updated_on time window.
+        总是包含 OPEN、MERGED、DECLINED 三种状态。
+        如果同时提供 `start` 和 `end`，则增加一个 `updated_on` 时间窗口过滤。
         """
 
         def _iso(ts: SecondsSinceUnixEpoch) -> str:
@@ -150,12 +185,12 @@ class BitbucketConnector(
         return params
 
     def _iter_target_repositories(self, client: httpx.Client) -> Iterator[str]:
-        """Yield repository slugs based on configuration.
+        """按配置产出要处理的仓库 slug。
 
-        Priority:
-        - repositories list
-        - projects list (list repos by project key)
-        - workspace (all repos)
+        优先级：
+        - 显式 `repositories` 列表
+        - `projects` 列表（展开项目下全部仓库）
+        - 整个 workspace 的全部仓库
         """
         if self._repositories:
             for slug in self._repositories:
@@ -180,17 +215,17 @@ class BitbucketConnector(
         end: SecondsSinceUnixEpoch,
         checkpoint: BitbucketConnectorCheckpoint,
     ) -> CheckpointOutput[BitbucketConnectorCheckpoint]:
-        """Resumable PR ingestion across repos and pages within a time window.
+        """在给定时间窗口内，按仓库和分页可断点地抓取 PR。
 
-        Yields Documents (or ConnectorFailure for per-PR mapping failures) and returns
-        an updated checkpoint that records repo position and next page URL.
+        这个生成器会产出 `Document`；如果某条 PR 转换失败，则产出 `ConnectorFailure`。
+        最终返回更新后的 checkpoint，用来记录当前仓库位置和下一页 URL。
         """
         new_checkpoint = copy.deepcopy(checkpoint)
 
         with self._client() as client:
-            # Materialize target repositories once
+            # 首次运行时先把目标仓库列表展开并缓存下来
             if not new_checkpoint.repos_queue:
-                # Preserve explicit order; otherwise ensure deterministic ordering
+                # 保留显式配置时的结果；同时通过去重排序保证顺序稳定
                 repos_list = list(self._iter_target_repositories(client))
                 new_checkpoint.repos_queue = sorted(set(repos_list))
                 new_checkpoint.current_repo_index = 0
@@ -238,7 +273,7 @@ class BitbucketConnector(
                         exception=e,
                     )
 
-            # Advance to next repository (if any) and set has_more accordingly
+            # 当前仓库处理完后推进到下一个仓库，并更新 has_more
             new_checkpoint.current_repo_index += 1
             new_checkpoint.next_url = None
             new_checkpoint.has_more = new_checkpoint.current_repo_index < len(repos)
@@ -247,19 +282,19 @@ class BitbucketConnector(
 
     @override
     def build_dummy_checkpoint(self) -> BitbucketConnectorCheckpoint:
-        """Create an initial checkpoint with work remaining."""
+        """创建初始 checkpoint，表示后续还有数据要处理。"""
         return BitbucketConnectorCheckpoint(has_more=True)
 
     @override
     def validate_checkpoint_json(self, checkpoint_json: str) -> BitbucketConnectorCheckpoint:
-        """Validate and deserialize a checkpoint instance from JSON."""
+        """校验并从 JSON 反序列化 checkpoint。"""
         return BitbucketConnectorCheckpoint.model_validate_json(checkpoint_json)
 
     def retrieve_all_slim_docs_perm_sync(
         self,
         callback: IndexingHeartbeatInterface | None = None,
     ) -> Iterator[list[SlimDocument]]:
-        """Return only document IDs for all existing pull requests."""
+        """只返回当前所有 PR 的文档 ID。"""
         batch: list[SlimDocument] = []
         params = self._build_params(fields=SLIM_PR_LIST_RESPONSE_FIELDS)
         with self._client() as client:
@@ -273,19 +308,19 @@ class BitbucketConnector(
                         batch = []
                         if callback:
                             if callback.should_stop():
-                                # Note: this is not actually used for permission sync yet, just pruning
+                                # 注意：这里目前并不是真正做权限同步，而是用于裁剪失效文档
                                 raise RuntimeError("bitbucket_pr_sync: Stop signal detected")
                             callback.progress("bitbucket_pr_sync", len(batch))
         if batch:
             yield batch
 
     def validate_connector_settings(self) -> None:
-        """Validate Bitbucket credentials and workspace access by probing a lightweight endpoint.
+        """通过轻量级接口探测 Bitbucket 凭证和 workspace 访问能力。
 
-        Raises:
-            CredentialExpiredError: on HTTP 401
-            InsufficientPermissionsError: on HTTP 403
-            UnexpectedValidationError: on any other failure
+        可能抛出：
+            CredentialExpiredError: 返回 HTTP 401 时。
+            InsufficientPermissionsError: 返回 HTTP 403 时。
+            UnexpectedValidationError: 其他异常情况。
         """
         try:
             with self._client() as client:
@@ -302,7 +337,7 @@ class BitbucketConnector(
                 if resp.status_code < 200 or resp.status_code >= 300:
                     raise UnexpectedValidationError(f"Unexpected Bitbucket error (status={resp.status_code}).")
         except Exception as e:
-            # Network or other unexpected errors
+            # 网络错误或其他未预期错误统一收敛到验证异常
             if isinstance(
                 e,
                 (

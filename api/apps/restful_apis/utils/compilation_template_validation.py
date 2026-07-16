@@ -13,10 +13,34 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+编译模板载荷校验工具
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块负责校验单个编译模板请求体，确保模板名称、类型、配置结构以及实体、
+  关系、论断、概念等字段满足接口要求。
+
+【在项目中的角色】
+  - 作为模板接口和模板组接口共享的参数校验工具。
+  - 把复杂的模板结构校验逻辑集中到一个地方维护。
+  - 通过返回错误字符串的方式，让上层接口统一生成错误响应。
+
+【几个初学者需要知道的概念】
+  - `kind`：模板类型，例如普通抽取模板或 artifacts 模板。
+  - `config`：模板核心配置，里面会定义字段、规则和示例。
+  - `require_all`：是否要求请求体必须带全量必填字段。
+
+【谁调用它？】
+  - `compilation_template_api.py`
+  - `compilation_template_group_api.py`
+================================================================================
+"""
 
 
 def validate_template_payload(req: dict, require_all: bool = True) -> str:
-    """Validate a single template payload (kind + config + name)."""
+    """校验单个模板请求体（名称、类型与配置）是否合法。"""
     required = ["name", "kind", "config"] if require_all else []
     for key in required:
         if key not in req:

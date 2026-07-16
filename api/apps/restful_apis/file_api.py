@@ -19,14 +19,23 @@
 File（文件管理）REST API
 ================================================================================
 
-【本模块管什么？】
-  租户级「文件柜」：上传文件、创建文件夹、列表、删除、移动/重命名、下载、
-  查询父目录与祖先路径。文件可与知识库文档关联（见 file2document_api）。
+【这个文件是干什么的？】
+  提供租户级文件柜的上传、建文件夹、列表、删除、移动、重命名、下载以及目录导航接口。
 
-【URL 前缀】
-  完整路径：/api/v1/files/...
+【在项目中的角色】
+  - 作为 `/api/v1/files/...` 的接口入口，负责把文件柜操作转给 `file_api_service` 等业务服务。
+  - 让知识库、技能和普通文件共用一套目录与权限模型。
+
+【几个初学者需要知道的概念】
+  - FileType：文件、文件夹、虚拟节点等不同资源类型。
+  - Parent / Ancestors：父目录与祖先目录，前端面包屑会依赖这些接口。
+  - Go 后端技能索引：删除某些文件时，还可能联动清理 Go 侧技能空间索引。
+
+【谁调用它？】
+  - 文件柜页面，以及依赖文件上传/选择的其他前端功能。
 ================================================================================
 """
+
 import logging
 import re
 
@@ -202,7 +211,7 @@ async def delete(tenant_id: str = None):
         return get_error_argument_result(err)
 
     try:
-        # Get Authorization header to pass to Go backend
+        # 取出 Authorization 请求头，透传给 Go 后端
         auth_header = request.headers.get("Authorization", "")
         success, result = await file_api_service.delete_files(tenant_id, req["ids"], auth_header)
         if success:

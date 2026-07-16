@@ -13,7 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Infinity 文档存储基类
+================================================================================
 
+【这个文件是干什么的？】
+  这个文件封装了 Infinity 作为文档存储 / 向量检索后端时的公共逻辑，包括数据库迁移、
+  表与索引创建、条件拼接、结果处理、聚合补偿、SQL 执行等。具体检索细节仍会由
+  子类继续扩展。
+
+【在项目中的角色】
+  - 它是 Infinity 后端的核心基础层。
+  - 它把项目统一的 `DocStoreConnection` 抽象适配到 Infinity SDK。
+  - 上层知识库、检索与对话服务可以通过统一接口使用 Infinity，而不用直接理解底层实现。
+
+【几个初学者需要知道的概念】
+  - Infinity：项目支持的一种向量检索后端，既能存结构化字段，也支持向量与全文索引。
+  - 连接池：通过 `infinity_conn_pool.py` 维护可复用连接，减少重复建连开销。
+  - 元数据竞争：多个进程同时建表 / 建索引时，底层 RocksDB catalog 可能发生争用。
+  - base 抽象：把公共能力放在基类里，差异化检索逻辑交给子类补充。
+
+【谁调用它？】
+  - Infinity 相关的具体连接实现子类。
+  - 上层所有通过统一文档存储接口访问 Infinity 的业务逻辑。
+================================================================================
+"""
 import logging
 import os
 import random
@@ -34,38 +59,34 @@ from common import settings
 from common.doc_store.doc_store_base import DocStoreConnection, MatchExpr, OrderByExpr
 
 
-# Concurrent CREATE/DROP TABLE on the same Infinity instance can race on
-# Infinity's RocksDB-backed catalog counters (e.g. ``db|1|next_table_id``).
-# When two writers touch the counter at the same instant, Infinity surfaces
-# error 9003 / "Resource busy" instead of waiting on a lock — turning a
-# user-visible operation into an avoidable failure under modest concurrency
-# (two users creating a knowledge base at the same time, batch onboarding,
-# multi-replica deployments, …).
+# 同一个 Infinity 实例上并发执行 CREATE/DROP TABLE 时，可能争抢
+# Infinity 基于 RocksDB 的 catalog 计数器（例如 `db|1|next_table_id`）。
+# 两个写入方若同时命中这个计数器，Infinity 不会等待锁，而是直接抛出
+# 9003 / "Resource busy"，把本来可恢复的并发场景暴露成用户可见失败
+# （例如两个用户同时创建知识库、批量导入、多副本部署等）。
 #
-# We retry the metadata path (CREATE TABLE / CREATE INDEX / DROP TABLE) on
-# this specific error with exponential backoff + jitter. The wrapped calls
-# already use ``ConflictType.Ignore``, so re-running them on retry is
-# idempotent. The retry budget is intentionally bounded (5 attempts,
-# ~1.5s worst case) so a genuine outage still surfaces quickly.
+# 因此这里会在元数据路径（CREATE TABLE / CREATE INDEX / DROP TABLE）
+# 遇到这个特定错误时做带抖动的指数退避重试。由于包裹的调用本身已经使用
+# `ConflictType.Ignore`，所以重试是幂等的。重试次数也被刻意限制，避免真实故障
+# 被无限掩盖。
 #
-# Tunable from the environment:
-#   INFINITY_META_RETRY_MAX           default 5
-#   INFINITY_META_RETRY_BASE_DELAY_MS default 50
+# 可通过环境变量调节：
+#   INFINITY_META_RETRY_MAX           默认 5
+#   INFINITY_META_RETRY_BASE_DELAY_MS 默认 50
 
 _T = TypeVar("_T")
 
-# Infinity error code 9003 is raised on RocksDB transaction contention. It is
-# not in the SDK's ErrorCode enum yet, so we keep the literal here.
+# Infinity 的 9003 错误码表示 RocksDB 事务争用。
+# 目前 SDK 的 `ErrorCode` 枚举还没有这个常量，所以这里先保留字面量。
 _INFINITY_RESOURCE_BUSY_CODE = 9003
 
 
 def _int_env(name: str, default: int) -> int:
-    """Read an int from the environment without crashing on bad input.
+    """从环境变量安全读取整数。
 
-    A misconfigured ``INFINITY_META_RETRY_MAX=`` (empty value) or non-numeric
-    string would otherwise raise ``ValueError`` at module import time and
-    take down every backend worker. We log and fall back to the default
-    instead.
+    如果像 `INFINITY_META_RETRY_MAX=` 这样配置成空字符串，或者填入了非数字值，
+    模块导入阶段原本会直接抛出 `ValueError`，导致整个后端 worker 起不来。
+    这里改为记录日志并回退到默认值。
     """
     raw = os.getenv(name)
     if raw is None or raw == "":
@@ -87,16 +108,15 @@ _META_RETRY_BASE_DELAY_MS = _int_env("INFINITY_META_RETRY_BASE_DELAY_MS", 50)
 
 
 def _is_meta_contention_error(exc: BaseException) -> bool:
-    """Return True iff ``exc`` is the RocksDB metadata-counter "Resource busy".
+    """判断异常是否属于 RocksDB 元数据计数器的“资源忙”争用错误。
 
-    Prefer the numeric error code when the SDK exposes one — substring matching
-    on ``str(exc)`` is the fallback for older SDKs that surface only a tuple
-    or a plain string. Both surfaces are observed in the wild today.
+    优先读取 SDK 暴露的数值错误码；若老版本 SDK 只返回 tuple 或普通字符串，
+    再退化到基于异常文本的匹配。
     """
     code = getattr(exc, "error_code", None)
     if code is None:
-        # Some Infinity SDK paths raise a plain ``Exception((9003, "..."))``
-        # whose ``args[0]`` carries the code.
+        # 某些 Infinity SDK 路径会直接抛出 `Exception((9003, "..."))`，
+        # 此时错误码放在 `args[0]` 里。
         args = getattr(exc, "args", None)
         if args and isinstance(args, tuple) and args:
             code = args[0]
@@ -114,12 +134,11 @@ def _retry_on_meta_contention(
     max_attempts: int = _META_RETRY_MAX,
     base_delay_ms: int = _META_RETRY_BASE_DELAY_MS,
 ) -> _T:
-    """Run ``operation`` and retry on RocksDB "Resource busy" errors.
+    """执行操作，并在 RocksDB “资源忙”错误上自动重试。
 
-    Exponential backoff with ±50% jitter to avoid a thundering herd when many
-    workers retry simultaneously. Any exception that does not match
-    :func:`_is_meta_contention_error` is re-raised immediately so genuine
-    failures still surface fast.
+    这里使用带 ±50% 抖动的指数退避，避免大量 worker 同时重试时形成“惊群”。
+    如果异常并不是 `_is_meta_contention_error()` 识别的争用错误，就立即抛出，
+    让真正的问题尽快暴露出来。
     """
     log = logger or logging.getLogger(__name__)
     last_exc: BaseException | None = None
@@ -154,6 +173,8 @@ def _retry_on_meta_contention(
 
 
 class InfinityConnectionBase(DocStoreConnection):
+    """Infinity 文档存储基类。"""
+
     def __init__(self, mapping_file_name: str = "infinity_mapping.json", logger_name: str = "ragflow.infinity_conn", table_name_prefix: str = "ragflow_"):
         from common.doc_store.infinity_conn_pool import INFINITY_CONN
 
@@ -200,12 +221,12 @@ class InfinityConnectionBase(DocStoreConnection):
         table_names = inf_db.list_tables().table_names
         for table_name in table_names:
             if not table_name.startswith(self.table_name_prefix):
-                # Skip tables not created by me
+                # 只处理本项目创建的表。
                 continue
             inf_table = inf_db.get_table(table_name)
             index_names = inf_table.list_indexes().index_names
             if "q_vec_idx" not in index_names:
-                # Skip tables not created by me
+                # 没有项目约定的向量索引，说明不是这里维护的表。
                 continue
             column_names = inf_table.show_columns()["name"]
             column_names = set(column_names)
@@ -249,24 +270,24 @@ class InfinityConnectionBase(DocStoreConnection):
                             self.logger.info(f"INFINITY created secondary index sec_{field_name} for field {field_name} with params {params}")
 
     """
-    Dataframe and fields convert
+    DataFrame 与字段转换
     """
 
     @staticmethod
     @abstractmethod
     def field_keyword(field_name: str):
-        # judge keyword or not, such as "*_kwd" tag-like columns.
+        # 判断字段是否属于 keyword 类型，例如 `*_kwd` 这类标签字段。
         raise NotImplementedError("Not implemented")
 
     @abstractmethod
     def convert_select_fields(self, output_fields: list[str]) -> list[str]:
-        # rm _kwd, _tks, _sm_tks, _with_weight suffix in field name.
+        # 去掉字段名里的 `_kwd`、`_tks`、`_sm_tks`、`_with_weight` 等后缀。
         raise NotImplementedError("Not implemented")
 
     @staticmethod
     @abstractmethod
     def convert_matching_field(field_weight_str: str) -> str:
-        # convert matching field to
+        # 把匹配字段名转换成 Infinity 实际使用的字段名。
         raise NotImplementedError("Not implemented")
 
     @staticmethod
@@ -354,16 +375,16 @@ class InfinityConnectionBase(DocStoreConnection):
         for field_name in select_fields:
             if field_name == "score()":  # Workaround: fix schema is changed to score()
                 schema.append("SCORE")
-            elif field_name == "similarity()":  # Workaround: fix schema is changed to similarity()
+            elif field_name == "similarity()":  # 兼容 Infinity 返回列名变成 `SIMILARITY` 的情况。
                 schema.append("SIMILARITY")
-            elif field_name == "row_id()":  # Workaround: fix schema - Infinity returns "row_id" not "row_id()"
+            elif field_name == "row_id()":  # 兼容 Infinity 返回 `row_id` 而不是 `row_id()`。
                 schema.append("row_id")
             else:
                 schema.append(field_name)
         return pd.DataFrame(columns=schema)
 
     """
-    Database operations
+    数据库基础操作
     """
 
     def db_type(self) -> str:
@@ -371,7 +392,7 @@ class InfinityConnectionBase(DocStoreConnection):
 
     def health(self) -> dict:
         """
-        Return the health status of the database.
+        返回 Infinity 当前节点的健康状态。
         """
         inf_conn = self.connPool.get_conn()
         try:
@@ -386,7 +407,7 @@ class InfinityConnectionBase(DocStoreConnection):
             self.connPool.release_conn(inf_conn)
 
     """
-    Table operations
+    表操作
     """
 
     def create_idx(self, index_name: str, dataset_id: str, vector_size: int, parser_id: str = None):
@@ -401,7 +422,7 @@ class InfinityConnectionBase(DocStoreConnection):
                 logger=self.logger,
             )
 
-            # Use configured schema
+            # 使用配置文件里的 schema 定义建表。
             fp_mapping = os.path.join(get_project_base_directory(), "conf", self.mapping_file_name)
             if not os.path.exists(fp_mapping):
                 raise Exception(f"Mapping file not found at {fp_mapping}")
@@ -412,7 +433,7 @@ class InfinityConnectionBase(DocStoreConnection):
                 from common.constants import ParserType
 
                 if parser_id == ParserType.TABLE.value:
-                    # Table parser: add chunk_data JSON column to store table-specific fields
+                    # 表格解析器会额外写入表格专属字段，因此这里补一个 JSON 列承载它们。
                     schema["chunk_data"] = {"type": "json", "default": "{}"}
                     self.logger.info("Added chunk_data column for TABLE parser")
 
@@ -463,7 +484,7 @@ class InfinityConnectionBase(DocStoreConnection):
                         logger=self.logger,
                     )
 
-            # Create secondary indexes for fields with index_type
+            # 为配置了 `index_type` 的字段补建二级索引。
             for field_name, field_info in schema.items():
                 if "index_type" not in field_info:
                     continue
@@ -502,10 +523,10 @@ class InfinityConnectionBase(DocStoreConnection):
 
     def create_doc_meta_idx(self, index_name: str):
         """
-        Create a document metadata table.
+        创建文档元数据表。
 
-        Table name pattern: ragflow_doc_meta_{tenant_id}
-        - Per-tenant metadata table for storing document metadata fields
+        表名格式：`ragflow_doc_meta_{tenant_id}`
+        - 每个租户一张元数据表，用于保存文档级元数据字段。
         """
         table_name = index_name
         inf_conn = self.connPool.get_conn()
@@ -531,7 +552,7 @@ class InfinityConnectionBase(DocStoreConnection):
                 logger=self.logger,
             )
 
-            # Create secondary indexes on id and kb_id for better query performance
+            # 为 `id` 和 `kb_id` 建二级索引，提升常见查询性能。
             inf_table = inf_db.get_table(table_name)
 
             try:
@@ -554,7 +575,7 @@ class InfinityConnectionBase(DocStoreConnection):
             except Exception as e:
                 self.logger.warning(f"Failed to create index on kb_id for {table_name}: {e}")
 
-            # Create secondary index on meta_fields for metadata filter queries
+            # `meta_fields` 常用于元数据过滤，也补一个二级索引。
             try:
                 inf_table.create_index(
                     f"idx_{table_name}_meta_fields",
@@ -608,7 +629,7 @@ class InfinityConnectionBase(DocStoreConnection):
             self.connPool.release_conn(inf_conn)
 
     """
-    CRUD operations
+    CRUD 操作
     """
 
     @abstractmethod
@@ -670,7 +691,7 @@ class InfinityConnectionBase(DocStoreConnection):
         return len(res)
 
     def get_doc_ids(self, res: tuple[pd.DataFrame, int] | pd.DataFrame) -> list[str]:
-        # Extract DataFrame from result
+        # 统一把结果规范成 DataFrame 再取 `id` 列。
         if isinstance(res, tuple):
             df, count = res
             if count == 0:
@@ -684,7 +705,7 @@ class InfinityConnectionBase(DocStoreConnection):
         raise NotImplementedError("Not implemented")
 
     def get_highlight(self, res: tuple[pd.DataFrame, int] | pd.DataFrame, keywords: list[str], field_name: str):
-        # Extract DataFrame from result
+        # 统一把结果规范成 DataFrame 再处理高亮。
         if isinstance(res, tuple):
             df, _ = res
         else:
@@ -737,11 +758,13 @@ class InfinityConnectionBase(DocStoreConnection):
 
     def get_aggregation(self, res: tuple[pd.DataFrame, int] | pd.DataFrame, field_name: str):
         """
-        Manual aggregation for tag fields since Infinity doesn't provide native aggregation
+        对标签字段做手工聚合。
+
+        Infinity 目前没有直接提供这里所需的原生聚合能力，因此在结果集上自行统计。
         """
         from collections import Counter
 
-        # Extract DataFrame from result
+        # 统一把结果规范成 DataFrame。
         if isinstance(res, tuple):
             df, _ = res
         else:
@@ -750,32 +773,32 @@ class InfinityConnectionBase(DocStoreConnection):
         if df.empty or field_name not in df.columns:
             return []
 
-        # Aggregate tag counts
+        # 统计各个标签出现次数。
         tag_counter = Counter()
 
         for value in df[field_name]:
             if pd.isna(value) or not value:
                 continue
 
-            # Handle different tag formats
+            # 兼容不同标签存储格式。
             if isinstance(value, str):
-                # Split by ### for tag_kwd field or comma for other formats
+                # `tag_kwd` 可能使用 `###` 分隔，其他场景则尝试按逗号拆分。
                 if field_name == "tag_kwd" and "###" in value:
                     tags = [tag.strip() for tag in value.split("###") if tag.strip()]
                 else:
-                    # Try comma separation as fallback
+                    # 兜底尝试使用逗号分隔。
                     tags = [tag.strip() for tag in value.split(",") if tag.strip()]
 
                 for tag in tags:
-                    if tag:  # Only count non-empty tags
+                    if tag:  # 只统计非空标签。
                         tag_counter[tag] += 1
             elif isinstance(value, list):
-                # Handle list format
+                # 兼容列表格式。
                 for tag in value:
                     if tag and isinstance(tag, str):
                         tag_counter[tag.strip()] += 1
 
-        # Return as list of [tag, count] pairs, sorted by count descending
+        # 返回 `[标签, 次数]` 列表，并按次数降序排列。
         return [[tag, count] for tag, count in tag_counter.most_common()]
 
     """
@@ -784,22 +807,23 @@ class InfinityConnectionBase(DocStoreConnection):
 
     def sql(self, sql: str, fetch_size: int, format: str):
         """
-        Execute SQL query on Infinity database via psql command.
-        Transform text-to-sql for Infinity's SQL syntax.
+        通过 `psql` 命令在 Infinity 上执行 SQL 查询。
+
+        这里还会顺带把 text-to-sql 生成的通用字段名，转换成 Infinity 实际存储使用的字段名。
         """
         import subprocess
 
         try:
             self.logger.debug(f"InfinityConnection.sql get sql: {sql}")
 
-            # Clean up SQL
+            # 先做一轮 SQL 清洗。
             sql = re.sub(r"[ `]+", " ", sql)
             sql = sql.replace("%", "")
 
-            # Transform SELECT field aliases to actual stored field names
-            # Build field mapping from infinity_mapping.json comment field
+            # 把 SELECT 子句里的别名字段，替换成实际存储字段名。
+            # 字段映射来自 `infinity_mapping.json` 里的 comment 配置。
             field_mapping = {}
-            # Also build reverse mapping for column names in result
+            # 同时记录反向映射，便于后续结果列名回看。
             reverse_mapping = {}
             fp_mapping = os.path.join(get_project_base_directory(), "conf", self.mapping_file_name)
             if os.path.exists(fp_mapping):
@@ -807,45 +831,45 @@ class InfinityConnectionBase(DocStoreConnection):
                     schema = json.load(f)
                 for field_name, field_info in schema.items():
                     if "comment" in field_info:
-                        # Parse comma-separated aliases from comment
-                        # e.g., "docnm_kwd, title_tks, title_sm_tks"
+                        # 解析 comment 里逗号分隔的别名，
+                        # 例如："docnm_kwd, title_tks, title_sm_tks"。
                         aliases = [a.strip() for a in field_info["comment"].split(",")]
                         for alias in aliases:
                             field_mapping[alias] = field_name
-                            reverse_mapping[field_name] = alias  # Store first alias for reverse mapping
+                            reverse_mapping[field_name] = alias  # 保存首个别名，供结果映射使用。
 
-            # Replace field names in SELECT clause
+            # 替换 SELECT 子句中的字段名。
             select_match = re.search(r"(select\s+.*?)(from\s+)", sql, re.IGNORECASE)
             if select_match:
                 select_clause = select_match.group(1)
                 from_clause = select_match.group(2)
 
-                # Apply field transformations
+                # 应用字段别名到真实列名的转换。
                 for alias, actual in field_mapping.items():
                     select_clause = re.sub(rf"(^|[, ]){alias}([, ]|$)", rf"\1{actual}\2", select_clause)
 
                 sql = select_clause + from_clause + sql[select_match.end() :]
 
-            # Also replace field names in WHERE, ORDER BY, GROUP BY, and HAVING clauses
+            # 同步替换 WHERE、ORDER BY、GROUP BY、HAVING 子句中的字段名。
             for alias, actual in field_mapping.items():
-                # Transform in WHERE clause
+                # 替换 WHERE 子句。
                 sql = re.sub(rf"(\bwhere\s+[^;]*?)(\b){re.escape(alias)}\b", rf"\1{actual}", sql, flags=re.IGNORECASE)
-                # Transform in ORDER BY clause
+                # 替换 ORDER BY 子句。
                 sql = re.sub(rf"(\border by\s+[^;]*?)(\b){re.escape(alias)}\b", rf"\1{actual}", sql, flags=re.IGNORECASE)
-                # Transform in GROUP BY clause
+                # 替换 GROUP BY 子句。
                 sql = re.sub(rf"(\bgroup by\s+[^;]*?)(\b){re.escape(alias)}\b", rf"\1{actual}", sql, flags=re.IGNORECASE)
-                # Transform in HAVING clause
+                # 替换 HAVING 子句。
                 sql = re.sub(rf"(\bhaving\s+[^;]*?)(\b){re.escape(alias)}\b", rf"\1{actual}", sql, flags=re.IGNORECASE)
 
             self.logger.debug(f"InfinityConnection.sql to execute: {sql}")
 
-            # Get connection parameters from the Infinity connection pool wrapper
-            # We need to use INFINITY_CONN singleton, not the raw ConnectionPool
+            # 从 Infinity 连接池封装里读取连接参数。
+            # 这里需要使用单例 `INFINITY_CONN`，而不是原始 `ConnectionPool`。
             from common.doc_store.infinity_conn_pool import INFINITY_CONN
 
             conn_info = INFINITY_CONN.get_conn_uri()
 
-            # Parse host and port from conn_info
+            # 从连接描述字符串里解析 host。
             if conn_info and "host=" in conn_info:
                 host_match = re.search(r"host=(\S+)", conn_info)
                 if host_match:
@@ -855,7 +879,7 @@ class InfinityConnectionBase(DocStoreConnection):
             else:
                 host = "infinity"
 
-            # Parse port from conn_info, default to 5432 if not found
+            # 从连接描述字符串里解析 port，找不到时默认用 5432。
             if conn_info and "port=" in conn_info:
                 port_match = re.search(r"port=(\d+)", conn_info)
                 if port_match:
@@ -865,17 +889,17 @@ class InfinityConnectionBase(DocStoreConnection):
             else:
                 port = "5432"
 
-            # Use psql command to execute SQL
-            # Use full path to psql to avoid PATH issues
+            # 使用 `psql` 执行 SQL。
+            # 先给一个默认完整路径，避免环境变量 PATH 不一致。
             psql_path = "/usr/bin/psql"
-            # Check if psql exists at expected location, otherwise try to find it
+            # 如果 PATH 中能找到 `psql`，优先用 PATH 里的版本。
             import shutil
 
             psql_from_path = shutil.which("psql")
             if psql_from_path:
                 psql_path = psql_from_path
 
-            # Execute SQL with psql to get both column names and data in one call
+            # 一次性拿回列名和数据。
             psql_cmd = [
                 psql_path,
                 "-h",
@@ -899,19 +923,19 @@ class InfinityConnectionBase(DocStoreConnection):
                 error_msg = result.stderr.strip()
                 raise Exception(f"psql command failed: {error_msg}\nSQL: {sql}")
 
-            # Parse the output
+            # 解析 `psql` 文本输出。
             output = result.stdout.strip()
             if not output:
-                # No results
+                # 没有结果时返回空结构。
                 return {"columns": [], "rows": []} if format == "json" else []
 
-            # Parse psql table output which has format:
+            # `psql` 的表格输出通常长这样：
             #  col1 | col2 | col3
             #  -----+-----+-----
             #  val1 | val2 | val3
             lines = output.split("\n")
 
-            # Extract column names from first line
+            # 第一行是列名。
             columns = []
             rows = []
 
@@ -922,23 +946,23 @@ class InfinityConnectionBase(DocStoreConnection):
                     if col_name:
                         columns.append({"name": col_name})
 
-            # Data starts after the separator line (line with dashes)
+            # 数据通常从分隔线之后开始。
             data_start = 2 if len(lines) >= 2 and "-" in lines[1] else 1
             for i in range(data_start, len(lines)):
                 line = lines[i].strip()
-                # Skip empty lines and footer lines like "(1 row)"
+                # 跳过空行和 `(1 row)` 这类尾部统计行。
                 if not line or re.match(r"^\(\d+ row", line):
                     continue
-                # Split by | and strip each cell
+                # 按 `|` 拆列，并清理两侧空白。
                 row = [cell.strip() for cell in line.split("|")]
-                # Ensure row matches column count
+                # 保证列数和表头一致。
                 if len(row) == len(columns):
                     rows.append(row)
                 elif len(row) > len(columns):
-                    # Row has more cells than columns - truncate
+                    # 列数偏多时截断。
                     rows.append(row[: len(columns)])
                 elif len(row) < len(columns):
-                    # Row has fewer cells - pad with empty strings
+                    # 列数不足时补空字符串。
                     rows.append(row + [""] * (len(columns) - len(row)))
 
             if format == "json":

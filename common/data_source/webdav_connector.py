@@ -1,4 +1,27 @@
-"""WebDAV connector"""
+"""WebDAV 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责连接任意支持 WebDAV 协议的文件服务器，递归列目录、下载文件，并转换为 RAGFlow 使用的 `Document`。
+
+【在项目中的角色】
+- 它是一个典型的文件型连接器，支持全量加载、按修改时间轮询、以及瘦文档快照，适合 NAS、网盘、协作文件库等通用 WebDAV 场景。
+
+【几个初学者需要知道的概念】
+- WebDAV 是建立在 HTTP 之上的文件访问协议，目录遍历通常依赖 `PROPFIND`。
+- 不同 WebDAV 服务端返回的文件大小字段名字可能不同，所以代码会兼容 `size`、`content_length`、`getcontentlength`。
+- 连接器可以按扩展名过滤文件，还会根据 `size_threshold` 跳过过大文件。
+- 如果文件重名，`semantic_identifier` 会使用相对路径帮助区分。
+- 增量同步依赖文件的 `modified` 时间，而不是服务器事件通知。
+
+【谁调用它？】
+- 一般由同步任务、权限同步/清理流程或连接器服务调用。
+
+补充说明：
+- 对接系统：任意兼容 WebDAV 的文件服务器。
+- 数据类型：远端文件内容、路径、大小、修改时间等元数据。
+- 鉴权方式：用户名 + 密码。
+- 增量同步：比较 `modified` 时间与 `start/end` 时间窗口。
+"""
 
 import logging
 import os
@@ -19,7 +42,7 @@ from common.data_source.models import Document, GenerateDocumentsOutput, Generat
 
 
 class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """WebDAV connector for syncing files from WebDAV servers"""
+    """用于从 WebDAV 服务器同步文件的连接器。"""
 
     def __init__(
         self,
@@ -27,12 +50,12 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         remote_path: str = "/",
         batch_size: int = INDEX_BATCH_SIZE,
     ) -> None:
-        """Initialize WebDAV connector
+        """初始化 WebDAV 连接器。
 
-        Args:
-            base_url: Base URL of the WebDAV server (e.g., "https://webdav.example.com")
-            remote_path: Remote path to sync from (default: "/")
-            batch_size: Number of documents per batch
+        参数：
+            base_url: WebDAV 服务根地址，例如 `https://webdav.example.com`
+            remote_path: 需要同步的远端目录，默认是根目录 `/`
+            batch_size: 每批产出的文档数量
         """
         self.base_url = base_url.rstrip("/")
         if not remote_path:
@@ -73,12 +96,10 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @classmethod
     def _get_size_bytes(cls, file_info: dict[str, Any]) -> int | None:
-        # webdav4's Client.ls(detail=True) reports the size under "content_length"
-        # (see webdav4.multistatus.Response.as_dict); other servers/libraries or
-        # webdav4's fsspec wrapper may instead use "size" or the raw
-        # "getcontentlength" property. Try each so the size guard isn't silently
-        # skipped — otherwise file_info.get("size") is always None and every file
-        # trips the missing-metadata warning.
+        # `webdav4` 的 `Client.ls(detail=True)` 通常会把大小放在 `content_length`
+        # 字段里（见 `webdav4.multistatus.Response.as_dict`）；但其他服务端、库实现，
+        # 甚至 `webdav4` 的 fsspec 包装层，也可能使用 `size` 或原始的
+        # `getcontentlength` 属性。这里逐个尝试，避免大小保护逻辑被悄悄绕过。
         for key in ("size", "content_length", "getcontentlength"):
             if key not in file_info:
                 continue
@@ -101,21 +122,21 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return identifier.encode("unicode_escape").decode("ascii")
 
     def set_allow_images(self, allow_images: bool) -> None:
-        """Set whether to process images"""
+        """设置是否把图片也纳入处理范围。"""
         logging.info(f"Setting allow_images to {allow_images}.")
         self._allow_images = allow_images
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Load credentials and initialize WebDAV client
+        """加载凭证并初始化 WebDAV 客户端。
 
-        Args:
-            credentials: Dictionary containing 'username' and 'password'
+        参数：
+            credentials: 包含 `username` 和 `password` 的字典
 
-        Returns:
-            None
+        返回：
+            `None`
 
-        Raises:
-            ConnectorMissingCredentialError: If required credentials are missing
+        异常：
+            `ConnectorMissingCredentialError`: 缺少必要凭证时抛出
         """
         logging.debug(f"Loading credentials for WebDAV server {self.base_url}")
 
@@ -126,7 +147,7 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             raise ConnectorMissingCredentialError("WebDAV requires 'username' and 'password' credentials")
 
         try:
-            # Initialize WebDAV client
+            # 这里只创建客户端对象，真正的目录访问会在后续列表/下载时发生。
             self.client = WebDAVClient(base_url=self.base_url, auth=(username, password))
         except Exception as e:
             logging.error(f"Failed to connect to WebDAV server: {e}")
@@ -142,16 +163,16 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         *,
         filter_by_mtime: bool = True,
     ) -> list[tuple[str, dict]]:
-        """Recursively list all files in the given path
+        """递归列出指定路径下的所有文件。
 
-        Args:
-            path: Path to list files from
-            start: Start datetime for filtering (ignored when ``filter_by_mtime`` is False)
-            end: End datetime for filtering (ignored when ``filter_by_mtime`` is False)
-            filter_by_mtime: When False, include every supported extension without mtime window
+        参数：
+            path: 要遍历的远端路径
+            start: 过滤起始时间；`filter_by_mtime=False` 时忽略
+            end: 过滤结束时间；`filter_by_mtime=False` 时忽略
+            filter_by_mtime: 为 False 时不过滤修改时间，直接返回所有受支持文件
 
-        Returns:
-            List of tuples containing (file_path, file_info)
+        返回：
+            `(file_path, file_info)` 元组列表
         """
         if self.client is None:
             raise ConnectorMissingCredentialError("WebDAV client not initialized")
@@ -231,14 +252,14 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         start: datetime,
         end: datetime,
     ) -> GenerateDocumentsOutput:
-        """Generate documents from WebDAV server
+        """从 WebDAV 服务器生成文档批次。
 
-        Args:
-            start: Start datetime for filtering
-            end: End datetime for filtering
+        参数：
+            start: 时间窗口起点
+            end: 时间窗口终点
 
-        Yields:
-            Batches of documents
+        产出：
+            若干批 `Document`
         """
         if self.client is None:
             raise ConnectorMissingCredentialError("WebDAV client not initialized")
@@ -336,11 +357,7 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             yield batch
 
     def load_from_state(self) -> GenerateDocumentsOutput:
-        """Load all documents from WebDAV server
-
-        Yields:
-            Batches of documents
-        """
+        """执行一次全量加载，返回 WebDAV 上的全部可索引文档。"""
         logging.debug(f"Loading documents from WebDAV server {self.base_url}")
         return self._yield_webdav_documents(
             start=datetime(1970, 1, 1, tzinfo=timezone.utc),
@@ -348,14 +365,14 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         )
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> GenerateDocumentsOutput:
-        """Poll WebDAV server for updated documents
+        """按时间窗口轮询 WebDAV 中更新过的文档。
 
-        Args:
-            start: Start timestamp (seconds since Unix epoch)
-            end: End timestamp (seconds since Unix epoch)
+        参数：
+            start: 起始时间戳（Unix 秒）
+            end: 结束时间戳（Unix 秒）
 
-        Yields:
-            Batches of documents
+        产出：
+            若干批 `Document`
         """
         if self.client is None:
             raise ConnectorMissingCredentialError("WebDAV client not initialized")
@@ -370,10 +387,10 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self,
         callback: Any = None,
     ) -> GenerateSlimDocumentOutput:
-        """Full-tree snapshot of indexed paths for stale-document reconciliation.
+        """生成当前整棵目录树的瘦快照，用于清理失效文档。
 
-        Uses the same ``webdav:{base_url}:{file_path}`` ids as :meth:`_yield_webdav_documents`,
-        without downloading file contents.
+        这里使用与 `_yield_webdav_documents` 相同的
+        `webdav:{base_url}:{file_path}` 作为文档 ID，但不会下载文件内容。
         """
         del callback
         if self.client is None:
@@ -422,11 +439,10 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         )
 
     def validate_connector_settings(self) -> None:
-        """Validate WebDAV connector settings.
+        """校验 WebDAV 连接器配置。
 
-        Validation should exercise the same code-paths used by the connector
-        (directory listing / PROPFIND), avoiding exists() which may probe with
-        methods that differ across servers.
+        校验过程会走与实际同步相同的目录列举路径（即 `PROPFIND` 风格的 `ls`），
+        避免使用某些服务器兼容性不稳定的 `exists()` 探测方式。
         """
         if self.client is None:
             raise ConnectorMissingCredentialError("WebDAV credentials not loaded.")
@@ -434,7 +450,7 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         if not self.base_url:
             raise ConnectorValidationError("No base URL was provided in connector settings.")
 
-        # Normalize directory path: for collections, many servers behave better with trailing '/'
+        # 目录型资源通常带尾斜杠更稳妥，很多 WebDAV 服务端对这种写法兼容更好。
         test_path = self.remote_path or "/"
         if not test_path.startswith("/"):
             test_path = f"/{test_path}"
@@ -442,11 +458,11 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             test_path = f"{test_path}/"
 
         try:
-            # Use the same behavior as real sync: list directory with details (PROPFIND)
+            # 复用真实同步时的列目录行为，以便尽早暴露协议兼容性问题。
             self.client.ls(test_path, detail=True)
 
         except Exception as e:
-            # Prefer structured status codes if present on the exception/response
+            # 尽量优先读取结构化状态码，而不是依赖脆弱的字符串匹配。
             status = None
             for attr in ("status_code", "code"):
                 v = getattr(e, attr, None)
@@ -459,7 +475,7 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                 if isinstance(v, int):
                     status = v
 
-            # If we can classify by status code, do it
+            # 能按 HTTP 状态码归类时，就给出更明确的连接器错误。
             if status == 401:
                 raise CredentialExpiredError("WebDAV credentials appear invalid or expired.")
             if status == 403:
@@ -467,8 +483,7 @@ class WebDAVConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             if status == 404:
                 raise ConnectorValidationError(f"Remote path '{self.remote_path}' does not exist on WebDAV server.")
 
-            # Fallback: avoid brittle substring matching that caused false positives.
-            # Provide the original exception for diagnosis.
+            # 否则回退到原始异常，避免误判。
             raise ConnectorValidationError(f"WebDAV validation failed for path '{test_path}': {repr(e)}")
 
 

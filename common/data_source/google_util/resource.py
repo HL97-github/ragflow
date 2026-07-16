@@ -1,3 +1,24 @@
+"""
+================================================================================
+封装 Google API service 对象的创建过程，并提供可在 token 过期后自动刷新重试的调用包装。
+================================================================================
+
+【这个文件是干什么的？】
+  封装 Google API service 对象的创建过程，并提供可在 token 过期后自动刷新重试的调用包装。
+
+【在项目中的角色】
+  它让上层不必关心 `build()`、用户代理（subject）和 `RefreshError` 的处理细节。
+
+【几个初学者需要知道的概念】
+  - Google SDK 的 service 对象是按产品和版本构建的。
+  - Service Account 场景下常需要 `with_subject()` 代表某个用户执行。
+  - token 过期时，最容易在最终 `execute()` 调用处暴露出来。
+
+【谁调用它？】
+  Google Drive / Docs / Admin / Gmail 相关 Connector 与工具函数。
+================================================================================
+"""
+
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -29,11 +50,10 @@ class GmailService(Resource):
 
 class RefreshableDriveObject:
     """
-    Running Google Drive service retrieval functions
-    involves accessing methods of the service object (i.e. files().list())
-    which can raise a RefreshError if the access token is expired.
-    This class is a wrapper that propagates the ability to refresh the access token
-    and retry the final retrieval function until execute() is called.
+    调用 Google Drive service 的检索函数时，常会层层访问 service 对象的方法
+    （例如 `files().list()`），而 access token 过期时，往往会在这些链式调用的最后阶段
+    触发 `RefreshError`。
+    这个包装器会把“刷新 token 并重试”的能力沿着调用链传递下去，直到最终真正执行 `execute()`。
     """
 
     def __init__(
@@ -83,7 +103,7 @@ def _get_google_service(
 ) -> GoogleDriveService | GoogleDocsService | AdminService | GmailService:
     service: Resource
     if isinstance(creds, ServiceAccountCredentials):
-        # NOTE: https://developers.google.com/identity/protocols/oauth2/service-account#error-codes
+        # 参考：Google Service Account 相关错误码说明。
         creds = creds.with_subject(user_email)
         service = build(
             service_name,

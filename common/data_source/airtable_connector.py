@@ -1,3 +1,24 @@
+"""
+================================================================================
+Airtable 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 从 Airtable 的表记录中扫描附件字段，下载附件并转成内部文档。
+
+【在项目中的角色】
+  - 它提供一个非常轻量的数据接入实现，重点是“记录附件”而不是表格文本本身。
+
+【几个初学者需要知道的概念】
+  - Base / Table / Record：Airtable 的基础层级。
+- Attachment Field：记录字段里可能挂着多个附件对象。
+- Poll：这里通过文档时间再做窗口过滤，而不是走 Airtable 的专用增量接口。
+
+【谁调用它？】
+  - 索引任务、增量同步任务、轻量文档同步流程。
+================================================================================
+"""
+
 from datetime import datetime, timezone
 import logging
 from typing import Any, Generator
@@ -25,11 +46,10 @@ class AirtableClientNotSetUpError(PermissionError):
 
 
 class AirtableConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """
-    Lightweight Airtable connector.
+    """轻量级 Airtable 连接器。
 
-    This connector ingests Airtable attachments as raw blobs without
-    parsing file content or generating text/image sections.
+    它会把 Airtable 附件直接当作原始 blob 导入，
+    不负责解析文件正文，也不会额外生成文本/图片 section。
     """
 
     def __init__(
@@ -79,7 +99,7 @@ class AirtableConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
                     )
 
     # -------------------------
-    # Credentials
+    # 凭证
     # -------------------------
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
         self._airtable_client = AirtableApi(credentials["airtable_access_token"])
@@ -92,13 +112,12 @@ class AirtableConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
         return self._airtable_client
 
     # -------------------------
-    # Core logic
+    # 核心逻辑
     # -------------------------
     def load_from_state(self) -> GenerateDocumentsOutput:
-        """
-        Fetch all Airtable records and ingest attachments as raw blobs.
+        """抓取全部 Airtable 记录，并把其中附件作为原始 blob 导入。
 
-        Each attachment is converted into a single Document(blob=...).
+        每个附件都会被转换成一个独立的 `Document(blob=...)`。
         """
         if not self._airtable_client:
             raise ConnectorMissingCredentialError("Airtable credentials not loaded")
@@ -158,7 +177,7 @@ class AirtableConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync)
             yield batch
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Generator[list[Document], None, None]:
-        """Poll source to get documents"""
+        """按时间窗口过滤并返回文档。"""
         start_dt = datetime.fromtimestamp(start, tz=timezone.utc)
         end_dt = datetime.fromtimestamp(end, tz=timezone.utc)
 

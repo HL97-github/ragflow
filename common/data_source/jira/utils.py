@@ -1,4 +1,23 @@
-"""Helper utilities for the Jira connector."""
+"""
+================================================================================
+提供 Jira Connector 使用的 URL、时间解析、ADF 文本提取、评论与附件格式化等辅助工具。
+================================================================================
+
+【这个文件是干什么的？】
+  提供 Jira Connector 使用的 URL、时间解析、ADF 文本提取、评论与附件格式化等辅助工具。
+
+【在项目中的角色】
+  它把 Jira 数据结构清洗成更容易索引和展示的普通文本表示。
+
+【几个初学者需要知道的概念】
+  - Jira Cloud/Server 返回的字段格式可能不同。
+  - ADF（Atlassian Document Format）是 Jira 富文本的一种结构化表示。
+  - 评论、附件、用户对象都需要二次规整才能写入标准文档。
+
+【谁调用它？】
+  Jira Connector 在构建 `Document` 或过滤 issue 时的辅助流程。
+================================================================================
+"""
 
 from __future__ import annotations
 
@@ -16,12 +35,12 @@ JIRA_CLOUD_API_VERSION = os.environ.get("JIRA_CLOUD_API_VERSION", "3")
 
 
 def build_issue_url(base_url: str, issue_key: str) -> str:
-    """Return the canonical UI URL for a Jira issue."""
+    """返回 Jira issue 在 Web UI 中的标准链接。"""
     return f"{base_url.rstrip('/')}/browse/{issue_key}"
 
 
 def parse_jira_datetime(value: Any) -> datetime | None:
-    """Best-effort parse of Jira datetime values to aware UTC datetimes."""
+    """尽力把 Jira 的时间值解析成带时区的 UTC datetime。"""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -32,7 +51,7 @@ def parse_jira_datetime(value: Any) -> datetime | None:
 
 
 def extract_named_value(value: Any) -> str | None:
-    """Extract a readable string out of Jira's typed objects."""
+    """从 Jira 的类型化对象中提取可读字符串。"""
     if value is None:
         return None
     if isinstance(value, str):
@@ -43,7 +62,7 @@ def extract_named_value(value: Any) -> str | None:
 
 
 def extract_user(value: Any) -> tuple[str | None, str | None]:
-    """Return display name + email tuple for a Jira user blob."""
+    """返回 Jira 用户对象中的展示名和邮箱元组。"""
     if value is None:
         return None, None
     if isinstance(value, dict):
@@ -55,7 +74,7 @@ def extract_user(value: Any) -> tuple[str | None, str | None]:
 
 
 def extract_text_from_adf(adf: Any) -> str:
-    """Flatten Atlassian Document Format (ADF) structures to text."""
+    """把 Atlassian Document Format（ADF）结构压平成纯文本。"""
     texts: list[str] = []
 
     def _walk(node: Any) -> None:
@@ -76,7 +95,7 @@ def extract_text_from_adf(adf: Any) -> str:
 
 
 def extract_body_text(value: Any) -> str:
-    """Normalize Jira description/comments (raw/adf/str) into plain text."""
+    """把 Jira 描述或评论（raw/adf/str）统一规整为纯文本。"""
     if value is None:
         return ""
     if isinstance(value, str):
@@ -91,7 +110,7 @@ def format_comments(
     *,
     blacklist: Collection[str],
 ) -> str:
-    """Convert Jira comments into a markdown-ish bullet list."""
+    """把 Jira 评论整理成近似 Markdown 的项目符号列表。"""
     if not isinstance(comment_block, dict):
         return ""
 
@@ -118,7 +137,7 @@ def format_comments(
 
 
 def format_attachments(attachments: Any) -> str:
-    """List Jira attachments as bullet points."""
+    """把 Jira 附件整理成项目符号列表。"""
     if not isinstance(attachments, list):
         return ""
 
@@ -137,7 +156,7 @@ def format_attachments(attachments: Any) -> str:
 
 
 def should_skip_issue(issue: Issue, labels_to_skip: set[str]) -> bool:
-    """Return True if the issue contains any label from the skip list."""
+    """如果 issue 命中任一跳过标签，则返回 True。"""
     if not labels_to_skip:
         return False
 

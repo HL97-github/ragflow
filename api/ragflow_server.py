@@ -57,8 +57,8 @@ start_ts = time.time()
 
 import os
 
-# LiteLLM fetches a model cost map from GitHub during import unless this is set.
-# The API server should not block startup on external network access.
+# 若不设置该变量，LiteLLM 在 import 时会去 GitHub 拉取模型价格表。
+# API 服务启动不应被外部网络访问阻塞。
 # 背景：项目里用到了 LiteLLM 这个库，它 import 时会尝试从 GitHub 下载
 # 「各模型的价格表」。服务器没外网时会卡住。设为 "True" 就用本地缓存，不联网。
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
@@ -196,10 +196,10 @@ if __name__ == "__main__":
         # 监听所有网卡的指定端口，IDE 可以连上来下断点
         debugpy.listen(("0.0.0.0", RAGFLOW_DEBUGPY_LISTEN))
 
-    # init db
+    # 初始化数据库
     init_web_db()
     init_web_data()
-    # init runtime config
+    # 初始化运行时配置
     # ----- 第 4 步：解析命令行参数 -----
     # argparse 是 Python 标准库，用来处理 `python xxx.py --debug` 这类参数
     import argparse
@@ -283,7 +283,7 @@ daemon=True 的含义：
         threading.Timer(1.0, delayed_start_update_progress).start()
         start_chat_channels()
 
-    # start http server
+    # 启动 HTTP 服务
     # ----- 第 7 步：启动 HTTP 服务（程序会阻塞在这里，直到被 Ctrl+C 终止）-----
     try:
         logging.info(f"RAGFlow server is ready after {time.time() - start_ts}s initialization.")

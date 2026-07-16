@@ -17,25 +17,26 @@
 
 """
 ================================================================================
-第三方登录客户端工厂（OAuth2 / OIDC / GitHub）
+第三方登录客户端工厂
 ================================================================================
 
-【这个包是干什么的？】
-  Web 控制台支持「用 GitHub / 企业 OIDC / 通用 OAuth2 登录」。
-  真正发 HTTP 请求换 token、拉用户信息的代码在本目录各文件里；
-  本文件提供统一入口 ``get_auth_client(config)``：根据配置里的 type
-  选出对应客户端类并实例化。
+【这个文件是干什么的？】
+  根据登录渠道配置创建对应的认证客户端，统一支持通用 OAuth2、OIDC 和 GitHub 登录。
 
-【和路由的关系】
-  登录跳转、回调接口在 ``restful_apis/user_api.py``（前缀 /api/v1/auth/...）。
-  那些路由拿到配置后调用这里的工厂，再走 OAuth 授权码流程。
+【在项目中的角色】
+  - 作为 `api.apps.auth` 包的统一入口，向上层隐藏不同协议客户端的差异。
+  - 把配置里的 `type` / `issuer` 转成具体客户端实例，供登录回调流程直接使用。
 
-【三种 type】
-  - oauth2 ：通用 OAuth 2.0（authorization_url / token_url / userinfo_url 手动配）
-  - oidc   ：OpenID Connect（用 issuer 自动发现端点）
-  - github ：GitHub 专用（端点写死，并额外拉邮箱列表）
+【几个初学者需要知道的概念】
+  - OAuth2：常见的第三方授权协议，用授权码换取访问令牌。
+  - OIDC：建立在 OAuth2 之上的身份协议，通常会额外返回 `id_token`。
+  - 工厂函数：调用方只传配置，不必自己判断该实例化哪个客户端类。
+
+【谁调用它？】
+  - `api/apps/restful_apis/user_api.py` 中的 OAuth 登录与回调逻辑。
 ================================================================================
 """
+
 from .oauth import OAuthClient
 from .oidc import OIDCClient
 from .github import GithubOAuthClient

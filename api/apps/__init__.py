@@ -118,7 +118,7 @@ def _unauthorized_message(error):
     if description:
         return description
 
-    # Try JWT decoding —— Web 登录后前端常带这种签名串
+    # 尝试转成可读字符串返回给调用方
     try:
         return repr(error)
     except Exception:
@@ -131,7 +131,7 @@ app = Quart(__name__)
 # 允许任意来源跨域访问（开发/前后端分离常见；生产可按需收紧）
 app = cors(app, allow_origin="*")
 
-# openapi supported
+# 启用 OpenAPI 支持
 # 启用 OpenAPI / 结构化请求校验支持（quart-schema）
 QuartSchema(app)
 
@@ -141,13 +141,13 @@ app.json_encoder = CustomJSONEncoder
 # 未捕获异常统一走 server_error_response，返回标准 JSON 错误结构
 app.errorhandler(Exception)(server_error_response)
 
-# Configure Quart timeouts for slow LLM responses (e.g., local Ollama on CPU)
-# Default Quart timeouts are 60 seconds which is too short for many LLM backends
+# 为较慢的 LLM 响应配置 Quart 超时（例如 CPU 上运行的本地 Ollama）
+# Quart 默认 60 秒超时，对很多 LLM 后端来说太短
 # LLM 流式回答可能很慢：默认 60s 不够，可通过环境变量调大（单位：秒）
 app.config["RESPONSE_TIMEOUT"] = int(os.environ.get("QUART_RESPONSE_TIMEOUT", 600))
 app.config["BODY_TIMEOUT"] = int(os.environ.get("QUART_BODY_TIMEOUT", 600))
 
-## convince for dev and debug
+## 便于开发与调试
 # app.config["LOGIN_DISABLED"] = True
 # app.config["LOGIN_DISABLED"] = True  # 调试时可打开，跳过登录（勿用于生产）
 app.config["SESSION_PERMANENT"] = False
@@ -229,12 +229,12 @@ def _load_user(auth_types=None):
     if getattr(g, "user", None) and (not explicit_auth_types or getattr(g, "auth_type", None) in auth_types):
         return g.user
 
-    # No Authorization header, try to load user from session cookie if JWT auth is allowed
+    # 如果没有 Authorization 头，且允许 JWT 鉴权，则尝试从 Session Cookie 恢复用户
     authorization = request.headers.get("Authorization")
     if not authorization:
         return _load_user_from_session() if AUTH_JWT in auth_types else None
 
-    # Extract auth_token based on whether Authorization starts with "bearer" (case-insensitive)
+    # 根据 Authorization 是否以 "bearer" 开头来提取 auth_token（大小写不敏感）
     if authorization[:7].lower() == "bearer ":
         parts = authorization.split(maxsplit=1)
         if len(parts) < 2:
@@ -248,7 +248,7 @@ def _load_user(auth_types=None):
     g.auth_type = None
     g.auth_error_message = None
 
-    # Try Beta token
+    # 尝试 Beta Token
     if AUTH_BETA in auth_types:
         try:
             objs = APIToken.query(beta=auth_token)
@@ -263,7 +263,7 @@ def _load_user(auth_types=None):
             logging.warning(f"load_user from beta token got exception {e_beta}")
             g.auth_error_message = "Authentication error: API key is invalid!"
 
-    # Try JWT decoding
+    # 尝试解析 JWT
     if AUTH_JWT in auth_types:
         try:
             jwt = Serializer(secret_key=settings.get_secret_key())
@@ -289,7 +289,7 @@ def _load_user(auth_types=None):
         except Exception as e_jwt:
             logging.warning(f"load_user from jwt got exception {e_jwt}")
 
-    # JWT decode failed, try as api_token
+    # JWT 解析失败后，退回到 api_token 方式
     if AUTH_API in auth_types:
         try:
             objs = APIToken.query(token=auth_token)
@@ -311,7 +311,7 @@ def _load_user(auth_types=None):
     return None
 
 
-# LocalProxy：每次访问 current_user 时重新调用 _load_user()，而不是启动时固定一个人
+# LocalProxy：每次访问 `current_user` 时都重新调用 `_load_user()`，而不是启动时固定一个人
 current_user = LocalProxy(_load_user)
 
 
@@ -362,9 +362,9 @@ def login_user(user, remember=False, duration=None, force=False, fresh=True):
     """把用户写入 Session，完成「登录」。（OAuth 回调、账号密码登录成功时调用）
 
 :param user: 用户对象，至少要有 ``id``、``is_active``
-:param force: 若用户 inactive，仍强制登录
+:param force: 若用户未激活（inactive），仍强制登录
 :param fresh: Session 是否标记为「新鲜登录」（安全敏感操作可检查）
-:return: 成功 True；因 inactive 拒绝则 False"""
+:return: 成功时返回 True；因 inactive 被拒绝时返回 False"""
     if not force and not user.is_active:
         return False
 
@@ -454,7 +454,7 @@ pages_dir = [
 # 启动时注册所有页面路由；client_urls_prefix 是已注册前缀列表（调试用）
 client_urls_prefix = [register_page(path) for directory in pages_dir for path in search_pages_path(directory)]
 
-# Register backward compatibility routes for deprecated APIs
+# 注册已弃用 API 的兼容路由
 # 旧版路径兼容（见 backward_compat.py）：保证升级后老客户端还能打通
 from api.apps.backward_compat import register_backward_compat_routes
 

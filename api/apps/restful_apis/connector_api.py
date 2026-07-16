@@ -19,17 +19,23 @@
 Connector（外部数据源连接器）REST API
 ================================================================================
 
-【本模块管什么？】
-  管理从外部系统（Gmail、Google Drive、Box、REST API 等）同步数据到知识库的连接器：
-  创建、配置轮询频率、查看同步日志、OAuth 授权、测试连接等。
+【这个文件是干什么的？】
+  提供外部数据源连接器的管理接口，包括创建连接器、配置轮询、查看同步日志、触发 OAuth 授权和测试连接。
 
-【URL 前缀】
-  完整路径：/api/v1/connectors/...
+【在项目中的角色】
+  - 负责把 Google Drive、Gmail、Box、REST API 等外部数据源接入到知识库同步流程。
+  - 统一处理连接器权限、调度配置与第三方授权回调。
 
-【阅读建议】
-  OAuth 相关路由处理浏览器弹窗回调；_connector_auth_error 统一返回无权限响应。
+【几个初学者需要知道的概念】
+  - Connector：一条“外部系统到 RAGFlow”的同步配置。
+  - Poll/Refresh：定时轮询或重新抓取，用于周期性增量同步。
+  - OAuth Popup：某些第三方授权会在弹窗完成，回调后再把结果回传给前端。
+
+【谁调用它？】
+  - 连接器管理页，以及连接器创建/授权/测试相关的前端操作。
 ================================================================================
 """
+
 import asyncio
 import json
 import logging
@@ -58,7 +64,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _connector_auth_error(connector_id: str, user_id: str):
-    """Return the connector authorization failure response and log the denial."""
+    """返回连接器无权限响应，并记录拒绝访问日志。"""
     LOGGER.warning("connector access denied: connector_id=%s user_id=%s", connector_id, user_id)
     return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
 
@@ -67,7 +73,7 @@ def _connector_auth_error(connector_id: str, user_id: str):
 @manager.route("/connectors/<connector_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 async def update_connector(connector_id):
-    """Update an accessible connector's polling configuration."""
+    """更新当前用户可访问连接器的轮询与调度配置。"""
     if not ConnectorService.accessible(connector_id, current_user.id):
         return _connector_auth_error(connector_id, current_user.id)
 
@@ -108,7 +114,7 @@ async def update_connector(connector_id):
 @manager.route("/connectors", methods=["POST"])  # noqa: F821
 @login_required
 async def create_connector():
-    """Create a connector owned by the current tenant."""
+    """创建一个归当前租户所有的连接器。"""
     req = await get_request_json()
     if req:
         req["id"] = get_uuid()
@@ -136,7 +142,7 @@ async def create_connector():
 @manager.route("/connectors", methods=["GET"])  # noqa: F821
 @login_required
 def list_connector():
-    """List connectors owned by the current tenant."""
+    """列出当前租户拥有的连接器。"""
     return get_json_result(data=ConnectorService.list(current_user.id))
 
 
@@ -144,7 +150,7 @@ def list_connector():
 @manager.route("/connectors/<connector_id>", methods=["GET"])  # noqa: F821
 @login_required
 def get_connector(connector_id):
-    """Return connector details when the current user can access it."""
+    """在当前用户有权限时返回连接器详情。"""
     if not ConnectorService.accessible(connector_id, current_user.id):
         return _connector_auth_error(connector_id, current_user.id)
 

@@ -66,12 +66,12 @@ def create_new_user(user_info: dict) -> dict:
     """新用户注册编排：写 User、Tenant、UserTenant、TenantLLM、根 File 文件夹。
 
 user_info 需含 email / nickname / password 等；成功返回 {"success": True, "user_info": ...}。"""
-    # generate user_id and access_token for user
+    # 为用户生成 user_id 和 access_token
     # 生成用户主键与 access_token
     user_id = uuid.uuid1().hex
     user_info["id"] = user_id
     user_info["access_token"] = uuid.uuid1().hex
-    # construct tenant info
+    # 组装租户信息
     tenant = {
         "id": user_id,
         "name": user_info["nickname"] + "‘s Kingdom",
@@ -88,7 +88,7 @@ user_info 需含 email / nickname / password 等；成功返回 {"success": True
         "invited_by": user_id,
         "role": UserTenantRole.OWNER,
     }
-    # construct file folder info
+    # 组装根目录文件夹信息
     file_id = uuid.uuid1().hex
     file = {
         "id": file_id,
@@ -118,7 +118,7 @@ user_info 需含 email / nickname / password 等；成功返回 {"success": True
 
     except Exception as create_error:
         logging.exception(create_error)
-        # rollback
+        # 回滚
         try:
             metadata_index_name = DocMetadataService._get_doc_meta_index_name(user_id)
             settings.docStoreConn.delete_idx(metadata_index_name, "")
@@ -138,45 +138,45 @@ user_info 需含 email / nickname / password 等；成功返回 {"success": True
             FileService.delete_by_id(file["id"])
         except Exception as e:
             logging.exception(e)
-        # delete user row finally
+        # 最后删除用户记录
         try:
             UserService.delete_by_id(user_id)
         except Exception as e:
             logging.exception(e)
-        # reraise
+        # 重新抛出异常
         raise create_error
 
 
 # ----- 注销：级联删除用户拥有的业务数据 -----
 def delete_user_data(user_id: str) -> dict:
-    # use user_id to delete
+    # 使用 user_id 执行删除
     usr = UserService.filter_by_id(user_id)
     if not usr:
         return {"success": False, "message": f"{user_id} can't be found."}
-    # check is inactive and not admin
+    # 检查用户是否已停用且不是管理员
     if usr.is_active == ActiveEnum.ACTIVE.value:
         return {"success": False, "message": f"{user_id} is active and can't be deleted."}
     if usr.is_superuser:
         return {"success": False, "message": "Can't delete the super user."}
-    # tenant info
+    # 租户信息
     tenants = UserTenantService.get_user_tenant_relation_by_user_id(usr.id)
     owned_tenant = [t for t in tenants if t["role"] == UserTenantRole.OWNER.value]
 
     done_msg = ""
     try:
-        # step1. delete owned tenant info
+        # 第 1 步：删除用户自有租户信息
         if owned_tenant:
             done_msg += "Start to delete owned tenant.\n"
             tenant_id = owned_tenant[0]["tenant_id"]
             kb_ids = KnowledgebaseService.get_kb_ids(usr.id)
-            # step1.1 delete dataset related file and info
+            # 第 1.1 步：删除数据集相关文件与信息
             if kb_ids:
-                # step1.1.1 delete files in storage, remove bucket
+                # 第 1.1.1 步：删除存储中的文件并移除 bucket
                 for kb_id in kb_ids:
                     if settings.STORAGE_IMPL.bucket_exists(kb_id):
                         settings.STORAGE_IMPL.remove_bucket(kb_id)
                 done_msg += f"- Removed {len(kb_ids)} dataset's buckets.\n"
-                # step1.1.2 delete file and document info in db
+                # 第 1.1.2 步：删除数据库中的文件与文档信息
                 doc_ids = DocumentService.get_all_doc_ids_by_kb_ids(kb_ids)
                 if doc_ids:
                     for doc in doc_ids:
@@ -196,24 +196,24 @@ def delete_user_data(user_id: str) -> dict:
                 if doc_ids or file_ids:
                     file2doc_delete_res = File2DocumentService.delete_by_document_ids_or_file_ids([i["id"] for i in doc_ids], [f["id"] for f in file_ids])
                     done_msg += f"- Deleted {file2doc_delete_res} document-file relation records.\n"
-                # step1.1.3 delete chunk in es
+                # 第 1.1.3 步：删除 ES 中的 chunk
                 r = settings.docStoreConn.delete({"kb_id": kb_ids}, search.index_name(tenant_id), kb_ids)
                 done_msg += f"- Deleted {r} chunk records.\n"
                 kb_delete_res = KnowledgebaseService.delete_by_ids(kb_ids)
                 done_msg += f"- Deleted {kb_delete_res} dataset records.\n"
-                # step1.1.4 delete agents
+                # 第 1.1.4 步：删除 Agents
                 agent_delete_res = delete_user_agents(usr.id)
                 done_msg += f"- Deleted {agent_delete_res['agents_deleted_count']} agent, {agent_delete_res['version_deleted_count']} versions records.\n"
-                # step1.1.5 delete dialogs
+                # 第 1.1.5 步：删除 Dialogs
                 dialog_delete_res = delete_user_dialogs(usr.id)
                 done_msg += f"- Deleted {dialog_delete_res['dialogs_deleted_count']} dialogs, {dialog_delete_res['conversations_deleted_count']} conversations, {dialog_delete_res['api_token_deleted_count']} api tokens, {dialog_delete_res['api4conversation_deleted_count']} api4conversations.\n"
-                # step1.1.6 delete mcp server
+                # 第 1.1.6 步：删除 MCP Server
                 mcp_delete_res = MCPServerService.delete_by_tenant_id(usr.id)
                 done_msg += f"- Deleted {mcp_delete_res} MCP server.\n"
-                # step1.1.7 delete search
+                # 第 1.1.7 步：删除 Search
                 search_delete_res = SearchService.delete_by_tenant_id(usr.id)
                 done_msg += f"- Deleted {search_delete_res} search records.\n"
-            # step1.2 delete tenant_langfuse
+            # 第 1.2 步：删除 tenant_langfuse
             # llm_delete_res = TenantLLMService.delete_by_tenant_id(tenant_id)
             # done_msg += f"- Deleted {llm_delete_res} tenant-LLM records.\n"
             langfuse_delete_res = TenantLangfuseService.delete_ty_tenant_id(tenant_id)
@@ -225,7 +225,7 @@ def delete_user_data(user_id: str) -> dict:
             except Exception as e:
                 logging.warning(f"Failed to delete metadata table for tenant {tenant_id}: {e}")
                 done_msg += "- Warning: Failed to delete metadata table (continuing).\n"
-            # step1.3 delete memory and messages
+            # 第 1.3 步：删除 memory 与 messages
             user_memory = MemoryService.get_by_tenant_id(tenant_id)
             if user_memory:
                 for memory in user_memory:
@@ -234,41 +234,41 @@ def delete_user_data(user_id: str) -> dict:
                 done_msg += " Deleted memory index."
                 memory_delete_res = MemoryService.delete_by_ids([m.id for m in user_memory])
                 done_msg += f"Deleted {memory_delete_res} memory datasets."
-            # step1.4 delete own tenant
+            # 第 1.4 步：删除自有租户
             tenant_delete_res = TenantService.delete_by_id(tenant_id)
             done_msg += f"- Deleted {tenant_delete_res} tenant.\n"
-        # step2 delete user-tenant relation
+        # 第 2 步：删除 user-tenant 关系
         if tenants:
-            # step2.1 delete docs and files in joined team
+            # 第 2.1 步：删除加入团队中的文档与文件
             joined_tenants = [t for t in tenants if t["role"] == UserTenantRole.NORMAL.value]
             if joined_tenants:
                 done_msg += "Start to delete data in joined tenants.\n"
                 created_documents = DocumentService.get_all_docs_by_creator_id(usr.id)
                 if created_documents:
-                    # step2.1.1 delete files
+                    # 第 2.1.1 步：删除文件
                     doc_file_info = File2DocumentService.get_by_document_ids([d["id"] for d in created_documents])
                     created_files = FileService.get_by_ids([f["file_id"] for f in doc_file_info])
                     if created_files:
-                        # step2.1.1.1 delete file in storage
+                        # 第 2.1.1.1 步：删除存储中的文件
                         for f in created_files:
                             settings.STORAGE_IMPL.rm(f.parent_id, f.location)
                         done_msg += f"- Deleted {len(created_files)} uploaded file.\n"
-                        # step2.1.1.2 delete file record
+                        # 第 2.1.1.2 步：删除文件记录
                         file_delete_res = FileService.delete_by_ids([f.id for f in created_files])
                         done_msg += f"- Deleted {file_delete_res} file records.\n"
-                    # step2.1.2 delete document-file relation record
+                    # 第 2.1.2 步：删除文档-文件关联记录
                     file2doc_delete_res = File2DocumentService.delete_by_document_ids_or_file_ids([d["id"] for d in created_documents], [f.id for f in created_files])
                     done_msg += f"- Deleted {file2doc_delete_res} document-file relation records.\n"
-                    # step2.1.3 delete chunks
+                    # 第 2.1.3 步：删除 chunks
                     doc_groups = group_by(created_documents, "tenant_id")
                     kb_grouped_doc = {k: group_by(v, "kb_id") for k, v in doc_groups.items()}
-                    # chunks in {'tenant_id': {'kb_id': [{'id': doc_id}]}} structure
+                    # chunks 按 {'tenant_id': {'kb_id': [{'id': doc_id}]}} 结构分组
                     chunk_delete_res = 0
                     kb_doc_info = {}
                     for _tenant_id, kb_doc in kb_grouped_doc.items():
                         for _kb_id, docs in kb_doc.items():
                             chunk_delete_res += settings.docStoreConn.delete({"doc_id": [d["id"] for d in docs]}, search.index_name(_tenant_id), _kb_id)
-                            # record doc info
+                            # 记录文档统计信息
                             if _kb_id in kb_doc_info.keys():
                                 kb_doc_info[_kb_id]["doc_num"] += 1
                                 kb_doc_info[_kb_id]["token_num"] += sum([d["token_num"] for d in docs])
@@ -276,10 +276,10 @@ def delete_user_data(user_id: str) -> dict:
                             else:
                                 kb_doc_info[_kb_id] = {"doc_num": 1, "token_num": sum([d["token_num"] for d in docs]), "chunk_num": sum([d["chunk_num"] for d in docs])}
                     done_msg += f"- Deleted {chunk_delete_res} chunks.\n"
-                    # step2.1.4 delete tasks
+                    # 第 2.1.4 步：删除任务
                     task_delete_res = TaskService.delete_by_doc_ids([d["id"] for d in created_documents])
                     done_msg += f"- Deleted {task_delete_res} tasks.\n"
-                    # step2.1.5 delete document record
+                    # 第 2.1.5 步：删除文档记录
                     doc_delete_res = DocumentService.delete_by_ids([d["id"] for d in created_documents])
                     done_msg += f"- Deleted {doc_delete_res} documents.\n"
                     for doc in created_documents:
@@ -287,14 +287,14 @@ def delete_user_data(user_id: str) -> dict:
                             DocMetadataService.delete_document_metadata(doc["id"], doc["kb_id"], doc["tenant_id"])
                         except Exception as e:
                             logging.warning(f"Failed to delete metadata for document {doc['id']}: {e}")
-                    # step2.1.6 update dataset doc&chunk&token cnt
+                    # 第 2.1.6 步：更新数据集文档数、chunk 数和 token 数
                     for kb_id, doc_num in kb_doc_info.items():
                         KnowledgebaseService.decrease_document_num_in_delete(kb_id, doc_num)
 
-            # step2.2 delete relation
+            # 第 2.2 步：删除关联关系
             user_tenant_delete_res = UserTenantService.delete_by_ids([t["id"] for t in tenants])
             done_msg += f"- Deleted {user_tenant_delete_res} user-tenant records.\n"
-        # step3 finally delete user
+        # 第 3 步：最后删除用户
         user_delete_res = UserService.delete_by_id(usr.id)
         done_msg += f"- Deleted {user_delete_res} user.\nDelete done!"
 
@@ -321,14 +321,14 @@ def delete_user_dialogs(user_id: str) -> dict:
     dialog_deleted_count, conversations_deleted_count, api_token_deleted_count, api4conversation_deleted_count = 0, 0, 0, 0
     user_dialogs = DialogService.get_all_dialogs_by_tenant_id(user_id)
     if user_dialogs:
-        # delete conversation
+        # 删除会话
         conversations = ConversationService.get_all_conversation_by_dialog_ids([ud["id"] for ud in user_dialogs])
         conversations_deleted_count = ConversationService.delete_by_ids([c["id"] for c in conversations])
-        # delete api token
+        # 删除 API Token
         api_token_deleted_count = APITokenService.delete_by_tenant_id(user_id)
-        # delete api for conversation
+        # 删除 API4Conversation 记录
         api4conversation_deleted_count = API4ConversationService.delete_by_dialog_ids([ud["id"] for ud in user_dialogs])
-        # delete dialog at last
+        # 最后删除 Dialog
         dialog_deleted_count = DialogService.delete_by_ids([ud["id"] for ud in user_dialogs])
     return {
         "dialogs_deleted_count": dialog_deleted_count,

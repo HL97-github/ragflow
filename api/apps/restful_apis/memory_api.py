@@ -19,14 +19,23 @@
 Memory（Agent 长期记忆）REST API
 ================================================================================
 
-【本模块管什么？】
-  管理 Agent 的长期记忆库与记忆消息：创建记忆配置、写入对话片段、语义搜索、
-  遗忘/更新消息状态等。
+【这个文件是干什么的？】
+  提供长期记忆库及记忆消息的管理接口，包括创建记忆库、更新配置、写入消息、搜索和删除。
 
-【URL 前缀】
-  完整路径：/api/v1/memories/... 与 /api/v1/messages/...
+【在项目中的角色】
+  - 作为 `/api/v1/memories/...` 与 `/api/v1/messages/...` 的接口入口，对接 `memory_api_service`。
+  - 在进入服务层前补齐模型 ID、分页参数和错误处理。
+
+【几个初学者需要知道的概念】
+  - Memory：面向 Agent 的长期记忆存储，不是普通聊天临时上下文。
+  - Embedding / LLM ID：记忆检索和总结依赖的模型配置标识。
+  - Forgetting Policy：记忆遗忘策略，控制旧消息如何淘汰或降权。
+
+【谁调用它？】
+  - Memory 管理页，以及需要读写长期记忆的前端与 Agent 功能。
 ================================================================================
 """
+
 import logging
 import os
 import time
@@ -51,7 +60,7 @@ async def create_memory():
     req = await get_request_json()
     t_parsed = time.perf_counter() if timing_enabled else None
     try:
-        # Resolve tenant_model IDs from model names
+        # 根据模型名称补齐 tenant_model ID
         tenant_id = current_user.id
         memory_info = {
             "name": req["name"],
@@ -104,7 +113,7 @@ async def create_memory():
 @login_required
 async def update_memory(memory_id):
     req = await get_request_json()
-    # Resolve tenant_model IDs from model names when name is provided but id is not
+    # 根据模型名称补齐 tenant_model ID when name is provided but id is not
     ensure_tenant_model_ids_for_params(current_user.id, req)
     new_settings = {k: req[k] for k in [
         "name", "permissions", "llm_id", "embd_id", "memory_type", "memory_size", "forgetting_policy", "temperature",

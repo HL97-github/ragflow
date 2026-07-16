@@ -1,4 +1,23 @@
-"""Data model definitions for all connectors"""
+"""
+================================================================================
+定义数据源层共享的数据模型，包括文档结构、失败信息、权限信息、Checkpoint 和若干第三方系统的辅助模型。
+================================================================================
+
+【这个文件是干什么的？】
+  定义数据源层共享的数据模型，包括文档结构、失败信息、权限信息、Checkpoint 和若干第三方系统的辅助模型。
+
+【在项目中的角色】
+  它把不同 Connector 的输出统一成稳定的内部表示，供索引流程、权限同步和错误处理代码复用。
+
+【几个初学者需要知道的概念】
+  - `Document` 是最核心的标准产物，表示一个待索引文档。
+  - `ExternalAccess` 用于描述外部系统中的可见性与权限范围。
+  - `ConnectorFailure` 不会直接中断所有任务，而是用于把局部失败显式向上汇报。
+
+【谁调用它？】
+  所有具体 Connector、公共工具函数、索引编排器，以及 API/任务层的数据交换逻辑。
+================================================================================
+"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -10,19 +29,19 @@ from enum import Enum
 
 @dataclass(frozen=True)
 class ExternalAccess:
-    # arbitrary limit to prevent excessively large permissions sets
-    # not internally enforced ... the caller can check this before using the instance
+    # 一个经验性上限，用于避免权限集合过大。
+    # 模型内部不会强制拦截，调用方在使用前可自行检查。
     MAX_NUM_ENTRIES = 5000
 
-    # Emails of external users with access to the doc externally
+    # 在外部系统中有权访问该文档的外部用户邮箱集合。
     external_user_emails: set[str]
-    # Names or external IDs of groups with access to the doc
+    # 有权访问该文档的外部群组名称或外部 ID 集合。
     external_user_group_ids: set[str]
-    # Whether the document is public in the external system or Onyx
+    # 文档在外部系统中是否公开可见。
     is_public: bool
 
     def __str__(self) -> str:
-        """Prevent extremely long logs"""
+        """避免日志过长。"""
 
         def truncate_set(s: set[str], max_len: int = 100) -> str:
             s_str = str(s)
@@ -47,11 +66,11 @@ class ExternalAccess:
     @classmethod
     def empty(cls) -> "ExternalAccess":
         """
-        A helper function that returns an *empty* set of external user-emails and group-ids, and sets `is_public` to `False`.
-        This effectively makes the document in question "private" or inaccessible to anyone else.
+        返回一个“空”的外部用户邮箱集合和群组 ID 集合，并把 `is_public` 设为 `False`。
+        这等价于把当前文档视为“私有”或对其他任何人都不可访问。
 
-        This is especially helpful to use when you are performing permission-syncing, and some document's permissions can't
-        be determined (for whatever reason). Setting its `ExternalAccess` to "private" is a feasible fallback.
+        当你在执行权限同步、但某个文档的权限因为各种原因无法确定时，
+        把它的 `ExternalAccess` 回退为“私有”通常是一个可接受的保守兜底。
         """
 
         return cls(
@@ -62,7 +81,7 @@ class ExternalAccess:
 
 
 class ExtractionResult(NamedTuple):
-    """Structured result from text and image extraction from various file types."""
+    """从不同文件类型中抽取文本和图片后的结构化结果。"""
 
     text_content: str
     embedded_images: Sequence[tuple[bytes, str]]
@@ -70,21 +89,21 @@ class ExtractionResult(NamedTuple):
 
 
 class TextSection(BaseModel):
-    """Text section model"""
+    """文本分段模型。"""
 
     link: str
     text: str
 
 
 class ImageSection(BaseModel):
-    """Image section model"""
+    """图片分段模型。"""
 
     link: str
     image_file_id: str
 
 
 class Document(BaseModel):
-    """Document model"""
+    """标准文档模型。"""
 
     id: str
     source: str
@@ -97,21 +116,19 @@ class Document(BaseModel):
     primary_owners: Optional[list] = None
     metadata: Optional[dict[str, Any]] = None
     doc_metadata: Optional[dict[str, Any]] = None
-    # Opaque, connector-supplied fingerprint stored in Document.content_hash for
-    # change-detection. 32-char hex string; format is per-source (xxhash128 of
-    # bytes for local uploads, xxhash128(ETag) for blob storage, etc.). When set
-    # on a yielded Document, the orchestrator persists it as content_hash and
-    # skips the post-download xxhash128(blob) recomputation.
+    # 由 Connector 提供的“黑盒指纹”，会存入 `Document.content_hash` 用于变更检测。
+    # 其格式通常是 32 位十六进制字符串；不同来源可以自行定义生成方式，例如
+    # 本地上传对文件字节做 xxhash128，Blob Storage 对 ETag 做 xxhash128 等。若此字段已设置，
+    # 编排器会直接持久化为 `content_hash`，
+    # 从而跳过“下载后再对 blob 做 xxhash128”的重复计算。
     fingerprint: Optional[str] = None
 
 
 class KeyRecord(BaseModel):
-    """One entry returned by a FingerprintConnector.list_keys() call.
+    """`FingerprintConnector.list_keys()` 返回的一条记录。
 
-    A KeyRecord is the cheap-listing primitive: connector enumerates all keys
-    it has, attaches a fingerprint when the source exposes one, and the
-    orchestrator only fetches content when the fingerprint differs from what's
-    persisted.
+    `KeyRecord` 是低成本枚举的基础单元：Connector 列出自己拥有的所有 key，
+    如果源系统能提供指纹就顺带附上；编排器仅在该指纹与持久化值不一致时才真正拉正文。
     """
 
     key: str
@@ -120,7 +137,7 @@ class KeyRecord(BaseModel):
 
 
 class BasicExpertInfo(BaseModel):
-    """Expert information model"""
+    """专家信息模型。"""
 
     display_name: Optional[str] = None
     first_name: Optional[str] = None
@@ -128,7 +145,7 @@ class BasicExpertInfo(BaseModel):
     email: Optional[str] = None
 
     def get_semantic_name(self) -> str:
-        """Get semantic name for display"""
+        """获取更适合展示的语义名称。"""
         if self.display_name:
             return self.display_name
         elif self.first_name and self.last_name:
@@ -142,34 +159,34 @@ class BasicExpertInfo(BaseModel):
 
 
 class SlimDocument(BaseModel):
-    """Simplified document model (contains only ID and permission info)"""
+    """轻量文档模型，只包含 ID 与权限信息。"""
 
     id: str
     external_access: Optional[Any] = None
 
 
 class ConnectorCheckpoint(BaseModel):
-    """Connector checkpoint model"""
+    """连接器 Checkpoint 模型。"""
 
     has_more: bool = True
 
 
 class DocumentFailure(BaseModel):
-    """Document processing failure information"""
+    """文档处理失败信息。"""
 
     document_id: str
     document_link: str
 
 
 class EntityFailure(BaseModel):
-    """Entity processing failure information"""
+    """实体处理失败信息。"""
 
     entity_id: str
     missed_time_range: tuple[datetime, datetime]
 
 
 class ConnectorFailure(BaseModel):
-    """Connector failure information"""
+    """连接器失败信息。"""
 
     failed_document: Optional[DocumentFailure] = None
     failed_entity: Optional[EntityFailure] = None
@@ -179,32 +196,32 @@ class ConnectorFailure(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
 
-# Gmail Models
+# Gmail 相关模型。
 class GmailCredentials(BaseModel):
-    """Gmail authentication credentials model"""
+    """Gmail 认证凭证模型。"""
 
     primary_admin_email: str
     credentials: dict[str, Any]
 
 
 class GmailThread(BaseModel):
-    """Gmail thread data model"""
+    """Gmail 线程数据模型。"""
 
     id: str
     messages: list[dict[str, Any]]
 
 
 class GmailMessage(BaseModel):
-    """Gmail message data model"""
+    """Gmail 消息数据模型。"""
 
     id: str
     payload: dict[str, Any]
     label_ids: Optional[list[str]] = None
 
 
-# Notion Models
+# Notion 相关模型。
 class NotionPage(BaseModel):
-    """Represents a Notion Page object"""
+    """表示一个 Notion Page 对象。"""
 
     id: str
     created_time: str
@@ -212,20 +229,20 @@ class NotionPage(BaseModel):
     archived: bool
     properties: dict[str, Any]
     url: str
-    parent: Optional[dict[str, Any]] = None  # Parent reference for path reconstruction
-    database_name: Optional[str] = None  # Only applicable to database type pages
+    parent: Optional[dict[str, Any]] = None  # 父级引用，用于重建层级路径
+    database_name: Optional[str] = None  # 仅适用于 database 类型页面
 
 
 class NotionBlock(BaseModel):
-    """Represents a Notion Block object"""
+    """表示一个 Notion Block 对象。"""
 
-    id: str  # Used for the URL
+    id: str  # 用于构造 URL
     text: str
-    prefix: str  # How this block should be joined with existing text
+    prefix: str  # 该 block 应如何与现有文本拼接
 
 
 class NotionSearchResponse(BaseModel):
-    """Represents the response from the Notion Search API"""
+    """表示 Notion Search API 的返回结果。"""
 
     results: list[dict[str, Any]]
     next_cursor: Optional[str]
@@ -233,14 +250,14 @@ class NotionSearchResponse(BaseModel):
 
 
 class NotionCredentials(BaseModel):
-    """Notion authentication credentials model"""
+    """Notion 认证凭证模型。"""
 
     integration_token: str
 
 
-# Slack Models
+# Slack 相关模型。
 class ChannelTopicPurposeType(TypedDict):
-    """Slack channel topic or purpose"""
+    """Slack 频道主题或用途字段。"""
 
     value: str
     creator: str
@@ -248,7 +265,7 @@ class ChannelTopicPurposeType(TypedDict):
 
 
 class ChannelType(TypedDict):
-    """Slack channel"""
+    """Slack 频道信息。"""
 
     id: str
     name: str
@@ -277,7 +294,7 @@ class ChannelType(TypedDict):
 
 
 class AttachmentType(TypedDict):
-    """Slack message attachment"""
+    """Slack 消息附件。"""
 
     service_name: NotRequired[str]
     text: NotRequired[str]
@@ -289,7 +306,7 @@ class AttachmentType(TypedDict):
 
 
 class BotProfileType(TypedDict):
-    """Slack bot profile"""
+    """Slack 机器人资料。"""
 
     id: NotRequired[str]
     deleted: NotRequired[bool]
@@ -300,7 +317,7 @@ class BotProfileType(TypedDict):
 
 
 class MessageType(TypedDict):
-    """Slack message"""
+    """Slack 消息。"""
 
     type: str
     user: str
@@ -314,12 +331,12 @@ class MessageType(TypedDict):
     subtype: NotRequired[str]
 
 
-# Thread message list
+# 线程消息列表类型别名。
 ThreadType = List[MessageType]
 
 
 class SlackCheckpoint(TypedDict):
-    """Slack checkpoint"""
+    """Slack 同步 Checkpoint。"""
 
     channel_ids: List[str] | None
     channel_completion_map: dict[str, str]
@@ -330,14 +347,14 @@ class SlackCheckpoint(TypedDict):
 
 
 class SlackMessageFilterReason(str):
-    """Slack message filter reason"""
+    """Slack 消息被过滤的原因。"""
 
     BOT = "bot"
     DISALLOWED = "disallowed"
 
 
 class ProcessedSlackMessage:
-    """Processed Slack message"""
+    """处理后的 Slack 消息。"""
 
     def __init__(self, doc=None, thread_or_message_ts=None, filter_reason=None, failure=None):
         self.doc = doc
@@ -347,14 +364,14 @@ class ProcessedSlackMessage:
 
 
 class SeafileSyncScope(str, Enum):
-    """Defines how much of SeaFile to synchronise."""
+    """定义 SeaFile 需要同步的范围。"""
 
-    ACCOUNT = "account"  # All libraries the token can see
-    LIBRARY = "library"  # A single library (repo)
-    DIRECTORY = "directory"  # A single directory inside a library
+    ACCOUNT = "account"  # token 可见的全部资料库
+    LIBRARY = "library"  # 单个资料库（repo）
+    DIRECTORY = "directory"  # 资料库内的单个目录
 
 
-# Type aliases for type hints
+# 供类型标注使用的类型别名。
 SecondsSinceUnixEpoch = float
 GenerateDocumentsOutput = Any
 GenerateSlimDocumentOutput = Any

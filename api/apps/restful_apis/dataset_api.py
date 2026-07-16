@@ -19,17 +19,23 @@
 Dataset（知识库）REST API
 ================================================================================
 
-【本模块管什么？】
-  知识库（Dataset/Knowledge Base）的增删改查：创建知识库、配置解析器、标签管理、
-  知识图谱、向量索引、嵌入任务、入库日志、元数据配置等。
+【这个文件是干什么的？】
+  提供知识库的创建、删除、更新、检索配置、标签聚合、元数据字段、索引任务和图谱相关接口。
 
-【URL 前缀】
-  完整路径：/api/v1/datasets/...
+【在项目中的角色】
+  - 是 `/api/v1/datasets/...` 这组接口的入口，承接知识库管理页的大部分操作。
+  - 负责把请求参数校验后转交 `api.apps.services.dataset_api_service` 等服务层处理。
 
-【阅读建议】
-  dataset 在代码里有时也叫 kb（knowledge base）；tenant_id 通过装饰器注入。
+【几个初学者需要知道的概念】
+  - Dataset / Knowledge Base：代码里经常互换使用，都是知识库的意思。
+  - Parser Config：控制文档解析、分块、元数据抽取等行为的配置对象。
+  - Embedding Model：把文本转成向量的模型，知识库建立索引时会用到。
+
+【谁调用它？】
+  - 知识库列表页、详情页、设置页，以及知识库相关的前端操作。
 ================================================================================
 """
+
 import logging
 
 from peewee import OperationalError
@@ -105,7 +111,7 @@ def get_flattened_metadata(tenant_id):
 @add_tenant_id_to_kwargs
 async def create(tenant_id: str = None):
     """
-    Create a new dataset.
+    创建新的知识库。
     ---
     tags:
       - Datasets
@@ -116,10 +122,10 @@ async def create(tenant_id: str = None):
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Dataset creation parameters.
+        description: 知识库创建参数。
         required: true
         schema:
           type: object
@@ -128,31 +134,31 @@ async def create(tenant_id: str = None):
           properties:
             name:
               type: string
-              description: Dataset name (required).
+              description: 知识库名称（必填）。
             avatar:
               type: string
-              description: Optional base64-encoded avatar image.
+              description: 可选的 Base64 编码头像图片。
             description:
               type: string
-              description: Optional dataset description.
+              description: 可选的知识库描述。
             embedding_model:
               type: string
-              description: Optional embedding model name; if omitted, the tenant's default embedding model is used.
+              description: 可选的嵌入模型名称；若省略则使用租户默认嵌入模型。
             permission:
               type: string
               enum: ['me', 'team']
-              description: Visibility of the dataset (private to me or shared with team).
+              description: 知识库可见性（仅自己可见或团队共享）。
             chunk_method:
               type: string
               enum: ["naive", "book", "email", "laws", "manual", "one", "paper",
                      "picture", "presentation", "qa", "table", "tag"]
-              description: Chunking method; if omitted, defaults to "naive".
+              description: 分块方式；若省略则默认使用 "naive"。
             parser_config:
               type: object
-              description: Optional parser configuration; server-side defaults will be applied.
+              description: 可选的解析器配置；服务端会补齐默认值。
     responses:
       200:
-        description: Successful operation.
+        description: 操作成功。
         schema:
           type: object
           properties:
@@ -186,7 +192,7 @@ async def create(tenant_id: str = None):
 @add_tenant_id_to_kwargs
 async def delete(tenant_id):
     """
-    Delete datasets.
+    删除知识库。
     ---
     tags:
       - Datasets
@@ -197,10 +203,10 @@ async def delete(tenant_id):
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Dataset deletion parameters.
+        description: 知识库删除参数。
         required: true
         schema:
           type: object
@@ -212,13 +218,13 @@ async def delete(tenant_id):
               items:
                 type: string
               description: |
-                Specifies the datasets to delete:
-                - If `null`, all datasets will be deleted.
-                - If an array of IDs, only the specified datasets will be deleted.
-                - If an empty array, no datasets will be deleted.
+                指定要删除的知识库：
+                - 若为 `null`，则删除全部知识库。
+                - 若为 ID 数组，则只删除指定知识库。
+                - 若为空数组，则不删除任何知识库。
     responses:
       200:
-        description: Successful operation.
+        description: 操作成功。
         schema:
           type: object
     """
@@ -246,7 +252,7 @@ async def delete(tenant_id):
 @add_tenant_id_to_kwargs
 async def update(tenant_id, dataset_id):
     """
-    Update a dataset.
+    更新知识库。
     ---
     tags:
       - Datasets
@@ -257,58 +263,58 @@ async def update(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset to update.
+        description: 要更新的知识库 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Dataset update parameters.
+        description: 知识库更新参数。
         required: true
         schema:
           type: object
           properties:
             name:
               type: string
-              description: New name of the dataset.
+              description: 知识库新名称。
             avatar:
               type: string
-              description: Updated base64 encoding of the avatar.
+              description: 更新后的 Base64 头像编码。
             description:
               type: string
-              description: Updated description of the dataset.
+              description: 更新后的知识库描述。
             embedding_model:
               type: string
-              description: Updated embedding model Name.
+              description: 更新后的嵌入模型名称。
             permission:
               type: string
               enum: ['me', 'team']
-              description: Updated dataset permission.
+              description: 更新后的知识库权限。
             chunk_method:
               type: string
               enum: ["naive", "book", "email", "laws", "manual", "one", "paper",
                      "picture", "presentation", "qa", "table", "tag"
                      ]
-              description: Updated chunking method.
+              description: 更新后的分块方式。
             pagerank:
               type: integer
-              description: Updated page rank.
+              description: 更新后的 PageRank。
             parser_config:
               type: object
-              description: Updated parser configuration.
+              description: 更新后的解析器配置。
     responses:
       200:
-        description: Successful operation.
+        description: 操作成功。
         schema:
           type: object
     """
-    # Field name transformations during model dump:
-    # | Original       | Dump Output  |
-    # |----------------|-------------|
-    # | embedding_model| embd_id     |
-    # | chunk_method   | parser_id   |
+    # 模型导出时的字段名转换：
+    # | 原字段          | 导出后字段 |
+    # |----------------|-----------|
+    # | embedding_model| embd_id   |
+    # | chunk_method   | parser_id |
     extras = {"dataset_id": dataset_id}
     req, err = await validate_and_parse_json_request(request, UpdateDatasetReq, extras=extras, exclude_unset=True)
     if err is not None:
@@ -334,7 +340,7 @@ async def update(tenant_id, dataset_id):
 @add_tenant_id_to_kwargs
 def list_datasets(tenant_id):
     """
-    List datasets.
+    列出知识库。
     ---
     tags:
       - Datasets
@@ -345,44 +351,44 @@ def list_datasets(tenant_id):
         name: id
         type: string
         required: false
-        description: Dataset ID to filter.
+        description: 用于筛选的知识库 ID。
       - in: query
         name: name
         type: string
         required: false
-        description: Dataset name to filter.
+        description: 用于筛选的知识库名称。
       - in: query
         name: page
         type: integer
         required: false
         default: 1
-        description: Page number.
+        description: 页码。
       - in: query
         name: page_size
         type: integer
         required: false
         default: 30
-        description: Number of items per page.
+        description: 每页条数。
       - in: query
         name: orderby
         type: string
         required: false
         default: "create_time"
-        description: Field to order by.
+        description: 排序字段。
       - in: query
         name: desc
         type: boolean
         required: false
         default: true
-        description: Order in descending.
+        description: 是否倒序排列。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
     responses:
       200:
-        description: Successful operation.
+        description: 操作成功。
         schema:
           type: array
           items:
@@ -517,14 +523,14 @@ async def rename_tag(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def search_datasets(tenant_id):
-    """Search (retrieval test) across multiple datasets.
+    """在多个知识库之间执行检索测试。
 
-    POST /api/v1/datasets/search
-    JSON body: {"dataset_ids": list[str] (required), "question": str (required), "doc_ids": list[str], "top_k": int, "page": int, "size": int,
+    `POST /api/v1/datasets/search`
+    JSON 请求体：`{"dataset_ids": list[str]（必填）, "question": str（必填）, "doc_ids": list[str], "top_k": int, "page": int, "size": int,
                "similarity_threshold": float, "vector_similarity_weight": float, "use_kg": bool,
-               "cross_languages": list[str], "keyword": bool, "meta_data_filter": dict}
-    Success: {"code": 0, "data": {"chunks": [...], "total": int, "labels": [...]}}
-    Errors: ARGUMENT_ERROR (101) for invalid payload; DATA_ERROR (102) for access denied or internal errors.
+               "cross_languages": list[str], "keyword": bool, "meta_data_filter": dict}`
+    成功返回：`{"code": 0, "data": {"chunks": [...], "total": int, "labels": [...]}}`
+    错误返回：无效请求体时为 `ARGUMENT_ERROR (101)`；无权限或内部错误时为 `DATA_ERROR (102)`。
     """
     req, err = await validate_and_parse_json_request(request, SearchDatasetsReq)
     if err is not None:
@@ -541,14 +547,14 @@ async def search_datasets(tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def search(tenant_id, dataset_id):
-    """Search (retrieval test) within a dataset.
+    """在单个知识库内执行检索测试。
 
-    POST /api/v1/datasets/<dataset_id>/search
-    JSON body: {"question": str (required), "doc_ids": list[str], "top_k": int, "page": int, "size": int,
+    `POST /api/v1/datasets/<dataset_id>/search`
+    JSON 请求体：`{"question": str（必填）, "doc_ids": list[str], "top_k": int, "page": int, "size": int,
                "similarity_threshold": float, "vector_similarity_weight": float, "use_kg": bool,
-               "cross_languages": list[str], "keyword": bool, "meta_data_filter": dict}
-    Success: {"code": 0, "data": {"chunks": [...], "total": int, "labels": [...]}}
-    Errors: ARGUMENT_ERROR (101) for invalid payload; DATA_ERROR (102) for access denied or internal errors.
+               "cross_languages": list[str], "keyword": bool, "meta_data_filter": dict}`
+    成功返回：`{"code": 0, "data": {"chunks": [...], "total": int, "labels": [...]}}`
+    错误返回：无效请求体时为 `ARGUMENT_ERROR (101)`；无权限或内部错误时为 `DATA_ERROR (102)`。
     """
     req, err = await validate_and_parse_json_request(request, SearchDatasetReq)
     if err is not None:
@@ -572,12 +578,12 @@ async def search(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def get_knowledge_graph(tenant_id, dataset_id):
-    """Get the knowledge graph of a dataset.
+    """获取知识库的知识图谱。
 
-    GET /api/v1/datasets/<dataset_id>/graph
-    Query params: optional filter params.
-    Success: {"code": 0, "data": {...}}
-    Errors: AUTHENTICATION_ERROR for access denied; DATA_ERROR for internal errors.
+    `GET /api/v1/datasets/<dataset_id>/graph`
+    查询参数：可选过滤参数。
+    成功返回：`{"code": 0, "data": {...}}`
+    错误返回：无权限时为 `AUTHENTICATION_ERROR`；内部错误时为 `DATA_ERROR`。
     """
     try:
         success, result = await dataset_api_service.get_knowledge_graph(dataset_id, tenant_id)
@@ -594,12 +600,11 @@ async def get_knowledge_graph(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def has_any_wiki(tenant_id, dataset_id):
-    """Probe whether this dataset has any compiled artifact pages.
+    """探测该知识库是否存在已编译的 Artifact 页面。
 
-    GET /api/v1/datasets/<dataset_id>/any_artifact
-    Success: {"code": 0, "data": {"has": bool}}
-    The frontend uses this to decide whether to surface the Artifact tab
-    in the dataset sidebar.
+    `GET /api/v1/datasets/<dataset_id>/any_artifact`
+    成功返回：`{"code": 0, "data": {"has": bool}}`
+    前端会据此决定是否在知识库侧边栏展示 Artifact 页签。
     """
     try:
         success, result = await dataset_api_service.has_any_wiki(dataset_id, tenant_id)
@@ -615,10 +620,10 @@ async def has_any_wiki(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def list_wiki_pages(tenant_id, dataset_id):
-    """List artifact pages for the dataset Artifact tab.
+    """列出知识库 Artifact 页签下的页面。
 
-    GET /api/v1/datasets/<dataset_id>/artifacts?page=1&page_size=200&page_type=entity&topic=topic
-    Success: {"code": 0, "data": {"total": int, "items": [{slug, title, page_type}]}}
+    `GET /api/v1/datasets/<dataset_id>/artifacts?page=1&page_size=200&page_type=entity&topic=topic`
+    成功返回：`{"code": 0, "data": {"total": int, "items": [{slug, title, page_type}]}}`
     """
     try:
         page = int(request.args.get("page", 1) or 1)
@@ -649,10 +654,10 @@ async def list_wiki_pages(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def list_wiki_topics(tenant_id, dataset_id):
-    """List wiki topics for the dataset Artifact tab.
+    """列出知识库 Artifact 页签下的 Wiki 主题。
 
-    GET /api/v1/datasets/<dataset_id>/artifacts_topics?page=1&page_size=200
-    Success: {"code": 0, "data": {"total": int, "items": [{topic, title, slug}]}}
+    `GET /api/v1/datasets/<dataset_id>/artifacts_topics?page=1&page_size=200`
+    成功返回：`{"code": 0, "data": {"total": int, "items": [{topic, title, slug}]}}`
     """
     try:
         page = int(request.args.get("page", 1) or 1)
@@ -679,15 +684,13 @@ async def list_wiki_topics(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def get_wiki_graph(tenant_id, dataset_id):
-    """Return an incremental slice of the canvas graph for this dataset.
+    """返回该知识库画布图谱的一个增量切片。
 
-    GET /api/v1/datasets/<dataset_id>/artifacts/graph[?node=<slug>]
-    - ``node`` omitted: overview centred on the heaviest-weighted
-      entities, expanded outward until ``MAX_LOADING_ENTITY`` is hit.
-    - ``node`` provided: subgraph centred on that entity, including all
-      outgoing relations and their ``to`` targets (also capped).
+    `GET /api/v1/datasets/<dataset_id>/artifacts/graph[?node=<slug>]`
+    - 省略 `node`：返回以高权重实体为中心的概览图，并向外扩展直到达到 `MAX_LOADING_ENTITY` 上限。
+    - 提供 `node`：返回以该实体为中心的子图，包含所有出边关系及其 `to` 目标（同样受上限约束）。
 
-    Success: ``{"code": 0, "data": {"entities":[…],"relations":[…]}}``.
+    成功返回：`{"code": 0, "data": {"entities":[…],"relations":[…]}}`。
     """
     try:
         node = request.args.get("node", None)
@@ -710,12 +713,12 @@ async def get_wiki_graph(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def clear_wiki(tenant_id, dataset_id):
-    """Wipe every artifact-related row from ES for this KB.
+    """清空该知识库在 ES 中的所有 Artifact 相关索引行。
 
-    DELETE /api/v1/datasets/<dataset_id>/artifacts
-    Removes the artifact ``compile_kwd`` row types written by the artifact
-    pipeline (MAP extracts / REDUCE results / PLAN / drafts / pages / topics / graph rows).
-    Success: {"code": 0, "data": {"deleted": {kwd: result}}}
+    `DELETE /api/v1/datasets/<dataset_id>/artifacts`
+    会删除 artifact 流水线写入的各类 `compile_kwd` 行
+    （MAP 提取 / REDUCE 结果 / PLAN / 草稿 / 页面 / 主题 / 图谱行）。
+    成功返回：`{"code": 0, "data": {"deleted": {kwd: result}}}`
     """
     try:
         success, result = await dataset_api_service.clear_wiki(
@@ -734,13 +737,12 @@ async def clear_wiki(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def get_wiki_page(tenant_id, dataset_id, page_type, slug):
-    """Fetch one artifact page by (page_type, slug).
+    """按 `(page_type, slug)` 获取单个 Artifact 页面。
 
-    GET /api/v1/datasets/<dataset_id>/artifacts/<page_type>/<slug>
-    ``slug`` is the tail after the page type — the same form that markdown
-    links in ``content_md_rendered`` carry as
-    ``artifact/<kb_id>/<page_type>/<slug>``.
-    Success: {"code": 0, "data": page_dict | null}
+    `GET /api/v1/datasets/<dataset_id>/artifacts/<page_type>/<slug>`
+    `slug` 是 page_type 后面的尾段，和 `content_md_rendered` 中
+    Markdown 链接 `artifact/<kb_id>/<page_type>/<slug>` 里使用的形式一致。
+    成功返回：`{"code": 0, "data": page_dict | null}`
     """
     try:
         success, result = await dataset_api_service.get_wiki_page(
@@ -761,10 +763,10 @@ async def get_wiki_page(tenant_id, dataset_id, page_type, slug):
 @login_required
 @add_tenant_id_to_kwargs
 async def has_any_skill(tenant_id, dataset_id):
-    """Probe whether this dataset has a compiled Corpus2Skill tree.
+    """探测该知识库是否存在已编译的 Corpus2Skill 树。
 
-    GET /api/v1/datasets/<dataset_id>/any_skill
-    Success: {"code": 0, "data": {"has": bool}}
+    `GET /api/v1/datasets/<dataset_id>/any_skill`
+    成功返回：`{"code": 0, "data": {"has": bool}}`
     """
     try:
         success, result = await dataset_api_service.has_any_skill(dataset_id, tenant_id)
@@ -780,10 +782,10 @@ async def has_any_skill(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def get_skill_tree(tenant_id, dataset_id):
-    """Fetch the aggregate recursive Corpus2Skill tree for this dataset.
+    """获取该知识库聚合后的递归 Corpus2Skill 树。
 
-    GET /api/v1/datasets/<dataset_id>/skills
-    Success: {"code": 0, "data": skill_all_row | null}
+    `GET /api/v1/datasets/<dataset_id>/skills`
+    成功返回：`{"code": 0, "data": skill_all_row | null}`
     """
     try:
         success, result = await dataset_api_service.get_skill_tree(
@@ -802,10 +804,10 @@ async def get_skill_tree(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def get_skill_page(tenant_id, dataset_id, skill_kwd):
-    """Fetch full markdown for one Corpus2Skill node by skill_kwd.
+    """按 `skill_kwd` 获取单个 Corpus2Skill 节点的完整 Markdown。
 
-    GET /api/v1/datasets/<dataset_id>/skills/<skill_kwd>
-    Success: {"code": 0, "data": skill_row | null}
+    `GET /api/v1/datasets/<dataset_id>/skills/<skill_kwd>`
+    成功返回：`{"code": 0, "data": skill_row | null}`
     """
     try:
         success, result = await dataset_api_service.get_skill_page(
@@ -821,30 +823,29 @@ async def get_skill_page(tenant_id, dataset_id, skill_kwd):
         return get_error_data_result(message="Internal server error")
 
 
-# The two artifact-commit endpoints
-#   GET /datasets/<dataset_id>/artifacts/<page_type>/<path:slug>/commits
-#   GET /datasets/<dataset_id>/artifacts/commits/<commit_id>
-# were retired here — their functionality is now served by the generic
-# file-commit routes:
-#   GET /datasets/<dataset_id>/commits?slug=<page_type>/<name>
-#   GET /datasets/<dataset_id>/commits/<commit_id>
-# See ``api/apps/restful_apis/file_commit_api.py`` and
-# ``api/db/services/file_commit_service.py`` (record_page_edit /
-# list_page_commits / get_page_commit_detail).
+# 这两个 artifact-commit 端点已在这里退役：
+#   获取页面提交记录：GET /datasets/<dataset_id>/artifacts/<page_type>/<path:slug>/commits
+#   获取单个提交详情：GET /datasets/<dataset_id>/artifacts/commits/<commit_id>
+# 它们的功能现在由通用的 file-commit 路由提供：
+#   按 slug 查询提交：GET /datasets/<dataset_id>/commits?slug=<page_type>/<name>
+#   按 commit_id 查询提交：GET /datasets/<dataset_id>/commits/<commit_id>
+# 参见 `api/apps/restful_apis/file_commit_api.py` 和
+# `api/db/services/file_commit_service.py`
+#（`record_page_edit` / `list_page_commits` / `get_page_commit_detail`）。
 
 
 @manager.route("/datasets/<dataset_id>/artifacts/<page_type>/<path:slug>", methods=["PUT"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
 async def update_wiki_page(tenant_id, dataset_id, page_type, slug):
-    """Edit one artifact page in place.
+    """原地编辑单个 Artifact 页面。
 
-    PUT /api/v1/datasets/<dataset_id>/artifacts/<page_type>/<slug>
-    Body: {"content_md": "<markdown>"}
+    `PUT /api/v1/datasets/<dataset_id>/artifacts/<page_type>/<slug>`
+    请求体：`{"content_md": "<markdown>"}`
 
-    Only the page row is updated — canvas / entity / relation rows stay
-    stale until the next artifact compile. Success returns the
-    re-fetched page dict so the dialog can refresh its preview cleanly.
+    这里只会更新页面行本身；canvas / entity / relation 行会保持旧值，
+    直到下一次 Artifact 编译。成功后会返回重新读取的页面字典，
+    以便弹窗干净地刷新预览。
     """
     try:
         req = await request.get_json()
@@ -853,8 +854,8 @@ async def update_wiki_page(tenant_id, dataset_id, page_type, slug):
         content_md = req.get("content_md")
         if not isinstance(content_md, str):
             return get_error_argument_result("'content_md' must be a string.")
-        # Commit metadata — both optional. Title defaults server-side to
-        # "Edit <slug>" inside record_edit when missing.
+        # 提交元数据两个字段都是可选的。
+        # 若未传 title，服务端会在 `record_edit` 内默认使用 `"Edit <slug>"`。
         title = req.get("title")
         comments = req.get("comments")
         if title is not None and not isinstance(title, str):
@@ -930,10 +931,10 @@ def delete_index(tenant_id, dataset_id, index_type=None):
     index_type = (index_type or request.args.get("type", "")).lower()
     if index_type not in dataset_api_service._VALID_INDEX_TYPES:
         return get_error_argument_result(f"Invalid index type '{index_type}'")
-    # `wipe` controls whether the persisted index artefacts (graph rows /
-    # raptor summaries) are removed. Default true preserves historical
-    # behaviour; pass wipe=false to cancel the running task while keeping
-    # prior progress so it can be resumed later.
+    # `wipe` 用来控制是否删除已持久化的索引产物（图谱行 /
+    # raptor 摘要）。默认值 true 保持历史行为：
+    # 传 `wipe=false` 时，只取消正在运行的任务，同时保留
+    # 既有进度，便于后续继续恢复。
     wipe_arg = (request.args.get("wipe", "true") or "true").strip().lower()
     wipe = wipe_arg not in ("false", "0", "no", "off")
     try:
@@ -1022,7 +1023,7 @@ def get_ingestion_log(tenant_id, dataset_id, log_id):
 @add_tenant_id_to_kwargs
 def get_auto_metadata(tenant_id, dataset_id):
     """
-    Get auto-metadata configuration for a dataset.
+    获取数据集的自动元数据配置。
     ---
     tags:
       - Datasets
@@ -1033,15 +1034,15 @@ def get_auto_metadata(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
     responses:
       200:
-        description: Successful operation.
+        description: 操作成功。
         schema:
           type: object
     """
@@ -1064,7 +1065,7 @@ def get_auto_metadata(tenant_id, dataset_id):
 @add_tenant_id_to_kwargs
 async def update_auto_metadata(tenant_id, dataset_id):
     """
-    Update auto-metadata configuration for a dataset.
+    更新数据集的自动元数据配置。
     ---
     tags:
       - Datasets
@@ -1075,21 +1076,21 @@ async def update_auto_metadata(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Auto-metadata configuration.
+        description: 自动元数据配置。
         required: true
         schema:
           type: object
     responses:
       200:
-        description: Successful operation.
+        description: 操作成功。
         schema:
           type: object
     """

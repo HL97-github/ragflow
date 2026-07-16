@@ -13,7 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Elasticsearch 文档存储基类
+================================================================================
 
+【这个文件是干什么的？】
+  这个文件封装了 Elasticsearch 作为文档存储后端时的公共逻辑，包括建索引、
+  健康检查、元数据索引维护、结果解析、SQL 转换执行等。真正的具体检索实现
+  还会在子类里继续补充。
+
+【在项目中的角色】
+  - 它是 Elasticsearch 后端的基础实现层。
+  - 通过继承 `DocStoreConnection`，把 ES 的接口适配成项目统一的文档存储抽象。
+  - 上层业务不需要直接面对 Elasticsearch SDK，而是通过这里暴露的方法访问。
+
+【几个初学者需要知道的概念】
+  - Elasticsearch：一种常见的检索后端，支持倒排全文检索、聚合分析和向量检索。
+  - 文档存储：这里的“文档”一般指切片、元数据、向量等可检索记录。
+  - 索引：ES 里最核心的存储单位，类似“表”，但更偏搜索引擎语义。
+  - base 抽象：把公共逻辑放在基类里，具体搜索策略由子类实现。
+
+【谁调用它？】
+  - Elasticsearch 相关的具体连接实现子类。
+  - 上层知识库、检索、对话服务等通过统一文档存储接口间接调用它。
+================================================================================
+"""
 import logging
 import re
 import json
@@ -35,6 +60,8 @@ ATTEMPT_TIME = 2
 
 
 class ESConnectionBase(DocStoreConnection):
+    """Elasticsearch 文档存储基类。"""
+
     def __init__(self, mapping_file_name: str = "mapping.json", logger_name: str = "ragflow.es_conn"):
         from common.doc_store.es_conn_pool import ES_CONN
 
@@ -61,7 +88,7 @@ class ESConnectionBase(DocStoreConnection):
         return True
 
     """
-    Database operations
+    数据库基础操作
     """
 
     def db_type(self) -> str:
@@ -74,7 +101,10 @@ class ESConnectionBase(DocStoreConnection):
 
     def get_cluster_stats(self):
         """
-        curl -XGET "http://{es_host}/_cluster/stats" -H "kbn-xsrf: reporting" to view raw stats.
+        获取集群统计信息。
+
+        如果想看 Elasticsearch 原始返回，可手动执行：
+        `curl -XGET "http://{es_host}/_cluster/stats" -H "kbn-xsrf: reporting"`。
         """
         raw_stats = self.es.cluster.stats()
         self.logger.debug(f"ESConnection.get_cluster_stats: {raw_stats}")
@@ -114,11 +144,11 @@ class ESConnectionBase(DocStoreConnection):
             return None
 
     """
-    Table operations
+    索引操作
     """
 
     def create_idx(self, index_name: str, dataset_id: str, vector_size: int, parser_id: str = None):
-        # parser_id is used by Infinity but not needed for ES (kept for interface compatibility)
+        # `parser_id` 主要给 Infinity 使用；ES 虽然用不到，但为了统一接口仍然保留。
         if self.index_exist(index_name, dataset_id):
             return True
         try:
@@ -128,10 +158,10 @@ class ESConnectionBase(DocStoreConnection):
 
     def create_doc_meta_idx(self, index_name: str):
         """
-        Create a document metadata index.
+        创建文档元数据索引。
 
-        Index name pattern: ragflow_doc_meta_{tenant_id}
-        - Per-tenant metadata index for storing document metadata fields
+        索引名格式：`ragflow_doc_meta_{tenant_id}`
+        - 每个租户单独一个元数据索引，用来保存文档级元数据字段。
         """
         if self.index_exist(index_name, ""):
             return True
@@ -149,11 +179,10 @@ class ESConnectionBase(DocStoreConnection):
 
     def refresh_idx(self, index_name: str) -> bool:
         """
-        Refresh an index so that recently inserted documents become searchable.
+        刷新索引，使最近写入的文档立刻可被搜索到。
 
-        Service layers should call this dispatch method instead of reaching
-        into ``self.es`` directly, so the OpenSearch and Elasticsearch
-        connections present a uniform abstract API.
+        服务层应调用这个分发方法，而不是直接访问 `self.es`，
+        这样 OpenSearch 和 Elasticsearch 才能对上层暴露统一抽象接口。
         """
         try:
             self.es.indices.refresh(index=index_name)
@@ -166,9 +195,9 @@ class ESConnectionBase(DocStoreConnection):
 
     def count_idx(self, index_name: str) -> int:
         """
-        Return the document count for an index, or -1 if the call fails.
-        Used to decide whether a per-tenant metadata index is empty without
-        paying a full search.
+        返回索引中的文档数量；如果调用失败则返回 `-1`。
+
+        这个方法常用于判断某个租户的元数据索引是否为空，避免做一次完整搜索。
         """
         try:
             response = self.es.count(index=index_name)
@@ -181,11 +210,10 @@ class ESConnectionBase(DocStoreConnection):
 
     def replace_meta_fields(self, index_name: str, doc_id: str, meta_fields: dict) -> bool:
         """
-        Fully replace the ``meta_fields`` object on a single document.
+        完整替换单个文档上的 `meta_fields` 对象。
 
-        Using ES.update with a ``doc`` body would deep-merge object fields,
-        retaining old keys that should be removed. A scripted update assigns
-        the new meta_fields outright, matching delete-key semantics.
+        如果直接用 ES.update 的 `doc` 方式，会对对象字段做深度合并，
+        导致本该删掉的旧 key 仍然残留。这里改用脚本赋值，确保新对象整体覆盖旧对象。
         """
         body = {
             "script": {
@@ -204,7 +232,7 @@ class ESConnectionBase(DocStoreConnection):
 
     def delete_idx(self, index_name: str, dataset_id: str):
         if len(dataset_id) > 0:
-            # The index need to be alive after any kb deletion since all kb under this tenant are in one index.
+            # 同一租户下的多个知识库共用一个索引，因此删除单个知识库时不能直接删索引。
             return
         try:
             self.es.indices.delete(index=index_name, allow_no_indices=True)
@@ -229,7 +257,7 @@ class ESConnectionBase(DocStoreConnection):
         return False
 
     """
-    CRUD operations
+    CRUD 操作
     """
 
     def get(self, doc_id: str, index_name: str, dataset_ids: list[str]) -> dict | None:
@@ -283,7 +311,7 @@ class ESConnectionBase(DocStoreConnection):
         raise NotImplementedError("Not implemented")
 
     """
-    Helper functions for search result
+    检索结果辅助方法
     """
 
     def get_total(self, res):
@@ -296,9 +324,9 @@ class ESConnectionBase(DocStoreConnection):
 
     def get_scores(self, res) -> dict[str, float]:
         """
-        Map hit `_id` to its raw `_score`. Used to recover the cosine
-        similarity returned by a KNN-only search without pulling the
-        chunk vectors out of the index.
+        把命中结果的 `_id` 映射到原始 `_score`。
+
+        这常用于恢复纯 KNN 检索返回的余弦相似度，避免把 chunk 向量本身再从索引里取出。
         """
         out = {}
         for d in res.get("hits", {}).get("hits", []):
@@ -380,11 +408,10 @@ class ESConnectionBase(DocStoreConnection):
                 self._connect()
                 continue
             except BadRequestError as e:
-                # LLM-generated SQL routinely references columns that don't exist
-                # (e.g. unknown_column / verification_exception). The caller in
-                # api/db/services/dialog_service.py:use_sql catches this and either
-                # re-prompts the LLM with the error or falls back to vector search,
-                # so a full ERROR-level traceback is misleading — see #15409.
+                # LLM 生成的 SQL 经常会引用不存在的列
+                # （例如 unknown_column / verification_exception）。
+                # `api/db/services/dialog_service.py` 里的 `use_sql` 会接住这个异常，
+                # 再把错误回喂给 LLM 或回退到向量检索，因此这里不适合打完整 ERROR 级堆栈。
                 self.logger.warning(f"ESConnection.sql rejected by ES (likely invalid LLM-generated SQL). SQL:\n{sql}\nError: {e}")
                 raise Exception(f"SQL error: {e}\n\nSQL: {sql}")
             except Exception as e:

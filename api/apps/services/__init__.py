@@ -19,21 +19,20 @@
 API 层业务服务包（services）
 ================================================================================
 
-【这个包是干什么的？】
-  ``restful_apis/*.py`` 里的路由函数应当尽量「薄」：校验参数、读请求、写响应。
-  真正的业务步骤（读写数据库、调向量库、拼返回结构）放在本包的 ``*_api_service.py`` 里。
+【这个文件是干什么的？】
+  说明 `api/apps/services` 这一层的职责，并作为业务服务模块的包入口。
 
-【和 api/db/services 的区别】
-  - ``api/db/services``：偏数据访问（某张表的增删改查）
-  - ``api/apps/services``：偏「一次 API 调用」的编排（可能调用多个 db service）
+【在项目中的角色】
+  - 把路由层和数据访问层之间的“接口编排逻辑”收拢到同一目录。
+  - 让 `restful_apis/*.py` 可以按模块导入对应的 `*_api_service.py`。
 
-【本包主要模块】
-  - dataset_api_service   → 知识库/数据集 CRUD、图谱与索引、检索
-  - document_api_service  → 文档字段更新、重新解析相关辅助
-  - file_api_service      → 文件管理（上传、目录、移动、删除）
-  - memory_api_service    → 长期记忆库与消息
-  - canvas_replica_service→ Agent 画布运行时副本（Redis）
+【几个初学者需要知道的概念】
+  - 路由层：负责读取请求、校验参数、组织 HTTP 响应。
+  - 服务层：负责把一次 API 调用需要的多个步骤串起来。
+  - 数据访问层：通常在 `api/db/services`，更偏向单表或单模型操作。
 
-路由文件一般：``from api.apps.services import xxx_api_service``。
+【谁调用它？】
+  - `api/apps/restful_apis/*.py` 中的各类接口文件。
 ================================================================================
 """
+

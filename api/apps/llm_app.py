@@ -16,22 +16,26 @@
 
 """
 ================================================================================
-LLM 模型工厂配置 API（Web 控制台「模型提供商」相关）
+LLM 模型工厂配置 API
 ================================================================================
 
-【本模块管什么？】
-  配置租户可用的大模型：列出厂商、设置 API Key、添加/删除/启用模型等。
-  对应前端「系统设置 → 模型提供商」一类页面。
+【这个文件是干什么的？】
+  提供 Web 控制台的模型提供商管理接口，用来列出可用厂商、保存 API Key、增删模型、启停模型以及校验模型配置。
 
-【URL 前缀】
-  本文件是 ``*_app.py``，由 ``register_page`` 挂到：``/v1/llm``
-  例如完整路径：GET /v1/llm/factories
-  （注意：不是 /api/v1，那是 restful_apis / sdk 的前缀。）
+【在项目中的角色】
+  - 这是 `/v1/llm/...` 这一组页面型接口的入口，主要服务 Web 管理后台。
+  - 串起 `LLMService`、`TenantLLMService` 与实际模型 SDK，完成配置落库和连通性验证。
 
-【阅读建议】
-  看每条 ``@manager.route`` 上方的中文一行注释；复杂逻辑在 add_llm / set_api_key。
+【几个初学者需要知道的概念】
+  - Factory / Provider：这里指模型供应商，例如 OpenAI、Azure、Ollama 等。
+  - Tenant LLM：租户维度启用后的模型配置，和系统全局模型元数据是两层概念。
+  - Tools：模型是否支持函数调用/工具调用能力，前端会据此决定某些开关是否可用。
+
+【谁调用它？】
+  - Web 控制台中“系统设置/模型提供商”相关页面。
 ================================================================================
 """
+
 import asyncio
 import logging
 import json
@@ -103,7 +107,7 @@ async def set_api_key():
     req = await get_request_json()
     from rag.llm import ChatModel, EmbeddingModel, RerankModel
 
-    # test if api key works
+    # 测试 API Key 是否可用
     chat_passed, embd_passed, rerank_passed = False, False, False
     factory = req["llm_factory"]
     base_url = req.get("base_url", "")
@@ -216,14 +220,12 @@ async def add_llm():
     if factory not in [f.name for f in get_allowed_llm_factories()]:
         return get_data_error_result(message=f"LLM factory {factory} is not allowed")
 
-    # When editing an existing model the frontend leaves the api_key input blank
-    # and strips it from the payload, so req["api_key"] is missing. Without a
-    # fallback the validation below would run with the "x" placeholder and the
-    # upstream provider would return "Your API key is invalid" — recover the
-    # saved key from DB. Use only the *decoded* api_key (never the raw JSON
-    # payload) so factories that pack extra fields into api_key
-    # (OpenRouter, Bedrock, …) can rebuild their JSON correctly with whatever
-    # new fields the user did provide via apikey_json.
+    # 编辑已有模型时，前端会把 `api_key` 输入框留空，并从请求体里去掉
+    # `req["api_key"]`。如果这里不兜底，后面的校验就会拿占位符 "x" 去跑，
+    # 上游模型厂商只会返回“API key 无效”。因此这里要从数据库恢复已保存的密钥。
+    # 注意只使用解码后的 `api_key`，不要直接复用原始 JSON 载荷；这样像
+    # OpenRouter、Bedrock 这类会把额外字段编码进 `api_key` 的厂商，才能结合
+    # 用户这次通过 `apikey_json` 传来的新字段，重新拼出正确配置。
     if req.get("api_key") is None and llm_name:
         _LLM_NAME_SUFFIX = {
             "LocalAI": "___LocalAI",
@@ -274,8 +276,9 @@ async def add_llm():
         return json.dumps({k: req.get(k, "") for k in keys})
 
     if factory == "VolcEngine":
-        # For VolcEngine, due to its special authentication method
-        # Assemble ark_api_key model_id into api_key; keep endpoint_id in backend payload for compatibility
+        # 对 VolcEngine 来说，由于其鉴权方式特殊，
+        # 需要把 ark_api_key 和 endpoint_id 组装进 api_key；
+        # 同时在后端请求体中保留 endpoint_id 以兼容旧逻辑
         api_key = apikey_json(["ark_api_key", "endpoint_id"])
 
     elif factory == "Tencent Cloud":
@@ -283,9 +286,9 @@ async def add_llm():
         return await set_api_key()
 
     elif factory == "Bedrock":
-        # For Bedrock, due to its special authentication method
-        # Assemble bedrock_ak, bedrock_sk, bedrock_region
-        # Write into req["api_key"] to prevent the "existing key" override logic from replacing it
+        # 对 Bedrock 来说，由于其鉴权方式特殊，
+        # 需要把 bedrock_ak、bedrock_sk、bedrock_region 组装起来
+        # 直接写回 req["api_key"]，避免“已有密钥覆盖”逻辑把它替换掉
         req["api_key"] = apikey_json(["auth_mode", "bedrock_ak", "bedrock_sk", "bedrock_region", "aws_role_arn"])
         api_key = req["api_key"]
 
@@ -449,7 +452,7 @@ async def add_llm():
             assert factory in Seq2txtModel, f"Speech model from {factory} is not supported yet."
             try:
                 mdl = Seq2txtModel[factory](key=model_api_key, model_name=mdl_nm, base_url=model_base_url)
-                # TODO: check the availability
+                # TODO：补充可用性校验
             except Exception as e:
                 msg += f"\nFail to access model({factory}/{mdl_nm})." + str(e)
         case _:

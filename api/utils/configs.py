@@ -53,7 +53,7 @@ class RestrictedUnpickler(pickle.Unpickler):
         if module.split(".")[0] in safe_module:
             _module = importlib.import_module(module)
             return getattr(_module, name)
-        # Forbid everything else.
+        # 其余模块一律禁止反序列化。
         raise pickle.UnpicklingError("global '%s.%s' is forbidden" % (module, name))
 
 

@@ -1,4 +1,23 @@
-"""Utility functions for all connectors"""
+"""
+================================================================================
+提供数据源层的公共工具函数，覆盖时间解析、文件下载、S3/Blob 访问、Slack/Gmail/Notion/Confluence 辅助逻辑，以及通用并发/限流/重试工具。
+================================================================================
+
+【这个文件是干什么的？】
+  提供数据源层的公共工具函数，覆盖时间解析、文件下载、S3/Blob 访问、Slack/Gmail/Notion/Confluence 辅助逻辑，以及通用并发/限流/重试工具。
+
+【在项目中的角色】
+  它是多个 Connector 共用的“工具箱”，把跨连接器复用的细节从业务实现中抽出来。
+
+【几个初学者需要知道的概念】
+  - Connector 的核心目标是把外部对象转成统一的 `Document`。
+  - 公共工具通常负责“和外部 API 打交道”的脏活累活，比如分页、限流、编码、下载和时间转换。
+  - 这里的函数很多是无状态 helper，被多个不同来源的 Connector 共享。
+
+【谁调用它？】
+  Slack、Confluence、Notion、Gmail、Blob Storage 等 Connector，以及更上层的索引编排代码。
+================================================================================
+"""
 
 import base64
 import contextvars
@@ -70,21 +89,21 @@ def datetime_from_string(datetime_string: str) -> datetime:
             normalized = f"{sign}{hours}:{minutes}"
             datetime_string = f"{datetime_string[: match_jira_format.start()]}{normalized}"
 
-    # Handle the case where the datetime string ends with 'Z' (Zulu time)
+    # 处理以 `Z` 结尾的情况（Zulu time，即 UTC）。
     if datetime_string.endswith("Z"):
         datetime_string = datetime_string[:-1] + "+00:00"
 
-    # Handle timezone format "+0000" -> "+00:00"
+    # 处理 `+0000` 这种时区格式，转换为 `+00:00`。
     if datetime_string.endswith("+0000"):
         datetime_string = datetime_string[:-5] + "+00:00"
 
     datetime_object = datetime.fromisoformat(datetime_string)
 
     if datetime_object.tzinfo is None:
-        # If no timezone info, assume it is UTC
+        # 如果没有时区信息，则默认按 UTC 处理。
         datetime_object = datetime_object.replace(tzinfo=timezone.utc)
     else:
-        # If not in UTC, translate it
+        # 如果本身不是 UTC，则统一转换到 UTC。
         datetime_object = datetime_object.astimezone(timezone.utc)
 
     return datetime_object
@@ -92,19 +111,18 @@ def datetime_from_string(datetime_string: str) -> datetime:
 
 def is_valid_image_type(mime_type: str) -> bool:
     """
-    Check if mime_type is a valid image type.
+    判断 `mime_type` 是否为受支持的图片类型。
 
     Args:
-        mime_type: The MIME type to check
+        mime_type: 待检查的 MIME type。
 
     Returns:
-        True if the MIME type is a valid image type, False otherwise
+        如果是有效图片类型则返回 True，否则返回 False。
     """
     return bool(mime_type) and mime_type.startswith("image/") and mime_type not in EXCLUDED_IMAGE_TYPES
 
 
-"""If you want to allow the external service to tell you when you've hit the rate limit,
-use the following instead"""
+"""如果希望由外部服务通过响应来告知何时触发限流，可以改用下面这组包装。"""
 
 R = TypeVar("R", bound=Callable[..., requests.Response])
 
@@ -115,12 +133,12 @@ def _handle_http_error(e: requests.HTTPError, attempt: int) -> int:
     STARTING_DELAY = 5
     BACKOFF = 2
 
-    # Check if the response or headers are None to avoid potential AttributeError
+    # 先检查 response 和 headers 是否为空，避免触发 `AttributeError`。
     if e.response is None or e.response.headers is None:
         logging.warning("HTTPError with `None` as response or as headers")
         raise e
 
-    # Confluence Server returns 403 when rate limited
+    # Confluence Server 被限流时有时会返回 403。
     if e.response.status_code == 403:
         FORBIDDEN_MAX_RETRY_ATTEMPTS = 7
         FORBIDDEN_RETRY_DELAY = 10
@@ -159,7 +177,7 @@ def _handle_http_error(e: requests.HTTPError, attempt: int) -> int:
 
 
 def update_param_in_path(path: str, param: str, value: str) -> str:
-    """Update a parameter in a path. Path should look something like:
+    """更新路径中的某个查询参数。示例：
 
     /api/rest/users?start=0&limit=10
     """
@@ -170,19 +188,19 @@ def update_param_in_path(path: str, param: str, value: str) -> str:
 
 
 def build_confluence_document_id(base_url: str, content_url: str, is_cloud: bool) -> str:
-    """For confluence, the document id is the page url for a page based document
-        or the attachment download url for an attachment based document
+    """为 Confluence 构造文档 ID。
+        页面型文档使用页面 URL，附件型文档使用附件下载 URL。
 
     Args:
-        base_url (str): The base url of the Confluence instance
-        content_url (str): The url of the page or attachment download url
+        base_url (str): Confluence 实例的基础地址。
+        content_url (str): 页面 URL 或附件下载 URL。
 
     Returns:
-        str: The document id
+        str: 规范化后的文档 ID。
     """
 
-    # NOTE: urljoin is tricky and will drop the last segment of the base if it doesn't
-    # end with "/" because it believes that makes it a file.
+    # 注意：`urljoin` 有个容易踩坑的行为：如果 base 不以 `/` 结尾，
+    # 它会把最后一段当成文件名，从而在拼接时把那一段吞掉。
     final_url = base_url.rstrip("/") + "/"
     if is_cloud and not final_url.endswith("/wiki/"):
         final_url = urljoin(final_url, "wiki") + "/"
@@ -191,13 +209,13 @@ def build_confluence_document_id(base_url: str, content_url: str, is_cloud: bool
 
 
 def get_single_param_from_url(url: str, param: str) -> str | None:
-    """Get a parameter from a url"""
+    """从 URL 中读取指定参数。"""
     parsed_url = urlparse(url)
     return parse_qs(parsed_url.query).get(param, [None])[0]
 
 
 def get_start_param_from_url(url: str) -> int:
-    """Get the start parameter from a url"""
+    """从 URL 中读取 `start` 参数。"""
     start_str = get_single_param_from_url(url, "start")
     return int(start_str) if start_str else 0
 
@@ -235,11 +253,11 @@ class _RateLimitedRequest:
 
 rl_requests = _RateLimitedRequest
 
-# Blob Storage Utilities
+# Blob Storage 相关工具。
 
 
 def create_s3_client(bucket_type: BlobType, credentials: dict[str, Any], european_residency: bool = False) -> S3Client:
-    """Create S3 client for different blob storage types"""
+    """为不同对象存储类型创建 S3 客户端。"""
     if bucket_type == BlobType.R2:
         subdomain = "eu." if european_residency else ""
         endpoint_url = f"https://{credentials['account_id']}.{subdomain}r2.cloudflarestorage.com"
@@ -330,7 +348,7 @@ def create_s3_client(bucket_type: BlobType, credentials: dict[str, Any], europea
 
 
 def detect_bucket_region(s3_client: S3Client, bucket_name: str) -> str | None:
-    """Detect bucket region"""
+    """探测 bucket 所在区域。"""
     try:
         response = s3_client.head_bucket(Bucket=bucket_name)
         bucket_region = response.get("BucketRegion") or response.get("ResponseMetadata", {}).get("HTTPHeaders", {}).get("x-amz-bucket-region")
@@ -347,7 +365,7 @@ def detect_bucket_region(s3_client: S3Client, bucket_name: str) -> str | None:
 
 
 def download_object(s3_client: S3Client, bucket_name: str, key: str, size_threshold: int | None = None) -> bytes | None:
-    """Download object from blob storage"""
+    """从对象存储下载对象内容。"""
     response = s3_client.get_object(Bucket=bucket_name, Key=key)
     body = response["Body"]
 
@@ -361,7 +379,7 @@ def download_object(s3_client: S3Client, bucket_name: str, key: str, size_thresh
 
 
 def read_stream_with_limit(body: Any, key: str, size_threshold: int) -> bytes | None:
-    """Read stream with size limit"""
+    """在大小阈值限制下读取流内容。"""
     bytes_read = 0
     chunks: list[bytes] = []
     chunk_size = min(DOWNLOAD_CHUNK_SIZE, size_threshold + SIZE_THRESHOLD_BUFFER)
@@ -417,13 +435,13 @@ def read_text_file(
     metadata = {}
     file_content_raw = ""
     for ind, line in enumerate(file):
-        # decode
+        # 解码。
         try:
             line = line.decode(encoding) if isinstance(line, bytes) else line
         except UnicodeDecodeError:
             line = line.decode(encoding, errors=errors) if isinstance(line, bytes) else line
 
-        # optionally parse metadata in the first line
+        # 可选地解析首行中的元数据。
         if ind == 0 and not ignore_onyx_metadata:
             potential_meta = _extract_onyx_metadata(line)
             if potential_meta is not None:
@@ -436,7 +454,7 @@ def read_text_file(
 
 
 def get_blob_link(bucket_type: BlobType, s3_client: S3Client, bucket_name: str, key: str, bucket_region: str | None = None) -> str:
-    """Get object link for different blob storage types"""
+    """为不同对象存储类型生成对象控制台链接。"""
     encoded_key = quote(key, safe="/")
 
     if bucket_type == BlobType.R2:
@@ -462,7 +480,7 @@ def get_blob_link(bucket_type: BlobType, s3_client: S3Client, bucket_name: str, 
 
 
 def extract_size_bytes(obj: Mapping[str, Any]) -> int | None:
-    """Extract size bytes from object metadata"""
+    """从对象 metadata 中提取字节大小。"""
     candidate_keys = (
         "Size",
         "size",
@@ -506,7 +524,7 @@ def extract_size_bytes(obj: Mapping[str, Any]) -> int | None:
 
 
 def get_file_ext(file_name: str) -> str:
-    """Get file extension"""
+    """获取文件后缀名。"""
     return os.path.splitext(file_name)[1].lower()
 
 
@@ -550,18 +568,18 @@ def to_bytesio(stream: IO[bytes]) -> BytesIO:
     return BytesIO(data)
 
 
-# Slack Utilities
+# Slack 相关工具。
 
 
 @lru_cache()
 def get_base_url(token: str) -> str:
-    """Get and cache Slack workspace base URL"""
+    """获取并缓存 Slack 工作区基础 URL。"""
     client = WebClient(token=token)
     return client.auth_test()["url"]
 
 
 def get_message_link(event: dict, client: WebClient, channel_id: str) -> str:
-    """Get message link"""
+    """生成 Slack 消息链接。"""
     message_ts = event["ts"]
     message_ts_without_dot = message_ts.replace(".", "")
     thread_ts = event.get("thread_ts")
@@ -572,19 +590,19 @@ def get_message_link(event: dict, client: WebClient, channel_id: str) -> str:
 
 
 def make_slack_api_call(call: Callable[..., SlackResponse], **kwargs: Any) -> SlackResponse:
-    """Make Slack API call"""
+    """执行一次 Slack API 调用。"""
     return call(**kwargs)
 
 
 def make_paginated_slack_api_call(call: Callable[..., SlackResponse], **kwargs: Any) -> Generator[dict[str, Any], None, None]:
-    """Make paginated Slack API call"""
+    """执行自动处理分页的 Slack API 调用。"""
     return _make_slack_api_call_paginated(call)(**kwargs)
 
 
 def _make_slack_api_call_paginated(
     call: Callable[..., SlackResponse],
 ) -> Callable[..., Generator[dict[str, Any], None, None]]:
-    """Wrap Slack API call to automatically handle pagination"""
+    """把 Slack API 调用包装为自动分页版本。"""
 
     @wraps(call)
     def paginated_call(**kwargs: Any) -> Generator[dict[str, Any], None, None]:
@@ -608,7 +626,7 @@ def expert_info_from_slack_id(
     client: WebClient,
     user_cache: dict[str, BasicExpertInfo | None],
 ) -> BasicExpertInfo | None:
-    """Get expert information from Slack user ID"""
+    """根据 Slack 用户 ID 获取专家信息。"""
     if not user_id:
         return None
 
@@ -637,14 +655,14 @@ def expert_info_from_slack_id(
 
 
 class SlackTextCleaner:
-    """Slack text cleaning utility class"""
+    """Slack 文本清洗工具类。"""
 
     def __init__(self, client: WebClient) -> None:
         self._client = client
         self._id_to_name_map: dict[str, str] = {}
 
     def _get_slack_name(self, user_id: str) -> str:
-        """Get Slack username"""
+        """获取 Slack 用户名。"""
         if user_id not in self._id_to_name_map:
             try:
                 response = self._client.users_info(user=user_id)
@@ -656,7 +674,7 @@ class SlackTextCleaner:
         return self._id_to_name_map[user_id]
 
     def _replace_user_ids_with_names(self, message: str) -> str:
-        """Replace user IDs with usernames"""
+        """把用户 ID 替换为用户名。"""
         user_ids = re.findall("<@(.*?)>", message)
 
         for user_id in user_ids:
@@ -673,7 +691,7 @@ class SlackTextCleaner:
         return message
 
     def index_clean(self, message: str) -> str:
-        """Index cleaning"""
+        """执行用于索引的文本清洗。"""
         message = self._replace_user_ids_with_names(message)
         message = self.replace_tags_basic(message)
         message = self.replace_channels_basic(message)
@@ -683,7 +701,7 @@ class SlackTextCleaner:
 
     @staticmethod
     def replace_tags_basic(message: str) -> str:
-        """Basic tag replacement"""
+        """执行基础的标签替换。"""
         user_ids = re.findall("<@(.*?)>", message)
         for user_id in user_ids:
             message = message.replace(f"<@{user_id}>", f"@{user_id}")
@@ -691,7 +709,7 @@ class SlackTextCleaner:
 
     @staticmethod
     def replace_channels_basic(message: str) -> str:
-        """Basic channel replacement"""
+        """执行基础的频道替换。"""
         channel_matches = re.findall(r"<#(.*?)\|(.*?)>", message)
         for channel_id, channel_name in channel_matches:
             message = message.replace(f"<#{channel_id}|{channel_name}>", f"#{channel_name}")
@@ -699,7 +717,7 @@ class SlackTextCleaner:
 
     @staticmethod
     def replace_special_mentions(message: str) -> str:
-        """Special mention replacement"""
+        """替换特殊 mention。"""
         message = message.replace("<!channel>", "@channel")
         message = message.replace("<!here>", "@here")
         message = message.replace("<!everyone>", "@everyone")
@@ -707,21 +725,21 @@ class SlackTextCleaner:
 
     @staticmethod
     def replace_special_catchall(message: str) -> str:
-        """Special catchall replacement"""
+        """替换通用特殊标记。"""
         pattern = r"<!([^|]+)\|([^>]+)>"
         return re.sub(pattern, r"\2", message)
 
     @staticmethod
     def add_zero_width_whitespace_after_tag(message: str) -> str:
-        """Add zero-width whitespace after tag"""
+        """在标签后插入零宽空白字符。"""
         return message.replace("@", "@\u200b")
 
 
-# Gmail Utilities
+# Gmail 相关工具。
 
 
 def is_mail_service_disabled_error(error: HttpError) -> bool:
-    """Detect if the Gmail API is telling us the mailbox is not provisioned."""
+    """判断 Gmail API 是否在提示邮箱尚未开通。"""
     if error.resp.status != 400:
         return False
 
@@ -733,7 +751,7 @@ def build_time_range_query(
     time_range_start: SecondsSinceUnixEpoch | None = None,
     time_range_end: SecondsSinceUnixEpoch | None = None,
 ) -> str | None:
-    """Build time range query for Gmail API"""
+    """为 Gmail API 构造时间范围查询语句。"""
     query = ""
     if time_range_start is not None and time_range_start != 0:
         query += f"after:{int(time_range_start) + 1}"
@@ -748,20 +766,20 @@ def build_time_range_query(
 
 
 def clean_email_and_extract_name(email: str) -> tuple[str, str | None]:
-    """Extract email address and display name from email string."""
+    """从邮件地址字符串中提取邮箱和展示名。"""
     email = email.strip()
     if "<" in email and ">" in email:
-        # Handle format: "Display Name <email@domain.com>"
+        # 处理 `Display Name <email@domain.com>` 这种格式。
         display_name = email[: email.find("<")].strip()
         email_address = email[email.find("<") + 1 : email.find(">")].strip()
         return email_address, display_name if display_name else None
     else:
-        # Handle plain email address
+        # 处理纯邮箱地址格式。
         return email.strip(), None
 
 
 def get_message_body(payload: dict[str, Any]) -> str:
-    """Extract message body text from Gmail message payload."""
+    """从 Gmail 消息 payload 中提取正文文本。"""
     parts = payload.get("parts", [])
     message_body = ""
     for part in parts:
@@ -775,14 +793,14 @@ def get_message_body(payload: dict[str, Any]) -> str:
 
 
 def time_str_to_utc(time_str: str):
-    """Convert time string to UTC datetime."""
+    """把时间字符串转换为 UTC datetime。"""
     from datetime import datetime
 
     return datetime.fromisoformat(time_str.replace("Z", "+00:00"))
 
 
 def gmail_time_str_to_utc(time_str: str):
-    """Convert Gmail RFC 2822 time string to UTC."""
+    """把 Gmail RFC 2822 时间字符串转换为 UTC。"""
     from email.utils import parsedate_to_datetime
     from datetime import timezone
 
@@ -790,7 +808,7 @@ def gmail_time_str_to_utc(time_str: str):
     return dt.astimezone(timezone.utc)
 
 
-# Notion Utilities
+# Notion 相关工具。
 T = TypeVar("T")
 
 
@@ -812,7 +830,7 @@ def batch_generator(
 
 @retry(tries=3, delay=1, backoff=2)
 def fetch_notion_data(url: str, headers: dict[str, str], method: str = "GET", json_data: Optional[dict] = None) -> dict[str, Any]:
-    """Fetch data from Notion API with retry logic."""
+    """使用带重试的逻辑从 Notion API 拉取数据。"""
     try:
         if method == "GET":
             response = rl_requests.get(url, headers=headers, timeout=_NOTION_CALL_TIMEOUT)
@@ -829,7 +847,7 @@ def fetch_notion_data(url: str, headers: dict[str, str], method: str = "GET", js
 
 
 def properties_to_str(properties: dict[str, Any]) -> str:
-    """Convert Notion properties to a string representation."""
+    """把 Notion properties 转成字符串表示。"""
 
     def _recurse_list_properties(inner_list: list[Any]) -> str | None:
         list_properties: list[str | None] = []
@@ -894,7 +912,7 @@ def properties_to_str(properties: dict[str, Any]) -> str:
 
 
 def filter_pages_by_time(pages: list[dict[str, Any]], start: float, end: float, filter_field: str = "last_edited_time") -> list[dict[str, Any]]:
-    """Filter pages by time range."""
+    """按时间范围过滤页面。"""
     from datetime import datetime
 
     filtered_pages: list[dict[str, Any]] = []
@@ -974,7 +992,7 @@ def process_confluence_user_profiles_override(
     return [
         ConfluenceUser(
             user_id=override["user_id"],
-            # username is not returned by the Confluence Server API anyways
+            # Confluence Server API 本来就不会返回 username。
             username=override["username"],
             display_name=override["display_name"],
             email=override["email"],
@@ -986,9 +1004,9 @@ def process_confluence_user_profiles_override(
 
 
 def confluence_refresh_tokens(client_id: str, client_secret: str, cloud_id: str, refresh_token: str) -> dict[str, Any]:
-    # rotate the refresh and access token
-    # Note that access tokens are only good for an hour in confluence cloud,
-    # so we're going to have problems if the connector runs for longer
+    # 轮换 refresh token 和 access token。
+    # 注意：Confluence Cloud 的 access token 通常只在一小时内有效。
+    # 如果 Connector 运行时间更长，就必须考虑中途续期。
     # https://developer.atlassian.com/cloud/confluence/oauth-2-3lo-apps/#use-a-refresh-token-to-get-another-access-token-and-refresh-token-pair
     response = requests.post(
         CONFLUENCE_OAUTH_TOKEN_URL,
@@ -1061,13 +1079,13 @@ def validate_attachment_filetype(
     attachment: dict[str, Any],
 ) -> bool:
     """
-    Validates if the attachment is a supported file type.
+    校验附件是否属于当前支持的文件类型。
     """
     media_type = attachment.get("metadata", {}).get("mediaType", "")
     if media_type.startswith("image/"):
         return is_valid_image_type(media_type)
 
-    # For non-image files, check if we support the extension
+    # 对非图片文件，检查其后缀是否在支持范围内。
     title = attachment.get("title", "")
     extension = Path(title).suffix.lstrip(".").lower() if "." in title else ""
 
@@ -1084,17 +1102,16 @@ def run_functions_tuples_in_parallel(
     max_workers: int | None = None,
 ) -> list[Any]:
     """
-    Executes multiple functions in parallel and returns a list of the results for each function.
-    This function preserves contextvars across threads, which is important for maintaining
-    context like tenant IDs in database sessions.
+    并行执行多个函数，并按输入顺序返回结果列表。
+    该函数会在线程之间保留 `contextvars`，这对传递 tenant id 等上下文信息很重要。
 
     Args:
-        functions_with_args: List of tuples each containing the function callable and a tuple of arguments.
-        allow_failures: if set to True, then the function result will just be None
-        max_workers: Max number of worker threads
+        functions_with_args: 每项都是 `(callable, args_tuple)` 的元组列表。
+        allow_failures: 为 `True` 时，单个函数失败会返回 `None` 而不是立刻中断。
+        max_workers: 线程池最大 worker 数。
 
     Returns:
-        list: A list of results from each function, in the same order as the input functions.
+        list: 与输入顺序一致的结果列表。
     """
     workers = min(max_workers, len(functions_with_args)) if max_workers is not None else len(functions_with_args)
 
@@ -1103,9 +1120,9 @@ def run_functions_tuples_in_parallel(
 
     results = []
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        # The primary reason for propagating contextvars is to allow acquiring a db session
-        # that respects tenant id. Context.run is expected to be low-overhead, but if we later
-        # find that it is increasing latency we can make using it optional.
+        # 传递 `contextvars` 的首要原因，是让子线程里也能拿到正确的数据库会话上下文。
+        # 这样创建出来的 db session 才会继承 tenant id。`Context.run` 理论上开销不高，但如果以后发现
+        # 它显著增加延迟，也可以考虑把这层行为改成可选。
         future_to_index = {executor.submit(contextvars.copy_context().run, func, *args): i for i, (func, args) in enumerate(functions_with_args)}
 
         for future in as_completed(future_to_index):
@@ -1129,12 +1146,9 @@ def _next_or_none(ind: int, gen: Iterator[R]) -> tuple[int, R | None]:
 
 def parallel_yield(gens: list[Iterator[R]], max_workers: int = 10) -> Iterator[R]:
     """
-    Runs the list of generators with thread-level parallelism, yielding
-    results as available. The asynchronous nature of this yielding means
-    that stopping the returned iterator early DOES NOT GUARANTEE THAT NO
-    FURTHER ITEMS WERE PRODUCED by the input gens. Only use this function
-    if you are consuming all elements from the generators OR it is acceptable
-    for some extra generator code to run and not have the result(s) yielded.
+    以线程级并行的方式驱动多个生成器，并按可用顺序产出结果。
+    由于产出是异步的，提前停止消费并不能保证输入生成器后续完全不再执行。
+    只有在你会消费完所有结果，或允许少量额外生成逻辑继续运行时，才应使用它。
     """
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_index: dict[Future[tuple[int, R | None]], int] = {executor.submit(_next_or_none, ind, gen): ind for ind, gen in enumerate(gens)}
@@ -1153,31 +1167,31 @@ def parallel_yield(gens: list[Iterator[R]], max_workers: int = 10) -> Iterator[R
 
 def sanitize_filename(name: str, extension: str = "txt") -> str:
     """
-    Soft sanitize for MinIO/S3:
-    - Replace only prohibited characters with a space.
-    - Preserve readability (no ugly underscores).
-    - Collapse multiple spaces.
+    对 MinIO/S3 文件名做温和清洗：
+    - 仅把非法字符替换为空格；
+    - 尽量保持可读性，不引入难看的下划线；
+    - 合并连续空格。
     """
     if name is None:
         return f"file.{extension}"
 
     name = str(name).strip()
 
-    # Characters that MUST NOT appear in S3/MinIO object keys
-    # Replace them with a space (not underscore)
+    # S3/MinIO 对象 key 中绝不能出现的字符。
+    # 把它们替换为空格，而不是下划线。
     forbidden = r'[\\\?\#\%\*\:\|\<\>"]'
     name = re.sub(forbidden, " ", name)
 
-    # Replace slashes "/" (S3 interprets as folder) with space
+    # 把斜杠 `/` 替换为空格，因为 S3 会把它解释成目录层级。
     name = name.replace("/", " ")
 
-    # Collapse multiple spaces into one
+    # 合并连续空格。
     name = re.sub(r"\s+", " ", name)
 
-    # Trim both ends
+    # 去掉首尾空白。
     name = name.strip()
 
-    # Enforce reasonable max length
+    # 控制文件名在一个合理长度内。
     if len(name) > 200:
         base, ext = os.path.splitext(name)
         name = base[:180].rstrip() + ext
@@ -1192,8 +1206,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 class _RateLimitDecorator:
-    """Builds a generic wrapper/decorator for calls to external APIs that
-    prevents making more than `max_calls` requests per `period`
+    """为外部 API 调用构建通用限流包装/装饰器，避免在 `period` 时间内超过 `max_calls` 次请求。
 
     Implementation inspired by the `ratelimit` library:
     https://github.com/tomasbasham/ratelimit.
@@ -1221,10 +1234,10 @@ class _RateLimitDecorator:
     def __call__(self, func: F) -> F:
         @wraps(func)
         def wrapped_func(*args: list, **kwargs: dict[str, Any]) -> Any:
-            # cleanup calls which are no longer relevant
+            # 清理已经过期、不再参与限流窗口统计的调用记录。
             self._cleanup()
 
-            # check if we've exceeded the rate limit
+            # 检查当前是否已经超过限流阈值。
             sleep_cnt = 0
             while len(self.call_history) == self.max_calls:
                 sleep_time = self.sleep_time * (self.sleep_backoff**sleep_cnt)
@@ -1236,7 +1249,7 @@ class _RateLimitDecorator:
 
                 self._cleanup()
 
-            # add the current call to the call history
+            # 把当前调用加入历史记录。
             self.call_history.append(time.monotonic())
             return func(*args, **kwargs)
 
@@ -1259,9 +1272,8 @@ def retry_builder(
     jitter: tuple[float, float] | float = 1,
     exceptions: type[Exception] | tuple[type[Exception], ...] = (Exception,),
 ) -> Callable[[F], F]:
-    """Builds a generic wrapper/decorator for calls to external APIs that
-    may fail due to rate limiting, flakes, or other reasons. Applies exponential
-    backoff with jitter to retry the call."""
+    """为外部 API 调用构建通用重试包装/装饰器。
+    当请求因限流、偶发抖动或其他临时原因失败时，会使用带抖动的指数退避进行重试。"""
 
     def retry_with_default(func: F) -> F:
         @retry(

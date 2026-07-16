@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+记忆能力服务接口
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块封装“记忆库”相关的服务层逻辑，包括记忆创建、更新、删除、列表、
+  消息写入、消息检索以及消息状态更新等能力。
+
+【在项目中的角色】
+  - 作为记忆 REST API 的主要业务实现层。
+  - 统一处理记忆权限校验、参数清洗和差异更新逻辑。
+  - 串联数据库、消息存储与异步保存任务。
+
+【几个初学者需要知道的概念】
+  - 记忆：供智能体长期保存和检索对话片段的一种存储单元。
+  - `memory_type`：记忆类别，决定提示词和使用方式。
+  - forgetting policy：记忆满了之后如何淘汰旧内容的策略。
+
+【谁调用它？】
+  - 与记忆管理相关的 REST API。
+  - 需要读写记忆消息的智能体或对话流程。
+================================================================================
+"""
+
 from api.apps import current_user
 from api.db import TenantPermission
 from api.db.services.memory_service import MemoryService
@@ -30,6 +55,7 @@ from common.time_utils import current_timestamp, timestamp_to_date
 
 
 def _split_filter_values(values):
+    """把字符串或列表形式的筛选值统一拆成扁平列表。"""
     if not values:
         return []
     if isinstance(values, str):
@@ -46,11 +72,13 @@ def _split_filter_values(values):
 
 
 def _joined_tenant_ids(user_id: str) -> set[str]:
+    """返回用户自己以及其加入的所有租户 ID。"""
     user_tenants = UserTenantService.get_user_tenant_relation_by_user_id(user_id)
     return {user_id, *[tenant["tenant_id"] for tenant in user_tenants]}
 
 
 def _memory_accessible(memory) -> bool:
+    """判断当前登录用户是否有权限访问该记忆。"""
     if memory.tenant_id == current_user.id:
         return True
     if memory.permissions != TenantPermission.TEAM.value:
@@ -59,6 +87,7 @@ def _memory_accessible(memory) -> bool:
 
 
 def _require_memory_access(memory_id: str):
+    """获取记忆对象；若当前用户无权访问则抛出异常。"""
     memory = MemoryService.get_by_memory_id(memory_id)
     if not memory or not _memory_accessible(memory):
         raise NotFoundException(f"Memory '{memory_id}' not found.")
@@ -66,6 +95,7 @@ def _require_memory_access(memory_id: str):
 
 
 def _filter_accessible_memories(memory_ids: list[str]):
+    """从输入 ID 列表中过滤出当前用户可访问的记忆。"""
     memory_ids = _split_filter_values(memory_ids)
     if not memory_ids:
         return []
@@ -74,6 +104,8 @@ def _filter_accessible_memories(memory_ids: list[str]):
 
 async def create_memory(memory_info: dict):
     """
+    创建新的记忆库。
+
     :param memory_info: {
         "name": str,
         "memory_type": list[str],
@@ -83,14 +115,14 @@ async def create_memory(memory_info: dict):
         "tenant_llm_id": str | None
     }
     """
-    # check name length
+    # 校验记忆名称长度。
     name = memory_info["name"]
     memory_name = name.strip()
     if len(memory_name) == 0:
         raise ArgumentException("Memory name cannot be empty or whitespace.")
     if len(memory_name) > MEMORY_NAME_LIMIT:
         raise ArgumentException(f"Memory name '{memory_name}' exceeds limit of {MEMORY_NAME_LIMIT}.")
-    # check memory_type valid
+    # 校验记忆类型是否合法。
     if not isinstance(memory_info["memory_type"], list):
         raise ArgumentException("Memory type must be a list.")
     memory_type = set(memory_info["memory_type"])
@@ -115,6 +147,8 @@ async def create_memory(memory_info: dict):
 
 async def update_memory(memory_id: str, new_memory_setting: dict):
     """
+    更新一个已有记忆库的配置。
+
     :param memory_id: str
     :param new_memory_setting: {
         "name": str,
@@ -148,7 +182,7 @@ async def update_memory(memory_id: str, new_memory_setting: dict):
         return str(value).strip()
 
     update_dict = {}
-    # check name length
+    # 校验名称长度。
     if "name" in new_memory_setting:
         name = new_memory_setting["name"]
         memory_name = name.strip()
@@ -157,7 +191,7 @@ async def update_memory(memory_id: str, new_memory_setting: dict):
         if len(memory_name) > MEMORY_NAME_LIMIT:
             raise ArgumentException(f"Memory name '{memory_name}' exceeds limit of {MEMORY_NAME_LIMIT}.")
         update_dict["name"] = memory_name
-    # check permissions valid
+    # 校验权限值是否合法。
     if new_memory_setting.get("permissions"):
         if new_memory_setting["permissions"] not in [e.value for e in TenantPermission]:
             raise ArgumentException(f"Unknown permission '{new_memory_setting['permissions']}'.")
@@ -177,23 +211,23 @@ async def update_memory(memory_id: str, new_memory_setting: dict):
         if invalid_type:
             raise ArgumentException(f"Memory type '{invalid_type}' is not supported.")
         update_dict["memory_type"] = list(memory_type)
-    # check memory_size valid
+    # 校验记忆容量是否合法。
     if new_memory_setting.get("memory_size"):
         if not 0 < int(new_memory_setting["memory_size"]) <= MEMORY_SIZE_LIMIT:
             raise ArgumentException(f"Memory size should be in range (0, {MEMORY_SIZE_LIMIT}] Bytes.")
         update_dict["memory_size"] = new_memory_setting["memory_size"]
-    # check forgetting_policy valid
+    # 校验遗忘策略是否合法。
     if new_memory_setting.get("forgetting_policy"):
         if new_memory_setting["forgetting_policy"] not in [e.value for e in ForgettingPolicy]:
             raise ArgumentException(f"Forgetting policy '{new_memory_setting['forgetting_policy']}' is not supported.")
         update_dict["forgetting_policy"] = new_memory_setting["forgetting_policy"]
-    # check temperature valid
+    # 校验温度参数范围。
     if "temperature" in new_memory_setting:
         temperature = float(new_memory_setting["temperature"])
         if not 0 <= temperature <= 1:
             raise ArgumentException("Temperature should be in range [0, 1].")
         update_dict["temperature"] = temperature
-    # allow update to empty fields
+    # 这些字段允许显式更新为空值。
     for field in ["avatar", "description", "system_prompt", "user_prompt"]:
         if field in new_memory_setting:
             update_dict[field] = new_memory_setting[field]
@@ -222,14 +256,14 @@ async def update_memory(memory_id: str, new_memory_setting: dict):
 
     if not to_update:
         return True, memory_dict
-    # check memory empty when update embd_id, memory_type
+    # 记忆库非空时，不允许修改 embedding 模型或记忆类型。
     memory_size = get_memory_size_cache(memory_id, current_memory.tenant_id)
     not_allowed_update = [f for f in ["embd_id", "memory_type"] if f in to_update and memory_size > 0]
     if not_allowed_update:
         raise ArgumentException(f"Can't update {not_allowed_update} when memory isn't empty.")
     if "memory_type" in to_update:
         if "system_prompt" not in to_update and judge_system_prompt_is_default(current_memory.system_prompt, current_memory.memory_type):
-            # update old default prompt, assemble a new one
+            # 如果之前使用的是默认系统提示词，则随着记忆类型变化一起重建。
             to_update["system_prompt"] = PromptAssembler.assemble_system_prompt({"memory_type": to_update["memory_type"]})
 
     MemoryService.update_memory(current_memory.tenant_id, memory_id, to_update)
@@ -238,6 +272,7 @@ async def update_memory(memory_id: str, new_memory_setting: dict):
 
 
 async def delete_memory(memory_id):
+    """删除记忆库及其关联的消息索引数据。"""
     memory = _require_memory_access(memory_id)
     MemoryService.delete_memory(memory_id)
     if MessageService.has_index(memory.tenant_id, memory_id):
@@ -247,6 +282,8 @@ async def delete_memory(memory_id):
 
 async def list_memory(filter_params: dict, keywords: str, page: int = 1, page_size: int = 50):
     """
+    按条件分页列出当前用户可访问的记忆库。
+
     :param filter_params: {
         "memory_type": list[str],
         "tenant_id": list[str],
@@ -275,6 +312,7 @@ async def list_memory(filter_params: dict, keywords: str, page: int = 1, page_si
 
 
 async def get_memory_config(memory_id):
+    """获取指定记忆库的配置详情。"""
     memory = MemoryService.get_with_owner_name_by_id(memory_id)
     if not memory or not _memory_accessible(memory):
         raise NotFoundException(f"Memory '{memory_id}' not found.")
@@ -282,6 +320,7 @@ async def get_memory_config(memory_id):
 
 
 async def get_memory_messages(memory_id, agent_ids: list[str], keywords: str, page: int = 1, page_size: int = 50):
+    """分页读取指定记忆库下的消息列表。"""
     memory = _require_memory_access(memory_id)
     messages = MessageService.list_message(memory.tenant_id, memory_id, agent_ids, keywords, page, page_size)
     agent_name_mapping = {}
@@ -293,7 +332,7 @@ async def get_memory_messages(memory_id, agent_ids: list[str], keywords: str, pa
         if task_list:
             task_list.sort(key=lambda t: t["create_time"])  # asc, use newer when exist more than one task
             for task in task_list:
-                # the 'digest' field carries the source_id when a task is created, so use 'digest' as key
+                # 任务创建时会把 source_id 写进 digest，这里直接用它做映射键。
                 extract_task_mapping.update({int(task["digest"]): task})
     for message in messages["message_list"]:
         message["agent_name"] = agent_name_mapping.get(message["agent_id"], "Unknown")
@@ -305,6 +344,8 @@ async def get_memory_messages(memory_id, agent_ids: list[str], keywords: str, pa
 
 async def add_message(memory_ids: list[str], message_dict: dict):
     """
+    向一个或多个记忆库异步追加消息。
+
     :param memory_ids: list[str]
     :param message_dict: {
         "agent_id": str,
@@ -321,6 +362,7 @@ async def add_message(memory_ids: list[str], message_dict: dict):
 
 
 async def forget_message(memory_id: str, message_id: int):
+    """把一条记忆消息标记为已遗忘。"""
     memory = _require_memory_access(memory_id)
 
     forget_time = timestamp_to_date(current_timestamp())
@@ -331,6 +373,7 @@ async def forget_message(memory_id: str, message_id: int):
 
 
 async def update_message_status(memory_id: str, message_id: int, status: bool):
+    """更新指定记忆消息的启用状态。"""
     memory = _require_memory_access(memory_id)
 
     update_succeed = MessageService.update_message({"memory_id": memory_id, "message_id": int(message_id)}, {"status": status}, memory.tenant_id, memory_id)
@@ -341,6 +384,8 @@ async def update_message_status(memory_id: str, message_id: int, status: bool):
 
 async def search_message(filter_dict: dict, params: dict):
     """
+    按过滤条件和检索参数搜索记忆消息。
+
     :param filter_dict: {
         "memory_id": list[str],
         "agent_id": str,
@@ -364,13 +409,13 @@ async def search_message(filter_dict: dict, params: dict):
 
 async def get_messages(memory_ids: list[str], agent_id: str = "", session_id: str = "", limit: int = 10):
     """
-    Get recent messages from specified memories.
+    获取若干记忆库中最近的消息。
 
-    :param memory_ids: list of memory IDs
-    :param agent_id: optional agent ID for filtering
-    :param session_id: optional session ID for filtering
-    :param limit: maximum number of messages to return
-    :return: list of recent messages
+    :param memory_ids: 记忆库 ID 列表
+    :param agent_id: 可选的智能体 ID 过滤条件
+    :param session_id: 可选的会话 ID 过滤条件
+    :param limit: 最多返回多少条消息
+    :return: 最近消息列表
     """
     memory_list = _filter_accessible_memories(memory_ids)
     if not memory_list:
@@ -383,12 +428,12 @@ async def get_messages(memory_ids: list[str], agent_id: str = "", session_id: st
 
 async def get_message_content(memory_id: str, message_id: int):
     """
-    Get content of a specific message from a memory.
+    获取指定记忆消息的完整内容。
 
-    :param memory_id: memory ID
-    :param message_id: message ID
-    :return: message content
-    :raises NotFoundException: if memory or message not found
+    :param memory_id: 记忆库 ID
+    :param message_id: 消息 ID
+    :return: 消息内容
+    :raises NotFoundException: 当记忆库或消息不存在时抛出
     """
     memory = _require_memory_access(memory_id)
 

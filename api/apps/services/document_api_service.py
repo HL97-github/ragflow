@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+文档接口服务辅助函数
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块集中封装“文档更新”场景下常用的服务层辅助函数，例如重命名文档、
+  修改切块方式、重置重解析状态、映射接口返回字段，以及校验可修改字段。
+
+【在项目中的角色】
+  - 作为 REST API 与底层 `DocumentService` 之间的轻量桥接层。
+  - 把文档更新时常见的重复逻辑收敛成可复用函数。
+  - 统一索引、解析状态、返回字段名等细节处理。
+
+【几个初学者需要知道的概念】
+  - 文档重解析：当切块方式或解析配置变化后，需要清空旧结果并重新入库。
+  - 文档索引：除了数据库记录，还会同步到检索索引中。
+  - API 字段映射：内部字段名与外部接口字段名不一定一致。
+
+【谁调用它？】
+  - `api/apps/restful_apis/` 下与文档管理相关的接口模块。
+  - 其他需要复用文档更新逻辑的服务层代码。
+================================================================================
+"""
+
 import logging
 
 from api.db.services.document_service import DocumentService
@@ -28,10 +53,11 @@ from rag.nlp import rag_tokenizer, search
 
 def update_document_name_only(document_id, req_doc_name):
     """
-    Update document name only (without validation).
-    :param document_id: id (string) of the document
-    :param req_doc_name: new name (string) from request for the document
-    :return: None if all are good; otherwise returns the error message in the JSON format
+    仅更新文档名称，不做额外校验。
+
+    :param document_id: 文档 ID
+    :param req_doc_name: 请求里传入的新文档名
+    :return: 成功时返回 `None`，失败时返回 JSON 错误结果
     """
     if not DocumentService.update_by_id(document_id, {"name": req_doc_name}):
         return get_error_data_result(message="Database error (Document rename)!")
@@ -41,7 +67,7 @@ def update_document_name_only(document_id, req_doc_name):
         e, file = FileService.get_by_id(informs[0].file_id)
         if e and file:
             FileService.update_by_id(file.id, {"name": req_doc_name})
-    # Add logic to update index - refer to rename method in document_app.py
+    # 同步更新检索索引中的标题字段，避免名称改了但搜索结果仍是旧值。
     tenant_id = DocumentService.get_tenant_id(document_id)
     title_tks = rag_tokenizer.tokenize(req_doc_name)
     es_body = {
@@ -64,28 +90,26 @@ def update_document_name_only(document_id, req_doc_name):
 
 def update_chunk_method(req, doc, tenant_id):
     """
-    Update chunk method only (without validation).
+    仅更新文档切块方式，不做额外校验。
 
-    Updates the chunk method and parser configuration for a document,
-    and resets the document's progress if the chunk method changes.
-    Also clears existing chunks from the document store if the method changes.
+    当切块方式变化时，会重置文档解析进度并清理旧切块；如果解析器没变但之前
+    走的是 pipeline 流程，也会清空旧 pipeline，切回直接解析路径。
 
     Args:
-        req: The request dictionary containing chunk_method and parser_config.
-        doc: The document model from the database.
-        tenant_id: The tenant ID for the document store.
+        req: 包含 `chunk_method` 和 `parser_config` 的请求字典。
+        doc: 数据库中的文档对象。
+        tenant_id: 当前租户 ID，用于定位文档索引。
 
     Returns:
-        None if successful, or an error result dictionary if failed.
+        成功时返回 `None`，失败时返回错误结果字典。
     """
     if doc.parser_id.lower() != req["chunk_method"].lower():
-        # if chunk method changed, reset document for reparse
+        # 切块方式变了，必须重置文档并触发重新解析。
         result = reset_document_for_reparse(doc, tenant_id, parser_id=req["chunk_method"], pipeline_id="")
         if result:
             return result
     elif doc.pipeline_id:
-        # An explicit chunk method selects the direct parser path. Clear the
-        # previous pipeline even when the parser method itself is unchanged.
+        # 显式指定 chunk_method 代表走直接解析器路径，即使方法名没变也要清空旧 pipeline。
         result = reset_document_for_reparse(doc, tenant_id, pipeline_id="")
         if result:
             return result
@@ -97,22 +121,22 @@ def update_chunk_method(req, doc, tenant_id):
 
 def reset_document_for_reparse(doc, tenant_id, parser_id=None, pipeline_id=None):
     """
-    Reset document for reparsing.
+    重置文档状态，为重新解析做准备。
 
-    Updates the parser_id and/or pipeline_id for a document, resets its progress,
-    clears existing chunks from the document store, and removes chunk images.
+    这个函数会按需更新 `parser_id` / `pipeline_id`，清空解析进度、删除旧切块，
+    并移除切块过程中生成的图片资源。
 
     Args:
-        doc: The document model from the database.
-        tenant_id: The tenant ID for the document store.
-        parser_id: Optional new parser_id (chunk method). If None, keeps existing.
-        pipeline_id: Optional new pipeline_id. If None, keeps existing.
+        doc: 数据库中的文档对象。
+        tenant_id: 当前租户 ID，用于定位文档索引。
+        parser_id: 可选的新解析器 ID；为 `None` 时保留原值。
+        pipeline_id: 可选的新 pipeline ID；为 `None` 时保留原值。
 
     Returns:
-        None if successful, or an error result dictionary if failed.
+        成功时返回 `None`，失败时返回错误结果字典。
     """
 
-    # Build update fields
+    # 先构造需要回写到数据库的基础字段。
     update_fields = {
         "progress": 0,
         "progress_msg": "",
@@ -123,14 +147,13 @@ def reset_document_for_reparse(doc, tenant_id, parser_id=None, pipeline_id=None)
     if pipeline_id is not None:
         update_fields["pipeline_id"] = pipeline_id
 
-    # Update document
+    # 更新文档主记录。
     e = DocumentService.update_by_id(doc.id, update_fields)
     if not e:
         return get_error_data_result(message="Document not found!")
 
-    # Update document statistics before deleting all document rows. Pipeline
-    # compilation rows may exist even when token_num is zero, so the doc-store
-    # cleanup must not be gated by the document counters.
+    # 删除索引数据前，先把文档统计量回滚。注意即使 token_num 为 0，也可能仍有
+    # pipeline 编译结果，所以索引清理不能只靠计数器判断。
     if doc.token_num > 0:
         try:
             e = DocumentService.increment_chunk_num(
@@ -146,7 +169,7 @@ def reset_document_for_reparse(doc, tenant_id, parser_id=None, pipeline_id=None)
             return get_error_data_result(message="Document not found!")
     settings.docStoreConn.delete({"doc_id": doc.id}, search.index_name(tenant_id), doc.kb_id)
 
-    # Delete chunk images
+    # 清理切块附带生成的图片资源。
     try:
         DocumentService.delete_chunk_images(doc, tenant_id)
     except Exception as e:
@@ -157,18 +180,17 @@ def reset_document_for_reparse(doc, tenant_id, parser_id=None, pipeline_id=None)
 
 def update_document_status_only(status: int, doc, kb):
     """
-    Update document status only (without validation).
+    仅更新文档启用状态，不做额外校验。
 
-    Updates the enabled/disabled status of a document and updates
-    the corresponding index in the document store.
+    除了更新数据库中的 `status`，还会同步更新索引里的可用标记。
 
     Args:
-        status: The new status value (0 for disabled, 1 for enabled).
-        doc: The document model from the database.
-        kb: The knowledge base model.
+        status: 新状态值，`0` 表示禁用，`1` 表示启用。
+        doc: 数据库中的文档对象。
+        kb: 所属知识库对象。
 
     Returns:
-        None if successful, or an error result dictionary if failed.
+        成功时返回 `None`，失败时返回错误结果字典。
     """
     if doc.status is None or (int(doc.status) != status):
         try:
@@ -187,33 +209,31 @@ def update_document_status_only(status: int, doc, kb):
 
 def validate_document_update_fields(update_doc_req: UpdateDocumentReq, doc, req):
     """
-    Validate document update fields in a single method.
+    统一校验文档更新请求中的关键字段。
 
-    Performs comprehensive validation of all document update fields,
-    including immutable fields, document name, and chunk method.
+    会依次检查不可修改字段、文档名称冲突，以及切块方式是否合法。
 
     Args:
-        update_doc_req: The validated update document request.
-        doc: The document model from the database.
-        req: The original request dictionary.
+        update_doc_req: 已经过基础结构校验的请求对象。
+        doc: 数据库中的文档对象。
+        req: 原始请求字典。
 
     Returns:
-        A tuple of (error_message, error_code) if validation fails,
-        or (None, None) if validation passes.
+        校验失败时返回 `(错误信息, 错误码)`，通过时返回 `(None, None)`。
     """
-    # Validate immutable fields
+    # 先检查不允许修改的字段。
     error_msg, error_code = validation_utils.validate_immutable_fields(update_doc_req, doc)
     if error_msg:
         return error_msg, error_code
 
-    # Validate document name if present
+    # 如果请求里带了新名称，再检查名称是否合法且是否冲突。
     if "name" in req and req["name"] != doc.name:
         docs_from_name = DocumentService.query(name=req["name"], kb_id=doc.kb_id)
         error_msg, error_code = validation_utils.validate_document_name(req["name"], doc, docs_from_name)
         if error_msg:
             return error_msg, error_code
 
-    # Validate chunk method if present
+    # 如果显式修改切块方式，也要校验该方法是否可用。
     if "chunk_method" in req:
         error_msg, error_code = validation_utils.validate_chunk_method(doc, req["chunk_method"])
         if error_msg:
@@ -224,16 +244,15 @@ def validate_document_update_fields(update_doc_req: UpdateDocumentReq, doc, req)
 
 def map_doc_keys(doc):
     """
-    Rename document keys to match API response format.
+    把文档字段名转换为外部 API 使用的格式。
 
-    Converts internal document model field names to the external API
-    response field names (e.g., 'chunk_num' -> 'chunk_count').
+    例如内部的 `chunk_num` 会映射成接口返回中的 `chunk_count`。
 
     Args:
-        doc: The document model from the database.
+        doc: 数据库中的文档对象。
 
     Returns:
-        A dictionary with renamed keys for API response.
+        一个适合接口返回的字段字典。
     """
     renamed_doc = _process_key_mappings(doc)
     if "run" in renamed_doc.keys():
@@ -243,19 +262,16 @@ def map_doc_keys(doc):
 
 def map_doc_keys_with_run_status(doc, run_status):
     """
-    Map document keys to match API response format.
+    映射文档字段，并显式指定返回中的运行状态。
 
-    Converts internal document model field names to the external API
-    response field names (e.g., 'chunk_num' -> 'chunk_count').
+    内部字段名会先转换成接口字段名，再把 `run` 映射成对外可读的状态值。
 
     Args:
-        doc: The document model from the database OR a dictionary.
-        run_status: Optional explicit run status value. If not provided:
-            - If doc has 'run' field, it will be mapped using run_mapping
-            - Otherwise, 'run' will be set to 'UNSTART' (for new uploads)
+        doc: 数据库中的文档对象，或已经转成字典的文档数据。
+        run_status: 显式指定的运行状态值；若为空，会回落到默认未开始状态。
 
     Returns:
-        A dictionary with renamed keys for API response.
+        一个适合接口返回的字段字典。
     """
     renamed_doc = _process_key_mappings(doc)
     renamed_doc = _process_run_mapping(renamed_doc, run_status)
@@ -264,16 +280,15 @@ def map_doc_keys_with_run_status(doc, run_status):
 
 def _process_key_mappings(doc):
     """
-    Map document keys to match API response format.
+    执行文档字段名的基础映射。
 
-    Converts internal document model field names to the external API
-    response field names (e.g., 'chunk_num' -> 'chunk_count').
+    这个函数只负责把内部命名改成外部接口命名，不处理运行状态。
 
     Args:
-        doc: The document model from the database OR a dictionary.
+        doc: 数据库中的文档对象，或普通字典。
 
     Returns:
-        A dictionary with renamed keys for API response.
+        映射后的字典。
     """
     key_mapping = {
         "chunk_num": "chunk_count",
@@ -282,7 +297,7 @@ def _process_key_mappings(doc):
         "parser_id": "chunk_method",
     }
 
-    # Handle both dict and model input
+    # 同时兼容 ORM 对象和普通字典两种输入。
     items = doc.to_dict().items() if hasattr(doc, "to_dict") else doc.items()
 
     renamed_doc = {}
@@ -294,16 +309,14 @@ def _process_key_mappings(doc):
 
 def _process_run_mapping(doc, run_status):
     """
-    Map document keys to match API response format.
+    把内部运行状态码转换成接口返回的文本状态。
 
     Args:
-        doc: The document model from the database OR a dictionary.
-        run_status: Optional explicit run status value.
-        If provided, 'run' field of doc will be set to run_status.
-        If not provided, 'run' will be set to 'UNSTART' (for new uploads)
+        doc: 数据库中的文档对象，或普通字典。
+        run_status: 可选的运行状态值；若为空则默认映射成 `UNSTART`。
 
     Returns:
-        A dictionary with renamed keys for API response.
+        填好 `run` 字段后的字典。
     """
     run_mapping = {
         "0": "UNSTART",
@@ -313,7 +326,7 @@ def _process_run_mapping(doc, run_status):
         "4": "FAIL",
     }
 
-    # Handle run field
+    # 没有合法状态值时，默认按“未开始”处理。
     if run_status is None or run_status not in run_mapping.keys():
         run_status = "0"
 

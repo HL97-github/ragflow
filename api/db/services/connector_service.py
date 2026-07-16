@@ -90,7 +90,7 @@ class ConnectorService(CommonService):
     @classmethod
     @DB.connection_context()
     def accessible(cls, connector_id: str, user_id: str) -> bool:
-        """Return whether the user can access the connector's tenant."""
+        """返回该用户是否有权限访问连接器所属租户。"""
         e, connector = cls.get_by_id(connector_id)
         if not e:
             LOGGER.warning("connector access denied: connector not found connector_id=%s user_id=%s", connector_id, user_id)
@@ -291,8 +291,8 @@ class SyncLogsService(CommonService):
         return [
             task
             for task in tasks
-            # Prune is opt-in at the connector config level; keep the scheduler
-            # blind to prune_freq until the flag is enabled.
+            # Prune 需要在连接器配置层显式开启；在开关未启用前，
+            # 调度器应忽略 prune_freq。
             if bool((task.get("config") or {}).get("sync_deleted_files")) and int(task.get("prune_freq") or 0) > 0
         ]
 
@@ -418,7 +418,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def increase_docs(cls, id, max_update, doc_num, err_msg="", error_count=0):
-        # Keep sync monotonic.
+        # 保持同步计数单调递增。
         cls.model.update(
             new_docs_indexed=cls.model.new_docs_indexed + doc_num,
             total_docs_indexed=cls.model.total_docs_indexed + doc_num,
@@ -470,7 +470,7 @@ class SyncLogsService(CommonService):
         err, doc_blob_pairs = FileService.upload_document(kb, files, tenant_id, src)
         errs.extend(err)
 
-        # Create a mapping from filename to metadata for later use
+        # 建立 filename 到 metadata 的映射，供后续写回元数据使用
         metadata_map = {}
         for d in docs:
             if d.get("metadata"):
@@ -481,7 +481,7 @@ class SyncLogsService(CommonService):
         for doc, _ in doc_blob_pairs:
             doc_ids.append(doc["id"])
 
-            # Set metadata if available for this document
+            # 如果该文档带有 metadata，则同步写入元数据
             if doc["name"] in metadata_map:
                 DocMetadataService.update_document_metadata(doc["id"], metadata_map[doc["name"]])
 
@@ -530,7 +530,7 @@ class Connector2KbService(CommonService):
             if not e:
                 continue
             # SyncLogsService.filter_delete([SyncLogs.connector_id==conn_id, SyncLogs.kb_id==kb_id])
-            # Do not delete docs while unlinking.
+            # 解绑时不要删除文档。
             SyncLogsService.filter_update([SyncLogs.connector_id == conn_id, SyncLogs.kb_id == kb_id, SyncLogs.status.in_([TaskStatus.SCHEDULE, TaskStatus.RUNNING])], {"status": TaskStatus.CANCEL})
             # docs = DocumentService.query(source_type=f"{conn.source}/{conn.id}")
             # err = FileService.delete_docs([d.id for d in docs], tenant_id)

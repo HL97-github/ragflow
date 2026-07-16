@@ -1,3 +1,24 @@
+"""
+================================================================================
+提供 Bitbucket Connector 的请求、分页、重试、限流和 Pull Request 到标准 `Document` 的转换工具。
+================================================================================
+
+【这个文件是干什么的？】
+  提供 Bitbucket Connector 的请求、分页、重试、限流和 Pull Request 到标准 `Document` 的转换工具。
+
+【在项目中的角色】
+  它承接 Bitbucket Cloud API 的细节，把主 Connector 关注点收敛到业务流程上。
+
+【几个初学者需要知道的概念】
+  - Bitbucket 分页结果通常通过 `next` 串起多页。
+  - Pull Request 最终也要被转换成统一的 `Document` 结构。
+  - 429 和 5xx 更适合重试，普通 4xx 通常属于非重试错误。
+
+【谁调用它？】
+  Bitbucket Connector 及其 slim/full 抓取流程。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import time
@@ -17,7 +38,7 @@ from common.data_source.utils import sanitize_filename
 from common.data_source.models import BasicExpertInfo, Document
 from common.data_source.cross_connector_utils.retry_wrapper import retry_builder
 
-# Fields requested from Bitbucket PR list endpoint to ensure rich PR data
+# 从 Bitbucket PR 列表接口请求的字段，确保能拿到较完整的 PR 信息。
 PR_LIST_RESPONSE_FIELDS: str = ",".join(
     [
         "next",
@@ -48,7 +69,7 @@ PR_LIST_RESPONSE_FIELDS: str = ",".join(
     ]
 )
 
-# Minimal fields for slim retrieval (IDs only)
+# 轻量抓取时使用的最小字段集合（只取 ID 等必要信息）。
 SLIM_PR_LIST_RESPONSE_FIELDS: str = ",".join(
     [
         "next",
@@ -59,7 +80,7 @@ SLIM_PR_LIST_RESPONSE_FIELDS: str = ",".join(
 )
 
 
-# Minimal fields for repository list calls
+# 仓库列表调用时使用的最小字段集合。
 REPO_LIST_RESPONSE_FIELDS: str = ",".join(
     [
         "next",
@@ -89,7 +110,7 @@ class BitbucketNonRetriableError(Exception):
 )
 @rate_limit_builder(max_calls=60, period=60)
 def bitbucket_get(client: httpx.Client, url: str, params: dict[str, Any] | None = None) -> httpx.Response:
-    """Perform a GET against Bitbucket with retry and rate limiting.
+    """对 Bitbucket 执行带重试和限流的 GET 请求。
 
     Retries on 429 and 5xx responses, and on transport errors. Honors
     `Retry-After` header for 429 when present by sleeping before retrying.
@@ -97,7 +118,7 @@ def bitbucket_get(client: httpx.Client, url: str, params: dict[str, Any] | None 
     try:
         response = client.get(url, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
     except httpx.RequestError:
-        # Allow retry_builder to handle retries of transport errors
+        # 交给 `retry_builder` 处理传输层错误的重试。
         raise
 
     try:
@@ -116,14 +137,14 @@ def bitbucket_get(client: httpx.Client, url: str, params: dict[str, Any] | None 
             raise BitbucketRetriableError(f"Bitbucket server error: {status}") from e
         if status is not None and 400 <= status < 500:
             raise BitbucketNonRetriableError(f"Bitbucket client error: {status}") from e
-        # Unknown status, propagate
+        # 未知状态码，直接向上抛出。
         raise
 
     return response
 
 
 def build_auth_client(email: str, api_token: str) -> httpx.Client:
-    """Create an authenticated httpx client for Bitbucket Cloud API."""
+    """为 Bitbucket Cloud API 创建带认证的 `httpx` 客户端。"""
     return httpx.Client(auth=(email, api_token), http2=True)
 
 
@@ -134,7 +155,7 @@ def paginate(
     start_url: str | None = None,
     on_page: Callable[[str | None], None] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Iterate over paginated Bitbucket API responses yielding individual values.
+    """遍历 Bitbucket 分页响应，并逐条产出其中的 `values` 项。
 
     Args:
         client: Authenticated HTTP client.
@@ -161,12 +182,12 @@ def paginate(
 
 
 def list_repositories(client: httpx.Client, workspace: str, project_key: str | None = None) -> Iterator[dict[str, Any]]:
-    """List repositories in a workspace, optionally filtered by project key."""
+    """列出某个 workspace 下的仓库，可按 project key 过滤。"""
     base_url = f"https://api.bitbucket.org/2.0/repositories/{workspace}"
     params: dict[str, Any] = {
         "fields": REPO_LIST_RESPONSE_FIELDS,
         "pagelen": 100,
-        # Ensure deterministic ordering
+        # 保证返回顺序稳定。
         "sort": "full_name",
     }
     if project_key:
@@ -175,7 +196,7 @@ def list_repositories(client: httpx.Client, workspace: str, project_key: str | N
 
 
 def map_pr_to_document(pr: dict[str, Any], workspace: str, repo_slug: str) -> Document:
-    """Map a Bitbucket pull request JSON to Onyx Document."""
+    """把 Bitbucket Pull Request 的 JSON 映射成标准 `Document`。"""
     pr_id = pr["id"]
     title = pr.get("title") or f"PR {pr_id}"
     description = pr.get("description") or ""
@@ -202,13 +223,13 @@ def map_pr_to_document(pr: dict[str, Any], workspace: str, repo_slug: str) -> Do
             display_name=_get_user_name(author),
         )
 
-    # secondary_owners = [
+    # `secondary_owners` 的构造逻辑暂时保留为注释：
     #     BasicExpertInfo(display_name=_get_user_name(r)) for r in reviewers
     # ] or None
 
     reviewer_names = [_get_user_name(r) for r in reviewers]
 
-    # Create a concise summary of key PR info
+    # 生成一段精简的 PR 关键信息摘要。
     created_date = created_on.split("T")[0] if created_on else "N/A"
     updated_date = updated_on.split("T")[0] if updated_on else "N/A"
     content_text = f"Pull Request Information:\n- Pull Request ID: {pr_id}\n- Title: {title}\n- State: {state or 'N/A'} {'(Draft)' if draft else ''}\n"

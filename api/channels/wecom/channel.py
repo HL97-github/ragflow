@@ -1,3 +1,28 @@
+"""
+================================================================================
+企微渠道适配器（把企业微信消息桥接到 RAGFlow 助手）
+================================================================================
+
+【这个文件是干什么的？】
+  实现企业微信渠道的两种接入方式：短连接 webhook 回调模式，以及 AI 机器人
+  WebSocket 模式。它负责验签、解密、接收文本消息、维护访问令牌或长连接状态，
+  再把消息归一成 `IncomingMessage` 送进 RAGFlow，并把回答回发到企微。
+
+【在项目中的角色】
+  - 它是统一 `Channel` 抽象在企业微信平台上的实现。
+  - 上层 `bootstrap.py` 只关心“有一条企微消息来了”和“需要回一条消息出去”，平台协议细节都在这里。
+
+【几个初学者需要知道的概念】
+  - webhook 模式：企微通过加密回调请求把消息推给服务端，需要验签和解密。
+  - WebSocket 模式：企微 AI 机器人通过长连接实时推送消息与事件，并支持主动回发。
+  - access_token：调用企微 HTTP API 时的访问令牌，需要缓存并在过期前刷新。
+
+【谁调用它？】
+  - `api.channels.wecom.__init__` 导入本模块后，会把 `_build` 注册进渠道注册表。
+  - `api.channels.bootstrap` 会创建 `WeComChannel`，并在收到消息后把它桥接到 RAGFlow 助手。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import asyncio
@@ -37,7 +62,7 @@ class WeComAccount:
 
 
 class _SharedWebhookServer:
-    """Single aiohttp server shared by all WeComChannel instances."""
+    """所有 `WeComChannel` 实例共享的单个 aiohttp webhook 服务。"""
 
     def __init__(self, host: str, port: int) -> None:
         self.host = host
@@ -81,7 +106,7 @@ class _SharedWebhookServer:
             timestamp = request.query.get("timestamp", "")
             nonce = request.query.get("nonce", "")
 
-            # GET = URL verification on first save in the WeCom admin console.
+            # GET 用于企微管理后台首次保存回调地址时的 URL 校验。
             if request.method == "GET":
                 echo_str = request.query.get("echostr", "")
                 try:
@@ -90,7 +115,7 @@ class _SharedWebhookServer:
                 except InvalidSignatureException:
                     return web.Response(status=403, text="bad signature")
 
-            # POST = encrypted inbound event.
+            # POST 才是真正的加密入站事件回调。
             body = await request.text()
             try:
                 xml = channel.crypto.decrypt_message(body, signature, timestamp, nonce)
@@ -108,7 +133,7 @@ class _SharedWebhookServer:
                 LOGGER.error("[wecom:%s] handler error", account_id, exc_info=True)
         except Exception:
             LOGGER.error("[wecom:%s] inbound request handling error", account_id, exc_info=True)
-        # Empty 200 OK tells WeCom we accepted the event.
+        # 返回空的 200 OK，表示这条企微事件已经被成功接收。
         return web.Response(text="")
 
 
@@ -242,7 +267,7 @@ class WeComChannel(Channel):
             )
 
     async def handle_decrypted_message(self, msg) -> None:
-        # Short-connection webhook mode.
+        # 处理短连接 webhook 模式下、已解密完成的消息。
         try:
             if getattr(msg, "type", "") != "text":
                 return
@@ -432,7 +457,7 @@ class WeComChannel(Channel):
             if self._ws is not None and not self._ws.closed:
                 await self._ws.close()
             return
-        # Other events are accepted but do not trigger the RAG handler.
+        # 其他事件只记录并接受，不会触发 RAG 对话处理链路。
 
     async def _get_access_token(self) -> str:
         async with self._access_token_lock:
@@ -449,7 +474,7 @@ class WeComChannel(Channel):
             if data.get("errcode", 0) != 0 or "access_token" not in data:
                 raise RuntimeError(f"wecom gettoken failed: {data}")
             self._access_token = data["access_token"]
-            # 60s safety margin against clock skew / in-flight calls.
+            # 预留 60 秒安全边界，避免时钟偏差或飞行中的请求撞到过期令牌。
             self._access_token_expires_at = now + int(data.get("expires_in", 7200)) - 60
             return self._access_token
 
@@ -487,7 +512,7 @@ class WeComChannel(Channel):
             return
 
         if data.get("errcode", 0) != 0:
-            # 40014 / 42001 = access_token expired or invalid; drop cache.
+            # 40014 / 42001 表示 access_token 失效或无效；清掉缓存以便下次重取。
             if data.get("errcode") in (40014, 42001):
                 self._access_token = None
                 self._access_token_expires_at = 0.0
@@ -542,8 +567,8 @@ def _build(account_id: str, cfg: dict) -> Channel:
             agent_id = int(cfg["agent_id"])
         except (TypeError, ValueError) as err:
             raise ValueError(f"wecom account '{account_id}' agent_id must be int: {err}") from err
-        # WeCom EncodingAESKey is always 43 characters; reject placeholders early so
-        # the failure is a clear message instead of a base64 "Incorrect padding" error.
+        # 企业微信的 EncodingAESKey 固定为 43 个字符；这里尽早拦截占位值，
+        # 避免后面只抛出一个不直观的 base64 "Incorrect padding" 错误。
         aes_key = str(cfg["aes_key"])
         if len(aes_key) != 43:
             raise ValueError(f"wecom account '{account_id}' aes_key (EncodingAESKey) must be 43 characters, got {len(aes_key)}")

@@ -1,3 +1,28 @@
+"""
+================================================================================
+Discord 渠道适配器（把 Discord 消息桥接到 RAGFlow 助手）
+================================================================================
+
+【这个文件是干什么的？】
+  实现 Discord 机器人的具体接入：连接 Discord 网关、接收频道/私聊消息、过滤机器人自己
+  发出的内容，把消息归一为统一 `IncomingMessage`，再把 RAGFlow 生成的回答回发到
+  对应频道或私聊中。
+
+【在项目中的角色】
+  - 它是统一 `Channel` 抽象在 Discord 平台上的实现。
+  - 上层渠道运行时只负责生命周期管理和对话桥接，Discord SDK 的细节都封装在这里。
+
+【几个初学者需要知道的概念】
+  - 网关事件：Discord 机器人通过长连接接收消息事件，而不是自己开 HTTP webhook。
+  - Intent：Discord 用来控制机器人能看到哪些事件；某些能力需要在开发者后台额外开启。
+  - 归一化：Discord 的频道、线程、私聊会先被转换成统一 chat_type/chat_id，方便后续复用。
+
+【谁调用它？】
+  - `api.channels.discord.__init__` 导入本模块后，会把 `_build` 注册进渠道注册表。
+  - `api.channels.bootstrap` 会创建 `DiscordChannel` 并把统一消息处理器挂到它上面。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import asyncio
@@ -37,8 +62,8 @@ class DiscordChannel(Channel):
         self.account = account
         self.account_id = account.account_id
         intents = discord.Intents.default()
-        # Message Content is a privileged intent; must also be enabled in the
-        # Developer Portal under the application's Bot page.
+        # `message_content` 属于受限 intent；除了代码里打开，还要在 Discord 开发者后台
+        # 的 Bot 配置页中手动启用，否则机器人收不到文本内容。
         intents.message_content = True
         self._client = discord.Client(intents=intents)
         self._run_task: Optional[asyncio.Task] = None

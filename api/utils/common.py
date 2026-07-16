@@ -47,7 +47,7 @@ def bytes_to_string(byte):
     return byte.decode(encoding="utf-8")
 
 
-# 128 bit = 32 character
+# 128 位摘要等于 32 个十六进制字符
 def hash128(data: str) -> str:
     """计算字符串的 xxHash128，返回 32 位十六进制摘要。"""
     return xxhash.xxh128(data).hexdigest()

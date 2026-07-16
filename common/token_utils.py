@@ -14,18 +14,43 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+Token 统计工具（编码缓存、调用聚合、文本截断）
+================================================================================
+
+【这个文件是干什么的？】
+  负责初始化 `tiktoken` 编码缓存、统计一次运行过程中的 token 使用量，
+  并提供从响应中提取 token 数、按 token 截断字符串等能力。
+
+【在项目中的角色】
+  - 是 LLM 调用层的公共记账工具。
+  - 不同组件发出的模型请求，最终都可以汇总到同一个 run 级 token 统计里。
+
+【几个初学者需要知道的概念】
+  - token 不是字符数；一个词、一个子词甚至一个符号都可能对应不同 token 数。
+  - `ContextVar` 很适合挂载“当前这次运行的 token 统计桶”。
+  - `cl100k_base` 是 OpenAI 常见模型使用的一套编码表。
+
+【谁调用它？】
+  - LLMBundle、Agent 运行流程、需要统计模型消耗或按 token 截断文本的模块。
+================================================================================
+"""
+
 import contextvars
 import hashlib
 import logging
 import os
 import shutil
 import threading
+
 import tiktoken
 
 from common.file_utils import get_project_base_directory
 
 
 def _ensure_tiktoken_cache() -> str:
+    """确保 `tiktoken` 本地缓存目录可用，并预热默认编码文件。"""
     cache_dir = get_project_base_directory()
     os.environ["TIKTOKEN_CACHE_DIR"] = cache_dir
 
@@ -41,34 +66,28 @@ def _ensure_tiktoken_cache() -> str:
 
 tiktoken_cache_dir = _ensure_tiktoken_cache()
 os.environ["TIKTOKEN_CACHE_DIR"] = tiktoken_cache_dir
-# encoder = tiktoken.encoding_for_model("gpt-3.5-turbo")
+# 统一使用 cl100k_base 编码，避免不同调用点各自初始化。
 encoder = tiktoken.get_encoding("cl100k_base")
 
 
-# Per-run token usage sink. An agent run (Canvas.run) installs a mutable dict here
-# at the start of each turn; every LLMBundle chat call adds its provider-reported
-# usage to it. This is the single chokepoint that aggregates token usage across all
-# LLM calls in a run (query rewriting, cross-language translation, tool reasoning,
-# and the final streamed answer) regardless of which component or helper issued the
-# call. Default None means "not inside a tracked run" and callers must no-op.
+# 每次 run 的 token 使用量汇总器。Canvas.run 会在每个 turn 开始时安装一个可变 dict，
+# 后续所有 LLM 调用都把 usage 叠加到这里；默认 None 表示当前不在受跟踪的 run 内。
 token_usage_sink: contextvars.ContextVar = contextvars.ContextVar("ragflow_token_usage_sink", default=None)
 
-# Per-run Langfuse correlating attributes (e.g. {"session_id": ..., "user_id": ...}).
-# Installed by Canvas.run so RAGFlow's own Langfuse generations can be grouped by
-# session and user even though the agent's LLMBundles are created without them.
+# 每次 run 的 Langfuse 关联属性，例如 {"session_id": ..., "user_id": ...}。
+# 这样即使底层 LLMBundle 初始化时没有这些字段，也能把多个 generation 归并到同一会话。
 langfuse_run_attrs: contextvars.ContextVar = contextvars.ContextVar("ragflow_langfuse_run_attrs", default=None)
 
 
-# Guards sink mutations: concurrent tool calls (asyncio.gather + thread_pool_exec,
-# which copies the context so worker threads share the same sink dict) can otherwise
-# race on the read-modify-write of the counters.
+# 并发调用时多个线程 / 协程可能共享同一个 sink dict，所以更新计数前要加锁。
 _sink_lock = threading.Lock()
 
 
 def record_run_token_usage(prompt_tokens: int = 0, completion_tokens: int = 0, total_tokens: int = 0) -> None:
-    """Add a single LLM call's token usage to the active run sink, if any.
+    """
+    把一次 LLM 调用的 token 使用量累计到当前 run 级统计桶中。
 
-    Safe to call from anywhere: when no run sink is installed it does nothing.
+    如果当前没有安装 sink，则静默跳过。
     """
     sink = token_usage_sink.get()
     if sink is None:
@@ -80,16 +99,15 @@ def record_run_token_usage(prompt_tokens: int = 0, completion_tokens: int = 0, t
             sink["total_tokens"] += int(total_tokens or 0)
             sink["calls"] += 1
     except Exception:
-        # Never let usage bookkeeping break a request; log at debug so a malformed
-        # sink or token value is still traceable without adding noise.
+        # 记账不能影响主流程，只在 debug 日志里保留线索。
         logging.debug("Failed to record run token usage", exc_info=True)
 
 
 def usage_from_response(resp) -> dict:
-    """Extract a {prompt_tokens, completion_tokens, total_tokens} split from an LLM response.
+    """
+    从 LLM 响应对象中提取 `{prompt_tokens, completion_tokens, total_tokens}`。
 
-    Handles OpenAI/OpenRouter-style ``resp.usage`` objects and dict variants. Missing
-    fields default to 0; ``total_tokens`` falls back to prompt+completion when absent.
+    兼容对象风格和字典风格的 `usage` 结构；缺失字段时默认回退为 0。
     """
     out = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     if resp is None:
@@ -124,7 +142,7 @@ def usage_from_response(resp) -> dict:
 
 
 def num_tokens_from_string(string: str) -> int:
-    """Returns the number of tokens in a text string."""
+    """返回一段文本在当前编码器下对应的 token 数。"""
     try:
         code_list = encoder.encode(string)
         return len(code_list)
@@ -134,10 +152,9 @@ def num_tokens_from_string(string: str) -> int:
 
 def total_token_count_from_response(resp):
     """
-    Extract token count from LLM response in various formats.
+    从不同 provider 风格的响应结构中尽量提取总 token 数。
 
-    Handles None responses and different response structures from various LLM providers.
-    Returns 0 if token count cannot be determined.
+    这是一个宽松兜底函数；拿不到时返回 0。
     """
     if resp is None:
         return 0
@@ -181,5 +198,5 @@ def total_token_count_from_response(resp):
 
 
 def truncate(string: str, max_len: int) -> str:
-    """Returns truncated text if the length of text exceed max_len."""
+    """按 token 数截断文本，而不是按字符数硬截。"""
     return encoder.decode(encoder.encode(string)[:max_len])

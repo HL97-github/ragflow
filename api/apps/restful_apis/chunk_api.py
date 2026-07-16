@@ -19,17 +19,23 @@
 Chunk（文档分块）REST API
 ================================================================================
 
-【本模块管什么？】
-  管理知识库中文档的「分块」（Chunk）：列表、查看、新增、修改、删除、批量操作。
-  分块是 RAG 检索的最小单元，通常由文档解析任务自动生成，也可手动编辑。
+【这个文件是干什么的？】
+  提供知识库文档分块的查询、编辑、删除、检索增强和结构图查看接口，覆盖手动维护 Chunk 与解析后结果查看两类场景。
 
-【URL 前缀】
-  完整路径：/api/v1/datasets/<dataset_id>/documents/<document_id>/chunks/...
+【在项目中的角色】
+  - 连接文档解析结果与前端分块编辑页，是知识库内容精修的重要接口层。
+  - 负责把内部文档/向量字段映射成对外更稳定的 REST 返回结构。
 
-【阅读建议】
-  Chunk 类用 Pydantic 校验字段；_map_doc 将内部字段名映射为 API 对外名称。
+【几个初学者需要知道的概念】
+  - Chunk：RAG 检索时最小的文本单元，通常由文档解析自动切分得到。
+  - Parser Config：文档解析器配置，会影响分块、元数据和结构化抽取结果。
+  - Structure Graph：从文档中抽出的实体与关系结构，常用于图谱或结构化展示。
+
+【谁调用它？】
+  - 文档详情页、Chunk 编辑页，以及知识库管理相关前端功能。
 ================================================================================
 """
+
 import base64
 import binascii
 import datetime
@@ -133,7 +139,7 @@ class Chunk(BaseModel):
 
 
 def _map_doc(doc):
-    """将文档数据库字段名映射为 REST API 对外字段名（如 kb_id→dataset_id）。"""
+    """将文档数据库字段名映射为 REST API 对外字段名（如 `kb_id -> dataset_id`）。"""
     key_mapping = {
         "chunk_num": "chunk_count",
         "kb_id": "dataset_id",
@@ -577,15 +583,15 @@ async def get_chunk(tenant_id, dataset_id, document_id, chunk_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def get_document_structure_graph(tenant_id, dataset_id, document_id):
-    """Return per-template structure graphs for a document.
+    """返回文档按模板拆分后的结构图结果。
 
-    Response shape::
+    返回结构形如::
 
         {
           "templates": [
             {
               "template_id": "<id> | 'legacy:<compile_kwd>'",
-              "template_name": "<display name>",
+              "template_name": "<展示名>",
               "kind": "list | set | hypergraph | timeline | page_index | …",
               "entities": [...],
               "relations": [...]
@@ -594,10 +600,9 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
           ]
         }
 
-    Rows that pre-date the ``compilation_template_ids`` stamp are surfaced
-    under a synthetic ``legacy:<compile_kwd>`` bucket so an in-flight
-    migration doesn't drop their data on the floor. Empty templates
-    (zero entities AND zero relations) are filtered out.
+    那些早于 `compilation_template_ids` 打点上线之前产生的数据，会被挂到一个
+    人工构造的 `legacy:<compile_kwd>` 桶里，避免迁移过程中把旧数据直接丢掉。
+    空模板（实体数和关系数都为 0）会被过滤掉。
     """
     from rag.nlp import search
     from api.db.services.compilation_template_group_service import CompilationTemplateGroupService
@@ -611,10 +616,10 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
     if not docs:
         return get_error_data_result(message=f"You don't own the document {document_id}.")
 
-    # Resolve the doc's configured template group → child template ids
-    # so we can render tabs in the order the user picked them.
-    # Artifacts-kind templates render on the dataset Artifact tab, not
-    # here, so they're filtered out.
+    # 先把文档配置的模板组解析成子模板 ID，
+    # 这样前端就能按用户选定的顺序渲染各个标签页。
+    # `artifact` 类型模板会显示在数据集级别的 Artifact 标签下，
+    # 不属于这里的文档结构图，所以要过滤掉。
     parser_config = docs[0].parser_config or {}
 
     def _group_ids(raw) -> list[str]:
@@ -670,9 +675,9 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
             template_meta[template_id] = meta
             template_meta_by_kind.setdefault(kind_norm, []).append(meta)
 
-    # Load every graph row for this doc in one shot. Each row corresponds
-    # to one (compile_kwd, template_id) tuple — written by
-    # ``_struct_upsert_graph_json``.
+    # 一次性加载该文档的所有图谱行。
+    # 每一行都对应一个 `(compile_kwd, template_id)` 元组，
+    # 由 `_struct_upsert_graph_json` 写入。
     index_name = search.index_name(dataset_tenant_id)
     fields = [
         "content_with_weight",
@@ -695,10 +700,10 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
         )
         rows = settings.docStoreConn.get_fields(res, fields)
 
-        # The RAPTOR graph row is identified by ``compile_kwd``
-        # alone — it intentionally doesn't carry ``knowledge_graph_kwd``
-        # (which belongs to the KG feature). Query it separately and
-        # union into the same bucket map below.
+        # RAPTOR 图谱行仅通过 `compile_kwd` 标识，
+        # 它有意不携带 `knowledge_graph_kwd`
+        #（该字段属于 KG 功能）。这里单独查询后，
+        # 再合并进下方同一个桶映射中。
         res_raptor = await thread_pool_exec(
             settings.docStoreConn.search,
             fields,
@@ -715,9 +720,8 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
     except Exception as e:
         return server_error_response(e)
 
-    # Merge the two field-maps so the grouping loop below treats them
-    # identically. Raptor rows clobber by id, which is fine — both
-    # sources produce stable per-row ids.
+    # 合并两份字段映射，让下面的分组循环用同一套逻辑处理。
+    # RAPTOR 行按 id 覆盖是可以接受的，因为两路来源都会产出稳定的行 id。
     if raptor_rows:
         rows = dict(rows or {})
         rows.update(raptor_rows)
@@ -732,7 +736,7 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
             return raw.strip()
         return None
 
-    # Group: template_id → {entities, relations, kind}
+    # 分组：`template_id -> {entities, relations, kind}`
     grouped: dict[str, dict] = {}
     for row in (rows or {}).values():
         graph = {}
@@ -751,9 +755,9 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
         compile_kwd_val = row.get("compile_kwd") or ""
         kind_val = row.get("compilation_template_kind_kwd") or compile_kwd_val
 
-        # The RAPTOR graph row has no ``compilation_template_ids`` (it
-        # isn't derived from a user-authored template). Treat it as its
-        # own first-class bucket, not a legacy fallback.
+        # RAPTOR 图谱行没有 `compilation_template_ids`
+        #（它并不是由用户编写的模板派生出来的）。
+        # 因此要把它当成独立的一等桶，而不是旧数据兜底。
         is_raptor = compile_kwd_val == "raptor_graph"
 
         if tid:
@@ -771,9 +775,9 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
             bucket_name = "RAPTOR Summary"
             bucket_kind = "raptor"
         else:
-            # Legacy row: synthesize a stable id keyed by compile_kwd so
-            # multiple legacy kinds (e.g. ``list`` + ``hypergraph``) on
-            # the same doc surface as separate tabs.
+            # 旧版数据行：基于 `compile_kwd` 合成一个稳定 id，
+            # 这样同一文档上的多种旧版类型（如 `list` + `hypergraph`）
+            # 就能以不同标签页分别展示。
             bucket_id = f"legacy:{compile_kwd_val}"
             bucket_name = f"Legacy ({compile_kwd_val})"
             bucket_kind = kind_val
@@ -789,8 +793,8 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
         grouped[bucket_id]["entities"].extend(entities)
         grouped[bucket_id]["relations"].extend(relations)
 
-    # Order: configured templates first (in the user's chosen order),
-    # then any legacy buckets after.
+    # 排序：先放已配置模板（按用户选择顺序），
+    # 再把其余旧版桶放到后面。
     ordered_ids: list[str] = []
     for tid in configured_ids:
         if tid in grouped and tid not in ordered_ids:
@@ -807,15 +811,14 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def delete_document_structure_graph(tenant_id, dataset_id, document_id):
-    """Delete one structure-graph tab for a document.
+    """删除文档中的一个结构图标签页。
 
     Request body::
 
         {"template_id": "<template id> | legacy:<compile_kwd> | raptor"}
 
-    Template-backed structure tabs remove both the compact graph row and
-    the underlying entity/relation rows. RAPTOR only removes the graph
-    projection row so summary chunks remain available for retrieval.
+    基于模板的结构图标签会同时删除图谱汇总行以及底层实体/关系行。
+    RAPTOR 只删除图谱投影行，这样摘要分块仍可继续用于检索。
     """
     from rag.nlp import search
 

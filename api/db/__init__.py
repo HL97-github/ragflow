@@ -82,9 +82,9 @@ VALID_FILE_TYPES = {FileType.PDF, FileType.DOC, FileType.VISUAL, FileType.AURAL,
 
 # ----- 连接器输入方式 -----
 class InputType(StrEnum):
-    LOAD_STATE = "load_state"  # e.g. loading a current full state or a save state, such as from a file
-    POLL = "poll"  # e.g. calling an API to get all documents in the last hour
-    EVENT = "event"  # e.g. registered an endpoint as a listener, and processing connector events
+    LOAD_STATE = "load_state"  # 例如加载当前完整状态，或从文件中加载保存状态
+    POLL = "poll"  # 例如调用 API 获取最近一小时内的所有文档
+    EVENT = "event"  # 例如注册一个端点作为监听器，并处理连接器事件
     SLIM_RETRIEVAL = "slim_retrieval"
 
 
@@ -105,12 +105,12 @@ VALID_PIPELINE_TASK_TYPES = {
 }
 
 
-# KB-level fan-out task types: their Task row uses GRAPH_RAPTOR_FAKE_DOC_ID as a
-# sentinel doc_id, and ``task_executor.collect_task`` substitutes the first real
-# doc_id from ``msg["doc_ids"]`` before re-running ``TaskService.get_task`` so
-# the join through Document → Knowledgebase → Tenant resolves and tenant_id /
-# kb_id / language are hydrated onto the task dict. Add new fan-out task types
-# here or TaskContext will raise "Task must contain 'tenant_id'".
+# KB 级 fan-out 任务类型：它们的 Task 行会使用 GRAPH_RAPTOR_FAKE_DOC_ID 作为
+# 哨兵 doc_id，而 ``task_executor.collect_task`` 会用第一条真实的
+# ``msg["doc_ids"]`` 中的 doc_id 替换它，然后重新调用 ``TaskService.get_task``，这样
+# 通过 Document → Knowledgebase → Tenant 的关联才能成功解析，并把 tenant_id /
+# kb_id / language 填充进任务字典。如果新增 fan-out 任务类型，
+# 需要在这里补上，否则 TaskContext 会抛出 “Task must contain 'tenant_id'”。
 PIPELINE_SPECIAL_PROGRESS_FREEZE_TASK_TYPES = {
     PipelineTaskType.RAPTOR.lower(),
     PipelineTaskType.GRAPH_RAG.lower(),

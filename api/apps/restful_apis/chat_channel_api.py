@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+聊天渠道管理接口
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块提供聊天渠道（例如 WhatsApp 渠道机器人）的增删改查接口，以及
+  运行时状态查询接口。
+
+【在项目中的角色】
+  - 暴露聊天渠道的 REST API 路由。
+  - 负责租户级权限校验。
+  - 把请求参数整理后交给 `ChatChannelService` 和相关渠道实现处理。
+
+【几个初学者需要知道的概念】
+  - 聊天渠道：把对话机器人接到外部消息平台的一层配置。
+  - `chat_id`：关联的聊天助手或对话配置。
+  - runtime：渠道运行中的状态快照，例如二维码、连接状态等。
+
+【谁调用它？】
+  - 前端的渠道管理页面。
+  - 管理员或租户用户发起的渠道配置请求。
+================================================================================
+"""
+
 import logging
 
 from api.apps import current_user, login_required
@@ -26,7 +51,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _chat_channel_auth_error(channel_id: str, user_id: str):
-    """Return the chat channel authorization failure response and log the denial."""
+    """返回聊天渠道鉴权失败响应，并记录拒绝访问日志。"""
     LOGGER.warning("chat channel access denied: channel_id=%s user_id=%s", channel_id, user_id)
     return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
 
@@ -35,7 +60,7 @@ def _chat_channel_auth_error(channel_id: str, user_id: str):
 @login_required
 @validate_request("name", "channel")
 async def create_chat_channel():
-    """Create a chat channel bot owned by the current tenant."""
+    """创建一个归属于当前租户的聊天渠道机器人。"""
     req = await get_request_json()
     channel = {"id": get_uuid(), "tenant_id": current_user.id, "name": req["name"], "channel": req["channel"], "config": req.get("config") or {}, "chat_id": req.get("chat_id") or None}
     ChatChannelService.insert(**channel)
@@ -49,14 +74,14 @@ async def create_chat_channel():
 @manager.route("/chat-channels", methods=["GET"])  # noqa: F821
 @login_required
 def list_chat_channel():
-    """List chat channel bots owned by the current tenant."""
+    """列出当前租户名下的聊天渠道机器人。"""
     return get_json_result(data=ChatChannelService.list(current_user.id))
 
 
 @manager.route("/chat-channels/<channel_id>", methods=["GET"])  # noqa: F821
 @login_required
 def get_chat_channel(channel_id):
-    """Return a chat channel bot's details when the current user can access it."""
+    """在当前用户有权限时，返回指定聊天渠道机器人的详情。"""
     if not ChatChannelService.accessible(channel_id, current_user.id):
         return _chat_channel_auth_error(channel_id, current_user.id)
 
@@ -69,7 +94,7 @@ def get_chat_channel(channel_id):
 @manager.route("/chat-channels/<channel_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 async def update_chat_channel(channel_id):
-    """Update an accessible chat channel bot's name/config/status."""
+    """更新当前用户可访问的聊天渠道机器人的名称、配置或关联助手。"""
     if not ChatChannelService.accessible(channel_id, current_user.id):
         return _chat_channel_auth_error(channel_id, current_user.id)
 
@@ -81,7 +106,7 @@ async def update_chat_channel(channel_id):
     if isinstance(req, dict) and isinstance(req.get("data"), dict):
         req = req["data"]
 
-    # Validate the connected dialog (if provided) belongs to the channel's tenant.
+    # 如果请求里传了关联助手，先确认它属于当前渠道所在租户。
     if req.get("chat_id"):
         e, dia = DialogService.get_by_id(req["chat_id"])
         if not e:
@@ -102,7 +127,7 @@ async def update_chat_channel(channel_id):
 @manager.route("/chat-channels/<channel_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 def rm_chat_channel(channel_id):
-    """Delete an accessible chat channel bot."""
+    """删除当前用户有权限操作的聊天渠道机器人。"""
     if not ChatChannelService.accessible(channel_id, current_user.id):
         return _chat_channel_auth_error(channel_id, current_user.id)
 
@@ -113,7 +138,7 @@ def rm_chat_channel(channel_id):
 @manager.route("/chat-channels/<channel_id>/runtime", methods=["GET"])  # noqa: F821
 @login_required
 def get_chat_channel_runtime(channel_id):
-    """Return live runtime metadata for a running chat channel."""
+    """返回聊天渠道当前运行时的实时状态信息。"""
     if not ChatChannelService.accessible(channel_id, current_user.id):
         return _chat_channel_auth_error(channel_id, current_user.id)
 

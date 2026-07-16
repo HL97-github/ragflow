@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+文件提交历史服务
+================================================================================
+
+【这个文件是干什么的？】
+这个模块维护工作区文件和数据集页面的提交历史，
+负责创建提交、比较提交差异、读取历史版本内容，以及记录 artifact 页面编辑。
+
+【在项目中的角色】
+它是一个轻量级的版本记录层，把工作区编辑和 artifact 页面编辑统一沉淀成
+`FileCommit` / `FileCommitItem` 数据，供历史查询、diff 展示和版本追溯使用。
+
+【几个初学者需要知道的概念】
+1. `FileCommit` 表示一次提交，`FileCommitItem` 表示提交中的单个文件改动。
+2. 工作区文件内容按哈希存入对象存储，属于内容寻址的思路。
+3. artifact 页面没有真实的 `File` 行，所以这里会人为生成稳定的 `file_id` 来聚合历史。
+
+【谁调用它？】
+通常由工作区文件编辑流程、提交历史接口、artifact 页面保存逻辑和差异比较接口调用。
+================================================================================
+"""
 
 import datetime
 import difflib
@@ -32,43 +54,40 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------
-# Artifact-commit extension
+# 工件页面提交扩展
 # ---------------------------------------------------------------------
-# Artifact-page saves used to land in the retired ``ArtifactCommit`` table.
-# They now flow through :class:`FileCommitService.record_page_edit`, which
-# writes one FileCommit + one FileCommitItem per save with the artifact
-# columns populated (title/comments on FileCommit; diff/content_after_*/
-# slug_kwd/page_type_kwd on FileCommitItem).
+# 过去 artifact 页面保存记录会落到已经退役的 ``ArtifactCommit`` 表。
+# 现在统一走 :class:`FileCommitService.record_page_edit`，每次保存都会写入
+# 一条 FileCommit 和一条 FileCommitItem，并把 artifact 相关字段填进去
+# （FileCommit 上放标题和备注；FileCommitItem 上放差异文本、
+# 保存后正文位置字段、slug 以及页面类型）。
 #
-# ``file_id`` for these commits is a stable content-hash of ``(kb_id, slug)``
-# so per-page history queries can filter on it without a real File row —
-# no pseudo-File / virtual-folder machinery is created, so the workspace
-# UI stays free of ghost entries.
+# 这类提交的 ``file_id`` 由 ``(kb_id, slug)`` 计算出的稳定哈希构成，
+# 这样即使没有真实的 File 行，也能按页面聚合历史记录。
+# 这里不会创建伪 File 或虚拟目录，因此工作区界面不会出现“幽灵文件”。
 #
-# ``folder_id`` is set to ``kb_id`` directly. The datasets URL prefix
-# (``/datasets/<kb_id>/commits``) resolves the entity id to itself for
-# this scope; workspace file-commit browsing still uses ``/folders/*`` or
-# ``/workspace/*`` with the real folder id.
+# ``folder_id`` 直接写成 ``kb_id``。数据集历史接口
+# （``/datasets/<kb_id>/commits``）会把这个实体 ID 直接当成作用域使用；
+# 工作区文件提交浏览则仍然走真实目录 ID 的 ``/folders/*`` 或 ``/workspace/*``。
 #
-# Content storage for ``content_after`` is switched by a module-level
-# constant so ops can move blobs between MinIO and the doc-store index
-# without touching the schema.
-ARTIFACT_CONTENT_STORAGE = "minio"  # one of {"minio", "es"}
+# ``content_after`` 的持久化位置由模块级常量控制，
+# 这样运维可以在 MinIO 和文档存储索引之间迁移，而无需修改表结构。
+ARTIFACT_CONTENT_STORAGE = "minio"  # 可选值：{"minio", "es"}
 _ARTIFACT_COMMIT_BUCKET_PREFIX = ".artifact_commits"
 _ARTIFACT_ES_KWD = "artifact_commit_content"
 
 
 def _artifact_file_id(kb_id: str, slug: str) -> str:
-    """Deterministic 32-char id for the artifact-page 'file' identity.
+    """为 artifact 页面生成稳定的 32 位“文件标识”。
 
-    Not a real File row — just an index key that groups all commits for
-    the same page. Hashed so slugs longer than 32 chars still fit.
+    它不对应真实的 File 表行，只是一个用于聚合同一页面全部提交的索引键。
+    这里使用哈希，是为了让超长 slug 也能稳定塞进固定长度 ID。
     """
     return hashlib.md5(f"{kb_id}:{slug}".encode("utf-8")).hexdigest()
 
 
 def _unified_diff(before: str, after: str, slug: str) -> str:
-    """Return a unified diff between two markdown strings, or '' if equal."""
+    """返回两段 Markdown 文本的 unified diff；内容相同则返回空串。"""
     if (before or "") == (after or ""):
         return ""
     return "".join(
@@ -83,11 +102,10 @@ def _unified_diff(before: str, after: str, slug: str) -> str:
 
 
 def _store_content_after(kb_id: str, content: str) -> tuple[str, str]:
-    """Persist ``content`` per :data:`ARTIFACT_CONTENT_STORAGE`. Returns
-    ``(storage_kind, location)`` for the row's persistence columns.
+    """按 :data:`ARTIFACT_CONTENT_STORAGE` 的配置持久化 ``content``。
 
-    Content-addressed by SHA-256 so re-saves with identical bodies share
-    the same blob.
+    返回值是 ``(storage_kind, location)``，用于写入数据库的持久化字段。
+    内容按 SHA-256 做内容寻址，因此重复保存相同正文时会复用同一个 blob。
     """
     content_bytes = (content or "").encode("utf-8")
     content_hash = hashlib.sha256(content_bytes).hexdigest()
@@ -107,11 +125,11 @@ def _store_content_after(kb_id: str, content: str) -> tuple[str, str]:
         return "minio", location
 
     if ARTIFACT_CONTENT_STORAGE == "es":
-        # Store as a single doc-store row so the same connector serves
-        # reads. The row is not retrievable (available_int=0).
+        # 以单条文档存储记录的方式保存，这样读取时可以复用同一个连接器。
+        # 该记录不会参与正常检索（available_int=0）。
         from rag.nlp import search as _rag_search
 
-        index = _rag_search.index_name(kb_id)  # kb-scoped index namespace
+        index = _rag_search.index_name(kb_id)  # 知识库作用域下的索引命名空间
         payload = {
             "id": content_hash,
             "kb_id": kb_id,
@@ -130,8 +148,8 @@ def _store_content_after(kb_id: str, content: str) -> tuple[str, str]:
             )
         return "es", content_hash
 
-    # Unknown storage kind — fall through with empty location; the
-    # detail path treats missing location as "content not recoverable".
+    # 未知存储类型时回落为空位置；
+    # 详情接口会把它视为“正文不可恢复”。
     logging.warning(
         "record_page_edit: unknown ARTIFACT_CONTENT_STORAGE=%r; content not persisted",
         ARTIFACT_CONTENT_STORAGE,
@@ -140,10 +158,9 @@ def _store_content_after(kb_id: str, content: str) -> tuple[str, str]:
 
 
 def _read_content_after(kb_id: str, storage_kind: str, location: str) -> str:
-    """Fetch the previously-stored artifact ``content_after`` blob.
+    """读取之前保存的 artifact ``content_after`` 内容。
 
-    Returns ``""`` when the location is empty (workspace commits) or the
-    blob is missing.
+    当位置为空（例如普通工作区提交）或 blob 已不存在时，返回空字符串。
     """
     if not location:
         return ""
@@ -175,7 +192,7 @@ def _read_content_after(kb_id: str, storage_kind: str, location: str) -> str:
 
 
 def _get_file_parent_id(file_id):
-    """Look up a file's parent_id from the File table."""
+    """从 `File` 表中查出文件的父目录 ID。"""
     try:
         row = File.get_or_none(File.id == file_id)
         if row:
@@ -186,20 +203,20 @@ def _get_file_parent_id(file_id):
 
 
 def _collect_all_files_under(folder_id):
-    """Recursively collect all non-folder files under a folder (including sub-folders).
+    """递归收集某个目录下的所有非目录文件（包含子目录）。
 
-    Returns a dict of {file_id: File_model_instance}.
+    返回格式为 ``{file_id: File 模型实例}``。
     """
     results = {}
     try:
-        # Direct file children (non-folder) of this folder
+        # 先收集当前目录下的直接文件子项（排除 folder 自身）。
         for f in File.select().where(
             File.parent_id == folder_id,
             File.id != folder_id,
             File.type != "folder",
         ):
             results[f.id] = f
-        # Sub-folders — recurse
+        # 再递归进入子目录继续收集。
         for sub in File.select().where(
             File.parent_id == folder_id,
             File.type == "folder",
@@ -211,33 +228,32 @@ def _collect_all_files_under(folder_id):
 
 
 class FileCommitService(CommonService):
+    """工作区文件与 artifact 页面提交历史服务。"""
+
     model = FileCommit
 
     @classmethod
     def create_commit(cls, folder_id, author_id, message, file_changes):
-        """Create a new commit for a workspace folder.
+        """为工作区目录创建一次新的提交记录。
 
-        Args:
-            folder_id: The workspace folder ID
-            author_id: The user ID
-            message: Commit message
-            file_changes: List of dicts:
-                [{"file_id": str, "file_name": str, "operation": "add"|"modify"|"delete"|"rename",
-                  "content": str (optional, for add/modify), "content_hash": str (optional),
-                  "old_name": str, "new_name": str (for rename)}]
+        参数说明：
+        - `folder_id`：工作区目录 ID
+        - `author_id`：提交人 ID
+        - `message`：提交说明
+        - `file_changes`：文件改动列表，每一项描述 add / modify / delete / rename 等操作
 
-        Returns:
-            The created FileCommit instance
+        返回值：
+        - 新创建的 `FileCommit` 实例
         """
         commit_id = get_uuid()
         now_ts = current_timestamp()
         now_dt = datetime_format(date_time=datetime.datetime.now())
 
         with DB.atomic():
-            # 1. Get the latest (chain head) commit for this folder
+            # 1. 取出当前目录提交链上的最新提交（链头）。
             latest_commit = cls._get_latest_commit(folder_id)
 
-            # 2. Begin creating the commit record
+            # 2. 组装新的提交记录。
             commit_data = {
                 "id": commit_id,
                 "folder_id": folder_id,
@@ -251,10 +267,10 @@ class FileCommitService(CommonService):
                 "update_date": now_dt,
             }
 
-            # 3. Insert commit record
+            # 3. 先写入提交主记录。
             FileCommit(**commit_data).save(force_insert=True)
 
-            # 4. Build new tree state and process each file change
+            # 4. 构造新的树快照，并逐个处理文件改动。
             tree_state = {}
             if latest_commit and latest_commit.tree_state:
                 try:
@@ -262,7 +278,7 @@ class FileCommitService(CommonService):
                 except (json.JSONDecodeError, TypeError):
                     tree_state = {}
 
-            # 4a. Backfill parent_id for existing entries that lack it
+            # 4a. 给旧快照中缺失 parent_id 的条目补齐父目录信息。
             for fid, entry in tree_state.items():
                 if isinstance(entry, dict) and "parent_id" not in entry:
                     pid = _get_file_parent_id(fid)
@@ -293,14 +309,14 @@ class FileCommitService(CommonService):
                     content_hash = hashlib.sha256(content_bytes).hexdigest()
                     obj_key = f".objects/{content_hash}"
 
-                    # Store blob via content-addressable storage
+                    # 通过内容寻址的方式存储文件 blob。
                     if storage_impl:
                         storage_impl.put(folder_id, obj_key, content_bytes)
 
                     item["new_hash"] = content_hash
                     item["new_location"] = obj_key
 
-                    # Update file record in DB
+                    # 更新 File 表中的定位信息。
                     File.update(
                         {
                             "location": obj_key,
@@ -309,7 +325,7 @@ class FileCommitService(CommonService):
                         }
                     ).where(File.id == file_id).execute()
 
-                    # Update tree state
+                    # 更新树快照。
                     file_parent = _get_file_parent_id(file_id)
                     tree_state[file_id] = {
                         "hash": content_hash,
@@ -326,7 +342,7 @@ class FileCommitService(CommonService):
                     content_hash = hashlib.sha256(content_bytes).hexdigest()
                     obj_key = f".objects/{content_hash}"
 
-                    # Record old hash
+                    # 先记录旧版本哈希。
                     old_entry = tree_state.get(file_id, {})
                     old_hash = old_entry.get("hash", "")
                     old_location = old_entry.get("location", "")
@@ -335,14 +351,14 @@ class FileCommitService(CommonService):
                         item["old_hash"] = old_hash
                         item["old_location"] = old_location
 
-                    # Store new blob
+                    # 存储新版本内容。
                     if storage_impl:
                         storage_impl.put(folder_id, obj_key, content_bytes)
 
                     item["new_hash"] = content_hash
                     item["new_location"] = obj_key
 
-                    # Update file record
+                    # 更新 File 表中的文件内容位置。
                     File.update(
                         {
                             "location": obj_key,
@@ -351,7 +367,7 @@ class FileCommitService(CommonService):
                         }
                     ).where(File.id == file_id).execute()
 
-                    # Update tree state
+                    # 更新树快照。
                     file_parent = _get_file_parent_id(file_id)
                     tree_state[file_id] = {
                         "hash": content_hash,
@@ -370,10 +386,10 @@ class FileCommitService(CommonService):
                         item["old_hash"] = old_hash
                         item["old_location"] = old_location
 
-                    # Soft-delete the file record
+                    # 软删除 File 表中的文件记录。
                     File.update(status="0", update_time=current_timestamp()).where(File.id == file_id).execute()
 
-                    # Remove from tree state (mark deleted)
+                    # 在树快照里标记为已删除。
                     if file_id in tree_state:
                         tree_state[file_id]["status"] = "0"
 
@@ -383,17 +399,17 @@ class FileCommitService(CommonService):
                     item["old_name"] = old_name
                     item["new_name"] = new_name
 
-                    # Update the file record name
+                    # 更新 File 表里的文件名。
                     File.update(name=new_name, update_time=current_timestamp()).where(File.id == file_id).execute()
 
-                    # Update tree state
+                    # 同步更新树快照中的文件名。
                     if file_id in tree_state:
                         tree_state[file_id]["name"] = new_name
 
-                # Insert commit item
+                # 写入本次提交的单文件改动记录。
                 FileCommitItem(**item).save(force_insert=True)
 
-            # 5. Save the tree state snapshot
+            # 5. 保存本次提交对应的完整树快照。
             tree_json = json.dumps(tree_state, ensure_ascii=False)
             cls.model.update(tree_state=tree_json).where(cls.model.id == commit_id).execute()
 
@@ -402,7 +418,7 @@ class FileCommitService(CommonService):
 
     @classmethod
     def _get_latest_commit(cls, folder_id):
-        """Get the latest (chain head) commit for a folder."""
+        """获取某个目录最新的一次提交（提交链头）。"""
         try:
             return cls.model.select().where(cls.model.folder_id == folder_id).order_by(cls.model.create_time.desc()).first()
         except Exception:
@@ -411,7 +427,7 @@ class FileCommitService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_commits(cls, folder_id, page=1, page_size=15, order_by="create_time", desc=True):
-        """List commits for a workspace folder with pagination."""
+        """分页列出某个工作区目录下的提交记录。"""
         total = cls.model.select().where(cls.model.folder_id == folder_id).count()
 
         query = cls.model.select().where(cls.model.folder_id == folder_id)
@@ -429,28 +445,29 @@ class FileCommitService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_commit(cls, commit_id):
-        """Get a single commit by ID."""
+        """按提交 ID 读取单条提交记录。"""
         success, commit = cls.get_by_id(commit_id)
         return commit if success else None
 
     @classmethod
     @DB.connection_context()
     def list_commit_files(cls, commit_id):
-        """List all file change items for a commit."""
+        """列出某次提交下的全部文件改动项。"""
         items = FileCommitItem.select().where(FileCommitItem.commit_id == commit_id)
         return list(items)
 
     @classmethod
     @DB.connection_context()
     def diff_commits(cls, from_id, to_id):
-        """Compare two commits and return the diff.
+        """比较两次提交，并返回差异列表。
 
-        Compares tree_state snapshots (full file inventories), not commit
-        items (which only capture per-commit deltas).  Falls back to
-        FileCommitItem records for supplementary metadata (hash/location).
+        这里主要比较的是 `tree_state` 快照，也就是提交时刻的完整文件清单，
+        而不是只看 `FileCommitItem` 这种“本次改了什么”的增量记录。
+        同时会把 `FileCommitItem` 作为补充信息来源，用来补全哈希、位置等元数据。
 
-        Returns list of dicts with fields:
-            file_id, file_name, operation, old_hash, new_hash, old_location, new_location
+        返回的每一项通常包含：
+        `file_id`、`file_name`、`operation`、`old_hash`、`new_hash`、
+        `old_location`、`new_location` 等字段。
         """
         _, from_commit = cls.get_by_id(from_id)
         _, to_commit = cls.get_by_id(to_id)
@@ -468,8 +485,8 @@ class FileCommitService(CommonService):
             except Exception:
                 pass
 
-        # Supplement with commit_item metadata for operations not captured
-        # by tree_state alone (rename).
+        # 用 commit_item 元数据补充 tree_state 无法独立表达的操作，
+        # 例如重命名。
         from_items = {}
         try:
             for item in FileCommitItem.select().where(FileCommitItem.commit_id == from_id):
@@ -501,7 +518,7 @@ class FileCommitService(CommonService):
             to_name = to_entry.get("name", "") if isinstance(to_entry, dict) else ""
 
             if from_entry is not None and to_entry is None:
-                # Present in from, absent in to → deleted
+                # 旧提交有、新提交没有，视为删除。
                 diff.append(
                     {
                         "file_id": fid,
@@ -515,7 +532,7 @@ class FileCommitService(CommonService):
                 )
 
             elif from_entry is None and to_entry is not None:
-                # Present in to, absent in from → added
+                # 新提交有、旧提交没有，视为新增。
                 diff.append(
                     {
                         "file_id": fid,
@@ -529,20 +546,20 @@ class FileCommitService(CommonService):
                 )
 
             else:
-                # Both exist — check for changes
+                # 两边都存在，则继续判断有没有变化。
                 changed = False
                 operation = "modify"
 
-                # Hash change
+                # 哈希变化，说明内容变了。
                 if from_hash != to_hash:
                     changed = True
 
-                # Status change (active ↔ deleted or vice versa in same entry)
+                # 状态变化，说明同一个条目在“有效/删除”之间发生了切换。
                 if from_status != to_status:
                     changed = True
                     operation = "delete" if to_status == "0" else "add"
 
-                # Name change (rename)
+                # 名称变化，视为重命名。
                 if from_name != to_name:
                     changed = True
                     operation = "rename"
@@ -567,12 +584,12 @@ class FileCommitService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_uncommitted_changes(cls, folder_id):
-        """Get uncommitted changes by comparing current File table with latest commit.
+        """比较当前文件树和最新提交，找出尚未提交的改动。
 
-        Recursively scans all sub-folders under folder_id.
-        Returns list of dicts: [{"file_id", "file_name", "operation": "add"|"modify"|"delete"}]
+        这里会递归扫描 `folder_id` 下的全部子目录。
+        返回值中的每一项通常包含 `file_id`、`file_name`、`operation`。
         """
-        # Get latest commit's tree state
+        # 读取最新提交对应的树快照。
         latest = cls._get_latest_commit(folder_id)
         committed_files = {}
         if latest and latest.tree_state:
@@ -581,13 +598,13 @@ class FileCommitService(CommonService):
             except Exception:
                 pass
 
-        # Get all current (live) files recursively under this folder
+        # 递归读取当前目录下仍然存活的全部文件。
         current_files = _collect_all_files_under(folder_id)
 
         changes = []
         processed = set()
 
-        # Check for modified and deleted files
+        # 检查哪些文件被修改或删除了。
         for fid, committed_entry in committed_files.items():
             processed.add(fid)
             if committed_entry.get("status") == "0":
@@ -615,7 +632,7 @@ class FileCommitService(CommonService):
                         }
                     )
 
-        # Check for newly added files
+        # 检查新增文件。
         for fid, live_file in current_files.items():
             if fid not in processed:
                 changes.append(
@@ -631,7 +648,7 @@ class FileCommitService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_commit_tree(cls, commit_id):
-        """Get the tree state snapshot for a commit as a hierarchical tree."""
+        """把某次提交的 `tree_state` 快照还原成层级树结构。"""
         success, commit = cls.get_by_id(commit_id)
         if not success or not commit.tree_state:
             return {}
@@ -644,17 +661,17 @@ class FileCommitService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_commit_file_content(cls, folder_id, commit_id, file_id):
-        """Get file content as it existed in a given commit.
+        """读取某个文件在指定提交时刻的内容。
 
-        Resolves the file's stored hash from the commit's tree_state first;
-        if absent (file unchanged in this commit), walks the parent commit
-        chain via parent_id until a FileCommitItem for the file is found.
+        这里会优先从该提交的 `tree_state` 里解析文件哈希；
+        如果这个提交没有显式记录该文件（例如本次没改它），
+        就继续沿着 `parent_id` 往前追溯提交链，直到找到对应的 `FileCommitItem`。
         """
         success, commit = cls.get_by_id(commit_id)
         if not success:
             return None
 
-        # 1. Try tree_state — the full snapshot at this commit
+        # 1. 先尝试直接读取该提交的完整树快照。
         if commit.tree_state:
             try:
                 tree = json.loads(commit.tree_state)
@@ -669,8 +686,8 @@ class FileCommitService(CommonService):
             except Exception:
                 pass
 
-        # 2. Walk parent commits via parent_id until we find a
-        #    FileCommitItem for this file_id.
+        # 2. 如果快照里没有，再沿 parent_id 回溯提交链，
+        #    直到找到这个 file_id 对应的 FileCommitItem。
         current_id = commit_id
         visited = set()
         while current_id and current_id not in visited:
@@ -688,7 +705,7 @@ class FileCommitService(CommonService):
                 storage_impl = settings.STORAGE_IMPL
                 if storage_impl:
                     return storage_impl.get(folder_id, obj_path)
-            # Move to parent
+            # 继续回到父提交。
             parent_commit = cls.get_commit(current_id)
             if parent_commit and parent_commit.parent_id:
                 current_id = parent_commit.parent_id
@@ -698,7 +715,7 @@ class FileCommitService(CommonService):
         return None
 
     # ------------------------------------------------------------------
-    # Artifact-page commit surface
+    # 工件页面提交相关接口
     # ------------------------------------------------------------------
 
     @classmethod
@@ -715,14 +732,13 @@ class FileCommitService(CommonService):
         comments: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> Optional[str]:
-        """Persist one artifact-page edit as a FileCommit + FileCommitItem.
+        """把一次 artifact 页面编辑保存成一条 FileCommit + FileCommitItem。
 
-        Returns the new commit id, or ``None`` when the diff is empty
-        (no-op save — skipped per the documented v1 contract).
+        返回新提交 ID；如果前后内容完全没有差异，则返回 ``None``，
+        表示这是一次无实际变更的保存，会按照既有接口约定直接跳过。
 
-        Bypasses :func:`create_commit` because artifact commits have no
-        real ``File`` row backing them and don't participate in the
-        workspace ``tree_state`` snapshot chain.
+        这里不会走 :func:`create_commit`，因为 artifact 提交背后没有真实的
+        `File` 表记录，也不参与工作区 `tree_state` 快照链。
         """
         diff_text = _unified_diff(content_before or "", content_after or "", slug)
         if not diff_text:
@@ -736,13 +752,13 @@ class FileCommitService(CommonService):
         now_ts = current_timestamp()
         now_dt = datetime_format(date_time=datetime.datetime.now())
 
-        # Persist the post-save markdown per the configured storage.
-        # A failure here logs but doesn't block the commit row — the diff
-        # is still meaningful without content_after.
+        # 按当前配置持久化保存后的 Markdown 正文。
+        # 即使这里失败，也只记日志，不阻塞提交记录本身落库；
+        # 因为只有 diff 的历史记录依旧有价值。
         storage_kind, location = _store_content_after(kb_id, content_after or "")
 
-        # Chain to the previous commit for this page so the history stays
-        # ordered even under concurrent writes (auto-regen + user edit).
+        # 把本次提交串到该页面上一条提交之后，
+        # 这样即使自动生成和人工编辑并发发生，历史顺序仍然可追踪。
         parent = (
             FileCommit.select(FileCommit.id)
             .join(
@@ -761,9 +777,8 @@ class FileCommitService(CommonService):
                     id=commit_id,
                     folder_id=kb_id,
                     parent_id=parent_id,
-                    # ``message`` stays populated with the same string as
-                    # ``title`` so any generic file-commit consumer still
-                    # renders something sensible.
+                    # `message` 与 `title` 保持同一份文本，
+                    # 这样通用的文件提交读取方也能展示出可理解的内容。
                     message=final_title[:512],
                     author_id=user_id or "",
                     file_count=1,
@@ -811,11 +826,11 @@ class FileCommitService(CommonService):
         page: int = 1,
         page_size: int = 50,
     ) -> tuple[int, list[dict]]:
-        """Return (total, items) for one artifact page's history.
+        """返回某个 artifact 页面的历史列表，格式为 ``(total, items)``。
 
-        Filters by ``FileCommitItem.slug_kwd``; joins User for nickname.
-        Heavy columns (``diff``, ``content_after``) are excluded — the
-        detail path fetches them lazily.
+        查询会按 ``FileCommitItem.slug_kwd`` 过滤，并联表 `User` 取昵称。
+        这里故意不返回重量级字段（如 `diff`、`content_after`），
+        详细内容留给详情接口按需懒加载。
         """
         page = max(int(page or 1), 1)
         page_size = max(min(int(page_size or 50), 200), 1)
@@ -835,7 +850,7 @@ class FileCommitService(CommonService):
         )
         total = base.count()
         rows = list(base.order_by(FileCommit.create_time.desc()).paginate(page, page_size).dicts())
-        # Preserve the previous response key so callers only re-key once.
+        # 保留旧版响应里的字段名，避免调用方重复改键。
         for r in rows:
             r["user_id"] = r.pop("author_id", None)
 
@@ -861,10 +876,11 @@ class FileCommitService(CommonService):
         kb_id: str,
         commit_id: str,
     ) -> Optional[dict]:
-        """Return one artifact commit including ``diff`` +
-        ``content_after`` (resolved from storage), or ``None`` when not
-        found. Scoped by ``folder_id == kb_id`` so a leaked commit id
-        can't be read cross-tenant.
+        """返回单条 artifact 提交详情。
+
+        返回结果会包含 ``diff`` 和从外部存储恢复出的 ``content_after``；
+        如果记录不存在，则返回 ``None``。
+        这里额外要求 ``folder_id == kb_id``，避免泄露的提交 ID 被跨租户读取。
         """
         commit = FileCommit.get_or_none(
             (FileCommit.id == commit_id) & (FileCommit.folder_id == kb_id),
@@ -909,9 +925,10 @@ class FileCommitService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_file_version_history(cls, file_id):
-        """Get version history for a specific file across all commits.
+        """查询某个文件跨全部提交的版本历史。
 
-        Returns list of dicts: [{"commit_id", "operation", "hash", "create_time", "message"}]
+        返回值中的每一项通常包含 `commit_id`、`operation`、`hash`、
+        `create_time`、`message` 等字段。
         """
         items = FileCommitItem.select().where(FileCommitItem.file_id == file_id).order_by(FileCommitItem.create_time.desc())
 
@@ -933,7 +950,7 @@ class FileCommitService(CommonService):
 
 
 def _lookup_folder_name(folder_id):
-    """Look up a folder's display name from the File table."""
+    """从 `File` 表中读取目录的展示名称。"""
     try:
         row = File.get_or_none(File.id == folder_id)
         if row:
@@ -944,19 +961,19 @@ def _lookup_folder_name(folder_id):
 
 
 def _build_hierarchical_tree(tree_state, root_folder_id):
-    """Build a recursive tree from a flat tree_state map.
+    """把扁平的 `tree_state` 映射还原成递归树结构。
 
-    Returns {id, name, type: "folder", children: [{file|folder nodes}]}
-    Sub-folder hierarchy is resolved from the File table's parent_id.
+    返回值形如 ``{id, name, type: "folder", children: [...]}``。
+    子目录层级关系通过 `File` 表中的 `parent_id` 推导出来。
     """
-    # Collect all unique folder IDs from parent_id fields
+    # 先从 parent_id 字段里收集所有出现过的目录 ID。
     folder_ids = {root_folder_id}
     for fid, entry in tree_state.items():
         if isinstance(entry, dict):
             pid = entry.get("parent_id") or root_folder_id
             folder_ids.add(pid)
 
-    # Build a map of folder_id -> parent_folder_id from the File table
+    # 再从 File 表里建立 folder_id -> parent_folder_id 的映射。
     folder_parent_map = {}
     for fid in folder_ids:
         if fid != root_folder_id:
@@ -967,7 +984,7 @@ def _build_hierarchical_tree(tree_state, root_folder_id):
             except Exception:
                 pass
 
-    # Group file entries by parent_id
+    # 按 parent_id 把文件条目分组。
     files_by_parent = {}
     for fid, entry in tree_state.items():
         if not isinstance(entry, dict):
@@ -975,7 +992,7 @@ def _build_hierarchical_tree(tree_state, root_folder_id):
         pid = entry.get("parent_id") or root_folder_id
         files_by_parent.setdefault(pid, []).append((fid, entry))
 
-    # Group sub-folder IDs by their parent folder
+    # 按父目录归类子目录 ID。
     children_by_folder = {}
     for sfid, ppid in folder_parent_map.items():
         children_by_folder.setdefault(ppid, []).append(sfid)
@@ -987,13 +1004,13 @@ def _build_hierarchical_tree(tree_state, root_folder_id):
             "type": "folder",
             "children": [],
         }
-        # File children
+        # 挂载当前目录下的文件节点。
         for fid, entry in files_by_parent.get(node_id, []):
             fn = {"id": fid, "name": entry.get("name", fid), "type": "file", "hash": entry.get("hash", ""), "size": entry.get("size", 0), "status": entry.get("status", "1")}
             if entry.get("location"):
                 fn["location"] = entry["location"]
             node["children"].append(fn)
-        # Sub-folder children (resolved from File table)
+        # 挂载当前目录下的子目录节点。
         for sfid in children_by_folder.get(node_id, []):
             child = _build_node(sfid)
             if child:
@@ -1004,7 +1021,7 @@ def _build_hierarchical_tree(tree_state, root_folder_id):
 
 
 def _compute_file_hash(folder_id, file_id):
-    """Compute SHA256 hash of current file content from storage."""
+    """从存储中读取当前文件内容并计算 SHA-256。"""
     try:
         file_record = FileService.get_by_id(file_id)
         if not file_record[0]:

@@ -18,13 +18,23 @@
 User（用户与认证）REST API
 ================================================================================
 
-【本模块管什么？】
-  用户注册登录、OAuth、个人资料、租户模型配置、忘记密码/重置密码等认证与用户管理。
+【这个文件是干什么的？】
+  提供用户注册、登录、退出、OAuth 登录、个人资料、密码重置和账户信息管理等接口。
 
-【URL 前缀】
-  完整路径：/api/v1/auth/... 与 /api/v1/users/...
+【在项目中的角色】
+  - 这是账号体系的核心入口，连接本地密码登录、第三方登录和租户初始化逻辑。
+  - 负责把认证成功后的用户会话、访问令牌和默认资源准备好。
+
+【几个初学者需要知道的概念】
+  - Login Session：网页登录态，通常通过 `login_user()` 建立。
+  - OAuth Callback：第三方登录完成后回到本系统的入口，会在这里换令牌并建用户会话。
+  - Tenant：用户首次注册后通常会拥有一个默认团队/工作空间。
+
+【谁调用它？】
+  - 登录页、个人中心、账户安全页，以及第三方登录回调。
 ================================================================================
 """
+
 import logging
 import string
 import os
@@ -76,31 +86,31 @@ from common import settings
 @manager.route("/auth/login", methods=["POST"])  # noqa: F821
 async def login():
     """
-    User login endpoint.
+    用户登录接口。
     ---
     tags:
       - User
     parameters:
       - in: body
         name: body
-        description: Login credentials.
+        description: 登录凭据。
         required: true
         schema:
           type: object
           properties:
             email:
               type: string
-              description: User email.
+              description: 用户邮箱。
             password:
               type: string
-              description: User password.
+              description: 用户密码。
     responses:
       200:
-        description: Login successful.
+        description: 登录成功。
         schema:
           type: object
       401:
-        description: Authentication failed.
+        description: 认证失败。
         schema:
           type: object
     """
@@ -160,7 +170,7 @@ async def login():
 @manager.route("/auth/login/channels", methods=["GET"])  # noqa: F821
 async def get_login_channels():
     """
-    Get all supported authentication channels.
+    获取当前支持的所有登录渠道。
     """
     try:
         channels = []
@@ -197,7 +207,7 @@ async def oauth_login(channel):
 @manager.route("/auth/oauth/<channel>/callback", methods=["GET"])  # noqa: F821
 async def oauth_callback(channel):
     """
-    Handle the OAuth/OIDC callback for various channels dynamically.
+    统一处理不同渠道的 OAuth / OIDC 登录回调。
     """
     try:
         channel_config = settings.OAUTH_CONFIG.get(channel)
@@ -205,18 +215,18 @@ async def oauth_callback(channel):
             raise ValueError(f"Invalid channel name: {channel}")
         auth_cli = get_auth_client(channel_config)
 
-        # Check the state
+        # 校验 state，防止 CSRF 或回调串线
         state = request.args.get("state")
         if not state or state != session.get("oauth_state"):
             return redirect("/?error=invalid_state")
         session.pop("oauth_state", None)
 
-        # Obtain the authorization code
+        # 读取授权码
         code = request.args.get("code")
         if not code:
             return redirect("/?error=missing_code")
 
-        # Exchange authorization code for access token
+        # 用授权码换取访问令牌
         if hasattr(auth_cli, "async_exchange_code_for_token"):
             token_info = await auth_cli.async_exchange_code_for_token(code)
         else:
@@ -227,7 +237,7 @@ async def oauth_callback(channel):
 
         id_token = token_info.get("id_token")
 
-        # Fetch user info
+        # 拉取第三方用户信息
         if hasattr(auth_cli, "async_fetch_user_info"):
             user_info = await auth_cli.async_fetch_user_info(access_token, id_token=id_token)
         else:
@@ -235,7 +245,7 @@ async def oauth_callback(channel):
         if not user_info.email:
             return redirect("/?error=email_missing")
 
-        # Login or register
+        # 登录已有账号；若不存在则自动注册
         users = UserService.query(email=user_info.email)
         user_id = get_uuid()
 
@@ -265,7 +275,7 @@ async def oauth_callback(channel):
                 if len(users) > 1:
                     raise Exception(f"Same email: {user_info.email} exists!")
 
-                # Try to log in
+                # 尝试建立登录态
                 user = users[0]
                 login_user(user)
                 return redirect(f"/?auth={user.get_id()}")
@@ -275,7 +285,7 @@ async def oauth_callback(channel):
                 logging.exception(e)
                 return redirect(f"/?error={str(e)}")
 
-        # User exists, try to log in
+        # 用户已存在，直接尝试登录
         user = users[0]
         user.access_token = get_uuid()
         if user and hasattr(user, "is_active") and user.is_active == "0":
@@ -294,7 +304,7 @@ async def oauth_callback(channel):
 @login_required
 async def log_out():
     """
-    User logout endpoint.
+    用户退出登录接口。
     ---
     tags:
       - User
@@ -302,7 +312,7 @@ async def log_out():
       - ApiKeyAuth: []
     responses:
       200:
-        description: Logout successful.
+        description: 退出成功。
         schema:
           type: object
     """
@@ -325,7 +335,7 @@ async def log_out():
 @login_required
 async def setting_user():
     """
-    Update user settings.
+    更新用户设置。
     ---
     tags:
       - User
@@ -334,20 +344,20 @@ async def setting_user():
     parameters:
       - in: body
         name: body
-        description: User settings to update.
+        description: 要更新的用户设置。
         required: true
         schema:
           type: object
           properties:
             nickname:
               type: string
-              description: New nickname.
+              description: 新昵称。
             email:
               type: string
-              description: New email.
+              description: 新邮箱。
     responses:
       200:
-        description: Settings updated successfully.
+        description: 设置更新成功。
         schema:
           type: object
     """
@@ -405,7 +415,7 @@ async def setting_user():
 @login_required
 async def user_profile():
     """
-    Get user profile information.
+    获取用户资料信息。
     ---
     tags:
       - User
@@ -413,19 +423,19 @@ async def user_profile():
       - ApiKeyAuth: []
     responses:
       200:
-        description: User profile retrieved successfully.
+        description: 成功获取用户资料。
         schema:
           type: object
           properties:
             id:
               type: string
-              description: User ID.
+              description: 用户 ID。
             nickname:
               type: string
-              description: User nickname.
+              description: 用户昵称。
             email:
               type: string
-              description: User email.
+              description: 用户邮箱。
     """
     return get_json_result(data=current_user.to_safe_dict(for_self=True))
 
@@ -499,30 +509,30 @@ def user_register(user_id, user):
 @validate_request("nickname", "email", "password")
 async def user_add():
     """
-    Register a new user.
+    注册新用户。
     ---
     tags:
       - User
     parameters:
       - in: body
         name: body
-        description: Registration details.
+        description: 注册信息。
         required: true
         schema:
           type: object
           properties:
             nickname:
               type: string
-              description: User nickname.
+              description: 用户昵称。
             email:
               type: string
-              description: User email.
+              description: 用户邮箱。
             password:
               type: string
-              description: User password.
+              description: 用户密码。
     responses:
       200:
-        description: Registration successful.
+        description: 注册成功。
         schema:
           type: object
     """
@@ -537,7 +547,7 @@ async def user_add():
     req = await get_request_json()
     email_address = req["email"]
 
-    # Validate the email address
+    # 校验邮箱地址
     if not re.match(r"^[\w\._-]+@([\w_-]+\.)+[\w-]{2,}$", email_address):
         return get_json_result(
             data=False,
@@ -545,7 +555,7 @@ async def user_add():
             code=RetCode.OPERATING_ERROR,
         )
 
-    # Check if the email address is already used
+    # 检查该邮箱是否已被占用
     if UserService.query(email=email_address):
         return get_json_result(
             data=False,
@@ -553,7 +563,7 @@ async def user_add():
             code=RetCode.OPERATING_ERROR,
         )
 
-    # Construct user info data
+    # 组装用户信息
     nickname = req["nickname"]
     error_message, error_code = validate_nickname(nickname)
     if error_message:
@@ -601,7 +611,7 @@ async def user_add():
 @login_required
 async def tenant_info():
     """
-    Get tenant information.
+    获取租户信息。
     ---
     tags:
       - Tenant
@@ -609,22 +619,22 @@ async def tenant_info():
       - ApiKeyAuth: []
     responses:
       200:
-        description: Tenant information retrieved successfully.
+        description: 成功获取租户信息。
         schema:
           type: object
           properties:
             tenant_id:
               type: string
-              description: Tenant ID.
+              description: 租户 ID。
             name:
               type: string
-              description: Tenant name.
+              description: 租户名称。
             llm_id:
               type: string
-              description: LLM ID.
+              description: LLM ID。
             embd_id:
               type: string
-              description: Embedding model ID.
+              description: Embedding 模型 ID。
     """
     try:
         tenants = TenantService.get_info_by(current_user.id)
@@ -641,7 +651,7 @@ async def tenant_info():
 @validate_request("tenant_id", "asr_id", "embd_id", "img2txt_id", "llm_id")
 async def set_tenant_info():
     """
-    Update tenant information.
+    更新租户信息。
     ---
     tags:
       - Tenant
@@ -650,29 +660,29 @@ async def set_tenant_info():
     parameters:
       - in: body
         name: body
-        description: Tenant information to update.
+        description: 要更新的租户信息。
         required: true
         schema:
           type: object
           properties:
             tenant_id:
               type: string
-              description: Tenant ID.
+              description: 租户 ID。
             llm_id:
               type: string
-              description: LLM ID.
+              description: LLM ID。
             embd_id:
               type: string
-              description: Embedding model ID.
+              description: Embedding 模型 ID。
             asr_id:
               type: string
-              description: ASR model ID.
+              description: ASR 模型 ID。
             img2txt_id:
               type: string
-              description: Image to Text model ID.
+              description: 图像转文本模型 ID。
     responses:
       200:
-        description: Tenant information updated successfully.
+        description: 租户信息更新成功。
         schema:
           type: object
     """
@@ -691,9 +701,10 @@ async def set_tenant_info():
 @manager.route("/auth/password/forgot/captcha", methods=["POST"])  # noqa: F821
 async def forget_get_captcha():
     """
-    GET /forget/captcha?email=<email>
-    - Generate an image captcha and cache it in Redis under key captcha:{email} with TTL = OTP_TTL_SECONDS.
-    - Returns the captcha as a PNG image.
+    `GET /forget/captcha?email=<email>`
+    - 生成图片验证码，并以 `captcha:{email}` 为键缓存到 Redis，
+      TTL 为 `OTP_TTL_SECONDS`。
+    - 返回 PNG 格式的验证码图片。
     """
     email = request.args.get("email") or ""
     if not email:
@@ -703,7 +714,7 @@ async def forget_get_captcha():
     if not users:
         return get_json_result(data=False, code=RetCode.DATA_ERROR, message="invalid email")
 
-    # Generate captcha text
+    # 生成验证码文本
     allowed = string.ascii_uppercase + string.digits
     captcha_text = "".join(secrets.choice(allowed) for _ in range(OTP_LENGTH))
     REDIS_CONN.set(captcha_key(email), captcha_text, 60)  # Valid for 60 seconds
@@ -721,9 +732,11 @@ async def forget_get_captcha():
 @manager.route("/auth/password/forgot/otp", methods=["POST"])  # noqa: F821
 async def forget_send_otp():
     """
-    POST /forget/otp
-    - Verify the image captcha stored at captcha:{email} (case-insensitive).
-    - On success, generate an email OTP (A–Z with length = OTP_LENGTH), store hash + salt (and timestamp) in Redis with TTL, reset attempts and cooldown, and send the OTP via email.
+    `POST /forget/otp`
+    - 校验保存在 `captcha:{email}` 中的图片验证码（大小写不敏感）。
+    - 校验成功后，生成邮箱 OTP（A-Z，长度为 `OTP_LENGTH`），
+      将哈希值、盐值和时间戳按 TTL 写入 Redis，重置尝试次数和冷却时间，
+      然后把 OTP 发送到邮箱。
     """
     req = await get_request_json()
     email = req.get("email") or ""
@@ -742,7 +755,7 @@ async def forget_send_otp():
     if (stored_captcha or "").strip().lower() != captcha.lower():
         return get_json_result(data=False, code=RetCode.AUTHENTICATION_ERROR, message="invalid or expired captcha")
 
-    # Delete captcha to prevent reuse
+    # 删除验证码，防止重复使用
     REDIS_CONN.delete(captcha_key(email))
 
     k_code, k_attempts, k_last, k_lock = otp_keys(email)
@@ -757,7 +770,7 @@ async def forget_send_otp():
         if remaining > 0:
             return get_json_result(data=False, code=RetCode.NOT_EFFECTIVE, message=f"you still have to wait {remaining} seconds")
 
-    # Generate OTP (uppercase letters only) and store hashed
+    # 生成 OTP（仅大写字母）并存储其哈希
     otp = "".join(secrets.choice(string.ascii_uppercase) for _ in range(OTP_LENGTH))
     salt = os.urandom(16)
     code_hash = hash_code(otp, salt)
@@ -793,10 +806,10 @@ def _verified_key(email: str) -> str:
 @manager.route("/auth/password/forgot/otp/verify", methods=["POST"])  # noqa: F821
 async def forget_verify_otp():
     """
-    Verify email + OTP only. On success:
-    - consume the OTP and attempt counters
-    - set a short-lived verified flag in Redis for the email
-    Request JSON: { email, otp }
+    仅校验邮箱和 OTP。成功后会：
+    - 消耗掉当前 OTP 以及尝试次数计数
+    - 在 Redis 中为该邮箱设置一个短时有效的 verified 标记
+    请求 JSON：`{ email, otp }`
     """
     req = await get_request_json()
     email = req.get("email") or ""
@@ -809,7 +822,7 @@ async def forget_verify_otp():
     if not users:
         return get_json_result(data=False, code=RetCode.DATA_ERROR, message="invalid email")
 
-    # Verify OTP from Redis
+    # 从 Redis 校验 OTP
     k_code, k_attempts, k_last, k_lock = otp_keys(email)
     if REDIS_CONN.get(k_lock):
         return get_json_result(data=False, code=RetCode.NOT_EFFECTIVE, message="too many attempts, try later")
@@ -826,7 +839,7 @@ async def forget_verify_otp():
 
     calc = hash_code(otp.upper(), salt)
     if calc != stored_hash:
-        # bump attempts
+        # 增加失败尝试次数
         try:
             attempts = int(REDIS_CONN.get(k_attempts) or 0) + 1
         except Exception:
@@ -836,13 +849,13 @@ async def forget_verify_otp():
             REDIS_CONN.set(k_lock, int(time.time()), ATTEMPT_LOCK_SECONDS)
         return get_json_result(data=False, code=RetCode.AUTHENTICATION_ERROR, message="expired otp")
 
-    # Success: consume OTP and attempts; mark verified
+    # 成功：消费 OTP 和尝试计数，并标记为已验证
     REDIS_CONN.delete(k_code)
     REDIS_CONN.delete(k_attempts)
     REDIS_CONN.delete(k_last)
     REDIS_CONN.delete(k_lock)
 
-    # set verified flag with limited TTL, reuse OTP_TTL_SECONDS or smaller window
+    # 设置带有限时 TTL 的 verified 标记，可复用 OTP_TTL_SECONDS 或更短窗口
     try:
         REDIS_CONN.set(_verified_key(email), "1", OTP_TTL_SECONDS)
     except Exception:
@@ -855,13 +868,13 @@ async def forget_verify_otp():
 @manager.route("/auth/password/reset", methods=["POST"])  # noqa: F821
 async def forget_reset_password():
     """
-    Reset password after successful OTP verification.
-    Requires: { email, new_password, confirm_new_password }
-    Steps:
-    - check verified flag in Redis
-    - update user password
-    - auto login
-    - clear verified flag
+    在 OTP 验证成功后重置密码。
+    需要：`{ email, new_password, confirm_new_password }`
+    流程：
+    - 检查 Redis 中的 verified 标记
+    - 更新用户密码
+    - 自动登录
+    - 清理 verified 标记
     """
 
     req = await get_request_json()
@@ -893,7 +906,7 @@ async def forget_reset_password():
         logging.exception(e)
         return get_json_result(data=False, code=RetCode.EXCEPTION_ERROR, message="failed to reset password")
 
-    # clear verified flag
+    # 清理 verified 标记
     try:
         REDIS_CONN.delete(_verified_key(email))
     except Exception:

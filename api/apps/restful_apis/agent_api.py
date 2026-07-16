@@ -20,19 +20,23 @@
 Agent（智能体 / 工作流画布）REST API
 ================================================================================
 
-【本模块管什么？】
-  管理 RAGFlow 的 Agent 工作流（Canvas）：创建/编辑/删除智能体、会话、组件调试、
-  Webhook 触发、对话补全等。Agent 是由多个组件（检索、LLM、分类等）组成的可视化流程。
+【这个文件是干什么的？】
+  提供 Agent 工作流的接口：智能体增删改查、会话运行、SSE 流式输出、组件调试、Webhook 调用和画布配置读写。
 
-【URL 前缀】
-  本文件所有路由注册在 Blueprint 上，完整访问路径为：/api/v1 + 路由路径
-  例如：GET /api/v1/agents 表示列出当前租户的智能体。
+【在项目中的角色】
+  - 是 `/api/v1/agents/...` 相关接口的主入口，承接前端画布与对话页的请求。
+  - 负责把画布运行、权限校验、会话保存与流式响应封装到同一层。
 
-【阅读建议】
-  先看 @manager.route 上方的中文注释了解每个接口；辅助函数以 _ 开头，负责权限校验、
-  SSE 流式响应封装等。
+【几个初学者需要知道的概念】
+  - Canvas/DSL：前端画布保存下来的流程定义，运行时会按这个 DSL 执行组件。
+  - SSE：Server-Sent Events，浏览器会持续接收流式事件，用于实时展示回答过程。
+  - Session：Agent 对话会话，既保存消息，也用于断线续跑或回放结果。
+
+【谁调用它？】
+  - Web 端 Agent 画布、Agent 对话页，以及外部触发 Agent 的调用方。
 ================================================================================
 """
+
 import asyncio
 import base64
 import copy
@@ -90,18 +94,18 @@ from common.constants import RetCode
 from common.misc_utils import get_uuid, thread_pool_exec
 from peewee import MySQLDatabase, PostgresqlDatabase
 
-# Keeps strong references to fire-and-forget tasks so they are not GC'd before completion.
+# 保存这些即发即忘任务的强引用，避免任务尚未完成就被垃圾回收。
 _background_tasks: Set[asyncio.Task] = set()
 
 
 def _canvas_json_default(obj):
-    """Fallback serializer for canvas SSE events.
+    """Canvas SSE 事件的兜底序列化器。
 
-    Agent components store functools.partial objects as deferred streaming
-    handles (see llm.py, agent_with_tools.py, message.py). These leak into
-    SSE event dicts via component input/output propagation and are not
-    JSON-serializable. This handler converts them to None so that downstream
-    consumers never receive opaque ``str(partial(...))`` representations.
+    某些 Agent 组件会把 `functools.partial` 当作延迟执行的流式句柄
+    （见 `llm.py`、`agent_with_tools.py`、`message.py`）。这些对象会随着
+    组件输入输出传播混进 SSE 事件字典里，但它们并不能直接做 JSON 序列化。
+    这里统一把它们转成 `None`，避免下游拿到难以理解的
+    ``str(partial(...))`` 字符串。
     """
     if callable(obj):
         return None
@@ -370,10 +374,10 @@ async def _run_workflow_session(
                     if trace_items:
                         final_ans["data"]["trace"] = trace_items
                 else:
-                    # Canvas produced no events (e.g. empty query). Still
-                    # surface the session_id so the client can resume the
-                    # conversation — without it the SSE stream is just a
-                    # bare [DONE] (fixes #15169).
+                    # 画布本次没有产出任何事件（例如查询为空）时，
+                    # 仍然要把 `session_id` 返回给客户端，方便后续续跑或恢复会话。
+                    # 否则这条 SSE 流只剩一个裸 `[DONE]`，前端无法继续处理
+                    #（修复 #15169）。
                     logging.info(
                         "empty agent output - returning session_id (agent_id=%s session_id=%s stream=%s)",
                         agent_id,
@@ -424,10 +428,9 @@ async def _run_workflow_session(
         return get_result(data=f"**ERROR**: {str(exc)}")
 
     if not final_ans:
-        # Canvas produced no events (e.g. caller sent an empty query). The
-        # API contract still promises a session_id back so the client can
-        # resume the conversation — return it instead of an empty dict
-        # (fixes #15169).
+        # 当 Canvas 没有产出任何事件时（例如调用方发了空查询），
+        # API 约定依然要求返回一个 session_id，便于客户端恢复会话；
+        # 因此这里返回它，而不是空字典（修复 #15169）。
         logging.info(
             "empty agent output - returning session_id (agent_id=%s session_id=%s stream=%s)",
             agent_id,
@@ -621,7 +624,7 @@ async def download_agent_file(tenant_id):
 
 
 async def _iter_session_completion_events(tenant_id, agent_id, req, return_trace):
-    # Stream and non-stream session completions share the same event parsing and trace injection.
+    # 流式与非流式会话补全共用同一套事件解析与 trace 注入逻辑。
     trace_items = []
     async for answer in agent_completion(tenant_id=tenant_id, agent_id=agent_id, **req):
         if isinstance(answer, str):
@@ -658,9 +661,9 @@ async def _iter_session_completion_events(tenant_id, agent_id, req, return_trace
             continue
 
         if event == "workflow_finished":
-            # Forward only the run-level aggregated token usage, not the whole terminal
-            # payload (inputs/outputs), so the session completion stream surface stays
-            # limited to what the usage contract needs.
+            # 这里只向前透传本次运行聚合后的 token 用量，
+            # 不透传整份终态载荷（inputs/outputs），
+            # 这样会话补全流的对外结构就能保持在 usage 协议所需的最小范围内。
             logging.debug(
                 "Forwarding session completion event: tenant_id=%s agent_id=%s event=%s",
                 tenant_id,
@@ -756,7 +759,7 @@ def list_agents(tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 def list_agent_tags(tenant_id):
-    """Aggregate tag usage counts across agents visible to the caller."""
+    """聚合统计当前调用方可见的智能体标签使用次数。"""
     canvas_category = request.args.get("canvas_category")
     tenants = TenantService.get_joined_tenants_by_user_id(tenant_id)
     joined_ids = list({member["tenant_id"] for member in tenants} | {tenant_id})
@@ -1337,30 +1340,30 @@ async def test_db_connection():
         return server_error_response(exc)
 
 
-# NOTE: The singular form `/agents/chat/completion` was a historical typo
-# in earlier releases — no client, SDK, or doc ever used it, and the
-# plural form below is the canonical route. The singular is intentionally
-# NOT registered; clients sending it receive 404.
+# 注意：单数路由 `/agents/chat/completion` 是早期版本遗留的笔误
+# 过往版本里从未有客户端、SDK 或文档真正使用过它，因此
+# 下面的复数形式才是规范路由。单数形式被有意
+# 不注册；客户端若请求它将收到 404。
 # POST /api/v1/agents/chat/completions - 智能体对话补全（流式）
 @manager.route("/agents/chat/completions", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
 async def agent_chat_completion(tenant_id, agent_id=None):
-    # This endpoint serves two execution modes:
-    # 1. Draft/runtime execution without session state. The request runs against the caller's
-    #    runtime replica, which is populated from the editable canvas state.
-    # 2. Session continuation with an existing session_id. The request resumes from the stored
-    #    API4Conversation state and must stay bound to the same agent and an accessible canvas.
+    # 该端点支持两种执行模式：
+    # 1. 无会话态的草稿/运行时执行。请求会运行在调用方的
+    #    runtime replica 上，而它会由当前可编辑的 canvas 状态填充。
+    # 2. 携带现有 session_id 的会话续跑。请求会从已存储的
+    #    API4Conversation 状态恢复，并且必须继续绑定到同一 agent 与可访问的 canvas。
     #
-    # Security constraints:
-    # - agent_id is always supplied at the route layer and is not forwarded downstream as a free-form kwarg.
-    # - New runs without session_id must pass UserCanvasService.accessible(...) before the runtime replica is loaded.
-    # - Existing sessions are validated here at the route layer before handing control to the lower-level
-    #   completion functions, so canvas_service only executes a pre-authorized session payload.
+    # 安全约束：
+    # - agent_id 始终在路由层提供，不会作为自由 kwarg 继续向下透传。
+    # - 无 session_id 的新运行，必须先通过 UserCanvasService.accessible(...) 校验后才能加载 runtime replica。
+    # - 已存在的会话会先在路由层完成校验，再把控制权交给更底层的
+    #   completion 函数，因此 canvas_service 只会执行已获授权的 session 载荷。
     #
-    # Response modes:
-    # - Regular mode emits internal agent events.
-    # - openai-compatible mode reshapes the same execution into an OpenAI-like wire format.
+    # 返回模式：
+    # - 常规模式：输出内部 agent 事件。
+    # - openai-compatible 模式：把同一执行过程重塑为类似 OpenAI 的线协议格式。
     req = await get_request_json()
     agent_id = agent_id or req.get("agent_id")
     openai_compatible = bool(req.get("openai-compatible", False))
@@ -1370,7 +1373,7 @@ async def agent_chat_completion(tenant_id, agent_id=None):
             message="`agent_id` is required.",
             code=RetCode.ARGUMENT_ERROR,
         )
-    # Route-level selectors should not be forwarded into the lower-level completion functions.
+    # 路由层选择器不应继续向下透传给底层 completion 函数。
     req = dict(req)
     req.pop("agent_id", None)
     req.pop("openai-compatible", None)
@@ -1398,7 +1401,7 @@ async def agent_chat_completion(tenant_id, agent_id=None):
             workflow_conv = conv.to_dict()
 
     if openai_compatible:
-        # OpenAI-compatible mode uses a different wire format, keep it separate from regular agent events.
+        # OpenAI-compatible 模式使用不同的线协议格式，应与常规 agent 事件流分开处理。
         messages = req.get("messages", [])
         if not messages:
             return get_data_error_result(message="You must provide at least one message.")
@@ -1500,8 +1503,8 @@ async def agent_chat_completion(tenant_id, agent_id=None):
                 code=RetCode.OPERATING_ERROR,
             )
 
-        # Keep the original workflow execution path, but assign a session_id so the
-        # response shape stays closer to the older agent completion contract.
+        # 保留原有的工作流执行路径，但分配一个 session_id，
+        # 让返回结构尽量贴近旧版 agent completion 协议。
         query = req.get("query", "") or req.get("question", "")
         files = req.get("files", [])
         inputs = req.get("inputs", {})
@@ -1649,10 +1652,9 @@ async def agent_chat_completion(tenant_id, agent_id=None):
                 emitted = True
                 yield "data:" + json.dumps(ans, ensure_ascii=False, default=_canvas_json_default) + "\n\n"
             if not emitted:
-                # Parity with the new-session SSE path: if the canvas yields
-                # no events on an existing session (e.g. empty query), still
-                # echo the session_id so clients can recover it instead of
-                # seeing only a bare [DONE] (fixes #15169).
+                # 与“新建会话”的 SSE 路径保持一致：如果已有会话上的画布
+                # 没有产出任何事件（例如空查询），仍然回显 session_id，
+                # 让客户端能够恢复，而不是只看到一个裸 [DONE]（修复 #15169）。
                 logging.info(
                     "empty agent output - returning session_id (agent_id=%s session_id=%s stream=%s)",
                     agent_id,
@@ -1690,8 +1692,9 @@ async def agent_chat_completion(tenant_id, agent_id=None):
                         }
                     )
             if ans.get("event") == "workflow_finished":
-                # Capture the run-level usage but keep message_end/user_inputs as
-                # final_ans so the non-stream response shape stays unchanged.
+                # 记录本次运行级别的 usage，
+                # 但仍把 message_end/user_inputs 保留为 final_ans，
+                # 这样非流式响应的结构就不会变化。
                 run_usage = ans.get("data", {}).get("usage")
                 continue
             if ans.get("event") == "message_end":
@@ -1702,10 +1705,9 @@ async def agent_chat_completion(tenant_id, agent_id=None):
             return get_result(data=f"**ERROR**: {str(exc)}")
 
     if not final_ans:
-        # Same contract as the new-session path: even when the canvas
-        # emits nothing (e.g. empty query against an existing session),
-        # echo the session_id back so the client can keep using it
-        # (fixes #15169).
+        # 与“新建会话”路径保持相同契约：即使已有会话上的画布
+        # 没有产出任何事件（例如空查询），也要把 session_id 回显给客户端，
+        # 这样客户端才能继续使用该会话（修复 #15169）。
         logging.info(
             "empty agent output - returning session_id (agent_id=%s session_id=%s stream=%s)",
             agent_id,
@@ -1751,21 +1753,21 @@ async def webhook_test(agent_id: str, tenant_id: str):
 async def _webhook_impl(agent_id: str, is_test: bool):
     start_ts = time.time()
 
-    # 1. Fetch canvas by agent_id
+    # 1. 按 agent_id 取出画布
     exists, cvs = UserCanvasService.get_by_id(agent_id)
     if not exists:
         return get_data_error_result(code=RetCode.BAD_REQUEST, message="Canvas not found."), RetCode.BAD_REQUEST
 
-    # 2. Check canvas category
+    # 2. 检查画布分类
     if cvs.canvas_category == CanvasCategory.DataFlow:
         return get_data_error_result(code=RetCode.BAD_REQUEST, message="Dataflow can not be triggered by webhook."), RetCode.BAD_REQUEST
 
-    # 3. Load DSL from canvas
+    # 3. 从画布中读取 DSL
     dsl = getattr(cvs, "dsl", None)
     if not isinstance(dsl, dict):
         return get_data_error_result(code=RetCode.BAD_REQUEST, message="Invalid DSL format."), RetCode.BAD_REQUEST
 
-    # 4. Check webhook configuration in DSL
+    # 4. 检查 DSL 中的 webhook 配置
     webhook_cfg = {}
     components = dsl.get("components", {})
     for k, _ in components.items():
@@ -1776,14 +1778,14 @@ async def _webhook_impl(agent_id: str, is_test: bool):
     if not webhook_cfg:
         return get_data_error_result(code=RetCode.BAD_REQUEST, message="Webhook not configured for this agent."), RetCode.BAD_REQUEST
 
-    # 5. Validate request method against webhook_cfg.methods
+    # 5. 按 webhook_cfg.methods 校验请求方法
     allowed_methods = webhook_cfg.get("methods", [])
     request_method = request.method.upper()
     if allowed_methods and request_method not in allowed_methods:
         return get_data_error_result(code=RetCode.BAD_REQUEST, message=f"HTTP method '{request_method}' not allowed for this webhook."), RetCode.BAD_REQUEST
 
     async def validate_webhook_security(security_cfg: dict):
-        """Validate webhook security rules based on security configuration."""
+        """根据安全配置校验 webhook 的安全规则。"""
 
         if not isinstance(security_cfg, dict) or not security_cfg:
             logging.warning(
@@ -1793,16 +1795,16 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             )
             raise Exception("Webhook security is required. Set allow_anonymous to true to permit unauthenticated webhooks.")
 
-        # 1. Validate max body size
+        # 1. 校验请求体大小上限
         await _validate_max_body_size(security_cfg)
 
-        # 2. Validate IP whitelist
+        # 2. 校验 IP 白名单
         _validate_ip_whitelist(security_cfg)
 
-        # # 3. Validate rate limiting
+        # 3. 校验限流规则
         _validate_rate_limit(security_cfg)
 
-        # 4. Validate authentication
+        # 4. 校验认证方式
         auth_type = security_cfg.get("auth_type", "none")
 
         if auth_type == "none":
@@ -1828,12 +1830,12 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             raise Exception(f"Unsupported auth_type: {auth_type}")
 
     async def _validate_max_body_size(security_cfg):
-        """Check request size does not exceed max_body_size."""
+        """检查请求大小是否超过 `max_body_size`。"""
         max_size = security_cfg.get("max_body_size")
         if not max_size:
             max_size = "10MB"
 
-        # Convert "10MB" → bytes
+        # 将 "10MB" 转成字节数
         units = {"kb": 1024, "mb": 1024**2}
         size_str = max_size.lower()
 
@@ -1852,7 +1854,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             raise Exception(f"Request body too large: {content_length} > {limit}")
 
     def _validate_ip_whitelist(security_cfg):
-        """Allow only IPs listed in ip_whitelist."""
+        """只允许 `ip_whitelist` 中列出的 IP。"""
         whitelist = security_cfg.get("ip_whitelist", [])
         if not whitelist:
             return
@@ -1861,18 +1863,18 @@ async def _webhook_impl(agent_id: str, is_test: bool):
 
         for rule in whitelist:
             if "/" in rule:
-                # CIDR notation
+                # CIDR 记法
                 if ipaddress.ip_address(client_ip) in ipaddress.ip_network(rule, strict=False):
                     return
             else:
-                # Single IP
+                # 单个 IP
                 if client_ip == rule:
                     return
 
         raise Exception(f"IP {client_ip} is not allowed by whitelist")
 
     def _validate_rate_limit(security_cfg):
-        """Simple in-memory rate limiting."""
+        """简单的内存级限流。"""
         rl = security_cfg.get("rate_limit")
         if not rl:
             rl = {"limit": 60, "per": "minute"}
@@ -1916,7 +1918,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             raise Exception(f"Rate limit error: {e}")
 
     def _validate_token_auth(security_cfg):
-        """Validate header-based token authentication."""
+        """校验基于请求头的 token 认证。"""
         token_cfg = security_cfg.get("token", {})
         header = token_cfg.get("token_header")
         token_value = token_cfg.get("token_value")
@@ -1926,7 +1928,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             raise Exception("Invalid token authentication")
 
     def _validate_basic_auth(security_cfg):
-        """Validate HTTP Basic Auth credentials."""
+        """校验 HTTP Basic Auth 凭据。"""
         auth_cfg = security_cfg.get("basic_auth", {})
         username = auth_cfg.get("username")
         password = auth_cfg.get("password")
@@ -1936,7 +1938,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             raise Exception("Invalid Basic Auth credentials")
 
     def _validate_jwt_auth(security_cfg):
-        """Validate JWT token in Authorization header."""
+        """校验 Authorization 请求头中的 JWT。"""
         jwt_cfg = security_cfg.get("jwt", {})
         secret = jwt_cfg.get("secret")
         if not secret:
@@ -2014,17 +2016,17 @@ async def _webhook_impl(agent_id: str, is_test: bool):
         resp.status_code = RetCode.BAD_REQUEST
         return resp
 
-    # 7. Parse request body
+    # 7. 解析请求体
     async def parse_webhook_request(content_type):
-        """Parse request based on content-type and return structured data."""
+        """根据内容类型解析请求，并返回结构化数据。"""
 
-        # 1. Query
+        # 1. Query 参数
         query_data = {k: v for k, v in request.args.items()}
 
-        # 2. Headers
+        # 2. 请求头
         header_data = {k: v for k, v in request.headers.items()}
 
-        # 3. Body
+        # 3. 请求体
         ctype = request.headers.get("Content-Type", "").split(";")[0].strip()
         if ctype and ctype != content_type:
             raise ValueError(f"Invalid Content-Type: expect '{content_type}', got '{ctype}'")
@@ -2061,7 +2063,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
                 body_data = dict(form)
 
             else:
-                # text/plain / octet-stream / empty / unknown
+                # text/plain / octet-stream / 空请求 / 未知类型
                 raw = await request.get_data()
                 if raw:
                     try:
@@ -2083,10 +2085,10 @@ async def _webhook_impl(agent_id: str, is_test: bool):
 
     def extract_by_schema(data, schema, name="section"):
         """
-        Extract only fields defined in schema.
-        Required fields must exist.
-        Optional fields default to type-based default values.
-        Type validation included.
+        只提取 schema 中定义过的字段。
+        必填字段必须存在。
+        可选字段会按类型补默认值。
+        同时会执行类型校验。
         """
         props = schema.get("properties", {})
         required = schema.get("required", [])
@@ -2096,24 +2098,24 @@ async def _webhook_impl(agent_id: str, is_test: bool):
         for field, field_schema in props.items():
             field_type = field_schema.get("type")
 
-            # 1. Required field missing
+            # 1. 必填字段缺失
             if field in required and field not in data:
                 raise Exception(f"{name} missing required field: {field}")
 
-            # 2. Optional → default value
+            # 2. 可选字段 -> 默认值
             if field not in data:
                 extracted[field] = default_for_type(field_type)
                 continue
 
             raw_value = data[field]
 
-            # 3. Auto convert value
+            # 3. 自动转换值
             try:
                 value = auto_cast_value(raw_value, field_type)
             except Exception as e:
                 raise Exception(f"{name}.{field} auto-cast failed: {str(e)}")
 
-            # 4. Type validation
+            # 4. 类型校验
             if not validate_type(value, field_type):
                 raise Exception(f"{name}.{field} type mismatch: expected {field_type}, got {type(value).__name__}")
 
@@ -2122,7 +2124,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
         return extracted
 
     def default_for_type(t):
-        """Return default value for the given schema type."""
+        """返回给定 schema 类型的默认值。"""
         if t == "file":
             return []
         if t == "object":
@@ -2140,15 +2142,15 @@ async def _webhook_impl(agent_id: str, is_test: bool):
         return None
 
     def auto_cast_value(value, expected_type):
-        """Convert string values into schema type when possible."""
+        """尽量把字符串值转换成 schema 期望的类型。"""
 
-        # Non-string values already good
+        # 非字符串值无需处理
         if not isinstance(value, str):
             return value
 
         v = value.strip()
 
-        # Boolean
+        # 布尔值
         if expected_type == "boolean":
             if v.lower() in ["true", "1"]:
                 return True
@@ -2156,19 +2158,19 @@ async def _webhook_impl(agent_id: str, is_test: bool):
                 return False
             raise Exception(f"Cannot convert '{value}' to boolean")
 
-        # Number
+        # 数值
         if expected_type == "number":
-            # integer
+            # 整数
             if v.isdigit() or (v.startswith("-") and v[1:].isdigit()):
                 return int(v)
 
-            # float
+            # 浮点数
             try:
                 return float(v)
             except Exception:
                 raise Exception(f"Cannot convert '{value}' to number")
 
-        # Object
+        # 对象
         if expected_type == "object":
             try:
                 parsed = json.loads(v)
@@ -2179,7 +2181,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             except Exception:
                 raise Exception(f"Cannot convert '{value}' to object")
 
-        # Array <T>
+        # 数组 <T>
         if expected_type.startswith("array"):
             try:
                 parsed = json.loads(v)
@@ -2190,18 +2192,18 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             except Exception:
                 raise Exception(f"Cannot convert '{value}' to array")
 
-        # String (accept original)
+        # 字符串（保留原值）
         if expected_type == "string":
             return value
 
-        # File
+        # 文件
         if expected_type == "file":
             return value
-        # Default: do nothing
+        # 默认：不做处理
         return value
 
     def validate_type(value, t):
-        """Validate value type against schema type t."""
+        """校验值类型是否符合 schema 类型 `t`。"""
         if t == "file":
             return isinstance(value, list)
 
@@ -2225,7 +2227,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
             if "<" in t and ">" in t:
                 inner = t[t.find("<") + 1 : t.find(">")]
 
-                # Check each element type
+                # 检查每个元素的类型
                 for item in value:
                     if not validate_type(item, inner):
                         return False
@@ -2237,7 +2239,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
     parsed = await parse_webhook_request(webhook_cfg.get("content_types"))
     SCHEMA = webhook_cfg.get("schema", {"query": {}, "headers": {}, "body": {}})
 
-    # Extract strictly by schema
+    # 严格按 schema 提取
     try:
         query_clean = extract_by_schema(parsed["query"], SCHEMA.get("query", {}), name="query")
         header_clean = extract_by_schema(parsed["headers"], SCHEMA.get("headers", {}), name="headers")
@@ -2559,7 +2561,7 @@ async def _stream_agent_attachment(tenant_id, attachment_id, *, inline: bool):
 @login_required
 @add_tenant_id_to_kwargs
 async def preview_attachment(tenant_id=None, attachment_id=None):
-    """Stream an agent-generated attachment for inline preview in MCP clients."""
+    """以流式方式返回 Agent 生成的附件，供 MCP 客户端内联预览。"""
     try:
         return await _stream_agent_attachment(tenant_id, attachment_id, inline=True)
     except Exception as e:
@@ -2570,7 +2572,7 @@ async def preview_attachment(tenant_id=None, attachment_id=None):
 @login_required(auth_types=[AUTH_JWT, AUTH_API, AUTH_BETA])
 @add_tenant_id_to_kwargs
 async def download_attachment(tenant_id=None, attachment_id=None):
-    """Stream an agent-generated attachment as a download."""
+    """以下载形式流式返回 Agent 生成的附件。"""
     try:
         if request.args.get("disposition", "").lower() == "inline":
             return await _stream_agent_attachment(tenant_id, attachment_id, inline=True)

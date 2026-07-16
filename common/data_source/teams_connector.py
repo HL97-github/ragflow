@@ -1,14 +1,22 @@
-"""Microsoft Teams connector
+"""
+================================================================================
+Microsoft Teams 连接器。
+================================================================================
 
-Ingests Microsoft Teams channel conversations (posts and their replies) via the
-Microsoft Graph API (Office365-REST-Python-Client). Authentication uses MSAL
-client-credentials (app-only) flow, so it requires an Azure AD app with the
-``Team.ReadBasic.All`` and ``ChannelMessage.Read.All`` application permissions
-(admin-consented).
+【这个文件是干什么的？】
+  - 对接 Microsoft Graph，抓取 Teams 频道中的帖子与回复，并转成内部文档。
 
-Each top-level channel post is flattened together with its replies into one
-blob-based ``Document``. Incremental syncs are bounded by the post
-``lastModifiedDateTime`` (falling back to ``createdDateTime``).
+【在项目中的角色】
+  - 它是 Teams 数据源的适配层，负责应用级鉴权、消息遍历、轻量文档输出与基础 checkpoint。
+
+【几个初学者需要知道的概念】
+  - Graph API：微软统一 API，Teams 数据也通过它访问。
+- App-only Auth：应用凭证模式，不依赖具体用户登录。
+- Thread Flattening：把一个主贴及其回复拼成一份文档。
+
+【谁调用它？】
+  - 索引任务、增量同步任务、轻量文档/裁剪流程。
+================================================================================
 """
 
 import logging
@@ -42,25 +50,25 @@ GRAPH_SCOPES = ["https://graph.microsoft.com/.default"]
 
 
 class TeamsCheckpoint(ConnectorCheckpoint):
-    """Teams-specific checkpoint"""
+    """Teams 专用的 checkpoint。"""
 
     todo_team_ids: list[str] | None = None
 
 
 class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync):
-    """Microsoft Teams connector for accessing Teams messages and channels."""
+    """用于读取 Teams 消息和频道的连接器。"""
 
     def __init__(self, batch_size: int = _SLIM_DOC_BATCH_SIZE) -> None:
         self.batch_size = batch_size
         self.graph_client: GraphClient | None = None
 
-    # -- credentials ---------------------------------------------------------
+    # -- 凭证相关 ---------------------------------------------------------
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Configure a Microsoft Graph client from app-only credentials.
+        """用应用凭证配置 Microsoft Graph 客户端。
 
-        Uses a lazy MSAL token callback (the form ``GraphClient`` expects), so
-        this performs no network call; the first request acquires the token.
+        这里传给 `GraphClient` 的是一个惰性取 token 的回调，
+        因此在 `load_credentials` 阶段不会立刻发网络请求；第一次真正调用 API 时才取 token。
         """
         tenant_id = credentials.get("tenant_id")
         client_id = credentials.get("client_id")
@@ -70,10 +78,10 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
             raise ConnectorMissingCredentialError("Microsoft Teams credentials are incomplete")
 
         authority = f"https://login.microsoftonline.com/{tenant_id}"
-        # Build the MSAL app once and reuse it across token acquisitions so its
-        # in-memory token cache is honored. Re-creating the app on every call
-        # (as the callback previously did) defeats the cache and triggers an
-        # Azure AD round-trip for each request.
+        # MSAL 应用对象只创建一次，后续复用它的内存 token 缓存
+        # 如果每次取 token 都重建应用对象，就享受不到缓存收益
+        # 还会导致每次都向 Azure AD 发起一次新请求
+        # 
         app = msal.ConfidentialClientApplication(
             client_id=client_id,
             client_credential=client_secret,
@@ -81,7 +89,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         )
 
         def _acquire_token() -> dict[str, Any]:
-            """Return a cached or freshly minted app-only Graph token."""
+            """返回缓存中的，或新申请到的 Graph 应用级 token。"""
             token = app.acquire_token_for_client(scopes=GRAPH_SCOPES)
             if "access_token" not in token:
                 detail = token.get("error_description") or token.get("error") or token
@@ -92,7 +100,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         return None
 
     def validate_connector_settings(self) -> None:
-        """Validate credentials by listing teams."""
+        """通过列出团队列表来校验凭证是否可用。"""
         if self.graph_client is None:
             raise ConnectorMissingCredentialError("Microsoft Teams")
 
@@ -106,11 +114,11 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
                 raise InsufficientPermissionsError("Invalid credentials or insufficient permissions for Microsoft Teams")
             raise UnexpectedValidationError(f"Microsoft Teams validation error: {e}")
 
-    # -- helpers -------------------------------------------------------------
+    # -- 辅助方法 -------------------------------------------------------------
 
     @staticmethod
     def _prop(obj: Any, name: str) -> Any:
-        """Read a property by name, falling back to the OData ``properties`` dict."""
+        """按属性名读取字段；如果对象上没有，就回退到 OData `properties` 字典。"""
         value = getattr(obj, name, None)
         if value is None:
             value = getattr(obj, "properties", {}).get(name)
@@ -118,7 +126,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
 
     @staticmethod
     def _parse_dt(value: Any) -> datetime | None:
-        """Parse a Graph datetime (ISO string or datetime) into a tz-aware UTC datetime."""
+        """把 Graph 返回的时间（ISO 字符串或 datetime）解析成带 UTC 时区的 datetime。"""
         if value is None:
             return None
         if isinstance(value, datetime):
@@ -136,7 +144,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
 
     @classmethod
     def _message_body(cls, message: Any) -> tuple[str, str]:
-        """Return ``(content, content_type)`` from a message's ItemBody."""
+        """从消息的 `ItemBody` 中提取 `(内容, 内容类型)`。"""
         body = getattr(message, "body", None)
         if body is None:
             return "", "text"
@@ -157,7 +165,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         channel_id: str,
         channel_name: str,
     ) -> Document:
-        """Flatten a post and its replies into a single blob-based Document."""
+        """把一个主贴及其所有回复压平成一份 blob 文档。"""
         thread = [message, *replies]
 
         contents = []
@@ -198,11 +206,11 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         )
 
     def _iter_channel_messages(self):
-        """Yield (team_id, team_name, channel_id, channel_name, message) tuples.
+        """依次产出 `(team_id, team_name, channel_id, channel_name, message)` 元组。
 
-        Uses ``get_all()`` for every collection so Microsoft Graph's
-        ``@odata.nextLink`` pages are followed; ``get().execute_query()`` would
-        only return the first page and silently drop the rest on larger tenants.
+        这里对每一层集合都使用 `get_all()`，这样才能跟随 Microsoft Graph 的
+        `@odata.nextLink` 把所有分页结果取全；如果只用 `get().execute_query()`，
+        在租户规模较大时通常只会拿到第一页。
         """
         teams = self.graph_client.teams.get_all().execute_query()
         for team in teams:
@@ -221,7 +229,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         start: SecondsSinceUnixEpoch,
         end: SecondsSinceUnixEpoch,
     ) -> Generator[Document | ConnectorFailure, None, None]:
-        """Yield a Document per in-window channel post, or a failure per error."""
+        """对时间窗口内的每条频道主贴产出一个文档；出错时产出对应失败对象。"""
         if self.graph_client is None:
             raise ConnectorMissingCredentialError("Microsoft Teams")
 
@@ -230,7 +238,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
                 modified = self._parse_dt(self._prop(message, "lastModifiedDateTime")) or self._parse_dt(self._prop(message, "createdDateTime"))
                 if modified is not None:
                     ts = modified.timestamp()
-                    # start is an exclusive lower bound; full reindex passes start=0.
+                    # `start` 是排他的下界；全量重建时通常传入 0
                     if not (start < ts <= end):
                         continue
 
@@ -247,7 +255,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
                     exception=e,
                 )
 
-    # -- checkpointed connector interface ------------------------------------
+    # -- 断点续传接口实现 ------------------------------------
 
     def load_from_checkpoint(
         self,
@@ -255,10 +263,10 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> Generator[Document | ConnectorFailure, None, ConnectorCheckpoint]:
-        """Yield a Document per channel post (with replies), then finish.
+        """为每条频道主贴（连同回复）产出一个文档，然后结束。
 
-        All teams/channels are enumerated in one pass, so the returned
-        checkpoint always has ``has_more=False``.
+        当前实现会一次性遍历所有 team/channel，因此返回的 checkpoint
+        总是 `has_more=False`。
         """
         yield from self._generate_documents(start, end)
         return TeamsCheckpoint(has_more=False)
@@ -269,11 +277,10 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> Generator[Document | ConnectorFailure, None, ConnectorCheckpoint]:
-        """Permission-aware variant.
+        """带权限同步语义的变体。
 
-        Teams ACL -> ExternalAccess mapping is not yet wired through the sync
-        pipeline (it does not persist ExternalAccess), so this currently yields
-        the same documents as ``load_from_checkpoint``.
+        目前 Teams 的 ACL 还没有真正映射并持久化到 `ExternalAccess`，
+        所以这里暂时和 `load_from_checkpoint` 返回相同内容。
         """
         return self.load_from_checkpoint(start, end, checkpoint)
 
@@ -287,7 +294,7 @@ class TeamsConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSyn
         self,
         callback: Any = None,
     ) -> Generator[list[SlimDocument], None, None]:
-        """Yield batches of slim documents (ids only) for prune/permission sync."""
+        """按批次产出轻量文档（仅 ID），供裁剪或权限同步使用。"""
         if self.graph_client is None:
             raise ConnectorMissingCredentialError("Microsoft Teams")
 

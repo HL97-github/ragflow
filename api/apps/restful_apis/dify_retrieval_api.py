@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Dify 兼容检索接口
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块实现与 Dify 外部知识库协议兼容的检索接口，让外部系统能够以统一
+  的请求格式调用 RAGFlow 的知识库检索能力。
+
+【在项目中的角色】
+  - 负责把 GET/POST 请求归一化为统一检索参数。
+  - 执行知识库权限校验、向量检索与可选的知识图谱检索。
+  - 把结果转换成 Dify 期望的 `records` 响应结构。
+
+【几个初学者需要知道的概念】
+  - Dify 兼容：接口协议与 Dify 外部知识检索接口保持一致。
+  - `knowledge_id`：外部请求中的知识库 ID，对应内部数据集。
+  - `retrieval_setting`：检索阈值、召回条数等配置集合。
+
+【谁调用它？】
+  - Dify 或其他按 Dify 协议接入的外部应用。
+  - 内部用于连通性检查的健康探针。
+================================================================================
+"""
+
 import logging
 
 from quart import jsonify, request
@@ -20,7 +45,7 @@ from werkzeug.exceptions import BadRequest as WerkzeugBadRequest
 
 try:
     from quart.exceptions import BadRequest as QuartBadRequest
-except ImportError:  # pragma: no cover - optional dependency
+except ImportError:  # pragma: no cover - 可选依赖，测试环境可能不存在
     QuartBadRequest = None
 
 from api.db.services.document_service import DocumentService
@@ -39,10 +64,11 @@ logger = logging.getLogger(__name__)
 
 
 async def _read_retrieval_request():
+    """把 GET 或 POST 请求整理成统一的检索请求字典。"""
     try:
         method = request.method
     except RuntimeError:
-        # Unit tests may call the handler directly without a request context.
+        # 单元测试可能会直接调用处理函数，此时没有真实请求上下文。
         method = "POST"
     if method == "GET":
         query_args = request.args
@@ -96,6 +122,7 @@ async def _read_retrieval_request():
 
 
 def _parse_retrieval_options(retrieval_setting):
+    """解析检索配置，并返回阈值与召回数量等数值参数。"""
     if retrieval_setting is None:
         retrieval_setting = {}
     if not isinstance(retrieval_setting, dict):
@@ -113,7 +140,7 @@ def _parse_retrieval_options(retrieval_setting):
 @add_tenant_id_to_kwargs
 async def retrieval(tenant_id):
     """
-    Dify-compatible retrieval API
+    Dify 兼容的外部知识检索接口。
     ---
     tags:
       - SDK
@@ -300,7 +327,7 @@ async def retrieval(tenant_id):
             c.pop("vector", None)
             meta = getattr(doc, "meta_fields", {})
             meta["doc_id"] = c["doc_id"]
-            # Dify expects metadata.document_id for external retrieval sources.
+            # Dify 外部知识源协议要求在 metadata 中提供 document_id 字段。
             meta["document_id"] = c["doc_id"]
             records.append({"content": c["content_with_weight"], "score": c["similarity"], "title": c["docnm_kwd"], "metadata": meta})
 
@@ -314,5 +341,5 @@ async def retrieval(tenant_id):
 
 @manager.route("/dify/retrieval/health", methods=["GET"])  # noqa: F821
 async def retrieval_health_check():
-    """Health check endpoint for Dify external knowledge base connectivity verification."""
+    """用于验证 Dify 外部知识库连通性的健康检查接口。"""
     return get_json_result(data=True)

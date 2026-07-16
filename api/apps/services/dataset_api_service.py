@@ -13,6 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+数据集服务核心逻辑
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块集中实现数据集相关的核心服务逻辑，包括数据集创建、更新、删除、
+  检索测试、标签管理、索引任务管理，以及 Artifact / Skill / Wiki 页面读取与
+  编辑等能力。
+
+【在项目中的角色】
+  - 作为数据集 REST API 的主要服务层实现。
+  - 串联知识库、文档、索引、任务和编译产物等多个子系统。
+  - 统一处理数据集权限校验、配置归一化和索引读写流程。
+
+【几个初学者需要知道的概念】
+  - 数据集（dataset）：RAGFlow 中面向检索和编译的知识库容器。
+  - parser / pipeline：文档切块与解析的两类处理路径。
+  - Artifact / Skill / Wiki：由编译流程生成的高层知识页面与图谱产物。
+
+【谁调用它？】
+  - `api/apps/restful_apis/` 下的数据集相关接口。
+  - 部分需要直接读取数据集索引状态或编译产物的服务逻辑。
+================================================================================
+"""
+
 import logging
 import json
 import os
@@ -63,16 +89,16 @@ _INDEX_TYPE_TO_DISPLAY_NAME = {
 
 async def create_dataset(tenant_id: str, req: dict):
     """
-    Create a new dataset.
+    创建一个新的数据集。
 
-    :param tenant_id: tenant ID
-    :param req: dataset creation request
-    :return: (success, result) or (success, error_message)
+    :param tenant_id: 租户 ID
+    :param req: 数据集创建请求
+    :return: `(是否成功, 结果或错误信息)`
     """
-    # Extract ext field for additional parameters
+    # 先展开 ext 里的附加参数，保持兼容旧请求结构。
     ext_fields = req.pop("ext", {})
 
-    # Map auto_metadata_config (if provided) into parser_config structure
+    # 如果传了自动元数据配置，则把它转换到 parser_config 结构中。
     auto_meta = req.pop("auto_metadata_config", {})
     if auto_meta:
         parser_cfg = req.get("parser_config") or {}
@@ -97,7 +123,7 @@ async def create_dataset(tenant_id: str, req: dict):
     if not e:
         return False, create_dict
 
-    # Insert embedding model(embd id)
+    # 补齐或校验 embedding 模型配置。
     ok, t = TenantService.get_by_id(tenant_id)
     if not ok:
         return False, "Tenant not found"
@@ -119,12 +145,12 @@ async def create_dataset(tenant_id: str, req: dict):
 
 async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = False):
     """
-    Delete datasets.
+    删除一个或多个数据集。
 
-    :param tenant_id: tenant ID
-    :param ids: list of dataset IDs
-    :param delete_all: whether to delete all datasets of the tenant (if ids is not provided)
-    :return: (success, result) or (success, error_message)
+    :param tenant_id: 租户 ID
+    :param ids: 数据集 ID 列表
+    :param delete_all: 当未传 ids 时，是否删除当前租户全部数据集
+    :return: `(是否成功, 结果或错误信息)`
     """
     kb_id_instance_pairs = []
     if not ids:
@@ -159,9 +185,9 @@ async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = F
                     ]
                 )
             else:
-                # Normal uploads create a File2Document row via FileService.add_file_from_kb.
-                # A missing row usually means stale/partial data (e.g. link removed earlier,
-                # failed post-insert file linkage, or legacy rows). Deletion still proceeds.
+                # 正常上传会通过 FileService.add_file_from_kb 建立 File2Document 关联。
+                # 如果这里缺行，通常意味着历史脏数据、半完成数据或旧链路残留；
+                # 但删除流程仍然继续。
                 logging.warning(
                     "delete_datasets: document %s in dataset %s has no File2Document row; skipping linked file delete",
                     doc.id,
@@ -170,7 +196,7 @@ async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = F
             File2DocumentService.delete_by_document_id(doc.id)
         FileService.filter_delete([File.source_type == FileSource.KNOWLEDGEBASE, File.type == "folder", File.name == kb.name])
 
-        # Drop index for this dataset
+        # 同步删除该数据集在文档存储中的索引。
         try:
             from rag.nlp import search
 
@@ -196,11 +222,11 @@ async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = F
 
 def get_dataset(dataset_id: str, tenant_id: str):
     """
-    Get a single dataset.
+    获取单个数据集的详情。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
@@ -220,11 +246,11 @@ def get_dataset(dataset_id: str, tenant_id: str):
 
 def get_ingestion_summary(dataset_id: str, tenant_id: str):
     """
-    Get ingestion summary for a dataset.
+    获取数据集的导入解析汇总信息。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
@@ -247,12 +273,12 @@ def get_ingestion_summary(dataset_id: str, tenant_id: str):
 
 async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
     """
-    Update a dataset.
+    更新一个已有数据集的配置。
 
-    :param tenant_id: tenant ID
-    :param dataset_id: dataset ID
-    :param req: dataset update request
-    :return: (success, result) or (success, error_message)
+    :param tenant_id: 租户 ID
+    :param dataset_id: 数据集 ID
+    :param req: 数据集更新请求
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not req:
         return False, "No properties were modified"
@@ -261,10 +287,10 @@ async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
     if kb is None:
         return False, f"User '{tenant_id}' lacks permission for dataset '{dataset_id}'"
 
-    # Extract ext field for additional parameters
+    # 先展开 ext 里的附加参数。
     ext_fields = req.pop("ext", {})
 
-    # Map auto_metadata_config into parser_config if present
+    # 如果带了自动元数据配置，则写回 parser_config。
     auto_meta = req.pop("auto_metadata_config", {})
     if auto_meta:
         parser_cfg = req.get("parser_config") or {}
@@ -283,17 +309,17 @@ async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
         parser_cfg["enable_metadata"] = auto_meta.get("enabled", True)
         req["parser_config"] = parser_cfg
 
-    # Merge ext fields with req
+    # 将 ext 中的附加字段并回主请求。
     req.update(ext_fields)
 
-    # Extract connectors from request
+    # connectors 单独处理，不直接透传到知识库主表更新。
     connectors = []
     if "connectors" in req:
         connectors = req["connectors"]
         del req["connectors"]
 
     if req.get("parser_config"):
-        # Flatten parent_child config into children_delimiter for the execution layer
+        # 把 parent_child 配置扁平化成执行层更容易消费的字段。
         pc = req["parser_config"].get("parent_child", {})
         if pc.get("use_parent_child"):
             req["parser_config"]["children_delimiter"] = pc.get("children_delimiter", "\n")
@@ -315,7 +341,7 @@ async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
         del req["parser_config"]
 
     if kb.pipeline_id and req.get("parser_id") and not req.get("pipeline_id"):
-        # shift to use parser_id, delete old pipeline_id
+        # 显式切回 parser 路径时，顺手清空旧 pipeline_id。
         req["pipeline_id"] = ""
 
     if "name" in req and req["name"].lower() != kb.name.lower():
@@ -344,7 +370,7 @@ async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
 
             settings.docStoreConn.update({"kb_id": kb.id}, {PAGERANK_FLD: req["pagerank"]}, search.index_name(kb.tenant_id), kb.id)
         else:
-            # Elasticsearch requires PAGERANK_FLD be non-zero!
+            # Elasticsearch 要求 PAGERANK_FLD 非零；要取消时用 remove。
             from rag.nlp import search
 
             settings.docStoreConn.update({"exists": PAGERANK_FLD}, {"remove": PAGERANK_FLD}, search.index_name(kb.tenant_id), kb.id)
@@ -358,7 +384,7 @@ async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
     if not ok:
         return False, "Dataset updated failed"
 
-    # Link connectors to the dataset
+    # 最后再处理数据集与连接器的关联关系。
     errors = Connector2KbService.link_connectors(kb.id, [conn for conn in connectors], tenant_id)
     if errors:
         logging.error("Link KB errors: %s", errors)
@@ -370,11 +396,11 @@ async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
 
 def list_datasets(tenant_id: str, args: dict):
     """
-    List datasets.
+    按条件分页列出数据集。
 
-    :param tenant_id: tenant ID
-    :param args: query arguments
-    :return: (success, result) or (success, error_message)
+    :param tenant_id: 租户 ID
+    :param args: 查询参数
+    :return: `(是否成功, 结果或错误信息)`
     """
     kb_id = args.get("id")
     name = args.get("name")
@@ -390,7 +416,7 @@ def list_datasets(tenant_id: str, args: dict):
     elif isinstance(desc_arg, bool):
         desc = desc_arg
     else:
-        # unknown type, default to True
+        # 未知类型时回退到默认倒序。
         desc = True
 
     if kb_id:
@@ -419,11 +445,11 @@ def list_datasets(tenant_id: str, args: dict):
 
 async def get_knowledge_graph(dataset_id: str, tenant_id: str):
     """
-    Get knowledge graph for a dataset.
+    获取数据集当前保存的知识图谱结果。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -460,11 +486,11 @@ async def get_knowledge_graph(dataset_id: str, tenant_id: str):
 
 def delete_knowledge_graph(dataset_id: str, tenant_id: str):
     """
-    Delete knowledge graph for a dataset.
+    删除数据集的知识图谱索引结果。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -473,8 +499,7 @@ def delete_knowledge_graph(dataset_id: str, tenant_id: str):
     from rag.graphrag.phase_markers import clear_phase_markers
 
     settings.docStoreConn.delete({"knowledge_graph_kwd": ["graph", "subgraph", "entity", "relation", "community_report"]}, search.index_name(kb.tenant_id), dataset_id)
-    # Wiping the graph invalidates any phase-completion markers used to
-    # short-circuit resolution / community detection on resume.
+    # 图谱被清空后，之前用于断点恢复的阶段完成标记也必须一起清掉。
     clear_phase_markers(dataset_id)
     KnowledgebaseService.update_by_id(
         kb.id,
@@ -486,12 +511,12 @@ def delete_knowledge_graph(dataset_id: str, tenant_id: str):
 
 def run_index(dataset_id: str, tenant_id: str, index_type: str):
     """
-    Run an indexing task (graph/raptor/mindmap) for a dataset.
+    为数据集启动某类索引任务。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param index_type: one of "graph", "raptor", "mindmap"
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param index_type: 索引类型，如 `graph`、`raptor`、`mindmap`
+    :return: `(是否成功, 结果或错误信息)`
     """
     if index_type not in _VALID_INDEX_TYPES:
         return False, f"Invalid index type '{index_type}'. Must be one of {sorted(_VALID_INDEX_TYPES)}"
@@ -545,12 +570,12 @@ def run_index(dataset_id: str, tenant_id: str, index_type: str):
 
 def trace_index(dataset_id: str, tenant_id: str, index_type: str):
     """
-    Trace an indexing task (graph/raptor/mindmap) for a dataset.
+    查询某类索引任务的当前状态。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param index_type: one of "graph", "raptor", "mindmap"
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param index_type: 索引类型，如 `graph`、`raptor`、`mindmap`
+    :return: `(是否成功, 结果或错误信息)`
     """
     if index_type not in _VALID_INDEX_TYPES:
         return False, f"Invalid index type '{index_type}'. Must be one of {sorted(_VALID_INDEX_TYPES)}"
@@ -579,11 +604,11 @@ def trace_index(dataset_id: str, tenant_id: str, index_type: str):
 
 def list_tags(dataset_id: str, tenant_id: str):
     """
-    List tags for a dataset.
+    列出某个数据集下的全部标签。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
@@ -600,11 +625,11 @@ def list_tags(dataset_id: str, tenant_id: str):
 
 def aggregate_tags(dataset_ids: list[str], tenant_id: str):
     """
-    Aggregate tags across multiple datasets.
+    汇总多个数据集下的标签及出现次数。
 
-    :param dataset_ids: list of dataset IDs
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_ids: 数据集 ID 列表
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_ids:
         return False, 'Lack of "dataset_ids"'
@@ -630,11 +655,11 @@ def aggregate_tags(dataset_ids: list[str], tenant_id: str):
 
 def get_flattened_metadata(dataset_ids: list[str], tenant_id: str):
     """
-    Get flattened metadata for datasets.
+    获取多个数据集的扁平化元数据。
 
-    :param dataset_ids: list of dataset IDs
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_ids: 数据集 ID 列表
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_ids:
         return False, 'Lack of "dataset_ids"'
@@ -650,11 +675,11 @@ def get_flattened_metadata(dataset_ids: list[str], tenant_id: str):
 
 def get_auto_metadata(dataset_id: str, tenant_id: str):
     """
-    Get auto-metadata configuration for a dataset.
+    获取数据集的自动元数据配置。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     kb = KnowledgebaseService.get_or_none(id=dataset_id, tenant_id=tenant_id)
     if kb is None:
@@ -665,12 +690,12 @@ def get_auto_metadata(dataset_id: str, tenant_id: str):
 
 async def update_auto_metadata(dataset_id: str, tenant_id: str, cfg: dict):
     """
-    Update auto-metadata configuration for a dataset.
+    更新数据集的自动元数据配置。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param cfg: auto-metadata configuration
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param cfg: 自动元数据配置
+    :return: `(是否成功, 结果或错误信息)`
     """
     kb = KnowledgebaseService.get_or_none(id=dataset_id, tenant_id=tenant_id)
     if kb is None:
@@ -688,12 +713,12 @@ async def update_auto_metadata(dataset_id: str, tenant_id: str, cfg: dict):
 
 def delete_tags(dataset_id: str, tenant_id: str, tags: list[str]):
     """
-    Delete tags from a dataset.
+    从数据集中删除指定标签。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param tags: list of tags to delete
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param tags: 要删除的标签列表
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
@@ -727,20 +752,20 @@ def list_ingestion_logs(
     keywords: str = None,
 ):
     """
-    List ingestion logs for a dataset.
+    分页列出数据集的导入 / 编译日志。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param page: page number
-    :param page_size: items per page
-    :param orderby: order by field
-    :param desc: descending order
-    :param operation_status: filter by operation status
-    :param create_date_from: filter start date
-    :param create_date_to: filter end date
-    :param log_type: "dataset" or "file"
-    :param keywords: search keywords for file logs
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param page: 页码
+    :param page_size: 每页条数
+    :param orderby: 排序字段
+    :param desc: 是否倒序
+    :param operation_status: 操作状态过滤条件
+    :param create_date_from: 起始日期过滤
+    :param create_date_to: 结束日期过滤
+    :param log_type: `"dataset"` 或 `"file"`
+    :param keywords: 文件日志的关键词搜索条件
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
@@ -778,12 +803,12 @@ def list_ingestion_logs(
 
 def get_ingestion_log(dataset_id: str, tenant_id: str, log_id: str):
     """
-    Get a single ingestion log.
+    获取单条导入 / 编译日志详情。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param log_id: log ID
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param log_id: 日志 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
@@ -793,35 +818,28 @@ def get_ingestion_log(dataset_id: str, tenant_id: str, log_id: str):
 
     from api.db.services.pipeline_operation_log_service import PipelineOperationLogService
 
-    # Return the full record (including `dsl`) so the front-end dataflow-result
-    # page can render the pipeline timeline and chunks. The file-level field set
-    # is a superset of the dataset-level fields, so it is valid for both
-    # dataset-level (graph/raptor/mindmap) and per-file logs.
+    # 这里返回完整记录（包括 `dsl`），这样前端结果页才能重建 pipeline 时间线与 chunk 视图。
     fields = PipelineOperationLogService.get_file_logs_fields()
     log = PipelineOperationLogService.model.select(*fields).where((PipelineOperationLogService.model.id == log_id) & (PipelineOperationLogService.model.kb_id == dataset_id)).first()
     if not log:
         return False, "Log not found"
 
     result = log.to_dict()
-    # Be explicit here: the dataflow-result page needs the full DSL payload to
-    # rebuild the timeline and right-side parser view. Some serialization paths
-    # can omit JSON fields from Peewee model dicts, so keep it attached here.
+    # 显式补回 dsl：某些序列化路径会漏掉 Peewee 模型里的 JSON 字段。
     result["dsl"] = log.dsl or {}
     return True, result
 
 
 def delete_index(dataset_id: str, tenant_id: str, index_type: str, wipe: bool = True):
     """
-    Delete an indexing task (graph/raptor/mindmap) for a dataset.
+    删除或取消某类索引任务。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param index_type: one of "graph", "raptor", "mindmap"
-    :param wipe: when True (default) the persisted artefacts (graph rows,
-        raptor summaries) are removed from the doc store and any GraphRAG
-        phase-completion markers are cleared.  Pass False to cancel the
-        running task while keeping prior progress so it can be resumed.
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param index_type: 索引类型，如 `graph`、`raptor`、`mindmap`
+    :param wipe: 为 `True` 时会连同已持久化的索引产物一起清除；
+        为 `False` 时只取消正在运行的任务，保留已有进度以便后续恢复
+    :return: `(是否成功, 结果或错误信息)`
     """
     if index_type not in _VALID_INDEX_TYPES:
         return False, f"Invalid index type '{index_type}'. Must be one of {sorted(_VALID_INDEX_TYPES)}"
@@ -856,8 +874,7 @@ def delete_index(dataset_id: str, tenant_id: str, index_type: str, wipe: bool = 
         from rag.graphrag.phase_markers import clear_phase_markers
 
         settings.docStoreConn.delete({"knowledge_graph_kwd": ["graph", "subgraph", "entity", "relation", "community_report"]}, search.index_name(kb.tenant_id), dataset_id)
-        # Wiping the graph invalidates any phase-completion markers used to
-        # short-circuit resolution / community detection on resume.
+        # 图谱清空后，断点恢复依赖的阶段完成标记也必须一并失效。
         clear_phase_markers(dataset_id)
         logging.info("delete_index: cleared GraphRAG artefacts and phase markers for dataset=%s", dataset_id)
     elif wipe and index_type == "raptor":
@@ -875,13 +892,13 @@ def delete_index(dataset_id: str, tenant_id: str, index_type: str, wipe: bool = 
 
 def rename_tag(dataset_id: str, tenant_id: str, from_tag: str, to_tag: str):
     """
-    Rename a tag in a dataset.
+    重命名数据集中的某个标签。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param from_tag: original tag name
-    :param to_tag: new tag name
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param from_tag: 原标签名
+    :param to_tag: 新标签名
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
@@ -902,12 +919,12 @@ def rename_tag(dataset_id: str, tenant_id: str, from_tag: str, to_tag: str):
 
 async def search(dataset_id: str, tenant_id: str, req: dict):
     """
-    Search (retrieval test) within a dataset.
+    在单个数据集内执行一次检索测试。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param req: search request
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param req: 检索请求
+    :return: `(是否成功, 结果或错误信息)`
     """
     from api.db.joint_services.tenant_model_service import get_tenant_default_model_by_type
     from api.db.services.doc_metadata_service import DocMetadataService
@@ -1064,13 +1081,12 @@ async def search(dataset_id: str, tenant_id: str, req: dict):
 
 def check_embedding(dataset_id: str, tenant_id: str, req: dict):
     """
-    Check embedding model compatibility by sampling random chunks,
-    re-embedding them with the new model, and computing cosine similarity.
+    通过抽样旧 chunk 并重算向量，评估新 embedding 模型是否兼容。
 
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param req: request body with embd_id
-    :return: (success, result) or (success, error_message)
+    :param dataset_id: 数据集 ID
+    :param tenant_id: 租户 ID
+    :param req: 包含 `embd_id` 的请求体
+    :return: `(是否成功, 结果或错误信息)`
     """
     import random
 
@@ -1286,11 +1302,11 @@ def check_embedding(dataset_id: str, tenant_id: str, req: dict):
 
 async def search_datasets(tenant_id: str, req: dict):
     """
-    Search (retrieval test) across multiple datasets.
+    在多个数据集之间执行联合检索测试。
 
-    :param tenant_id: tenant ID
-    :param req: search request containing dataset_ids and other params
-    :return: (success, result) or (success, error_message)
+    :param tenant_id: 租户 ID
+    :param req: 包含 `dataset_ids` 等参数的检索请求
+    :return: `(是否成功, 结果或错误信息)`
     """
     from api.db.joint_services.tenant_model_service import get_tenant_default_model_by_type
     from api.db.services.doc_metadata_service import DocMetadataService
@@ -1320,7 +1336,7 @@ async def search_datasets(tenant_id: str, req: dict):
         len(question),
     )
 
-    # Access check for all datasets
+    # 先检查当前用户是否有权访问所有目标数据集。
     for kb_id in kb_ids:
         if not KnowledgebaseService.accessible(kb_id, tenant_id):
             logging.warning("search_datasets access denied: dataset=%s tenant=%s", kb_id, tenant_id)
@@ -1456,14 +1472,14 @@ async def search_datasets(tenant_id: str, req: dict):
 
 
 # ---------------------------------------------------------------------------
-# Artifact (knowledge compilation) page surface
+# Artifact（知识编译）页面相关辅助逻辑
 #
-# These three helpers power the dataset-level "Artifact" tab. They query rows
-# with ``compile_kwd="artifact_page"`` written by TaskHandler's
-# ``_persist_wiki_pages_to_es``. The schema fields they rely on are:
-#   slug_kwd, title_kwd, page_type_kwd, content_with_weight,
-#   topic_kwd, entity_names_kwd, outlinks_kwd, related_kb_pages_kwd,
-#   source_chunk_ids, source_doc_ids
+# 下面几个辅助函数支撑数据集级别的 “Artifact” 页签。它们查询的是
+# `compile_kwd="artifact_page"` 的索引行，这些行由 TaskHandler 的
+# `_persist_wiki_pages_to_es` 写入。依赖的主要字段包括：
+#   slug_kwd、title_kwd、page_type_kwd、content_with_weight、
+#   topic_kwd、entity_names_kwd、outlinks_kwd、related_kb_pages_kwd、
+#   source_chunk_ids、source_doc_ids
 # ---------------------------------------------------------------------------
 
 _WIKI_COMPILE_KWD = "artifact_page"
@@ -1473,9 +1489,10 @@ _SKILL_ALL_COMPILE_KWD = "skill_all"
 
 
 def _compiled_index_or_none(tenant_id: str, kb_id: str):
-    """Return (index_name, search_module) when the tenant index exists,
-    else ``None``. Avoids 500s on brand-new tenants whose ES index hasn't
-    been created yet."""
+    """当租户索引存在时返回 `(index_name, search_module)`，否则返回 `None`。
+
+    这样可以避免新租户索引尚未创建时直接打出 500。
+    """
     from rag.nlp import search as _rag_search
 
     index_nm = _rag_search.index_name(tenant_id)
@@ -1493,10 +1510,10 @@ def _skill_index_or_none(tenant_id: str, kb_id: str):
 
 
 async def has_any_wiki(dataset_id: str, tenant_id: str):
-    """Fast existence probe for the sidebar tab visibility check.
+    """快速判断数据集是否存在 Wiki 页面，用于侧栏页签显隐。
 
-    Returns ``(True, {"has": bool})`` on success or ``(False, str)`` on
-    auth failure. Runs a ``limit=1`` search and reads only the total.
+    成功时返回 ``(True, {"has": bool})``，鉴权失败时返回 ``(False, str)``。
+    内部只做一次 `limit=1` 的轻量检索。
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -1537,11 +1554,10 @@ async def list_wiki_pages(
     page_type: str | None = None,
     topic: str | None = None,
 ):
-    """List artifact pages for the left-hand 2-column list.
+    """列出 Artifact 页签左侧两栏列表中的页面项。
 
-    Returns ``(True, {"total", "items": [{slug, title, page_type}, ...]})``.
-    Ordering: ``page_type`` ascending, then ``title`` ascending — keeps
-    pages of the same type grouped together visually.
+    返回 ``(True, {"total", "items": [{slug, title, page_type}, ...]})``。
+    排序上优先按页面连接数，再按标题，以便把更核心的页面排在前面。
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -1568,12 +1584,10 @@ async def list_wiki_pages(
 
     order_by = OrderByExpr()
     try:
-        # Most-connected pages first: outlinks_int = len(outlinks_kwd) is
-        # written by the persistence layer for exactly this query.
+        # 优先展示链接最多的页面：outlinks_int 由持久化层预先写好，正好适合这个查询。
         order_by.desc("outlinks_int").asc("title_kwd")
     except Exception:
-        # OrderByExpr API differs across doc-store backends; degrade to
-        # default order rather than 500.
+        # 不同 doc-store 后端的排序 API 可能略有差异，失败时退回默认顺序即可。
         order_by = OrderByExpr()
 
     select_fields = [
@@ -1627,7 +1641,7 @@ async def list_wiki_topics(
     page: int = 1,
     page_size: int = 200,
 ):
-    """List wiki topics for the dataset Artifact tab."""
+    """列出数据集 Artifact 页签下的 Wiki 主题列表。"""
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
@@ -1695,14 +1709,13 @@ async def get_wiki_page(
     page_type: str,
     slug: str,
 ):
-    """Fetch a single artifact page for the right-hand markdown viewer.
+    """读取右侧 Markdown 查看器需要的单个 Artifact 页面。
 
-    ``slug`` is the tail after ``<page_type>/`` — i.e. the URL component
-    that came from the markdown link ``artifact/<kb_id>/<page_type>/<slug>``.
-    The stored ``slug_kwd`` is the full ``<page_type>/<slug>`` form, so we
-    reconstruct it before the lookup.
+    这里的 `slug` 是 `<page_type>/` 后面的尾段，也就是链接
+    `artifact/<kb_id>/<page_type>/<slug>` 里的最后一段。索引里存的是完整
+    的 `<page_type>/<slug>` 形式，因此查询前会先补全。
 
-    Returns ``(True, page_dict)`` or ``(True, None)`` when no row matches.
+    匹配到时返回 ``(True, page_dict)``，未匹配到时返回 ``(True, None)``。
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -1777,7 +1790,7 @@ async def get_wiki_page(
 
 
 async def has_any_skill(dataset_id: str, tenant_id: str):
-    """Fast existence probe for the dataset Skills sidebar entry."""
+    """快速判断数据集是否存在 Skill 结果，用于侧栏 Skills 页签显隐。"""
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
@@ -1810,7 +1823,7 @@ async def has_any_skill(dataset_id: str, tenant_id: str):
 
 
 async def get_skill_tree(dataset_id: str, tenant_id: str):
-    """Fetch the one-shot recursive skill tree for this dataset."""
+    """获取该数据集一次性展开好的完整技能树。"""
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
@@ -1854,7 +1867,7 @@ async def get_skill_tree(dataset_id: str, tenant_id: str):
 
 
 async def get_skill_page(dataset_id: str, tenant_id: str, skill_kwd: str):
-    """Fetch the full markdown body for a single skill node."""
+    """读取单个技能节点对应的完整 Markdown 内容。"""
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
@@ -1929,27 +1942,22 @@ async def update_wiki_page(
     title: str | None = None,
     comments: str | None = None,
 ):
-    """Edit an artifact page in place from the canvas double-click dialog.
+    """在画布双击编辑框中原地更新一个 Artifact 页面。
 
-    Body must contain ``content_md`` — the (possibly edited) page markdown.
-    We run it through ``_wiki_transform_links`` so any newly typed
-    ``[[slug]]`` references upgrade to clickable artifact URLs (and pre-rendered
-    links pass through unchanged — the transform is idempotent on already-
-    rendered markdown). ``summary`` is re-derived from the new rendered text.
-    ``outlinks_kwd`` is rebuilt from the link-transform pass.
+    请求体必须带 `content_md`，即编辑后的 Markdown。保存前会经过
+    `_wiki_transform_links`，把新输入的 `[[slug]]` 引用转换成可点击的
+    artifact 链接；已有链接再次经过转换也不会重复污染。页面摘要和
+    `outlinks_kwd` 也会基于新内容重新推导。
 
-    Per the v1 contract, only the page row is updated. The canvas
-    ``artifact_page_graph`` / ``artifact_entity`` / ``artifact_relation``
-    rows stay stale until the next full artifact compile.
+    按 v1 协议，这里只更新页面行本身；`artifact_page_graph`、
+    `artifact_entity`、`artifact_relation` 等图谱相关行会保持旧值，直到下次
+    完整 Artifact 编译时再刷新。
 
-    Side effect: when the rendered post-save markdown differs from the
-    prior stored content, one ``artifact_commit`` row is recorded
-    (git-style audit). No-op saves are silently skipped — empty diff,
-    no row.
+    额外副作用：如果保存后的渲染内容和保存前不同，会写入一条
+    `artifact_commit` 审计记录；没有实际变更时不会生成提交。
 
-    Returns ``(True, page_dict)`` mirroring ``get_wiki_page``, or
-    ``(True, None)`` when the row is missing, or
-    ``(False, message)`` on authorization failure.
+    返回值与 `get_wiki_page` 兼容：成功时为 ``(True, page_dict)``，
+    页面不存在时为 ``(True, None)``，鉴权失败时为 ``(False, message)``。
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -1968,15 +1976,9 @@ async def update_wiki_page(
 
     full_slug = f"{page_type}/{slug}" if "/" not in slug else slug
 
-    # Capture the pre-edit rendered content + the row id. Both come from
-    # the same search: the row id is the dict key returned by
-    # docStoreConn.get_fields. We need the id specifically because the
-    # generic non-id update path (ESConnection.update slow branch) routes
-    # through a Painless script that scrubs newlines / single quotes /
-    # backslash escapes from string values — which would collapse every
-    # paragraph in the saved markdown to one line. Passing the row id in
-    # ``condition`` selects the fast partial-update branch which preserves
-    # the JSON value verbatim.
+    # 先取到编辑前内容和对应行 ID。这里必须拿到 ID，因为通用的非 ID 更新路径
+    # 会经过 Painless 脚本处理字符串转义，可能把 Markdown 里的换行压平。
+    # 带上行 ID 走快速局部更新分支，才能原样保留 JSON 字段内容。
     from common.doc_store.doc_store_base import OrderByExpr
 
     row_id: str | None = None
@@ -2018,9 +2020,9 @@ async def update_wiki_page(
     summary = _wiki_extract_summary(rendered) or ""
 
     try:
-        # id-keyed condition forces the partial-update fast path — no
-        # newline scrubbing. See the comment above the lookup for the
-        # full reasoning.
+        # 以 id 为键的条件会强制走局部更新的快速路径，不会
+        # 清洗换行。完整原因见上方查询处的注释。
+        #
         ok = settings.docStoreConn.update(
             {"id": row_id},
             {
@@ -2042,8 +2044,8 @@ async def update_wiki_page(
     if not ok:
         return True, None
 
-    # Record a file_commit row on every real change. ``record_page_edit``
-    # returns None for empty-diff saves, which we silently swallow.
+    # 每次发生真实变更时都记录一条 file_commit。
+    # `record_page_edit` 在“空差异保存”时会返回 None，这里静默忽略。
     try:
         FileCommitService.record_page_edit(
             tenant_id=tenant_id,
@@ -2063,23 +2065,23 @@ async def update_wiki_page(
             full_slug,
         )
 
-    # Re-read the row so the dialog gets the canonical post-update state.
+    # 重新读取一次记录，让弹窗拿到更新后的规范状态。
     return await get_wiki_page(dataset_id, tenant_id, page_type, slug)
 
 
-# ``list_wiki_commits`` / ``get_wiki_commit`` retired — the two
-# ``/datasets/<id>/artifacts/.../commits`` REST endpoints now go through
-# the generic file-commit routes (``/datasets/<id>/commits`` with an
-# optional ``?slug=`` filter), backed by
-# :meth:`FileCommitService.list_page_commits` and
-# :meth:`FileCommitService.get_page_commit_detail`.
+# `list_wiki_commits` / `get_wiki_commit` 已退役。
+# 现在这两个 `/datasets/<id>/artifacts/.../commits` REST 端点
+# 会统一走通用的 file-commit 路由
+#（即带可选 `?slug=` 过滤条件的 `/datasets/<id>/commits`），
+# 底层由 `FileCommitService.list_page_commits` 和
+# `FileCommitService.get_page_commit_detail` 提供支持。
 
 
-# All seven row types the artifact pipeline writes. Listed in dependency
-# order so partial failures of earlier deletes don't leave behind state
-# that downstream phases would silently reuse. ``artifact_page_graph``
-# is the materialized canvas graph derived from the refined pages —
-# the dataset Artifact tab's graph view reads exactly this row.
+# Artifact 流水线会写入的全部七类索引行。
+# 这里按依赖顺序列出，避免前面删除只完成一部分时，
+# 残留状态被后续阶段悄悄复用。`artifact_page_graph`
+# 是由精炼后的页面派生出的物化画布图，
+# 数据集 Artifact 页签的图谱视图读取的正是这类行。
 _WIKI_COMPILE_KWDS = (
     "artifact_map_extract",
     "artifact_reduce_result",
@@ -2091,7 +2093,7 @@ _WIKI_COMPILE_KWDS = (
     "artifact_relation",
 )
 
-# Tunables for the incremental graph loader. See ``get_wiki_graph``.
+# 增量图谱加载器的可调参数，见 `get_wiki_graph`。
 _WIKI_GRAPH_ENTITY_KWD = "artifact_entity"
 _WIKI_GRAPH_RELATION_KWD = "artifact_relation"
 _WIKI_GRAPH_ENTITY_PAGE_SIZE = 32
@@ -2099,13 +2101,11 @@ _WIKI_GRAPH_MAX_LOADING_ENTITY = 128
 
 
 def _wiki_entity_payload(row: dict) -> dict | None:
-    """Project one ``artifact_entity`` ES row onto the canvas entity shape.
+    """把单条 `artifact_entity` 索引记录转换成前端画布需要的实体结构。
 
-    The row stores the canvas payload pre-built as JSON in
-    ``content_with_weight``; we parse it back and overlay the columns
-    the writer set independently (weight_int, source_chunk_ids) so the
-    frontend gets the authoritative numbers regardless of any
-    JSON-vs-column drift.
+    索引行会把画布实体 JSON 预先写进 `content_with_weight`，这里会把它解析回
+    来，并用独立列中的权重和来源字段再次覆盖，避免 JSON 与列值漂移时前端拿到
+    旧数据。
     """
     raw = row.get("content_with_weight") or ""
     payload: dict = {}
@@ -2134,6 +2134,7 @@ def _wiki_entity_payload(row: dict) -> dict | None:
 
 
 def _wiki_relation_payload(row: dict) -> dict | None:
+    """把单条 `artifact_relation` 索引记录转换成前端关系结构。"""
     raw = row.get("content_with_weight") or ""
     payload: dict = {}
     if isinstance(raw, str) and raw.strip():
@@ -2156,7 +2157,7 @@ async def _wiki_search_entity_page(
     offset: int,
     limit: int,
 ):
-    """One page of artifact_entity rows, ordered by weight_int DESC."""
+    """读取一页 `artifact_entity` 记录，并按 `weight_int` 倒序排列。"""
     from common.doc_store.doc_store_base import OrderByExpr
 
     order_by = OrderByExpr()
@@ -2192,7 +2193,7 @@ async def _wiki_search_entities_by_slugs(
     dataset_id: str,
     slugs: list[str],
 ):
-    """Fetch entity rows whose ``slug_kwd`` is in ``slugs``. Unordered."""
+    """按 slug 集合读取实体记录，不保证返回顺序。"""
     if not slugs:
         return {}
 
@@ -2228,15 +2229,14 @@ async def _wiki_search_relations_from(
     dataset_id: str,
     from_slugs: list[str],
 ):
-    """Fetch all relation rows with ``from_kwd`` in ``from_slugs``."""
+    """读取所有 `from_kwd` 位于给定集合中的关系记录。"""
     if not from_slugs:
         return {}
 
     from common.doc_store.doc_store_base import OrderByExpr
 
     select_fields = ["id", "from_kwd", "to_kwd", "content_with_weight"]
-    # Generous upper bound: relations are short; bulk-pull all matching at
-    # once rather than paging.
+    # 关系记录通常较短，这里直接一次性批量拉取，避免分页复杂度。
     res = await thread_pool_exec(
         settings.docStoreConn.search,
         select_fields,
@@ -2260,28 +2260,15 @@ async def get_wiki_graph(
     tenant_id: str,
     node: str | None = None,
 ):
-    """Load the canvas graph payload incrementally from per-row data.
+    """按需增量加载前端画布使用的 Wiki 图谱数据。
 
-    Two modes:
+    有两种模式：
 
-    * **Overview** (``node`` is None) — paginate ``artifact_entity`` rows
-      ordered by ``weight_int DESC`` in pages of
-      ``_WIKI_GRAPH_ENTITY_PAGE_SIZE``. For each page, append entities
-      to a running set while the **cumulative** weight stays within
-      ``_WIKI_GRAPH_MAX_LOADING_ENTITY``. Pull ``artifact_relation``
-      rows whose ``from_kwd`` is in the just-added entities; pull the
-      ``to`` targets that we haven't seen yet (they count toward the same
-      cap). Stop once the cap is hit, or the page is empty, or no entry
-      from the page fit under the budget.
+    - 概览模式：`node` 为空时，按权重分页加载实体，并逐步补齐它们指向的关系和目标实体。
+    - 点击展开模式：`node` 有值时，只围绕该中心节点加载外连关系及相邻节点。
 
-    * **Click** (``node`` is a slug) — load the centre entity (always
-      included), pull every ``artifact_relation`` with ``from_kwd=node``,
-      then pull the ``to`` entities. Capped at
-      ``_WIKI_GRAPH_MAX_LOADING_ENTITY`` for hub-node safety.
-
-    Returns ``(True, {"entities": [...], "relations": [...]})`` shaped
-    exactly as the frontend ``ForceGraph`` adapter consumes, or
-    ``(False, message)`` on authorization failure.
+    返回结果形状与前端 `ForceGraph` 适配器直接兼容；鉴权失败时返回
+    ``(False, message)``。
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -2297,11 +2284,8 @@ async def get_wiki_graph(
     cap = _WIKI_GRAPH_MAX_LOADING_ENTITY
     page_size = _WIKI_GRAPH_ENTITY_PAGE_SIZE
 
-    # ``entities`` preserves first-seen order so the canvas paints the
-    # heaviest-weighted nodes first (or, in click mode, the centre node
-    # first). The dict-keyed-by-slug structure also deduplicates the
-    # "B is a to-target AND later a high-weight entity in its own right"
-    # case cheaply.
+    # `entities` 要保留首次出现顺序，便于前端优先绘制高权重节点；
+    # 同时以 slug 为键也能顺手去重。
     entities: dict[str, dict] = {}
     relations: list[dict] = []
     relation_keys: set[tuple[str, str]] = set()
@@ -2320,7 +2304,7 @@ async def get_wiki_graph(
         relation_keys.add(key)
         relations.append(payload)
 
-    # ---- Flow B — click expansion centred on ``node``. ----------------
+    # ---- 流程 B：围绕指定 node 做点击展开。 ----------------
     if isinstance(node, str) and node.strip():
         center_slug = node.strip()
         try:
@@ -2344,11 +2328,10 @@ async def get_wiki_graph(
                 break
 
         if center_slug not in entities:
-            # Caller pointed at a slug that doesn't exist; return empty
-            # rather than a confusing partial graph.
+            # 如果传入的 slug 根本不存在，直接返回空图，避免前端拿到半残结果。
             return True, empty
 
-        # Outgoing edges from the centre, capped by MAX_LOADING_ENTITY.
+        # 以中心节点为起点拉取外连关系，并遵守实体数量上限。
         try:
             rel_map = await _wiki_search_relations_from(
                 index_nm,
@@ -2370,8 +2353,7 @@ async def get_wiki_graph(
                 continue
             if payload["from"] != center_slug:
                 continue
-            # Hub-node cap: stop accepting more relations once the
-            # to-target set would push us over the entity budget.
+            # 防止超大中心节点把图撑爆：一旦目标节点数会突破预算，就不再继续纳入。
             if payload["to"] not in entities and len(entities) + len(to_slugs) >= cap:
                 continue
             _add_relation(payload)
@@ -2403,7 +2385,7 @@ async def get_wiki_graph(
             "relations": relations,
         }
 
-    # ---- Flow A — overview, top-weight paged with cumulative budget. ---
+    # ---- 流程 A：概览模式，按权重分页累积加载。 ---
     cumulative_weight = 0
     page = 1
     while len(entities) < cap:
@@ -2425,9 +2407,7 @@ async def get_wiki_graph(
         if not field_map:
             break
 
-        # Preserve weight_int DESC order from ES. Iteration over a dict
-        # produced by get_fields keeps insertion order; ES returned them
-        # sorted, so we can rely on that.
+        # 保留 ES 返回的权重降序；get_fields 产出的 dict 也会保持插入顺序。
         page_rows = list(field_map.values())
 
         e_sub: list[dict] = []
@@ -2438,13 +2418,11 @@ async def get_wiki_graph(
             if payload["slug"] in entities:
                 continue
             w = max(0, int(payload.get("weight") or 0))
-            # Step 2: cumulative across the whole flow (per the spec).
-            # Stop when adding this entry would push the budget over.
-            # If even the first entity on a page can't fit, we exit the
-            # outer loop below; this preserves the "least-weight first
-            # excluded" semantics.
-            # if cumulative_weight + w > cap and len(entities) + len(e_sub) > 0:
-            #    break
+            # 这里按整条流程累计预算；一旦超过上限，后续节点会自然被排除。
+            # 如果累计权重超过上限且当前页已收集到实体，
+            # 理论上可以在这里提前停止：
+            # 例如：`if cumulative_weight + w > cap and len(entities) + len(e_sub) > 0:`
+            # 则可直接 `break`
             cumulative_weight += w
             e_sub.append(payload)
             if len(entities) + len(e_sub) >= cap:
@@ -2456,7 +2434,7 @@ async def get_wiki_graph(
         for payload in e_sub:
             _add_entity(payload)
 
-        # Step 3: relations originating in E_sub.
+        # 第 3 步：补齐从本页实体出发的关系。
         sub_slugs = [p["slug"] for p in e_sub]
         try:
             rel_map = await _wiki_search_relations_from(
@@ -2480,7 +2458,7 @@ async def get_wiki_graph(
             if payload["to"] not in entities and payload["to"] not in missing_to:
                 missing_to.append(payload["to"])
 
-        # Step 4: hydrate the to-targets (they count toward the cap).
+        # 第 4 步：把关系目标节点补齐进来，它们同样计入上限。
         if missing_to:
             try:
                 to_map = await _wiki_search_entities_by_slugs(
@@ -2501,7 +2479,7 @@ async def get_wiki_graph(
                 if payload:
                     _add_entity(payload)
 
-        # Step 5: page forward only if the cap allows another iteration.
+        # 第 5 步：只有还没达到上限时才继续翻下一页。
         if len(entities) >= cap or len(page_rows) < page_size:
             break
         page += 1
@@ -2513,16 +2491,14 @@ async def get_wiki_graph(
 
 
 async def clear_wiki(dataset_id: str, tenant_id: str):
-    """Wipe every artifact-related row from ES for this KB.
+    """清空该知识库在 ES 中的全部 Artifact 相关索引行。
 
-    Touches all artifact ``compile_kwd`` row types the artifact pipeline writes
-    (MAP extracts, REDUCE results, PLAN output, drafts, pages, topics, and graph
-    rows). After this completes the next "Artifact" run starts from a clean
-    slate: no resume cache to short-circuit MAP, no prior pages to reconcile
-    against in PLAN.
+    会覆盖 artifact 流程写入的所有 `compile_kwd` 类型，包括 MAP / REDUCE /
+    PLAN / 草稿 / 页面 / 主题 / 图谱等。清空后，下次 Artifact 运行会从完全干净
+    的状态重新开始。
 
-    Returns ``(True, {"deleted": {kwd: count_or_True}})`` on success or
-    ``(False, str)`` on auth failure.
+    成功时返回 ``(True, {"deleted": {kwd: count_or_True}})``，
+    鉴权失败时返回 ``(False, str)``。
     """
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
@@ -2541,8 +2517,7 @@ async def clear_wiki(dataset_id: str, tenant_id: str):
                 index_nm,
                 dataset_id,
             )
-            # Different backends return different shapes (int count, dict,
-            # bool). Surface whatever we got so the caller can log it.
+            # 不同后端返回形态可能不同（整数、字典、布尔值），这里原样透出给调用方记录。
             deleted[kwd] = res if res is not None else True
         except Exception:
             logging.exception(

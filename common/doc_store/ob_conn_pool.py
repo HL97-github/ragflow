@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+OceanBase 连接池
+================================================================================
+
+【这个文件是干什么的？】
+  这个文件负责初始化 OceanBase 文档存储连接，并在可选场景下初始化
+  Hybrid Search 客户端。它还会在启动阶段完成版本检查和查询超时参数调整。
+
+【在项目中的角色】
+  - 它是 OceanBase 文档存储后端的统一连接入口。
+  - `ob_conn_base.py` 会从这里获取 `ObVecClient` 和 Hybrid Search 客户端。
+  - 它把 OceanBase 配置解析、连接重试、健康校验集中封装起来，方便上层复用。
+
+【几个初学者需要知道的概念】
+  - OceanBase：项目支持的一种向量检索 / 文档存储后端。
+  - Hybrid Search：结合向量与全文能力的检索接口；开启失败时会回退到 SQL 方案。
+  - 连接池参数：如 `pool_size`、`max_overflow`、`pool_timeout`，影响并发建连行为。
+  - 单例：进程内只维护一个连接池实例，避免重复初始化数据库连接。
+
+【谁调用它？】
+  - `common.doc_store.ob_conn_base.OBConnectionBase`
+  - 以及其他需要直接获取 OceanBase 客户端的内部模块。
+================================================================================
+"""
 import logging
 import os
 import time
@@ -33,9 +58,11 @@ logger = logging.getLogger("ragflow.ob_conn_pool")
 
 @singleton
 class OceanBaseConnectionPool:
+    """OceanBase 连接池与可选 Hybrid Search 客户端封装。"""
+
     def __init__(self):
         self.client = None
-        self.es = None  # HybridSearch client
+        self.es = None  # Hybrid Search 客户端。
 
         if hasattr(settings, "OB"):
             self.OB_CONFIG = settings.OB

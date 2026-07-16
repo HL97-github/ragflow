@@ -19,17 +19,23 @@
 Document（文档）REST API
 ================================================================================
 
-【本模块管什么？】
-  知识库中文档的全生命周期：上传、列表、删除、解析、停止解析、元数据编辑、
-  缩略图、预览/下载、批量状态更新、外部数据同步入库等。
+【这个文件是干什么的？】
+  提供知识库中文档的全生命周期接口，包括上传、列表、更新、删除、重新解析、预览下载和同步导入。
 
-【URL 前缀】
-  完整路径：/api/v1/datasets/.../documents/... 或 /api/v1/documents/...
+【在项目中的角色】
+  - 位于知识库与文件层之间，负责把文件、文档、解析任务和元数据编辑串起来。
+  - 为前端文档管理页提供统一的文档读写入口。
 
-【阅读建议】
-  文件较大，已用章节分隔符分段；上传逻辑分本地文件、网页、空文档三种路径。
+【几个初学者需要知道的概念】
+  - Document：知识库里的文档记录，不一定等同于原始上传文件。
+  - Parse / Reparse：文档解析会产出 Chunk、图谱、元数据等衍生结果。
+  - Run Status：文档当前的解析任务状态，前端通常据此展示处理中、完成或失败。
+
+【谁调用它？】
+  - 知识库文档列表、上传页、预览页和重新解析相关前端功能。
 ================================================================================
 """
+
 from io import BytesIO
 from datetime import datetime
 import logging
@@ -128,7 +134,7 @@ def _normalize_parser_config_compilation_template_group_ids(parser_config) -> bo
 @add_tenant_id_to_kwargs
 async def upload_info(tenant_id: str):
     """
-    Upload a document and get its parsed info.
+    上传文档并返回其解析后的基础信息。
     ---
     tags:
       - Documents
@@ -139,20 +145,20 @@ async def upload_info(tenant_id: str):
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: formData
         name: file
         type: file
         required: false
-        description: File to upload.
+        description: 要上传的文件。
       - in: query
         name: url
         type: string
         required: false
-        description: URL to fetch file from.
+        description: 要抓取文件的 URL。
     responses:
       200:
-        description: Successful operation.
+        description: 调用成功。
     """
     files = await request.files
     file_objs = files.getlist("file") if files and files.get("file") else []
@@ -191,7 +197,7 @@ async def upload_info(tenant_id: str):
 @add_tenant_id_to_kwargs
 async def update_document(tenant_id, dataset_id, document_id):
     """
-    Update a document within a dataset.
+    更新数据集中的单个文档。
     ---
     tags:
       - Documents
@@ -202,57 +208,57 @@ async def update_document(tenant_id, dataset_id, document_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: path
         name: document_id
         type: string
         required: true
-        description: ID of the document to update.
+        description: 要更新的文档 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Document update parameters.
+        description: 文档更新参数。
         required: true
         schema:
           type: object
           properties:
             name:
               type: string
-              description: New name of the document.
+              description: 文档的新名称。
             parser_config:
               type: object
-              description: Parser configuration.
+              description: 解析器配置。
             chunk_method:
               type: string
-              description: Chunking method.
+              description: 分块方法。
             enabled:
               type: boolean
-              description: Document status.
+              description: 文档状态。
     responses:
       200:
-        description: Document updated successfully.
+        description: 文档更新成功。
         schema:
           type: object
     """
     req = await get_request_json()
 
-    # Verify ownership and existence of dataset and document
+    # 先校验知识库和文档是否存在，以及当前用户是否有权限访问
     if not KnowledgebaseService.query(id=dataset_id, tenant_id=tenant_id):
         return get_error_data_result(message="You don't own the dataset.")
     e, kb = KnowledgebaseService.get_by_id(dataset_id)
     if not e:
         return get_error_data_result(message="Can't find this dataset!")
 
-    # Prepare data for validation
+    # 准备待校验的数据
     docs = DocumentService.query(kb_id=dataset_id, id=document_id)
     if not docs:
         return get_error_data_result(message="The dataset doesn't own the document.")
 
-    # Validate document update request parameters
+    # 校验文档更新请求参数
     try:
         update_doc_req = UpdateDocumentReq(**req)
     except ValidationError as e:
@@ -260,30 +266,29 @@ async def update_document(tenant_id, dataset_id, document_id):
 
     doc = docs[0]
 
-    # further check with inner status (from DB)
+    # 再结合数据库中的内部状态做进一步校验
     error_msg, error_code = validate_document_update_fields(update_doc_req, doc, req)
     if error_msg:
         return get_error_data_result(message=error_msg, code=error_code)
 
-    # All validations passed, now perform all updates
-    # meta_fields provided, then update it
+    # 所有校验通过后，再统一执行更新
+    # 如果请求里带了 `meta_fields`，就更新文档元数据
     if "meta_fields" in req:
         if not DocMetadataService.update_document_metadata(document_id, update_doc_req.meta_fields):
             return get_error_data_result(message="Failed to update metadata")
-    # doc name provided from request and diff with existing value, update
+    # 如果请求里传了新文档名，且与当前值不同，就更新名称
     if "name" in req and req["name"] != doc.name:
         if error := update_document_name_only(document_id, req["name"]):
             return error
 
-    # "parser_id" provided but does not match with existing doc's file type
+    # 如果传入了 `parser_id`，但它与当前文档文件类型不匹配
     if "parser_id" in req and ((doc.type == FileType.VISUAL and req["parser_id"] != "picture") or (re.search(r"\.(ppt|pptx|pages)$", doc.name) and req["parser_id"] != "presentation")):
         return get_data_error_result(message="Not supported yet!")
 
     parser_config_template_group_changed = False
-    # parser config provided (already validated in UpdateDocumentReq), update it.
-    # Changing the document-scoped knowledge compilation template group
-    # affects parse output, so the document must be parsed again for it to
-    # execute.
+    # 如果请求里传了 parser_config（已在 `UpdateDocumentReq` 里校验过），就更新它。
+    # 文档级知识编排模板组一旦改变，会影响解析产物，因此必须重新解析文档
+    # 才能让新配置真正生效。
     if update_doc_req.parser_config:
         old_parser_config = dict(doc.parser_config or {})
         req["parser_config"].update(update_doc_req.parser_config.ext)
@@ -291,12 +296,12 @@ async def update_document(tenant_id, dataset_id, document_id):
         parser_config_template_group_changed = parser_config_template_group_touched and _compilation_template_group_id_changed(old_parser_config, req["parser_config"])
         DocumentService.update_parser_config(doc.id, req["parser_config"])
 
-    # A non-empty pipeline_id selects pipeline parsing; an explicitly empty
-    # value clears it and switches back to the direct parser path.
+    # 非空 `pipeline_id` 表示切换到 pipeline 解析；显式传空值则表示
+    # 清空它并切回直接解析路径。
     if "pipeline_id" in req:
         if error := reset_document_for_reparse(doc, tenant_id, pipeline_id=update_doc_req.pipeline_id or ""):
             return error
-    # chunk method provided - the update method will check if it's different with existing one
+    # 如果传入了 chunk method，更新方法会自行判断它是否与当前值不同
     elif update_doc_req.chunk_method:
         if error := update_chunk_method(req, doc, tenant_id):
             return error
@@ -307,8 +312,8 @@ async def update_document(tenant_id, dataset_id, document_id):
         if error := reset_document_for_reparse(doc, tenant_id, pipeline_id=""):
             return error
 
-    if "enabled" in req:  # already checked in UpdateDocumentReq - it's int if present
-        # "enabled" flag provided, the update method will check if it's changed and then update if so
+    if "enabled" in req:  # 已在 UpdateDocumentReq 中校验过；若存在则一定是 int
+        # 若提供了 "enabled" 标记，更新方法会先判断是否变化，再按需更新
         if error := update_document_status_only(int(req["enabled"]), doc, kb):
             return error
 
@@ -331,7 +336,7 @@ async def update_document(tenant_id, dataset_id, document_id):
 @add_tenant_id_to_kwargs
 async def metadata_summary(dataset_id, tenant_id):
     """
-    Get metadata summary for a dataset.
+    获取数据集的元数据汇总信息。
     ---
     tags:
       - Documents
@@ -342,19 +347,19 @@ async def metadata_summary(dataset_id, tenant_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: query
         name: doc_ids
         type: string
         required: false
-        description: Comma-separated document IDs to filter metadata.
+        description: 用于过滤元数据的文档 ID，多个值用逗号分隔。
     responses:
       200:
-        description: Metadata summary retrieved successfully.
+        description: 成功获取元数据汇总。
     """
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         return get_error_data_result(message=f"You don't own the dataset {dataset_id}. ")
-    # Get doc_ids from query parameters (comma-separated string)
+    # 从查询参数中获取 doc_ids（逗号分隔字符串）
     doc_ids_param = request.args.get("doc_ids", "")
     doc_ids = doc_ids_param.split(",") if doc_ids_param else None
     try:
@@ -370,7 +375,7 @@ async def metadata_summary(dataset_id, tenant_id):
 @add_tenant_id_to_kwargs
 async def metadata_batch_update(dataset_id, tenant_id):
     """
-    Batch update metadata for documents in a dataset.
+    批量更新数据集中文档的元数据。
     ---
     tags:
       - Documents
@@ -381,7 +386,7 @@ async def metadata_batch_update(dataset_id, tenant_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
     requestBody:
       required: true
       content:
@@ -397,7 +402,7 @@ async def metadata_batch_update(dataset_id, tenant_id):
                 type: array
     responses:
       200:
-        description: Metadata updated successfully.
+        description: 元数据更新成功。
     """
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         return get_error_data_result(message=f"You don't own the dataset {dataset_id}. ")
@@ -454,7 +459,7 @@ async def metadata_batch_update(dataset_id, tenant_id):
 @add_tenant_id_to_kwargs
 async def upload_document(dataset_id, tenant_id):
     """
-    Upload documents to a dataset.
+    向数据集上传文档。
     ---
     tags:
       - Documents
@@ -465,30 +470,30 @@ async def upload_document(dataset_id, tenant_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: formData
         name: file
         type: file
         required: true
-        description: Document files to upload.
+        description: 要上传的文档文件。
       - in: formData
         name: parent_path
         type: string
-        description: Optional nested path under the parent folder. Uses '/' separators.
+        description: 父目录下的可选嵌套路径，使用 `/` 作为分隔符。
       - in: query
         name: return_raw_files
         type: boolean
         required: false
         default: false
-        description: Whether to skip document key mapping and return raw document data
+        description: 是否跳过文档字段映射，直接返回原始文档数据。
     responses:
       200:
-        description: Successfully uploaded documents.
+        description: 文档上传成功。
         schema:
           type: object
           properties:
@@ -499,25 +504,25 @@ async def upload_document(dataset_id, tenant_id):
                 properties:
                   id:
                     type: string
-                    description: Document ID.
+                    description: 文档 ID。
                   name:
                     type: string
-                    description: Document name.
+                    description: 文档名称。
                   chunk_count:
                     type: integer
-                    description: Number of chunks.
+                    description: 分块数量。
                   token_count:
                     type: integer
-                    description: Number of tokens.
+                    description: Token 数量。
                   dataset_id:
                     type: string
-                    description: ID of the dataset.
+                    description: 数据集 ID。
                   chunk_method:
                     type: string
-                    description: Chunking method used.
+                    description: 使用的分块方法。
                   run:
                     type: string
-                    description: Processing status.
+                    description: 处理状态。
     """
     upload_type = (request.args.get("type") or "local").lower()
     e, kb = KnowledgebaseService.get_by_id(dataset_id)
@@ -672,14 +677,14 @@ async def _upload_local_documents(kb, tenant_id):
             logging.error(msg)
             return get_error_data_result(message=msg, code=RetCode.ARGUMENT_ERROR)
 
-    # Parse optional parser_config overrides from form data
+    # 从表单中解析可选的 parser_config 覆盖项
     parser_config_override = None
     raw_parser_config = form.get("parser_config")
     if raw_parser_config:
         try:
             parsed = json.loads(raw_parser_config)
             if isinstance(parsed, dict):
-                # Only allow known table column config keys to prevent arbitrary overrides
+                # 只允许已知的表格列配置键，避免任意覆盖
                 allowed_keys = {"table_column_mode", "table_column_roles"}
                 parser_config_override = {k: v for k, v in parsed.items() if k in allowed_keys}
                 if not parser_config_override:
@@ -696,7 +701,7 @@ async def _upload_local_documents(kb, tenant_id):
         parser_config_override=parser_config_override,
     )
 
-    # Handle partial success: some files uploaded successfully, some had errors
+    # 处理部分成功场景：部分文件上传成功，部分失败
     is_partial_success = err and files
 
     if err and not is_partial_success:
@@ -709,7 +714,7 @@ async def _upload_local_documents(kb, tenant_id):
         logging.error(msg)
         return get_error_data_result(message=msg, code=RetCode.DATA_ERROR)
 
-    files = [f[0] for f in files]  # remove the blob
+    files = [f[0] for f in files]  # 去掉 blob
     return_raw_files = request.args.get("return_raw_files", "false").lower() == "true"
 
     if return_raw_files:
@@ -717,7 +722,7 @@ async def _upload_local_documents(kb, tenant_id):
     else:
         doc_data = [map_doc_keys_with_run_status(doc, run_status="0") for doc in files]
 
-    # For partial success, include error message along with successful uploads
+    # 对部分成功场景，同时返回成功结果与错误信息
     if is_partial_success:
         msg = "\n".join(err)
         logging.warning(f"Partial upload success: {len(files)} succeeded, {len(err)} failed - {msg}")
@@ -733,7 +738,7 @@ async def _upload_local_documents(kb, tenant_id):
 @add_tenant_id_to_kwargs
 def list_docs(dataset_id, tenant_id):
     """
-    List documents in a dataset.
+    分页列出数据集中的文档。
     ---
     tags:
       - Documents
@@ -744,71 +749,71 @@ def list_docs(dataset_id, tenant_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: query
         name: page
         type: integer
         required: false
         default: 1
-        description: Page number.
+        description: 页码。
       - in: query
         name: page_size
         type: integer
         required: false
         default: 30
-        description: Number of items per page.
+        description: 每页条数。
       - in: query
         name: orderby
         type: string
         required: false
         default: "create_time"
-        description: Field to order by.
+        description: 排序字段。
       - in: query
         name: desc
         type: boolean
         required: false
         default: true
-        description: Order in descending.
+        description: 是否按降序排列。
       - in: query
         name: create_time_from
         type: integer
         required: false
         default: 0
-        description: Unix timestamp for filtering documents created after this time. 0 means no filter.
+        description: 用于筛选创建时间晚于该值的文档的 Unix 时间戳；`0` 表示不限制。
       - in: query
         name: create_time_to
         type: integer
         required: false
         default: 0
-        description: Unix timestamp for filtering documents created before this time. 0 means no filter.
+        description: 用于筛选创建时间早于该值的文档的 Unix 时间戳；`0` 表示不限制。
       - in: query
         name: suffix
         type: array
         items:
           type: string
         required: false
-        description: Filter by file suffix (e.g., ["pdf", "txt", "docx"]).
+        description: 按文件后缀过滤（例如 `["pdf", "txt", "docx"]`）。
       - in: query
         name: run
         type: array
         items:
           type: string
         required: false
-        description: Filter by document run status. Supports both numeric ("0", "1", "2", "3", "4") and text formats ("UNSTART", "RUNNING", "CANCEL", "DONE", "FAIL").
+        description: 按文档运行状态过滤；支持数字形式（`"0"`、`"1"`、`"2"`、`"3"`、`"4"`）和文本形式（`"UNSTART"`、`"RUNNING"`、`"CANCEL"`、`"DONE"`、`"FAIL"`）。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
     responses:
       200:
-        description: List of documents.
+        description: 文档列表。
         schema:
           type: object
           properties:
             total:
               type: integer
-              description: Total number of documents.
+              description: 文档总数。
             docs:
               type: array
               items:
@@ -816,25 +821,25 @@ def list_docs(dataset_id, tenant_id):
                 properties:
                   id:
                     type: string
-                    description: Document ID.
+                    description: 文档 ID。
                   name:
                     type: string
-                    description: Document name.
+                    description: 文档名称。
                   chunk_count:
                     type: integer
-                    description: Number of chunks.
+                    description: 分块数量。
                   token_count:
                     type: integer
-                    description: Number of tokens.
+                    description: Token 数量。
                   dataset_id:
                     type: string
-                    description: ID of the dataset.
+                    description: 数据集 ID。
                   chunk_method:
                     type: string
-                    description: Chunking method used.
+                    description: 使用的分块方法。
                   run:
                     type: string
-                    description: Processing status.
+                    description: 处理状态。
     """
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         logging.error(f"You don't own the dataset {dataset_id}. ")
@@ -862,38 +867,37 @@ def list_docs(dataset_id, tenant_id):
 
 
 def _get_docs_with_request(req, dataset_id: str):
-    """Get documents with request parameters from a dataset.
+    """根据请求参数从知识库中获取文档列表。
 
-    This function extracts filtering parameters from the request and returns
-    a list of documents matching the specified criteria.
+    该函数会从请求中提取筛选参数，并返回符合条件的文档列表。
 
-    Args:
-        req: The request object containing query parameters.
-            - page (int): Page number for pagination (default: 1).
-            - page_size (int): Number of documents per page (default: 30).
-            - orderby (str): Field to order by (default: "create_time").
-            - desc (bool): Whether to order in descending order (default: True).
-            - keywords (str): Keywords to search in document names.
-            - suffix (list): File suffix filters.
-            - types (list): Document type filters.
-            - run (list): Processing status filters.
-            - create_time_from (int): Start timestamp for time range filter.
-            - create_time_to (int): End timestamp for time range filter.
-            - return_empty_metadata (bool|str): Whether to return documents with empty metadata.
-            - metadata_condition (str): JSON string for complex metadata conditions.
-            - metadata (str): JSON string for simple metadata key-value matching.
-        dataset_id: The dataset ID to retrieve documents from.
+    参数：
+        req: 包含查询参数的请求对象。
+            - page (int): 分页页码（默认值：1）。
+            - page_size (int): 每页文档数量（默认值：30）。
+            - orderby (str): 排序字段（默认值："create_time"）。
+            - desc (bool): 是否按降序排列（默认值：True）。
+            - keywords (str): 文档名称搜索关键词。
+            - suffix (list): 文件后缀过滤条件。
+            - types (list): 文档类型过滤条件。
+            - run (list): 处理状态过滤条件。
+            - create_time_from (int): 时间范围起始时间戳。
+            - create_time_to (int): 时间范围结束时间戳。
+            - return_empty_metadata (bool|str): 是否返回元数据为空的文档。
+            - metadata_condition (str): 复杂元数据条件的 JSON 字符串。
+            - metadata (str): 简单元数据键值匹配的 JSON 字符串。
+        dataset_id: 要查询的知识库 ID。
 
-    Returns:
-        A tuple of (err_code, err_message, docs, total):
-            - err_code (int): Success code (RetCode.SUCCESS) if successful, or error code if validation fails.
-            - err_message (str): Empty string if successful, or error message if validation fails.
-            - docs (list): List of document dictionaries matching the criteria, or empty list on error.
-            - total (int): Total number of documents matching the criteria.
+    返回：
+        一个 `(err_code, err_message, docs, total)` 元组：
+            - err_code (int): 成功时为 `RetCode.SUCCESS`，校验失败时为对应错误码。
+            - err_message (str): 成功时为空字符串，失败时为错误消息。
+            - docs (list): 符合条件的文档字典列表；出错时为空列表。
+            - total (int): 符合条件的文档总数。
 
-    Note:
-        - The function supports filtering by document types, processing status, keywords, and time range.
-        - Metadata filtering supports both simple key-value matching and complex conditions with operators.
+    说明：
+        - 支持按文档类型、处理状态、关键词和时间范围筛选。
+        - 元数据筛选既支持简单键值匹配，也支持带操作符的复杂条件。
     """
     q = req.args
 
@@ -904,7 +908,7 @@ def _get_docs_with_request(req, dataset_id: str):
     desc = str(q.get("desc", "true")).strip().lower() != "false"
     keywords = q.get("keywords", "")
 
-    # filters - align with OpenAPI parameter names
+    # 过滤条件，字段名与 OpenAPI 参数命名保持一致
     suffix = q.getlist("suffix")
 
     types = q.getlist("types")
@@ -928,7 +932,7 @@ def _get_docs_with_request(req, dataset_id: str):
     if doc_id:
         if not DocumentService.query(id=doc_id, kb_id=dataset_id):
             return RetCode.DATA_ERROR, f"You don't own the document {doc_id}.", [], 0
-        doc_ids_filter = [doc_id]  # id provided, ignore other filters
+        doc_ids_filter = [doc_id]  # 如果显式提供了 id，则忽略其他过滤条件
     if doc_name and not DocumentService.query(name=doc_name, kb_id=dataset_id):
         return RetCode.DATA_ERROR, f"You don't own the document {doc_name}.", [], 0
 
@@ -942,7 +946,7 @@ def _get_docs_with_request(req, dataset_id: str):
         dataset_id, page, page_size, orderby, desc, keywords, run_status_converted, types, suffix, name=doc_name, doc_ids=doc_ids_filter, return_empty_metadata=return_empty_metadata
     )
 
-    # time range filter (0 means no bound)
+    # 时间范围过滤（0 表示无边界）
     create_time_from = int(q.get("create_time_from", 0))
     create_time_to = int(q.get("create_time_to", 0))
     if create_time_from or create_time_to:
@@ -952,7 +956,7 @@ def _get_docs_with_request(req, dataset_id: str):
 
 
 def _get_doc_filters_with_request(req, dataset_id: str):
-    """Get aggregated document filters with request parameters from a dataset."""
+    """根据请求参数获取知识库文档的聚合过滤信息。"""
     q = req.args
 
     keywords = q.get("keywords", "")
@@ -999,66 +1003,62 @@ def _parse_run_status_filter(req_args):
 
 
 def _parse_doc_id_filter_with_metadata(req, kb_id):
-    """Parse document ID filter based on metadata conditions from the request.
+    """根据请求中的元数据条件解析文档 ID 过滤器。
 
-    This function extracts and processes metadata filtering parameters from the request
-    and returns a list of document IDs that match the specified criteria. It supports
-    two filtering modes: simple metadata key-value matching and complex metadata
-    conditions with operators.
+    该函数会提取并处理请求里的元数据筛选参数，返回符合条件的文档 ID 列表。
+    支持两种筛选模式：简单元数据键值匹配，以及带操作符的复杂元数据条件。
 
-    Args:
-        req: The request object containing filtering parameters.
-            - return_empty_metadata (bool|str): If True, returns all documents regardless
-              of their metadata. Can be a boolean or string "true"/"false".
-            - metadata_condition (str): JSON string containing complex metadata conditions
-              with optional "logic" (and/or) and "conditions" list. Each condition should
-              have "name" (key), "comparison_operator", and "value" fields.
-            - metadata (str): JSON string containing key-value pairs for exact metadata
-              matching. Values can be a single value or list of values (OR logic within
-              same key). Can include special key "empty_metadata" to indicate documents
-              with empty metadata.
-        kb_id: The knowledge base ID to filter documents from.
+    参数：
+        req: 包含筛选参数的请求对象。
+            - return_empty_metadata (bool|str): 若为 True，则无视元数据，返回所有文档。
+              可以是布尔值，也可以是字符串 `"true"` / `"false"`。
+            - metadata_condition (str): 包含复杂元数据条件的 JSON 字符串，
+              可带 `"logic"`（and/or）以及 `"conditions"` 列表。
+              每个条件应包含 `"name"`（键）、`"comparison_operator"` 和 `"value"` 字段。
+            - metadata (str): 包含精确元数据匹配条件的 JSON 字符串。
+              值可以是单值或列表（同一 key 内按 OR 处理）。
+              还可以包含特殊键 `"empty_metadata"`，表示元数据为空的文档。
+        kb_id: 要筛选的知识库 ID。
 
-    Returns:
-        A tuple of (err_code, err_message, docs, return_empty_metadata):
-            - err_code (int): Success code (RetCode.SUCCESS) if successful, or error code if validation fails.
-            - err_message (str): Empty string if successful, or error message if validation fails.
-            - docs (list): List of document IDs matching the metadata criteria,
-              or empty list if no filter should be applied or on error.
-            - return_empty_metadata (bool): The processed flag indicating whether to
-              return documents with empty metadata.
+    返回：
+        一个 `(err_code, err_message, docs, return_empty_metadata)` 元组：
+            - err_code (int): 成功时为 `RetCode.SUCCESS`，校验失败时为错误码。
+            - err_message (str): 成功时为空字符串，失败时为错误消息。
+            - docs (list): 符合元数据条件的文档 ID 列表；
+              若无需应用过滤或发生错误，则为空列表。
+            - return_empty_metadata (bool): 处理后的标记，表示是否返回元数据为空的文档。
 
-    Note:
-        - When both metadata and metadata_condition are provided, they are combined with AND logic.
-        - The metadata_condition uses operators like: =, !=, >, <, >=, <=, contains, not contains,
-          in, not in, start with, end with, empty, not empty.
-        - The metadata parameter performs exact matching where values are OR'd within the same key
-          & AND'd across different keys.
+    说明：
+        - 当同时提供 `metadata` 与 `metadata_condition` 时，两者按 AND 逻辑组合。
+        - `metadata_condition` 支持的操作符包括：`=`、`!=`、`>`、`<`、`>=`、`<=`、
+          `contains`、`not contains`、`in`、`not in`、`start with`、`end with`、
+          `empty`、`not empty`。
+        - `metadata` 参数执行精确匹配：同一 key 内多个值按 OR 处理，不同 key 之间按 AND 处理。
 
-    Examples:
-        Simple metadata filter (exact match):
+    示例：
+        简单元数据过滤（精确匹配）：
             req = {"metadata": '{"author": ["John", "Jane"]}'}
-            # Returns documents where author is John OR Jane
+            # 返回 author 为 John 或 Jane 的文档
 
-        Simple metadata filter with multiple keys:
+        多个 key 的简单过滤：
             req = {"metadata": '{"author": "John", "status": "published"}'}
-            # Returns documents where author is John AND status is published
+            # 返回 author 为 John 且 status 为 published 的文档
 
-        Complex metadata conditions:
+        复杂元数据条件：
             req = {"metadata_condition": '{"logic": "and", "conditions": [{"name": "status", "comparison_operator": "eq", "value": "published"}]}'}
-            # Returns documents where status equals "published"
+            # 返回 status 等于 published 的文档
 
-        Complex conditions with multiple operators:
+        含多个操作符的复杂条件：
             req = {"metadata_condition": '{"logic": "or", "conditions": [{"name": "priority", "comparison_operator": "=", "value": "high"}, {"name": "status", "comparison_operator": "contains", "value": "urgent"}]}'}
-            # Returns documents where priority is high OR status contains "urgent"
+            # 返回 priority 为 high 或 status 包含 urgent 的文档
 
-        Return empty metadata:
+        返回空元数据文档：
             req = {"return_empty_metadata": True}
-            # Returns all documents regardless of metadata
+            # 返回所有文档，不考虑元数据
 
-        Combined metadata and metadata_condition:
+        组合 `metadata` 与 `metadata_condition`：
             req = {"metadata": '{"author": "John"}', "metadata_condition": '{"logic": "and", "conditions": [{"name": "status", "comparison_operator": "=", "value": "published"}]}'}
-            # Returns documents where author is John AND status equals published
+            # 返回 author 为 John 且 status 等于 published 的文档
     """
     return_empty_metadata = req.get("return_empty_metadata", False)
     if isinstance(return_empty_metadata, str):
@@ -1135,7 +1135,7 @@ def _parse_doc_id_filter_with_metadata(req, kb_id):
 @add_tenant_id_to_kwargs
 async def delete_documents(tenant_id, dataset_id):
     """
-    Delete documents from a dataset.
+    从数据集中删除文档。
     ---
     tags:
       - Documents
@@ -1146,15 +1146,15 @@ async def delete_documents(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset containing the documents.
+        description: 包含这些文档的数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Document deletion parameters.
+        description: 文档删除参数。
         required: true
         schema:
           type: object
@@ -1169,10 +1169,10 @@ async def delete_documents(tenant_id, dataset_id):
             delete_all:
               type: boolean
               default: false
-              description: Whether to delete all documents in the dataset.
+              description: 是否删除该数据集中的全部文档。
     responses:
       200:
-        description: Successful operation.
+        description: 调用成功。
         schema:
           type: object
     """
@@ -1181,11 +1181,11 @@ async def delete_documents(tenant_id, dataset_id):
         return get_error_argument_result(err)
 
     try:
-        # Validate dataset exists and user has permission
+        # 校验知识库存在且当前用户有权限
         if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
             return get_error_data_result(message=f"You don't own the dataset {dataset_id}. ")
 
-        # Get documents to delete
+        # 获取待删除文档
         doc_ids = req.get("ids") or []
         delete_all = req.get("delete_all", False)
         if not delete_all and len(doc_ids) == 0:
@@ -1201,14 +1201,14 @@ async def delete_documents(tenant_id, dataset_id):
         if invalid_ids:
             return get_error_data_result(message=f"These documents do not belong to dataset {dataset_id} or Document not found: {', '.join(invalid_ids)}")
 
-        # make sure each id is unique
+        # 确保每个 id 唯一
         unique_doc_ids, duplicate_messages = check_duplicate_ids(doc_ids, "document")
         if duplicate_messages:
             logging.warning(f"duplicate_messages:{duplicate_messages}")
         else:
             doc_ids = unique_doc_ids
 
-        # Delete documents using existing FileService.delete_docs
+        # 使用现有的 `FileService.delete_docs` 删除文档
         errors = await thread_pool_exec(FileService.delete_docs, doc_ids, tenant_id)
 
         if errors:
@@ -1226,7 +1226,7 @@ async def delete_documents(tenant_id, dataset_id):
 @add_tenant_id_to_kwargs
 async def update_metadata_config(tenant_id, dataset_id, document_id):
     """
-    Update document metadata configuration.
+    更新单个文档的元数据配置。
     ---
     tags:
       - Documents
@@ -1237,55 +1237,55 @@ async def update_metadata_config(tenant_id, dataset_id, document_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: path
         name: document_id
         type: string
         required: true
-        description: ID of the document.
+        description: 文档 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Metadata configuration.
+        description: 元数据配置。
         required: true
         schema:
           type: object
           properties:
             metadata:
               type: object
-              description: Metadata configuration JSON.
+              description: 元数据配置 JSON。
     responses:
       200:
-        description: Document updated successfully.
+        description: 文档更新成功。
     """
-    # Verify ownership and existence of dataset
+    # 校验知识库归属与存在性
     if not KnowledgebaseService.query(id=dataset_id, tenant_id=tenant_id):
         return get_error_data_result(message="You don't own the dataset.")
 
-    # Verify document exists in the dataset
+    # 校验文档确实存在于该知识库中
     doc = DocumentService.query(id=document_id, kb_id=dataset_id)
     if not doc:
         msg = f"Document {document_id} not found in dataset {dataset_id}"
         return get_error_data_result(message=msg)
     doc = doc[0]
 
-    # Get request body
+    # 获取请求体
     req = await get_request_json()
     if "metadata" not in req:
         return get_error_argument_result(message="metadata is required")
 
-    # Update parser config with metadata
+    # 用 metadata 更新 parser_config
     try:
         DocumentService.update_parser_config(doc.id, {"metadata": req["metadata"]})
     except Exception as e:
         logging.error("error when update_parser_config", exc_info=e)
         return get_json_result(code=RetCode.EXCEPTION_ERROR, message=repr(e))
 
-    # Get updated document
+    # 取回更新后的文档
     try:
         e, doc = DocumentService.get_by_id(doc.id)
         if not e:
@@ -1301,7 +1301,7 @@ async def update_metadata_config(tenant_id, dataset_id, document_id):
 @login_required(auth_types=[AUTH_JWT, AUTH_API, AUTH_BETA])
 def list_thumbnails():
     """
-    Get thumbnails for documents.
+    批量获取文档缩略图。
     ---
     tags:
       - Documents
@@ -1310,12 +1310,12 @@ def list_thumbnails():
         name: doc_ids
         type: array
         required: true
-        description: List of document IDs to get thumbnails for.
+        description: 需要获取缩略图的文档 ID 列表。
     responses:
       200:
-        description: Successfully retrieved thumbnails
+        description: 成功获取缩略图
       400:
-        description: Missing document IDs
+        description: 缺少文档 ID
     """
     from api.constants import IMG_BASE64_PREFIX
     from api.db.services.document_service import DocumentService
@@ -1342,7 +1342,7 @@ def list_thumbnails():
 @add_tenant_id_to_kwargs
 async def update_metadata(tenant_id, dataset_id):
     """
-    Update document metadata in batch.
+    批量更新文档元数据。
     ---
     tags:
       - Documents
@@ -1353,31 +1353,31 @@ async def update_metadata(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Metadata update request.
+        description: 元数据更新请求。
         required: true
         schema:
           type: object
           properties:
             selector:
               type: object
-              description: Document selector.
+              description: 文档选择器。
               properties:
                 document_ids:
                   type: array
                   items:
                     type: string
-                  description: List of document IDs to update.
+                  description: 需要更新的文档 ID 列表。
                 metadata_condition:
                   type: object
-                  description: Filter documents by existing metadata.
+                  description: 根据现有元数据筛选文档。
             updates:
               type: array
               items:
@@ -1387,7 +1387,7 @@ async def update_metadata(tenant_id, dataset_id):
                     type: string
                   value:
                     type: any
-              description: List of metadata key-value pairs to update.
+              description: 需要更新的元数据键值对列表。
             deletes:
               type: array
               items:
@@ -1395,51 +1395,51 @@ async def update_metadata(tenant_id, dataset_id):
                 properties:
                   key:
                     type: string
-              description: List of metadata keys to delete.
+              description: 需要删除的元数据键列表。
     responses:
       200:
-        description: Metadata updated successfully.
+        description: 元数据更新成功。
     """
-    # Verify ownership of dataset
+    # 校验知识库归属
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         return get_error_data_result(message=f"You don't own the dataset {dataset_id}.")
 
-    # Get request body
+    # 获取请求体
     req = await get_request_json()
     selector = req.get("selector", {}) or {}
     updates = req.get("updates", []) or []
     deletes = req.get("deletes", []) or []
 
-    # Validate selector
+    # 校验 selector
     if not isinstance(selector, dict):
         return get_error_data_result(message="selector must be an object.")
     if not isinstance(updates, list) or not isinstance(deletes, list):
         return get_error_data_result(message="updates and deletes must be lists.")
 
-    # Validate metadata_condition
+    # 校验 metadata_condition
     metadata_condition = selector.get("metadata_condition", {}) or {}
     if metadata_condition and not isinstance(metadata_condition, dict):
         return get_error_data_result(message="metadata_condition must be an object.")
 
-    # Validate document_ids
+    # 校验 document_ids
     document_ids = selector.get("document_ids", []) or []
     if document_ids and not isinstance(document_ids, list):
         return get_error_data_result(message="document_ids must be a list.")
 
-    # Validate updates
+    # 校验 updates
     for upd in updates:
         if not isinstance(upd, dict) or not upd.get("key") or "value" not in upd:
             return get_error_data_result(message="Each update requires key and value.")
 
-    # Validate deletes
+    # 校验 deletes
     for d in deletes:
         if not isinstance(d, dict) or not d.get("key"):
             return get_error_data_result(message="Each delete requires key.")
 
-    # Initialize target document IDs
+    # 初始化目标文档 ID 集合
     target_doc_ids = set()
 
-    # If document_ids provided, validate they belong to the dataset
+    # 如果传入了 document_ids，先校验它们属于该知识库
     if document_ids:
         kb_doc_ids = KnowledgebaseService.list_documents_by_ids([dataset_id])
         invalid_ids = set(document_ids) - set(kb_doc_ids)
@@ -1447,7 +1447,7 @@ async def update_metadata(tenant_id, dataset_id):
             return get_error_data_result(message=f"These documents do not belong to dataset {dataset_id}: {', '.join(invalid_ids)}")
         target_doc_ids = set(document_ids)
 
-    # Apply metadata_condition filtering if provided
+    # 如果传入了 metadata_condition，则应用该过滤条件
     if metadata_condition:
         metas = DocMetadataService.get_flatted_meta_by_kbs([dataset_id])
         filtered_ids = set(meta_filter(metas, convert_conditions(metadata_condition), metadata_condition.get("logic", "and")))
@@ -1455,7 +1455,7 @@ async def update_metadata(tenant_id, dataset_id):
         if metadata_condition.get("conditions") and not target_doc_ids:
             return get_result(data={"updated": 0, "matched_docs": 0})
 
-    # Convert to list and perform update
+    # 转成列表并执行更新
     target_doc_ids = list(target_doc_ids)
     updated = DocMetadataService.batch_update_metadata(dataset_id, target_doc_ids, updates, deletes)
     return get_result(data={"updated": updated, "matched_docs": len(target_doc_ids)})
@@ -1509,8 +1509,8 @@ def _run_sync(user_id: str, req):
             has_unfinished_task = any((task.progress or 0) < 1 for task in tasks)
             if str(doc.run) in [TaskStatus.RUNNING.value, TaskStatus.CANCEL.value] or has_unfinished_task:
                 cancel_all_task_of(doc_id)
-                # Append a "stopped by user" marker so the history is preserved and
-                # the document no longer looks like it is still waiting in the queue.
+                # 追加“用户已停止”标记，以保留历史记录，并让
+                # 该文档不再看起来像仍在队列中等待。
                 cancel_doc_msg = f"\n{datetime.now().strftime('%H:%M:%S')} Task stopped by user."
                 info["progress_msg"] = (doc.progress_msg or "") + cancel_doc_msg
                 logging.debug("Appended cancellation marker to progress_msg on cancel for doc %s", doc_id)
@@ -1546,7 +1546,7 @@ def _run_sync(user_id: str, req):
 @add_tenant_id_to_kwargs
 async def parse_documents(tenant_id, dataset_id):
     """
-    Start parsing documents in a dataset.
+    启动数据集中文档的解析任务。
     ---
     tags:
       - Documents
@@ -1557,15 +1557,15 @@ async def parse_documents(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Document parse parameters.
+        description: 文档解析参数。
         required: true
         schema:
           type: object
@@ -1574,10 +1574,10 @@ async def parse_documents(tenant_id, dataset_id):
               type: array
               items:
                 type: string
-              description: List of document IDs to parse.
+              description: 需要解析的文档 ID 列表。
     responses:
       200:
-        description: Successful operation.
+        description: 调用成功。
     """
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         return get_error_data_result(message=f"You don't own the dataset {dataset_id}.")
@@ -1592,11 +1592,11 @@ async def parse_documents(tenant_id, dataset_id):
     if len(document_ids) == 0:
         return get_error_data_result(message="`document_ids` is required")
 
-    # Check for duplicate document IDs
+    # 检查重复的文档 ID
     unique_doc_ids, duplicate_messages = check_duplicate_ids(document_ids, "document")
     errors = duplicate_messages if duplicate_messages else []
 
-    # Validate all document IDs belong to the dataset
+    # 校验所有文档 ID 都属于该知识库
     not_found_ids = []
     valid_doc_ids = []
     for doc_id in unique_doc_ids:
@@ -1608,7 +1608,7 @@ async def parse_documents(tenant_id, dataset_id):
 
     if not_found_ids:
         errors.append(f"Documents not found: {not_found_ids}")
-        # Still parse valid documents, but return error code
+        # 仍会继续解析合法文档，但返回错误码
         if not valid_doc_ids:
             return get_error_data_result(message=f"Documents not found: {not_found_ids}")
 
@@ -1624,7 +1624,7 @@ async def parse_documents(tenant_id, dataset_id):
                     continue
 
                 info = {"run": str(TaskStatus.RUNNING.value), "progress": 0}
-                # If re-running a completed document, clear previous chunks
+                # 如果是重新运行已完成的文档，先清空之前的 chunks
                 if str(doc.run) == TaskStatus.DONE.value:
                     DocumentService.clear_chunk_num_when_rerun(doc.id)
                     info["progress_msg"] = ""
@@ -1660,7 +1660,7 @@ async def parse_documents(tenant_id, dataset_id):
 @add_tenant_id_to_kwargs
 async def stop_parse_documents(tenant_id, dataset_id):
     """
-    Stop parsing documents in a dataset.
+    停止数据集中文档的解析任务。
     ---
     tags:
       - Documents
@@ -1671,15 +1671,15 @@ async def stop_parse_documents(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Document stop parse parameters.
+        description: 文档停止解析参数。
         required: true
         schema:
           type: object
@@ -1688,10 +1688,10 @@ async def stop_parse_documents(tenant_id, dataset_id):
               type: array
               items:
                 type: string
-              description: List of document IDs to stop parsing.
+              description: 需要停止解析的文档 ID 列表。
     responses:
       200:
-        description: Successful operation.
+        description: 调用成功。
     """
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         return get_error_data_result(message=f"You don't own the dataset {dataset_id}.")
@@ -1706,11 +1706,11 @@ async def stop_parse_documents(tenant_id, dataset_id):
     if len(document_ids) == 0:
         return get_error_data_result(message="`document_ids` is required")
 
-    # Check for duplicate document IDs
+    # 检查重复的文档 ID
     unique_doc_ids, duplicate_messages = check_duplicate_ids(document_ids, "document")
     errors = duplicate_messages if duplicate_messages else []
 
-    # Validate all document IDs belong to the dataset
+    # 校验所有文档 ID 都属于该知识库
     not_found_ids = []
     valid_doc_ids = []
     for doc_id in unique_doc_ids:
@@ -1733,7 +1733,7 @@ async def stop_parse_documents(tenant_id, dataset_id):
                     errors.append(f"Document not found: {doc_id}")
                     continue
 
-                # Check if the document is currently running
+                # 检查文档当前是否正在运行
                 tasks = list(TaskService.query(doc_id=doc_id))
                 has_unfinished_task = any((task.progress or 0) < 1 for task in tasks)
                 if str(doc.run) not in [TaskStatus.RUNNING.value, TaskStatus.CANCEL.value] and not has_unfinished_task:
@@ -1772,17 +1772,17 @@ async def stop_parse_documents(tenant_id, dataset_id):
 
 
 def _parse_document_image_id(image_id: str) -> tuple[str, str] | None:
-    """Split a composite document image ID into storage bucket and object key.
+    """把复合文档图片 ID 拆成存储桶和对象键。
 
-    Thumbnail URLs use ``{dataset_id}-{thumbnail}``. Only the first hyphen
-    separates the dataset/kb id (bucket) from the object key, which may
-    contain additional hyphens (e.g. ``page-1.png``).
+    缩略图 URL 使用 ``{dataset_id}-{thumbnail}`` 这种形式。
+    只有第一个连字符用于分隔数据集/知识库 ID（bucket）与对象键，
+    而对象键内部本身可能还带有额外连字符（例如 ``page-1.png``）。
 
-    Args:
-        image_id: Path segment from ``GET /documents/images/<image_id>``.
+    参数：
+        image_id: 来自 ``GET /documents/images/<image_id>`` 的路径片段。
 
-    Returns:
-        ``(bucket, object_key)`` when valid, otherwise ``None``.
+    返回：
+        合法时返回 ``(bucket, object_key)``，否则返回 ``None``。
     """
     parts = image_id.split("-", 1)
     if len(parts) != 2 or not parts[0] or not parts[1]:
@@ -1821,7 +1821,7 @@ def _content_type_for_document_image(object_name, data):
 @login_required(auth_types=[AUTH_JWT, AUTH_API, AUTH_BETA])
 async def get_document_image(image_id):
     """
-    Get a document image by ID.
+    按 ID 获取文档图片。
     ---
     tags:
       - Documents
@@ -1831,10 +1831,10 @@ async def get_document_image(image_id):
         required: true
         schema:
           type: string
-        description: Composite ID ``{dataset_id}-{thumbnail_object_key}`` (split on first hyphen only)
+        description: 复合 ID，格式为 ``{dataset_id}-{thumbnail_object_key}``，只按第一个连字符拆分。
     responses:
       200:
-        description: Image file
+        description: 图片文件
         content:
           image/jpeg:
             schema:
@@ -1871,7 +1871,7 @@ ARTIFACT_CONTENT_TYPES = {
 
 @DB.connection_context()
 def _sandbox_artifact_dialog_ids_for_user(filename: str, user_id: str) -> list[str]:
-    """Return agent dialog IDs for sessions owned by *user_id* that reference *filename*."""
+    """返回归 `user_id` 可访问、且引用了 `filename` 的 Agent 会话 dialog ID 列表。"""
     if not filename:
         return []
     artifact_ref = f"documents/artifact/{filename}"
@@ -1887,7 +1887,7 @@ def _sandbox_artifact_dialog_ids_for_user(filename: str, user_id: str) -> list[s
 
 
 def _sandbox_artifact_accessible(filename: str, user_id: str) -> bool:
-    """True when a CodeExec sandbox artifact belongs to an agent session the user may access."""
+    """当 CodeExec 沙箱产物属于用户可访问的 Agent 会话时返回 True。"""
     for dialog_id in _sandbox_artifact_dialog_ids_for_user(filename, user_id):
         if UserCanvasService.accessible(dialog_id, user_id):
             return True
@@ -1911,7 +1911,7 @@ def _sandbox_artifact_session_accessible(session_id: str, user_id: str) -> bool:
 @login_required
 async def get_artifact(filename):
     """
-    Get an artifact file.
+    获取 Artifact 产物文件。
     ---
     tags:
       - Documents
@@ -1922,21 +1922,21 @@ async def get_artifact(filename):
         name: filename
         type: string
         required: true
-        description: Name of the artifact file.
+        description: Artifact 文件名。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
     responses:
       200:
-        description: Artifact file returned successfully.
+        description: 成功返回 Artifact 文件。
     """
     from common import settings
 
     try:
         bucket = SANDBOX_ARTIFACT_BUCKET
-        # Validate filename: must be uuid hex + allowed extension, nothing else
+        # 校验文件名：必须是 uuid 十六进制形式 + 允许的扩展名，不能包含其他内容
         basename = os.path.basename(filename)
         if basename != filename or "/" in filename or "\\" in filename:
             return get_data_error_result(message="Invalid filename.")
@@ -1966,7 +1966,7 @@ async def get_artifact(filename):
 @add_tenant_id_to_kwargs
 async def batch_update_document_status(tenant_id, dataset_id):
     """
-    Batch update status of documents within a dataset.
+    批量更新数据集中文档的启用状态。
     ---
     tags:
       - Documents
@@ -1977,15 +1977,15 @@ async def batch_update_document_status(tenant_id, dataset_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
       - in: body
         name: body
-        description: Document status update parameters.
+        description: 文档状态更新参数。
         required: true
         schema:
           type: object
@@ -1997,14 +1997,14 @@ async def batch_update_document_status(tenant_id, dataset_id):
               type: array
               items:
                 type: string
-              description: List of document IDs to update.
+              description: 需要更新的文档 ID 列表。
             status:
               type: string
               enum: ["0", "1"]
-              description: New status (0 = disabled, 1 = enabled).
+              description: 新状态（`0` 表示禁用，`1` 表示启用）。
     responses:
       200:
-        description: Document statuses updated successfully.
+        description: 文档状态更新成功。
     """
 
     req = await get_request_json()
@@ -2018,7 +2018,7 @@ async def batch_update_document_status(tenant_id, dataset_id):
     if status not in ["0", "1"]:
         return get_error_argument_result(message=f'"Status" must be either 0 or 1:{status}!')
 
-    # Verify dataset ownership
+    # 校验数据集归属
     if not KnowledgebaseService.query(id=dataset_id, tenant_id=tenant_id):
         return get_error_data_result(message="You don't own the dataset.")
 
@@ -2087,11 +2087,10 @@ async def batch_update_document_status(tenant_id, dataset_id):
 @manager.route("/documents/<doc_id>/preview", methods=["GET"])  # noqa: F821
 @login_required(auth_types=[AUTH_JWT, AUTH_API, AUTH_BETA])
 async def get(doc_id):
-    """Return the raw file bytes for a document the requesting user is authorized to read.
+    """返回当前请求用户有权读取的文档原始字节流。
 
-    The user must belong to the tenant that owns the document's knowledge base; otherwise
-    the response is indistinguishable from a missing document to avoid cross-tenant ID
-    enumeration.
+    用户必须属于该文档所属知识库的租户；否则返回结果会与“文档不存在”保持一致，
+    以避免被用来跨租户枚举文档 ID。
     """
     try:
         if not DocumentService.accessible(doc_id, current_user.id):
@@ -2132,7 +2131,7 @@ def _mimetype_for_document(doc) -> str:
 @login_required
 async def download(dataset_id, document_id):
     """
-    Download a document from a dataset.
+    从数据集中下载文档。
     ---
     tags:
       - Documents
@@ -2145,24 +2144,24 @@ async def download(dataset_id, document_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: path
         name: document_id
         type: string
         required: true
-        description: ID of the document to download.
+        description: 要下载的文档 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
     responses:
       200:
-        description: Document file stream.
+        description: 文档文件流。
         schema:
           type: file
       400:
-        description: Error message.
+        description: 错误信息。
         schema:
           type: object
     """
@@ -2175,13 +2174,13 @@ async def download(dataset_id, document_id):
     doc = DocumentService.query(kb_id=dataset_id, id=document_id)
     if not doc:
         return get_error_data_result(message=f"The dataset not own the document {document_id}.")
-    # The process of downloading
+    # 执行下载流程
     doc_id, doc_location = File2DocumentService.get_storage_address(doc_id=document_id)  # minio address
     file_stream = settings.STORAGE_IMPL.get(doc_id, doc_location)
     if not file_stream:
         return construct_json_result(message="This file is empty.", code=RetCode.DATA_ERROR)
     file = BytesIO(file_stream)
-    # Use send_file with a proper filename and MIME type
+    # 使用 `send_file`，并附带正确的文件名和 MIME 类型
     return await send_file(
         file,
         as_attachment=True,
@@ -2194,7 +2193,7 @@ async def download(dataset_id, document_id):
 @login_required
 async def download_document(document_id):
     """
-    Download a document.
+    下载文档。
     ---
     tags:
       - Documents
@@ -2207,24 +2206,24 @@ async def download_document(document_id):
         name: dataset_id
         type: string
         required: true
-        description: ID of the dataset.
+        description: 数据集 ID。
       - in: path
         name: document_id
         type: string
         required: true
-        description: ID of the document to download.
+        description: 要下载的文档 ID。
       - in: header
         name: Authorization
         type: string
         required: true
-        description: Bearer token for authentication.
+        description: 用于认证的 Bearer Token。
     responses:
       200:
-        description: Document file stream.
+        description: 文档文件流。
         schema:
           type: file
       400:
-        description: Error message.
+        description: 错误信息。
         schema:
           type: object
     """
@@ -2235,13 +2234,13 @@ async def download_document(document_id):
     doc = DocumentService.query(id=document_id)
     if not doc:
         return get_error_data_result(message=f"The dataset not own the document {document_id}.")
-    # The process of downloading
+    # 执行下载流程
     doc_id, doc_location = File2DocumentService.get_storage_address(doc_id=document_id)  # minio address
     file_stream = settings.STORAGE_IMPL.get(doc_id, doc_location)
     if not file_stream:
         return construct_json_result(message="This file is empty.", code=RetCode.DATA_ERROR)
     file = BytesIO(file_stream)
-    # Use send_file with a proper filename and MIME type
+    # 使用 `send_file`，并附带正确的文件名和 MIME 类型
     return await send_file(
         file,
         as_attachment=True,

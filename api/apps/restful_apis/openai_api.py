@@ -20,14 +20,23 @@
 OpenAI 兼容对话 REST API
 ================================================================================
 
-【本模块管什么？】
-  提供 OpenAI Chat Completions 兼容接口，让外部客户端用标准 OpenAI SDK 调用
-  RAGFlow 聊天助手，支持流式 SSE 与引用片段返回。
+【这个文件是干什么的？】
+  提供与 OpenAI Chat Completions 兼容的对话接口，让外部客户端可直接复用 OpenAI SDK 调用 RAGFlow 聊天助手。
 
-【URL 前缀】
-  完整路径：/api/v1/openai/<chat_id>/chat/completions
+【在项目中的角色】
+  - 负责把 OpenAI 风格的请求转换成 RAGFlow 内部对话调用，再把结果转回兼容的 JSON/SSE 响应。
+  - 作为对外兼容层，屏蔽内部聊天实现细节。
+
+【几个初学者需要知道的概念】
+  - Chat Completions：OpenAI 常见的对话接口格式，很多 SDK 默认支持它。
+  - SSE Chunk：流式模式下，回答会被拆成一条条事件增量返回。
+  - Reference Metadata：可选地把知识片段附带的文档元数据一起返回给调用方。
+
+【谁调用它？】
+  - 外部 OpenAI SDK、脚本和任何按 OpenAI 协议接入 RAGFlow 的客户端。
 ================================================================================
 """
+
 import json
 import time
 
@@ -118,13 +127,12 @@ async def _stream_chat_completion_sse(
     include_reference_metadata=False,
     metadata_fields=None,
 ):
-    """Translate RAGFlow's chat event stream into OpenAI-compatible SSE chunks.
+    """把 RAGFlow 的对话事件流转换成 OpenAI 兼容的 SSE 分片。
 
-    ``ans_iter`` yields RAGFlow dialog events. The body is streamed
-    incrementally as ``delta.content`` chunks; the terminating ``final`` event
-    carries the complete (decorated) answer, which is surfaced only via the
-    trailing chunk's ``final_content`` / ``reference`` fields and must NOT be
-    re-emitted as content — doing so duplicates the whole message (#15286).
+    ``ans_iter`` 产出的是 RAGFlow 内部对话事件。正文会按 `delta.content`
+    逐段流式输出；结尾的 `final` 事件则携带完整的“装饰后答案”，这里只会把它
+    放进尾块的 `final_content` / `reference` 字段里，绝不能再当作正文重放一遍，
+    否则整条消息会在流里重复一次（修复 #15286）。
     """
     token_used = 0
     last_ans = {}
@@ -159,12 +167,10 @@ async def _stream_chat_completion_sse(
         async for ans in ans_iter:
             last_ans = ans
             if ans.get("final"):
-                # The `final` event carries the complete, decorated answer.
-                # Do NOT re-emit it as a content delta — the body was already
-                # streamed incrementally above, so echoing the whole answer
-                # here duplicates the entire message in the stream (#15286).
-                # Surface it only through the trailing chunk's `final_content`
-                # and `reference` fields.
+                # `final` 事件携带的是完整且已装饰的最终答案。
+                # 不要再把它当作内容增量重放一次；上面正文已经按片段流出过了，
+                # 这里如果再回显整段答案，就会导致整条消息在流里重复（修复 #15286）。
+                # 它只应该通过最后一个分片里的 `final_content` 和 `reference` 字段暴露。
                 final_answer = ans.get("answer") or full_content
                 final_reference = ans.get("reference", {})
                 continue
@@ -212,10 +218,10 @@ async def _stream_chat_completion_sse(
 
 
 def _normalize_message_content(content):
-    """Convert OpenAI message content to a string for the dialog layer.
+    """把 OpenAI 风格的消息内容转换成对话层需要的字符串。
 
-    Supports string content and array parts with ``type: text``. Other part types
-    (e.g. image_url) are ignored until vision is wired through this route.
+    支持普通字符串，以及 `type: text` 的数组片段。其他片段类型
+    （例如 `image_url`）在这条路由打通视觉能力前会先忽略。
     """
     if content is None:
         return ""
@@ -233,7 +239,7 @@ def _normalize_message_content(content):
 
 
 def _normalize_openai_messages(messages):
-    """Return (normalized_messages, error_message). error_message is set on failure."""
+    """返回 `(normalized_messages, error_message)`；失败时会填充 `error_message`。"""
     if not isinstance(messages, list):
         return None, "messages must be an array."
 

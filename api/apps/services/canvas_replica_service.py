@@ -16,17 +16,26 @@
 
 """
 ================================================================================
-Agent 画布运行时副本（Canvas Replica）服务
+Agent 画布运行时副本服务
 ================================================================================
 
-【本模块管什么？】
-  Agent 每次对话会改运行时 DSL/状态；若直接写库压力大。本服务把「按用户」
-  的运行副本放在 Redis 里：bootstrap 初始化 → load_for_run 读取 →
-  commit_after_run 写回，并用分布式锁避免并发覆盖。
+【这个文件是干什么的？】
+  把 Agent 画布在运行过程中的用户级副本存到 Redis，用于读写运行态 DSL、隔离不同用户会话，并减少频繁回写数据库的压力。
 
-TTL 默认约 3 小时，过期后需重新 bootstrap。
+【在项目中的角色】
+  - 是 Agent 运行时状态缓存层，位于数据库画布定义与实际执行过程之间。
+  - 负责副本初始化、读取、替换、提交写回，以及分布式锁保护。
+
+【几个初学者需要知道的概念】
+  - Replica：这里指某个用户针对某个 Agent 的运行时副本，不一定等于数据库原始 DSL。
+  - TTL：Redis 键的过期时间，副本过期后需要重新 bootstrap。
+  - Distributed Lock：为避免并发覆盖，用 Redis 锁保护关键写操作。
+
+【谁调用它？】
+  - `api/apps/restful_apis/agent_api.py` 以及其他涉及 Agent 运行态管理的代码路径。
 ================================================================================
 """
+
 
 import json
 import logging
@@ -235,7 +244,7 @@ class CanvasReplicaService:
         try:
             latest_payload = cls._read_payload(replica_key)
 
-            # Always write latest runtime DSL back to Redis first.
+            # 始终先把最新运行态 DSL 写回 Redis。
             updated_payload = cls._build_payload(
                 canvas_id=canvas_id,
                 tenant_id=str(tenant_id),

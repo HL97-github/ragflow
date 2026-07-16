@@ -11,6 +11,28 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+"""
+================================================================================
+HTTP 请求工具（安全默认值、重试、日志脱敏）
+================================================================================
+
+【这个文件是干什么的？】
+  基于 `httpx` 提供同步与异步 HTTP 请求封装，并内置超时、重试、重定向和日志脱敏策略。
+
+【在项目中的角色】
+  - 给 OAuth、外部 API 调用、Webhook 或远端服务访问提供统一的客户端入口。
+  - 避免每个调用点都各自处理 timeout、retry、proxy、敏感 URL 日志等细节。
+
+【几个初学者需要知道的概念】
+  - `httpx.AsyncClient` 用于异步请求，`httpx.Client` 用于同步请求。
+  - “安全默认值”指默认就带上合理超时、有限重试、受控重定向，而不是完全裸调用。
+  - 对 OAuth 之类敏感 URL 做日志脱敏，可以避免 token 泄漏到日志里。
+
+【谁调用它？】
+  - 所有需要统一发起外部 HTTP 请求、并希望继承默认安全策略的模块。
+================================================================================
+"""
+
 import asyncio
 import logging
 import os
@@ -18,14 +40,15 @@ import time
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse, urlunparse
 
-from common import settings
 import httpx
+
+from common import settings
 
 logger = logging.getLogger(__name__)
 
-# Default knobs; keep conservative to avoid unexpected behavioural changes.
+# 默认参数尽量保守，避免无意中改变现有行为。
 DEFAULT_TIMEOUT = float(os.environ.get("HTTP_CLIENT_TIMEOUT", "15"))
-# Align with requests default: follow redirects with a max of 30 unless overridden.
+# 与 requests 的常见默认值对齐：默认跟随重定向，最多 30 次，除非显式覆盖。
 DEFAULT_FOLLOW_REDIRECTS = bool(int(os.environ.get("HTTP_CLIENT_FOLLOW_REDIRECTS", "1")))
 DEFAULT_MAX_REDIRECTS = int(os.environ.get("HTTP_CLIENT_MAX_REDIRECTS", "30"))
 DEFAULT_MAX_RETRIES = int(os.environ.get("HTTP_CLIENT_MAX_RETRIES", "2"))
@@ -35,6 +58,7 @@ DEFAULT_USER_AGENT = os.environ.get("HTTP_CLIENT_USER_AGENT", "ragflow-http-clie
 
 
 def _clean_headers(headers: Optional[Dict[str, str]], auth_token: Optional[str] = None) -> Optional[Dict[str, str]]:
+    """合并默认请求头、鉴权头和调用方自定义头。"""
     merged_headers: Dict[str, str] = {}
     if DEFAULT_USER_AGENT:
         merged_headers["User-Agent"] = DEFAULT_USER_AGENT
@@ -47,28 +71,28 @@ def _clean_headers(headers: Optional[Dict[str, str]], auth_token: Optional[str] 
 
 
 def _get_delay(backoff_factor: float, attempt: int) -> float:
+    """按指数退避策略计算当前重试前应等待的秒数。"""
     return backoff_factor * (2**attempt)
 
 
-# List of sensitive parameters to redact from URLs before logging
+# 日志脱敏时要关注的敏感查询参数名。
 _SENSITIVE_QUERY_KEYS = {"client_secret", "secret", "code", "access_token", "refresh_token", "password", "token", "app_secret"}
 
 
 def _redact_sensitive_url_params(url: str) -> str:
     """
-    Return a version of the URL that is safe to log.
+    返回一个可安全写入日志的 URL 版本。
 
-    We intentionally drop query parameters and userinfo to avoid leaking
-    credentials or tokens via logs. Only scheme, host, port and path
-    are preserved.
+    这里会有意丢弃 query 参数和 userinfo，避免凭证或 token 进入日志；
+    只保留 scheme、host、port 和 path。
     """
     try:
         parsed = urlparse(url)
-        # Remove any potential userinfo (username:password@)
+        # 去掉潜在的 userinfo（username:password@）。
         netloc = parsed.hostname or ""
         if parsed.port:
             netloc = f"{netloc}:{parsed.port}"
-        # Reconstruct URL without query, params, fragment, or userinfo.
+        # 重新拼装 URL，但不带 query / params / fragment / userinfo。
         safe_url = urlunparse(
             (
                 parsed.scheme,
@@ -81,15 +105,15 @@ def _redact_sensitive_url_params(url: str) -> str:
         )
         return safe_url
     except Exception:
-        # If parsing fails, fall back to omitting the URL entirely.
+        # 解析失败时，宁可完全隐藏 URL，也不要把原始内容打到日志里。
         return "<redacted-url>"
 
 
 def _is_sensitive_url(url: str) -> bool:
-    """Return True if URL is one of the configured OAuth endpoints."""
-    # Collect known sensitive endpoint URLs from settings
+    """判断 URL 是否属于已配置的 OAuth 敏感端点。"""
+    # 从 settings 里收集已知敏感端点。
     oauth_urls = set()
-    # GitHub OAuth endpoints
+    # GitHub OAuth 端点。
     try:
         if settings.GITHUB_OAUTH is not None:
             url_val = settings.GITHUB_OAUTH.get("url")
@@ -97,7 +121,7 @@ def _is_sensitive_url(url: str) -> bool:
                 oauth_urls.add(url_val)
     except Exception:
         pass
-    # Feishu OAuth endpoints
+    # 飞书 OAuth 端点。
     try:
         if settings.FEISHU_OAUTH is not None:
             for k in ("app_access_token_url", "user_access_token_url"):
@@ -106,7 +130,7 @@ def _is_sensitive_url(url: str) -> bool:
                     oauth_urls.add(url_val)
     except Exception:
         pass
-    # Defensive normalization: compare only scheme+netloc+path
+    # 防御性归一化：只比较 scheme + netloc + path。
     url_obj = urlparse(url)
     for sensitive_url in oauth_urls:
         sensitive_obj = urlparse(sensitive_url)
@@ -129,7 +153,7 @@ async def async_request(
     proxy: Any = None,
     **kwargs: Any,
 ) -> httpx.Response:
-    """Lightweight async HTTP wrapper using httpx.AsyncClient with safe defaults."""
+    """使用 `httpx.AsyncClient` 发起异步请求，并套上安全默认值。"""
     timeout = request_timeout if request_timeout is not None else DEFAULT_TIMEOUT
     follow_redirects = DEFAULT_FOLLOW_REDIRECTS if follow_redirects is None else follow_redirects
     max_redirects = DEFAULT_MAX_REDIRECTS if max_redirects is None else max_redirects
@@ -183,7 +207,7 @@ def sync_request(
     proxy: Any = None,
     **kwargs: Any,
 ) -> httpx.Response:
-    """Synchronous counterpart to async_request, for CLI/tests or sync contexts."""
+    """`async_request` 的同步版本，适合 CLI、测试或同步上下文。"""
     timeout = timeout if timeout is not None else DEFAULT_TIMEOUT
     follow_redirects = DEFAULT_FOLLOW_REDIRECTS if follow_redirects is None else follow_redirects
     max_redirects = DEFAULT_MAX_REDIRECTS if max_redirects is None else max_redirects

@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+模型提供商管理接口
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块暴露 provider、instance 以及实例下模型的管理接口，包括新增提供商、
+  创建实例、验证 API Key、列出模型、更新模型和临时对话测试等。
+
+【在项目中的角色】
+  - 作为前端“模型提供商配置”页面对应的 REST API 层。
+  - 负责参数校验、错误包装和租户上下文注入。
+  - 将具体业务逻辑委托给 `provider_api_service`。
+
+【几个初学者需要知道的概念】
+  - provider：模型提供商，例如 OpenAI、VLLM。
+  - instance：某个 provider 下的一份具体接入配置。
+  - model：挂在实例下可启用、禁用或测试的具体模型条目。
+
+【谁调用它？】
+  - 前端模型配置管理页面。
+  - 管理员对接外部模型服务时的调试与测试流程。
+================================================================================
+"""
+
 import logging
 
 from quart import request
@@ -32,7 +57,7 @@ from api.apps.services import provider_api_service
 @add_tenant_id_to_kwargs
 def list_providers(tenant_id: str = None):
     """
-    List providers.
+    列出 provider 列表。
     ---
     parameters:
       - in: query
@@ -73,7 +98,7 @@ def list_providers(tenant_id: str = None):
 @add_tenant_id_to_kwargs
 async def add_provider(tenant_id: str = None):
     """
-    Add a provider for the tenant.
+    为当前租户新增一个 provider。
     ---
     tags:
       - Providers
@@ -124,7 +149,7 @@ async def add_provider(tenant_id: str = None):
 @login_required
 def show_provider(provider_id_or_name: str):
     """
-    Show provider details.
+    查看单个 provider 的详情。
     ---
     tags:
       - Providers
@@ -163,7 +188,7 @@ def show_provider(provider_id_or_name: str):
 @add_tenant_id_to_kwargs
 def delete_provider(tenant_id: str = None, provider_id_or_name: str = None):
     """
-    Delete a provider and all its models for the tenant.
+    删除某个 provider 及其相关实例、模型配置。
     ---
     tags:
       - Providers
@@ -201,7 +226,7 @@ def delete_provider(tenant_id: str = None, provider_id_or_name: str = None):
 @login_required
 async def list_provider_models(provider_id_or_name: str):
     """
-    List models for a provider.
+    列出某个 provider 下可用的模型。
     ---
     tags:
       - Providers
@@ -246,7 +271,7 @@ async def list_provider_models(provider_id_or_name: str):
 @login_required
 def show_provider_model(provider_id_or_name: str, model_name: str):
     """
-    Show a specific model for a provider.
+    查看某个 provider 下某个模型的详情。
     ---
     tags:
       - Providers
@@ -290,7 +315,7 @@ def show_provider_model(provider_id_or_name: str, model_name: str):
 @add_tenant_id_to_kwargs
 async def create_provider_instance(tenant_id: str = None, provider_id_or_name: str = None):
     """
-    Create a provider instance.
+    创建一个 provider 实例。
     ---
     tags:
       - Providers
@@ -345,7 +370,7 @@ async def create_provider_instance(tenant_id: str = None, provider_id_or_name: s
         return get_error_argument_result(message="instance_name is required")
 
     instance_name = data["instance_name"]
-    # data only contains instance_name — no other fields needed
+    # 如果只传了实例名，则走“仅创建名字”的轻量分支。
     if set(data.keys()) == {"instance_name"}:
         try:
             success, msg = await provider_api_service.create_name_only_provider_instance(tenant_id, provider_id_or_name, instance_name)
@@ -377,7 +402,7 @@ async def create_provider_instance(tenant_id: str = None, provider_id_or_name: s
 @login_required
 async def verify_provider_api_key(provider_id_or_name: str = None):
     """
-    Verify api key.
+    校验某个 provider 的 API Key 是否可用。
     ---
     tags:
       - Providers
@@ -439,7 +464,7 @@ async def verify_provider_api_key(provider_id_or_name: str = None):
         success, msg, model_verify_result = await provider_api_service.verify_api_key(provider_id_or_name, api_key, base_url, region, model_info)
         if success:
             if data.get("instance_id"):
-                # if instance_id is provided, update the model verify result
+                # 如果顺便传了 instance_id，就把每个模型的校验结果回写到实例模型记录上。
                 instance_id = data["instance_id"]
                 try:
                     for model, verify_result in model_verify_result.items():

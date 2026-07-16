@@ -1,3 +1,24 @@
+"""
+================================================================================
+Notion 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 从 Notion 工作区抓取页面、子页面、数据库条目以及块内附件，并转换成内部文档。
+
+【在项目中的角色】
+  - 它负责 Notion 数据源的主逻辑，包括鉴权、递归读取 block 树、时间过滤和附件下载。
+
+【几个初学者需要知道的概念】
+  - Page / Block / Database：Notion 内容树的几个基础对象。
+- Recursive Index：递归读取子页面与子数据库。
+- Poll：按 `last_edited_time` 做增量同步。
+
+【谁调用它？】
+  - 索引任务、数据源轮询任务，以及轻量文档同步流程。
+================================================================================
+"""
+
 import html
 import logging
 from collections.abc import Generator
@@ -46,12 +67,12 @@ from common.data_source.utils import (
 
 
 class NotionConnector(LoadConnector, PollConnector):
-    """Notion Page connector that reads all Notion pages this integration has access to.
+    """Notion 页面连接器，会读取当前集成有权访问的页面。
 
-    Arguments:
-        batch_size (int): Number of objects to index in a batch
-        recursive_index_enabled (bool): Whether to recursively index child pages
-        root_page_id (str | None): Specific root page ID to start indexing from
+    参数：
+        batch_size: 每批索引的对象数量。
+        recursive_index_enabled: 是否递归索引子页面。
+        root_page_id: 指定一个根页面，从它开始向下抓取。
     """
 
     def __init__(
@@ -72,7 +93,7 @@ class NotionConnector(LoadConnector, PollConnector):
 
     @retry(tries=3, delay=1, backoff=2)
     def _fetch_child_blocks(self, block_id: str, cursor: Optional[str] = None) -> dict[str, Any] | None:
-        """Fetch all child blocks via the Notion API."""
+        """通过 Notion API 获取一个 block 下的所有子 block。"""
         logging.debug(f"[Notion]: Fetching children of block with ID {block_id}")
         block_url = f"https://api.notion.com/v1/blocks/{block_id}/children"
         query_params = {"start_cursor": cursor} if cursor else None
@@ -96,7 +117,7 @@ class NotionConnector(LoadConnector, PollConnector):
 
     @retry(tries=3, delay=1, backoff=2)
     def _fetch_page(self, page_id: str) -> NotionPage:
-        """Fetch a page from its ID via the Notion API."""
+        """通过页面 ID 从 Notion API 拉取页面。"""
         logging.debug(f"[Notion]: Fetching page for ID {page_id}")
         page_url = f"https://api.notion.com/v1/pages/{page_id}"
 
@@ -109,7 +130,7 @@ class NotionConnector(LoadConnector, PollConnector):
 
     @retry(tries=3, delay=1, backoff=2)
     def _fetch_database_as_page(self, database_id: str) -> NotionPage:
-        """Attempt to fetch a database as a page."""
+        """尝试把一个数据库对象按页面形式读取。"""
         logging.debug(f"[Notion]: Fetching database for ID {database_id} as a page")
         database_url = f"https://api.notion.com/v1/databases/{database_id}"
 
@@ -121,7 +142,7 @@ class NotionConnector(LoadConnector, PollConnector):
 
     @retry(tries=3, delay=1, backoff=2)
     def _fetch_database(self, database_id: str, cursor: Optional[str] = None) -> dict[str, Any]:
-        """Fetch a database from its ID via the Notion API."""
+        """通过数据库 ID 从 Notion API 拉取数据库内容。"""
         logging.debug(f"[Notion]: Fetching database for ID {database_id}")
         block_url = f"https://api.notion.com/v1/databases/{database_id}/query"
         body = {"start_cursor": cursor} if cursor else None
@@ -136,7 +157,7 @@ class NotionConnector(LoadConnector, PollConnector):
             raise
 
     def _read_pages_from_database(self, database_id: str) -> tuple[list[NotionBlock], list[str]]:
-        """Returns a list of top level blocks and all page IDs in the database."""
+        """返回数据库顶层 block 列表，以及数据库里关联到的所有页面 ID。"""
         result_blocks: list[NotionBlock] = []
         result_pages: list[str] = []
         cursor = None
@@ -246,7 +267,7 @@ class NotionConnector(LoadConnector, PollConnector):
             return None
 
     def _append_block_id_to_name(self, name: str, block_id: Optional[str]) -> str:
-        """Append the Notion block ID to the filename while keeping the extension."""
+        """在保留扩展名的前提下，把 Notion block ID 拼到文件名里。"""
         if not block_id:
             return name
 
@@ -473,7 +494,7 @@ class NotionConnector(LoadConnector, PollConnector):
         return child_pages, attachment_ids
 
     def _read_page_title(self, page: NotionPage) -> Optional[str]:
-        """Extracts the title from a Notion page."""
+        """从 Notion 页面对象里提取标题。"""
         if hasattr(page, "database_name") and page.database_name:
             return page.database_name
 
@@ -485,7 +506,7 @@ class NotionConnector(LoadConnector, PollConnector):
         return None
 
     def _build_page_path(self, page: NotionPage, visited: Optional[set[str]] = None) -> Optional[str]:
-        """Construct a hierarchical path for a page based on its parent chain."""
+        """根据父子链路为页面构造层级路径。"""
         if page.id in self.page_path_cache:
             return self.page_path_cache[page.id]
 
@@ -514,7 +535,7 @@ class NotionConnector(LoadConnector, PollConnector):
         return full_path
 
     def _read_pages(self, pages: list[NotionPage], start: SecondsSinceUnixEpoch | None = None, end: SecondsSinceUnixEpoch | None = None) -> Generator[Document, None, None]:
-        """Reads pages for rich text content and generates Documents."""
+        """读取页面正文并生成 `Document`。"""
         all_child_page_ids: list[str] = []
 
         for page in pages:
@@ -583,13 +604,13 @@ class NotionConnector(LoadConnector, PollConnector):
 
     @retry(tries=3, delay=1, backoff=2)
     def _search_notion(self, query_dict: dict[str, Any]) -> NotionSearchResponse:
-        """Search for pages from a Notion database."""
+        """通过 Notion 搜索接口检索页面。"""
         logging.debug(f"[Notion]: Searching for pages in Notion with query_dict: {query_dict}")
         data = fetch_notion_data("https://api.notion.com/v1/search", self.headers, "POST", query_dict)
         return NotionSearchResponse(**data)
 
     def _recursive_load(self, start: SecondsSinceUnixEpoch | None = None, end: SecondsSinceUnixEpoch | None = None) -> Generator[list[Document], None, None]:
-        """Recursively load pages starting from root page ID."""
+        """从根页面开始递归加载所有页面。"""
         if self.root_page_id is None or not self.recursive_index_enabled:
             raise RuntimeError("Recursive page lookup is not enabled")
 
@@ -667,12 +688,12 @@ class NotionConnector(LoadConnector, PollConnector):
             yield slim_batch
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Applies integration token to headers."""
+        """把集成 token 写入请求头。"""
         self.headers["Authorization"] = f"Bearer {credentials['notion_integration_token']}"
         return None
 
     def load_from_state(self) -> GenerateDocumentsOutput:
-        """Loads all page data from a Notion workspace."""
+        """全量加载当前 Notion 工作区中的页面数据。"""
         if self.recursive_index_enabled and self.root_page_id:
             yield from self._recursive_load()
             return
@@ -693,7 +714,7 @@ class NotionConnector(LoadConnector, PollConnector):
                 break
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> GenerateDocumentsOutput:
-        """Poll Notion for updated pages within a time period."""
+        """按时间窗口轮询 Notion 中被更新过的页面。"""
         if self.recursive_index_enabled and self.root_page_id:
             yield from self._recursive_load(start, end)
             return
@@ -718,7 +739,7 @@ class NotionConnector(LoadConnector, PollConnector):
                 break
 
     def validate_connector_settings(self) -> None:
-        """Validate Notion connector settings and credentials."""
+        """校验 Notion 连接器配置和凭证是否可用。"""
         if not self.headers.get("Authorization"):
             raise ConnectorMissingCredentialError("Notion credentials not loaded.")
 

@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Infinity 连接池
+================================================================================
+
+【这个文件是干什么的？】
+  这个文件负责创建和维护 Infinity 的连接池单例，并额外提供 PostgreSQL 协议的
+  连接描述，供需要走 `psql` 的查询逻辑复用。
+
+【在项目中的角色】
+  - 它是 Infinity 文档存储后端的底层建连模块。
+  - `infinity_conn_base.py` 会通过这里拿连接池，并在连接异常时刷新。
+  - 它把启动重试、连接池大小配置、健康探测集中在一处统一管理。
+
+【几个初学者需要知道的概念】
+  - Infinity：项目支持的一种向量检索 / 文档存储后端。
+  - 连接池：预先维护多条连接，方便并发请求复用。
+  - PostgreSQL 协议：Infinity 提供了兼容入口，因此部分查询会借助 `psql` 执行。
+  - 单例：整个进程通常只保留一个连接池对象。
+
+【谁调用它？】
+  - `common.doc_store.infinity_conn_base.InfinityConnectionBase`
+  - 其他需要读取 Infinity 连接信息的内部模块。
+================================================================================
+"""
 import logging
 import os
 import time
@@ -27,6 +52,8 @@ from common.decorator import singleton
 
 @singleton
 class InfinityConnectionPool:
+    """Infinity 连接池单例封装。"""
+
     def __init__(self):
         if hasattr(settings, "INFINITY"):
             self.INFINITY_CONFIG = settings.INFINITY
@@ -80,7 +107,7 @@ class InfinityConnectionPool:
 
     def get_conn_uri(self):
         """
-        Get connection URI for PostgreSQL protocol.
+        返回 PostgreSQL 协议使用的连接描述字符串。
         """
         infinity_uri = self.INFINITY_CONFIG["uri"]
         postgres_port = self.INFINITY_CONFIG["postgres_port"]

@@ -125,17 +125,18 @@ async def get_request_json():
 
 def serialize_for_json(obj):
     """
-    Recursively serialize objects to make them JSON serializable.
-    Handles ModelMetaclass and other non-serializable objects.
+    递归序列化对象，使其可被 JSON 编码。
+
+    可处理 ModelMetaclass 等默认不可序列化的对象。
     """
     if hasattr(obj, "__dict__"):
-        # For objects with __dict__, try to serialize their attributes
+        # 对带 __dict__ 的对象，尝试递归序列化其公开属性
         try:
             return {key: serialize_for_json(value) for key, value in obj.__dict__.items() if not key.startswith("_")}
         except (AttributeError, TypeError):
             return str(obj)
     elif hasattr(obj, "__name__"):
-        # For classes and metaclasses, return their name
+        # 类或元类返回其名称
         return f"<{obj.__module__}.{obj.__name__}>" if hasattr(obj, "__module__") else f"<{obj.__name__}>"
     elif isinstance(obj, (list, tuple)):
         return [serialize_for_json(item) for item in obj]
@@ -144,7 +145,7 @@ def serialize_for_json(obj):
     elif isinstance(obj, (str, int, float, bool)) or obj is None:
         return obj
     else:
-        # Fallback: convert to string representation
+        # 兜底：转成字符串表示
         return str(obj)
 
 
@@ -164,7 +165,7 @@ def get_data_error_result(code=RetCode.DATA_ERROR, message="Sorry! Data missing!
 
 
 def server_error_response(e):
-    # Quart invokes this handler outside the original except block, so we must pass exc_info manually.
+    # Quart 在原始 except 之外调用该处理器，因此需要手动传入 exc_info。
     """未捕获异常的统一处理：401 特判、ES index 缺失友好提示、其余返回 EXCEPTION_ERROR。"""
     logging.error("Unhandled exception during request", exc_info=(type(e), e, e.__traceback__))
     try:
@@ -268,7 +269,7 @@ def active_required(func):
 
         user_id = current_user.id
         usr = UserService.filter_by_id(user_id)
-        # check is_active
+        # 检查 is_active
         if not usr or not usr.is_active == ActiveEnum.ACTIVE.value:
             return get_json_result(code=RetCode.FORBIDDEN, message="User isn't active, please activate first.")
         if inspect.iscoroutinefunction(func):
@@ -316,13 +317,14 @@ def construct_json_result(code: RetCode = RetCode.SUCCESS, message="success", da
 
 def get_result(code=RetCode.SUCCESS, message="", data=None, total=None):
     """
-    Standard API response format:
-    {
-        "code": 0,
-        "data": [...],        # List or object, backward compatible
-        "total": 47,          # Optional field for pagination
-        "message": "..."      # Error or status message
-    }
+    标准 API 响应格式::
+
+        {
+            "code": 0,
+            "data": [...],        # 列表或对象，兼容旧前端
+            "total": 47,          # 分页场景下可选
+            "message": "..."      # 错误或状态说明
+        }
     """
     response = {"code": code}
 
@@ -377,7 +379,7 @@ def get_parser_config(chunk_method, parser_config):
     if not chunk_method:
         chunk_method = "naive"
 
-    # Define default configurations for each chunking method
+    # 为各类分块方法定义默认配置
     base_defaults = {
         "table_context_size": 0,
         "image_context_size": 0,
@@ -448,21 +450,21 @@ def get_parser_config(chunk_method, parser_config):
 
     default_config = key_mapping[chunk_method]
 
-    # If no parser_config provided, return default merged with base defaults
+    # 未传 parser_config 时，返回 base_defaults 与默认值合并后的结果
     if not parser_config:
         if default_config is None:
             merged_config = deep_merge(base_defaults, {})
         else:
             merged_config = deep_merge(base_defaults, default_config)
     elif default_config is None:
-        # If parser_config is provided but no defaults for this method
+        # 当前分块方法没有专属默认值时，只与 base_defaults 合并
         merged_config = deep_merge(base_defaults, parser_config)
     else:
-        # Ensure raptor and graph_rag fields have default values if not provided
+        # 确保 raptor / graphrag 等嵌套字段在缺省时也有默认值
         merged_config = deep_merge(base_defaults, default_config)
         merged_config = deep_merge(merged_config, parser_config)
 
-    # Flatten parent_child config into children_delimiter for the execution layer
+    # 为执行层拍平 parent_child 配置，直接产出 children_delimiter
     pc = merged_config.get("parent_child", {})
     if pc.get("use_parent_child"):
         merged_config["children_delimiter"] = pc.get("children_delimiter", "\n")
@@ -540,30 +542,30 @@ def get_data_openai(id=None, created=None, model=None, prompt_tokens=0, completi
 
 def check_duplicate_ids(ids, id_type="item"):
     """
-    Check for duplicate IDs in a list and return unique IDs and error messages.
+    检查列表里是否有重复 ID，并返回去重结果与错误信息。
 
-    Args:
-        ids (list): List of IDs to check for duplicates
-        id_type (str): Type of ID for error messages (e.g., 'document', 'dataset', 'chunk')
+    参数:
+        ids: 待检查的 ID 列表。
+        id_type: 错误信息里使用的 ID 类型名，例如 ``document`` / ``dataset`` / ``chunk``。
 
-    Returns:
-        tuple: (unique_ids, error_messages)
-            - unique_ids (list): List of unique IDs
-            - error_messages (list): List of error messages for duplicate IDs
+    返回:
+        ``(unique_ids, error_messages)``
+            - ``unique_ids``：去重后的 ID 列表
+            - ``error_messages``：重复项对应的错误信息列表
     """
     id_count = {}
     duplicate_messages = []
 
-    # Count occurrences of each ID
+    # 统计每个 ID 出现次数
     for id_value in ids:
         id_count[id_value] = id_count.get(id_value, 0) + 1
 
-    # Check for duplicates
+    # 找出重复项
     for id_value, count in id_count.items():
         if count > 1:
             duplicate_messages.append(f"Duplicate {id_type} ids: {id_value}")
 
-    # Return unique IDs and error messages
+    # 返回去重结果与错误信息
     return list(set(ids)), duplicate_messages
 
 
@@ -571,37 +573,22 @@ def verify_embedding_availability(embd_id: str, tenant_id: str) -> tuple[bool, s
     from api.db.joint_services.tenant_model_service import resolve_model_config
 
     """
-    Verifies availability of an embedding model for a specific tenant.
+    校验某个租户下 embedding 模型是否可用。
 
-    Performs comprehensive verification through:
-    1. Identifier Parsing: Decomposes embd_id into name and factory components
-    2. System Verification: Checks model registration in LLMService
-    3. Tenant Authorization: Validates tenant-specific model assignments
-    4. Built-in Model Check: Confirms inclusion in predefined system models
+    这里会综合校验模型标识是否合法，以及租户是否拥有该模型的使用权限。
 
-    Args:
-        embd_id (str): Unique identifier for the embedding model in format "model_name@factory"
-        tenant_id (str): Tenant identifier for access control
+    参数:
+        embd_id: embedding 模型标识，格式通常为 ``model_name@factory``。
+        tenant_id: 用于鉴权的租户 ID。
 
-    Returns:
-        tuple[bool, Response | None]:
-        - First element (bool):
-            - True: Model is available and authorized
-            - False: Validation failed
-        - Second element contains:
-            - None on success
-            - Error detail dict on failure
+    返回:
+        ``(ok, error)``
+            - ``ok`` 为 ``True`` 表示模型可用且已授权
+            - ``ok`` 为 ``False`` 时，``error`` 为失败原因
+            - 成功时 ``error`` 为 ``None``
 
-    Raises:
-        ValueError: When model identifier format is invalid
-        OperationalError: When database connection fails (auto-handled)
-
-    Examples:
-        >>> verify_embedding_availability("text-embedding@openai", "tenant_123")
-        (True, None)
-
-        >>> verify_embedding_availability("invalid_model", "tenant_123")
-        (False, {'code': 101, 'message': "Unsupported model: <invalid_model>"})
+    异常:
+        ``OperationalError`` 会在函数内部捕获并转换为错误消息返回。
     """
     try:
         resolve_model_config(tenant_id, LLMType.EMBEDDING, embd_id)
@@ -619,35 +606,17 @@ def verify_embedding_availability(embd_id: str, tenant_id: str) -> tuple[bool, s
 
 def deep_merge(default: dict, custom: dict) -> dict:
     """
-    Recursively merges two dictionaries with priority given to `custom` values.
+    递归合并两个字典，且始终以 ``custom`` 的值为准。
 
-    Creates a deep copy of the `default` dictionary and iteratively merges nested
-    dictionaries using a stack-based approach. Non-dict values in `custom` will
-    completely override corresponding entries in `default`.
+    会先深拷贝 ``default``，再用栈迭代地合并嵌套字典；若 ``custom`` 中
+    的某个值不是字典，则直接整体覆盖 ``default`` 中对应项。
 
-    Args:
-        default (dict): Base dictionary containing default values.
-        custom (dict): Dictionary containing overriding values.
+    参数:
+        default: 含默认值的基础字典。
+        custom: 需要覆盖默认值的字典。
 
-    Returns:
-        dict: New merged dictionary combining values from both inputs.
-
-    Example:
-        >>> from copy import deepcopy
-        >>> default = {"a": 1, "nested": {"x": 10, "y": 20}}
-        >>> custom = {"b": 2, "nested": {"y": 99, "z": 30}}
-        >>> deep_merge(default, custom)
-        {'a': 1, 'b': 2, 'nested': {'x': 10, 'y': 99, 'z': 30}}
-
-        >>> deep_merge({"config": {"mode": "auto"}}, {"config": "manual"})
-        {'config': 'manual'}
-
-    Notes:
-        1. Merge priority is always given to `custom` values at all nesting levels
-        2. Non-dict values (e.g. list, str) in `custom` will replace entire values
-           in `default`, even if the original value was a dictionary
-        3. Time complexity: O(N) where N is total key-value pairs in `custom`
-        4. Recommended for configuration merging and nested data updates
+    返回:
+        合并后的新字典，不会修改入参本身。
     """
     merged = deepcopy(default)
     stack = [(merged, custom)]
@@ -666,21 +635,14 @@ def deep_merge(default: dict, custom: dict) -> dict:
 
 def remap_dictionary_keys(source_data: dict, key_aliases: dict = None) -> dict:
     """
-    Transform dictionary keys using a configurable mapping schema.
+    按映射规则重命名字典键名。
 
-    Args:
-        source_data: Original dictionary to process
-        key_aliases: Custom key transformation rules (Optional)
-            When provided, overrides default key mapping
-            Format: {<original_key>: <new_key>, ...}
+    参数:
+        source_data: 原始字典。
+        key_aliases: 可选的自定义映射规则；传入后会覆盖默认映射。
 
-    Returns:
-        dict: New dictionary with transformed keys preserving original values
-
-    Example:
-        >>> input_data = {"old_key": "value", "another_field": 42}
-        >>> remap_dictionary_keys(input_data, {"old_key": "new_key"})
-        {'new_key': 'value', 'another_field': 42}
+    返回:
+        键名已转换、值保持不变的新字典。
     """
     DEFAULT_KEY_MAP = {
         "chunk_num": "chunk_count",
@@ -740,7 +702,7 @@ def get_mcp_tools(mcp_servers: list, timeout: float | int = 10) -> tuple[dict, s
     except Exception as e:
         return {}, str(e)
     finally:
-        # PERF: blocking call to close sessions — consider moving to background thread or task queue
+        # 性能提示：这里同步关闭会阻塞；后续可考虑挪到后台线程或任务队列。
         close_multiple_mcp_toolcall_sessions(tool_call_sessions)
 
 
@@ -765,7 +727,7 @@ async def is_strong_enough(chat_model, embedding_model):
             if "**ERROR**" in res:
                 raise Exception(res)
 
-    # Pressure test for GraphRAG task
+    # GraphRAG 重任务启动前做压力测试
     tasks = [asyncio.create_task(_is_strong_enough()) for _ in range(count)]
     try:
         await asyncio.gather(*tasks, return_exceptions=False)

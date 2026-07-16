@@ -13,7 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Translate RAGflow document-metadata filter lists into Infinity SQL filter expressions."""
+"""
+================================================================================
+Infinity 元数据过滤器下推（把筛选条件翻译成 Infinity SQL）
+================================================================================
+
+【这个文件是干什么的？】
+  把 RAGFlow 的文档元数据过滤条件翻译成 Infinity 可执行的 SQL 过滤表达式。
+
+【在项目中的角色】
+  - 原本许多元数据筛选要在 Python 内存里逐条判断；这个模块让一部分条件可以“下推”到检索引擎执行。
+  - 这样在知识库文档很多时，可以显著减少内存扫描和 Python 侧过滤开销。
+
+【几个初学者需要知道的概念】
+  - “下推（pushdown）”就是把本来在应用层做的过滤，尽量交给底层存储 / 检索引擎执行。
+  - Infinity 这里的元数据字段是 JSON 结构，所以会用到 `JSON_EXTRACT_*`、`JSON_CONTAINS` 等函数。
+  - 翻译器只负责“语法转换”，不负责实际执行查询。
+
+【谁调用它？】
+  - `DocMetadataService` 或其他需要按元数据条件筛文档 ID 的检索层逻辑。
+================================================================================
+"""
 
 from __future__ import annotations
 
@@ -25,6 +45,7 @@ _KEY_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 
 def _validate_key(key: str, flt: Dict[str, Any]) -> None:
+    """校验元数据键名，要求它看起来像一个标识符。"""
     if not _KEY_PATTERN.match(key):
         raise ValueError(f"invalid key format (must be identifier-like): {flt}")
 
@@ -57,9 +78,10 @@ _RANGE_OPS: Dict[str, str] = {
 
 
 class MetaFilterTranslator:
-    """Translate one user filter clause at a time into Infinity SQL filter strings."""
+    """逐条把用户元数据过滤条件翻译成 Infinity SQL 片段。"""
 
     def translate(self, flt: Dict[str, Any]) -> str:
+        """翻译单条过滤条件。"""
         op = flt.get("op")
         key = flt.get("key")
         value = flt.get("value")
@@ -128,7 +150,7 @@ class MetaFilterTranslator:
         string_parts = []
         num_parts = []
         for m in members:
-            # Use same coercion as range operators to detect numeric values
+            # 与范围比较相同的强制转换规则，用于区分数字与字符串。
             coerced = _coerce_range_value(m, flt)
             if isinstance(coerced, (int, float)):
                 num_parts.append(f"JSON_CONTAINS(meta_fields, '$.{key}', {coerced})")
@@ -147,7 +169,7 @@ class MetaFilterTranslator:
         string_parts = []
         num_parts = []
         for m in members:
-            # Use same coercion as range operators to detect numeric values
+            # 与范围比较相同的强制转换规则，用于区分数字与字符串。
             coerced = _coerce_range_value(m, flt)
             if isinstance(coerced, (int, float)):
                 num_parts.append(f"NOT JSON_CONTAINS(meta_fields, '$.{key}', {coerced})")
@@ -164,7 +186,7 @@ class MetaFilterTranslator:
     def _translate_contains(self, key: str, value: Any, flt: Dict[str, Any]) -> str:
         if not value and value != 0:
             raise ValueError(f"contains value is empty: {flt}")
-        # Use same coercion as range operators to detect numeric values
+        # 复用范围比较的转换逻辑，以识别数值。
         coerced = _coerce_range_value(value, flt)
         if isinstance(coerced, (int, float)):
             return f"JSON_CONTAINS(meta_fields, '$.{key}', {coerced})"
@@ -174,7 +196,7 @@ class MetaFilterTranslator:
     def _translate_not_contains(self, key: str, value: Any, flt: Dict[str, Any]) -> str:
         text = _coerce_string(value, flt)
         escaped = _escape_sql_string(text)
-        # Use Infinity's JSON_CONTAINS to check if value does NOT exist in JSON array
+        # 用 Infinity 的 JSON_CONTAINS 判断该值“不存在于 JSON 数组 / 字段中”。
         return f"NOT JSON_CONTAINS(meta_fields, '$.{key}', '\"{escaped}\"')"
 
     def _translate_start_with(self, key: str, value: Any, flt: Dict[str, Any]) -> str:
@@ -189,6 +211,7 @@ class MetaFilterTranslator:
 
 
 def plan_pushdown(filters: Sequence[Dict[str, Any]], logic: str) -> List[str]:
+    """先逐条翻译过滤条件，返回 Infinity SQL 片段列表。"""
     if logic not in {"and", "or"}:
         raise ValueError(f"unknown logic {logic!r}")
     translator = MetaFilterTranslator()
@@ -196,6 +219,7 @@ def plan_pushdown(filters: Sequence[Dict[str, Any]], logic: str) -> List[str]:
 
 
 def build_infinity_filter(filters: Sequence[Dict[str, Any]], logic: str) -> str:
+    """把多条过滤条件拼成完整的 Infinity WHERE 过滤表达式。"""
     if not filters:
         return "1=1"
     fragments = plan_pushdown(filters, logic)
@@ -205,6 +229,7 @@ def build_infinity_filter(filters: Sequence[Dict[str, Any]], logic: str) -> str:
 
 
 def is_pushdown_supported(filters: Sequence[Dict[str, Any]]) -> bool:
+    """快速判断一组条件是否具备 Infinity 下推的基本形态。"""
     for flt in filters:
         op = flt.get("op")
         if op not in SUPPORTED_OPERATORS:
@@ -215,17 +240,19 @@ def is_pushdown_supported(filters: Sequence[Dict[str, Any]]) -> bool:
 
 
 def extract_doc_ids(df) -> List[str]:
+    """从 Infinity 查询结果 DataFrame 中提取文档 ID。"""
     if df is None or not hasattr(df, "iterrows"):
         return []
     return [str(row["id"]) for _, row in df.iterrows() if "id" in row]
 
 
 # ---------------------------------------------------------------------------
-# Value coercion helpers
+# 值强制转换辅助函数
 # ---------------------------------------------------------------------------
 
 
 def _coerce_scalar(value: Any, flt: Dict[str, Any]) -> Any:
+    """把标量比较值尽量解析成数字 / 布尔值，否则保留为字符串。"""
     if value is None:
         raise ValueError(f"scalar comparison value is None: {flt}")
     if isinstance(value, (list, dict)):
@@ -240,6 +267,7 @@ def _coerce_scalar(value: Any, flt: Dict[str, Any]) -> Any:
 
 
 def _coerce_range_value(value: Any, flt: Dict[str, Any]) -> Any:
+    """把范围比较值尽量解析为数值；解析失败时按字符串处理。"""
     if value is None:
         raise ValueError(f"range comparison value is None: {flt}")
     try:
@@ -252,6 +280,7 @@ def _coerce_range_value(value: Any, flt: Dict[str, Any]) -> Any:
 
 
 def _coerce_string(value: Any, flt: Dict[str, Any]) -> str:
+    """确保字符串类操作拿到的是非空标量字符串。"""
     if value is None:
         raise ValueError(f"string-operator value is None: {flt}")
     if isinstance(value, (list, dict)):
@@ -263,6 +292,7 @@ def _coerce_string(value: Any, flt: Dict[str, Any]) -> str:
 
 
 def _csv_or_list(value: Any, flt: Dict[str, Any]) -> List[Any]:
+    """把 `in / not in` 的输入统一解析成成员列表。"""
     if value is None:
         raise ValueError(f"membership value is None: {flt}")
     if isinstance(value, (list, tuple)):
@@ -290,8 +320,10 @@ def _csv_or_list(value: Any, flt: Dict[str, Any]) -> List[Any]:
 
 
 def _escape_sql_string(s: str) -> str:
+    """转义 SQL 单引号。"""
     return s.replace("'", "''")
 
 
 def _escape_likeWildcards(text: str) -> str:
+    """转义 LIKE 语法中的通配符 `%` 与 `_`。"""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

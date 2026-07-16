@@ -1,3 +1,24 @@
+"""
+================================================================================
+把不同类型的 Connector 包装成统一的运行接口，并负责批处理、Checkpoint 输出整理和异常增强日志。
+================================================================================
+
+【这个文件是干什么的？】
+  把不同类型的 Connector 包装成统一的运行接口，并负责批处理、Checkpoint 输出整理和异常增强日志。
+
+【在项目中的角色】
+  它位于“具体 Connector”与“上层索引任务编排器”之间，屏蔽不同接口形态的差异。
+
+【几个初学者需要知道的概念】
+  - 有些 Connector 按时间窗口轮询，有些按 Checkpoint 断点续跑。
+  - Runner 的职责不是抓数据本身，而是把抓取结果整理成上层容易消费的统一格式。
+  - ConnectorFailure 代表单个对象失败，不一定意味着整个任务要立刻停止。
+
+【谁调用它？】
+  上层索引任务执行入口，以及需要统一消费不同 Connector 输出的编排逻辑。
+================================================================================
+"""
+
 import sys
 import time
 import logging
@@ -41,11 +62,9 @@ def batched_doc_ids(
 
 class CheckpointOutputWrapper(Generic[CT]):
     """
-    Wraps a CheckpointOutput generator to give things back in a more digestible format,
-    specifically for Document outputs.
-    The connector format is easier for the connector implementor (e.g. it enforces exactly
-    one new checkpoint is returned AND that the checkpoint is at the end), thus the different
-    formats.
+    对 `CheckpointOutput` 生成器做一层包装，把输出整理成更容易消费的格式。
+    这种 Connector 原生格式对实现者更友好，例如它强制要求只返回一个新的 checkpoint，
+    且该 checkpoint 必须出现在生成器末尾，因此这里需要转换成上层更顺手的三元组格式。
     """
 
     def __init__(self) -> None:
@@ -59,7 +78,7 @@ class CheckpointOutputWrapper(Generic[CT]):
         None,
         None,
     ]:
-        # grabs the final return value and stores it in the `next_checkpoint` variable
+        # 取出生成器最终的 return 值，并保存到 `next_checkpoint`。
         def _inner_wrapper(
             checkpoint_connector_generator: CheckpointOutput[CT],
         ) -> CheckpointOutput[CT]:
@@ -82,10 +101,10 @@ class CheckpointOutputWrapper(Generic[CT]):
 
 class ConnectorRunner(Generic[CT]):
     """
-    Handles:
-        - Batching
-        - Additional exception logging
-        - Combining different connector types to a single interface
+    负责：
+        - 批量聚合输出
+        - 补充异常日志
+        - 把不同类型的 Connector 统一成单一接口
     """
 
     def __init__(
@@ -113,7 +132,7 @@ class ConnectorRunner(Generic[CT]):
         None,
         None,
     ]:
-        """Adds additional exception logging to the connector."""
+        """在执行 Connector 时补充更详细的异常日志。"""
         try:
             if isinstance(self.connector, CheckpointedConnector):
                 if self.time_range is None:

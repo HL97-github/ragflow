@@ -21,13 +21,23 @@
 Plugin（插件工具）REST API
 ================================================================================
 
-【本模块管什么？】
-  列出系统已加载的 LLM 插件工具元数据，供 Agent 工作流配置时选择。
+【这个文件是干什么的？】
+  提供系统已加载插件工具的查询接口，返回可供 Agent 使用的插件元数据。
 
-【URL 前缀】
-  完整路径：/api/v1/plugin/tools
+【在项目中的角色】
+  - 给前端画布或工具选择面板提供“有哪些插件工具可选”的数据来源。
+  - 作为 `GlobalPluginManager` 的轻量 REST 包装层。
+
+【几个初学者需要知道的概念】
+  - Plugin Tool：可被 Agent 调用的插件化工具能力。
+  - Metadata：前端展示工具名、参数和说明时依赖的描述信息。
+  - GlobalPluginManager：集中管理当前进程里已注册插件工具的对象。
+
+【谁调用它？】
+  - Agent 画布中的工具选择界面。
 ================================================================================
 """
+
 from quart import Response
 from api.apps import login_required
 from api.utils.api_utils import get_json_result

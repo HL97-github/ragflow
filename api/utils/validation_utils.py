@@ -63,51 +63,27 @@ async def validate_and_parse_json_request(
     request: Request, validator: type[BaseModel], *, extras: dict[str, Any] | None = None, exclude_unset: bool = False
 ) -> tuple[dict[str, Any] | None, str | None]:
     """
-    Validates and parses JSON requests through a multi-stage validation pipeline.
+    通过多阶段校验流程解析并验证 JSON 请求。
 
-    Implements a four-stage validation process:
-    1. Content-Type verification (must be application/json)
-    2. JSON syntax validation
-    3. Payload structure type checking
-    4. Pydantic model validation with error formatting
+    校验流程分为四步：
+    1. 校验 Content-Type 是否为 ``application/json``
+    2. 校验 JSON 语法
+    3. 校验负载结构是否为对象
+    4. 用 Pydantic 模型校验并格式化错误信息
 
-    Args:
-        request (Request): Flask request object containing HTTP payload
-        validator (type[BaseModel]): Pydantic model class for data validation
-        extras (dict[str, Any] | None): Additional fields to merge into payload
-            before validation. These fields will be removed from the final output
-        exclude_unset (bool): Whether to exclude fields that have not been explicitly set
+    参数:
+        request: 包含 HTTP 请求体的 Request 对象。
+        validator: 用于校验数据的 Pydantic 模型类。
+        extras: 校验前额外合并进负载的字段；这些字段不会出现在最终返回结果中。
+        exclude_unset: 是否排除未显式设置的字段。
 
-    Returns:
-        tuple[Dict[str, Any] | None, str | None]:
-        - First element:
-            - Validated dictionary on success
-            - None on validation failure
-        - Second element:
-            - None on success
-            - Diagnostic error message on failure
+    返回:
+        ``(parsed_payload, error_message)``
+            - 成功时返回校验后的字典与 ``None``
+            - 失败时返回 ``None`` 与诊断错误消息
 
-    Raises:
-        UnsupportedMediaType: When Content-Type header is not application/json
-        BadRequest: For structural JSON syntax errors
-        ValidationError: When payload violates Pydantic schema rules
-
-    Examples:
-        >>> validate_and_parse_json_request(valid_request, DatasetSchema)
-        ({"name": "Dataset1", "format": "csv"}, None)
-
-        >>> validate_and_parse_json_request(xml_request, DatasetSchema)
-        (None, "Unsupported content type: Expected application/json, got text/xml")
-
-        >>> validate_and_parse_json_request(bad_json_request, DatasetSchema)
-        (None, "Malformed JSON syntax: Missing commas/brackets or invalid encoding")
-
-    Notes:
-        1. Validation Priority:
-            - Content-Type verification precedes JSON parsing
-            - Structural validation occurs before schema validation
-        2. Extra fields added via `extras` parameter are automatically removed
-           from the final output after validation
+    说明:
+        ``extras`` 仅参与校验，不会被保留到返回结果里。
     """
     if request.mimetype != "application/json":
         return None, f"Unsupported content type: Expected application/json, got {request.content_type}"
@@ -140,55 +116,28 @@ async def validate_and_parse_json_request(
 
 def validate_and_parse_request_args(request: Request, validator: type[BaseModel], *, extras: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, str | None]:
     """
-    Validates and parses request arguments against a Pydantic model.
+    按 Pydantic 模型校验并解析 Query 参数。
 
-    This function performs a complete request validation workflow:
-    1. Extracts query parameters from the request
-    2. Merges with optional extra values (if provided)
-    3. Validates against the specified Pydantic model
-    4. Cleans the output by removing extra values
-    5. Returns either parsed data or an error message
+    处理流程包括：
+    1. 从请求中提取 Query 参数
+    2. 合并额外字段（若传入）
+    3. 使用指定 Pydantic 模型校验
+    4. 从结果中移除额外字段
+    5. 返回解析后的数据或错误消息
 
-    Args:
-        request (Request): Web framework request object containing query parameters
-        validator (type[BaseModel]): Pydantic model class for validation
-        extras (dict[str, Any] | None): Optional additional values to include in validation
-                                      but exclude from final output. Defaults to None.
+    参数:
+        request: 含 Query 参数的 Request 对象。
+        validator: 用于校验的 Pydantic 模型类。
+        extras: 仅参与校验、但不会出现在最终返回结果里的额外字段。
 
-    Returns:
-        tuple[dict[str, Any] | None, str | None]:
-            - First element: Validated/parsed arguments as dict if successful, None otherwise
-            - Second element: Formatted error message if validation failed, None otherwise
-
-    Behavior:
-        - Query parameters are merged with extras before validation
-        - Extras are automatically removed from the final output
-        - All validation errors are formatted into a human-readable string
-
-    Raises:
-        TypeError: If validator is not a Pydantic BaseModel subclass
-
-    Examples:
-        Successful validation:
-            >>> validate_and_parse_request_args(request, MyValidator)
-            ({'param1': 'value'}, None)
-
-        Failed validation:
-            >>> validate_and_parse_request_args(request, MyValidator)
-            (None, "param1: Field required")
-
-        With extras:
-            >>> validate_and_parse_request_args(request, MyValidator, extras={'internal_id': 123})
-            ({'param1': 'value'}, None)  # internal_id removed from output
-
-    Notes:
-        - Uses request.args.to_dict() for Flask-compatible parameter extraction
-        - Maintains immutability of original request arguments
-        - Preserves type conversion from Pydantic validation
+    返回:
+        ``(parsed_args, error_message)``
+            - 成功时返回校验后的参数字典与 ``None``
+            - 失败时返回 ``None`` 与格式化后的错误消息
     """
     args = request.args.to_dict(flat=True)
 
-    # Handle ext parameter: parse JSON string to dict if it's a string
+    # 兼容 ext 参数：若它是 JSON 字符串，则先解析成 dict
     if "ext" in args and isinstance(args["ext"], str):
         import json
 
@@ -215,27 +164,16 @@ def validate_and_parse_request_args(request: Request, validator: type[BaseModel]
 
 def format_validation_error_message(e: ValidationError) -> str:
     """
-    Formats validation errors into a standardized string format.
+    将校验错误整理成统一的字符串格式。
 
-    Processes pydantic ValidationError objects to create human-readable error messages
-    containing field locations, error descriptions, and input values.
+    会把 Pydantic 的 ``ValidationError`` 转成人类可读的信息，包含字段路径、
+    错误描述与输入值。
 
-    Args:
-        e (ValidationError): The validation error instance containing error details
+    参数:
+        e: 含详细错误信息的 ``ValidationError`` 实例。
 
-    Returns:
-        str: Formatted error messages joined by newlines. Each line contains:
-            - Field path (dot-separated)
-            - Error message
-            - Truncated input value (max 128 chars)
-
-    Example:
-        >>> try:
-        ...     UserModel(name=123, email="invalid")
-        ... except ValidationError as e:
-        ...     print(format_validation_error_message(e))
-        Field: <name> - Message: <Input should be a valid string> - Value: <123>
-        Field: <email> - Message: <value is not a valid email address> - Value: <invalid>
+    返回:
+        多行字符串；每一行包含字段路径、错误消息与截断后的输入值。
     """
     error_messages = []
 
@@ -256,45 +194,9 @@ def format_validation_error_message(e: ValidationError) -> str:
 
 def normalize_str(v: Any) -> Any:
     """
-    Normalizes string values to a standard format while preserving non-string inputs.
+    规范化字符串值，同时保持非字符串输入不变。
 
-    Performs the following transformations when input is a string:
-    1. Trims leading/trailing whitespace (str.strip())
-    2. Converts to lowercase (str.lower())
-
-    Non-string inputs are returned unchanged, making this function safe for mixed-type
-    processing pipelines.
-
-    Args:
-        v (Any): Input value to normalize. Accepts any Python object.
-
-    Returns:
-        Any: Normalized string if input was string-type, original value otherwise.
-
-    Behavior Examples:
-        String Input: "  Admin " → "admin"
-        Empty String: "   " → "" (empty string)
-        Non-String:
-            - 123 → 123
-            - None → None
-            - ["User"] → ["User"]
-
-    Typical Use Cases:
-        - Standardizing user input
-        - Preparing data for case-insensitive comparison
-        - Cleaning API parameters
-        - Normalizing configuration values
-
-    Edge Cases:
-        - Unicode whitespace is handled by str.strip()
-        - Locale-independent lowercasing (str.lower())
-        - Preserves falsy values (0, False, etc.)
-
-    Example:
-        >>> normalize_str("  ReadOnly  ")
-        'readonly'
-        >>> normalize_str(42)
-        42
+    若输入为字符串，会先 ``strip()`` 再转小写；否则原样返回。
     """
     if isinstance(v, str):
         stripped = v.strip()
@@ -305,46 +207,10 @@ def normalize_str(v: Any) -> Any:
 
 def validate_uuid1_hex(v: Any) -> str:
     """
-    Validates and converts input to a UUID hexadecimal string.
+    校验输入是否为合法 UUID，并转成 32 位十六进制字符串。
 
-    The function name is retained for backward compatibility; only UUID
-    *format* is enforced (any version is accepted), because some IDs in the
-    system originate from external imports and use non-v1 UUIDs.
-
-    This function performs validation and normalization:
-    1. Accepts either UUID objects or UUID-formatted strings
-    2. Returns the 32-character hexadecimal representation
-    3. Rejects anything that is not a valid UUID
-
-    Args:
-        v (Any): Input value to validate. Can be:
-                - UUID object (any version)
-                - String in UUID format (e.g. "550e8400-e29b-41d4-a716-446655440000")
-
-    Returns:
-        str: 32-character lowercase hexadecimal string without hyphens
-             Example: "550e8400e29b41d4a716446655440000"
-
-    Raises:
-        PydanticCustomError: With code "invalid_uuid_format" when:
-            - Input is not a UUID object or valid UUID string
-            - String doesn't match UUID format
-
-    Examples:
-        Valid cases:
-            >>> validate_uuid1_hex("550e8400-e29b-41d4-a716-446655440000")
-            '550e8400e29b41d4a716446655440000'
-            >>> validate_uuid1_hex(UUID('550e8400-e29b-41d4-a716-446655440000'))
-            '550e8400e29b41d4a716446655440000'
-
-        Invalid cases:
-            >>> validate_uuid1_hex("not-a-uuid")  # raises PydanticCustomError
-            >>> validate_uuid1_hex(12345)  # raises PydanticCustomError
-
-    Notes:
-        - Uses Python's built-in UUID parser for format validation
-        - UUID version is no longer enforced (v1, v4, v7, etc. all accepted)
-        - Hyphens in input strings are automatically removed in output
+    函数名为兼容历史保留，但当前只校验 UUID *格式*，不再强制必须是 v1，
+    因为系统里有些 ID 来自外部导入，可能使用其他版本的 UUID。
     """
     try:
         if isinstance(v, UUID):
@@ -451,18 +317,18 @@ class ParserConfig(Base):
     pages: Annotated[list[list[int]] | None, Field(default=None)]
     compilation_template_group_id: Annotated[list[str], Field(default_factory=list)]
     ext: Annotated[dict, Field(default={})]
-    # Table parser: column name -> "indexing" | "metadata" | "both". Absence => all columns "both".
-    # Table parser: "auto" = all columns both (default), "manual" = use table_column_roles. None → treated as "auto".
+    # 表格解析器：列名 -> "indexing" | "metadata" | "both"；若未配置，则所有列默认为 "both"。
+    # 表格解析器：`auto` 表示所有列都是 both（默认）；`manual` 表示使用 table_column_roles；None 也按 `auto` 处理。
     table_column_mode: Annotated[Literal["auto", "manual"] | None, Field(default=None)]
-    # Table parser: column name -> "indexing" | "metadata" | "both". Used only when table_column_mode == "manual".
+    # 表格解析器：列名 -> "indexing" | "metadata" | "both"；仅在 table_column_mode == "manual" 时生效。
     table_column_roles: Annotated[dict[str, TableColumnRole] | None, Field(default=None)]
-    # Table parser: list of column names (set by backend after first parse; used by frontend for role selector).
+    # 表格解析器：列名列表（后端首轮解析后写入，前端据此展示角色选择器）。
     table_column_names: Annotated[list[str] | None, Field(default=None)]
 
     @field_validator("table_column_roles", mode="before")
     @classmethod
     def legacy_vectorize_table_column_role(cls, v: Any) -> Any:
-        """Normalize legacy role value *vectorize* to *indexing* (chunk text + full-text search)."""
+        """把历史角色值 ``vectorize`` 规范化为 ``indexing``（分块文本 + 全文检索）。"""
         if v is None or not isinstance(v, dict):
             return v
         out: dict[str, Any] = {}
@@ -512,9 +378,9 @@ class UpdateDocumentReq(Base):
     @field_validator("chunk_method", mode="after")
     @classmethod
     def validate_document_chunk_method(cls, chunk_method: str | None):
-        """Validate an optional document parser method."""
+        """校验可选的文档解析方法。"""
         if chunk_method:
-            # Validate chunk method if present
+            # 仅在传入 chunk_method 时做合法性校验
             valid_chunk_method = {"naive", "manual", "qa", "table", "paper", "book", "laws", "presentation", "picture", "one", "knowledge_graph", "email", "tag"}
             if chunk_method not in valid_chunk_method:
                 raise PydanticCustomError("format_invalid", "`chunk_method` {chunk_method} doesn't exist", {"chunk_method": chunk_method})
@@ -524,7 +390,7 @@ class UpdateDocumentReq(Base):
     @field_validator("enabled", mode="after")
     @classmethod
     def validate_document_enabled(cls, enabled: str | None):
-        """Validate the optional enabled flag."""
+        """校验可选的启用标记。"""
         if enabled:
             converted = int(enabled)
             if converted < 0 or converted > 1:
@@ -535,7 +401,7 @@ class UpdateDocumentReq(Base):
     @field_validator("meta_fields", mode="after")
     @classmethod
     def validate_document_meta_fields(cls, meta_fields: dict | None):
-        """Validate user-provided document metadata values."""
+        """校验用户传入的文档元数据值。"""
         if meta_fields is None:
             return None
 
@@ -568,7 +434,7 @@ class CreateDatasetReq(Base):
     @field_validator("pipeline_id", mode="before")
     @classmethod
     def handle_pipeline_id(cls, v: str | None, info: ValidationInfo):
-        """Drop pipeline_id when parse_type selects direct parser mode."""
+        """当 parse_type 选择直解析模式时，丢弃 pipeline_id。"""
         if v is None:
             return v
         if info.data.get("parse_type", 0) == 1:
@@ -579,34 +445,12 @@ class CreateDatasetReq(Base):
     @classmethod
     def validate_avatar_base64(cls, v: str | None) -> str | None:
         """
-        Validates Base64-encoded avatar string format and MIME type compliance.
+        校验 Base64 头像字符串的结构与 MIME 类型是否合法。
 
-        Implements a three-stage validation workflow:
-        1. MIME prefix existence check
-        2. MIME type format validation
-        3. Supported type verification
-
-        Args:
-            v (str): Raw avatar field value
-
-        Returns:
-            str: Validated Base64 string
-
-        Raises:
-            PydanticCustomError: For structural errors in these cases:
-                - Missing MIME prefix header
-                - Invalid MIME prefix format
-                - Unsupported image MIME type
-
-        Example:
-            ```python
-            # Valid case
-            CreateDatasetReq(avatar="data:image/png;base64,iVBORw0KGg...")
-
-            # Invalid cases
-            CreateDatasetReq(avatar="image/jpeg;base64,...")  # Missing 'data:' prefix
-            CreateDatasetReq(avatar="data:video/mp4;base64,...")  # Unsupported MIME type
-            ```
+        会依次检查：
+        1. 是否包含 MIME 前缀
+        2. 前缀格式是否合法
+        3. MIME 类型是否在支持范围内
         """
         if not v:  # cover both None and empty string
             return v
@@ -628,7 +472,7 @@ class CreateDatasetReq(Base):
     @field_validator("embedding_model", mode="before")
     @classmethod
     def normalize_embedding_model(cls, v: Any) -> Any:
-        """Normalize embedding model string by stripping whitespace"""
+        """去掉 embedding 模型字符串首尾空白。"""
         if isinstance(v, str):
             return v.strip()
         return v
@@ -637,32 +481,10 @@ class CreateDatasetReq(Base):
     @classmethod
     def validate_embedding_model(cls, v: str | None) -> str | None:
         """
-        Validates embedding model identifier format compliance.
+        校验 embedding 模型标识格式。
 
-        Validation pipeline:
-        1. Structural format verification
-        2. Component non-empty check
-        3. Tenant model id passthrough
-        4. Value normalization
-
-        Args:
-            v (str): Raw model identifier
-
-        Returns:
-            str: Validated <model_name>@<provider> format or tenant_model id
-
-        Raises:
-            PydanticCustomError: For these violations:
-                - Missing @ separator
-                - Empty model_name/provider
-                - Invalid component structure
-
-        Examples:
-            Valid: "text-embedding-3-large@openai"
-            Valid: "2f3c0f9c7b1d11f0a1b2c3d4e5f67890"  # tenant_model.id
-            Invalid: "invalid_model" (no @)
-            Invalid: "@openai" (empty model_name)
-            Invalid: "text-embedding-3-large@" (empty provider)
+        合法值要么是 ``<model_name>@<provider>`` 形式，要么是 32 位十六进制的
+        ``tenant_model.id``。
         """
         if isinstance(v, str):
             if re.fullmatch(r"[0-9a-fA-F]{32}", v):
@@ -689,23 +511,7 @@ class CreateDatasetReq(Base):
     @classmethod
     def normalize_empty_parser_config(cls, v: Any) -> Any:
         """
-        Normalizes empty parser configuration by converting empty dictionaries to None.
-
-        This validator ensures consistent handling of empty parser configurations across
-        the application by converting empty dicts to None values.
-
-        Args:
-            v (Any): Raw input value for the parser config field
-
-        Returns:
-            Any: Returns None if input is an empty dict, otherwise returns the original value
-
-        Example:
-            >>> normalize_empty_parser_config({})
-            None
-
-            >>> normalize_empty_parser_config({"key": "value"})
-            {"key": "value"}
+        规范化空的 parser 配置：把空字典 ``{}`` 转为 ``None``。
         """
         if v == {}:
             return None
@@ -715,21 +521,9 @@ class CreateDatasetReq(Base):
     @classmethod
     def validate_parser_config_json_length(cls, v: ParserConfig | None) -> ParserConfig | None:
         """
-        Validates serialized JSON length constraints for parser configuration.
+        校验 parser_config 序列化为 JSON 后的长度限制。
 
-        Implements a two-stage validation workflow:
-        1. Null check - bypass validation for empty configurations
-        2. Model serialization - convert Pydantic model to JSON string
-        3. Size verification - enforce maximum allowed payload size
-
-        Args:
-            v (ParserConfig | None): Raw parser configuration object
-
-        Returns:
-            ParserConfig | None: Validated configuration object
-
-        Raises:
-            PydanticCustomError: When serialized JSON exceeds 65,535 characters
+        若配置为空则跳过；否则会序列化后检查长度是否超过 65535。
         """
         if v is None:
             return None
@@ -741,13 +535,7 @@ class CreateDatasetReq(Base):
     @field_validator("pipeline_id", mode="after")
     @classmethod
     def validate_pipeline_id(cls, v: str | None) -> str | None:
-        """Validate pipeline_id as 32-char lowercase hex string if provided.
-
-        Rules:
-        - None or empty string: treat as None (not set)
-        - Must be exactly length 32
-        - Must contain only hex digits (0-9a-fA-F); normalized to lowercase
-        """
+        """若传入 pipeline_id，则要求它是 32 位小写十六进制字符串。"""
         if v is None:
             return None
         if v == "":
@@ -761,22 +549,23 @@ class CreateDatasetReq(Base):
     @model_validator(mode="after")
     def validate_parser_dependency(self) -> "CreateDatasetReq":
         """
-        Mixed conditional validation:
-        - If parser_id is omitted (field not set):
-            * If both parse_type and pipeline_id are omitted → default chunk_method = "naive"
-            * If both parse_type and pipeline_id are provided → allow ingestion pipeline mode
-        - If parser_id is provided (valid enum) → parse_type and pipeline_id must be None (disallow mixed usage)
+        处理 parser_id / parse_type / pipeline_id 之间的条件依赖。
 
-        Raises:
-            PydanticCustomError with code 'dependency_error' on violation.
+        规则：
+        - 若未传 parser_id：
+          - parse_type 与 pipeline_id 都没传时，默认 chunk_method = ``naive``
+          - 两者都传时，允许走 ingestion pipeline 模式
+        - 若传了 parser_id：
+          - parse_type 只能是 ``None`` 或 ``1``
+          - 且不能再传 pipeline_id
         """
-        # Omitted chunk_method (not in fields) logic
+        # chunk_method 未显式传入时的处理逻辑
         if self.chunk_method is None and "chunk_method" not in self.model_fields_set:
-            # All three absent → default naive
+            # 三者都没传时，默认用 naive
             if self.parse_type is None and self.pipeline_id is None:
                 object.__setattr__(self, "chunk_method", "naive")
                 return self
-            # parser_id omitted: require BOTH parse_type & pipeline_id present (no partial allowed)
+            # 省略 parser_id 时，parse_type 与 pipeline_id 必须成对出现
             if self.parse_type is None or self.pipeline_id is None:
                 missing = []
                 if self.parse_type is None:
@@ -788,10 +577,10 @@ class CreateDatasetReq(Base):
                     "parser_id omitted → required fields missing: {fields}",
                     {"fields": ", ".join(missing)},
                 )
-            # Both provided → allow pipeline mode
+            # 两者都提供时，允许 pipeline 模式
             return self
 
-        # parser_id provided (valid): parse_type MUST be one of [None, 1], and MUST NOT have pipeline_id
+        # 已传 parser_id：parse_type 只能为 None/1，且不能再有 pipeline_id
         if isinstance(self.chunk_method, str):
             invalid = []
             if self.parse_type not in [None, 1] or self.pipeline_id is not None:
@@ -809,18 +598,18 @@ class CreateDatasetReq(Base):
     @field_validator("chunk_method", mode="wrap")
     @classmethod
     def validate_chunk_method(cls, v: Any, handler, info: ValidationInfo) -> Any:
-        """Wrap validation to unify error messages, including type errors (e.g. list)."""
+        """包装 chunk_method 校验，统一报错文案，也覆盖类型错误（如 list）。"""
         allowed = {"naive", "book", "email", "laws", "manual", "one", "paper", "picture", "presentation", "qa", "table", "tag", "resume"}
         error_msg = "Input should be 'naive', 'book', 'email', 'laws', 'manual', 'one', 'paper', 'picture', 'presentation', 'qa', 'table', 'tag' or 'resume'"
         try:
-            # Run inner validation (type checking)
+            # 先运行内部校验（含类型检查）
             result = handler(v)
         except Exception:
             raise PydanticCustomError("literal_error", error_msg)
-            # Omitted field: handler won't be invoked (wrap still gets value); None treated as explicit invalid
+            # 字段缺省时 handler 不一定触发；这里把 None 视为显式非法值
         if not result and not info.data.get("pipeline_id", None):
             raise PydanticCustomError("literal_error", error_msg)
-        # After handler, enforce enumeration
+        # handler 通过后，再补做枚举值校验
         if result and result not in allowed:
             raise PydanticCustomError("literal_error", error_msg)
         return result
@@ -838,7 +627,7 @@ class UpdateDatasetReq(CreateDatasetReq):
     @field_validator("dataset_id", mode="before")
     @classmethod
     def validate_dataset_id(cls, v: Any) -> str:
-        """Validate and normalize the dataset id."""
+        """校验并规范化 dataset_id。"""
         return validate_uuid1_hex(v)
 
 
@@ -852,57 +641,9 @@ class DeleteReq(Base):
     @classmethod
     def validate_ids(cls, v_list: list[str] | None) -> list[str] | None:
         """
-        Validates and normalizes a list of UUID strings with None handling.
+        校验并规范化 UUID 列表，同时兼容 ``None``。
 
-        This post-processing validator performs:
-        1. None input handling (pass-through)
-        2. UUID format validation for each list item (any version accepted)
-        3. Duplicate value detection
-        4. Returns normalized UUID hex strings or None
-
-        Args:
-            v_list (list[str] | None): Input list that has passed initial validation.
-                                    Either a list of UUID strings or None.
-
-        Returns:
-            list[str] | None:
-            - None if input was None
-            - List of normalized UUID hex strings otherwise:
-            * 32-character lowercase
-            * Valid UUID format (any version)
-            * Unique within list
-
-        Raises:
-            PydanticCustomError: With structured error details when:
-                - "invalid_uuid_format": Any string fails UUID format validation
-                - "duplicate_uuids": If duplicate IDs are detected
-
-        Validation Rules:
-            - None input returns None
-            - Empty list returns empty list
-            - All non-None items must be valid UUIDs (any version)
-            - No duplicates permitted
-            - Original order preserved
-
-        Examples:
-            Valid cases:
-                >>> validate_ids(None)
-                None
-                >>> validate_ids([])
-                []
-                >>> validate_ids(["550e8400-e29b-41d4-a716-446655440000"])
-                ["550e8400e29b41d4a716446655440000"]
-
-            Invalid cases:
-                >>> validate_ids(["invalid"])
-                # raises PydanticCustomError(invalid_uuid_format)
-                >>> validate_ids(["550e...", "550e..."])
-                # raises PydanticCustomError(duplicate_uuids)
-
-        Security Notes:
-            - Validates UUID format (any version)
-            - Duplicate check prevents data injection
-            - None handling maintains pipeline integrity
+        会逐项校验 UUID 格式、转成 32 位十六进制字符串，并拒绝重复 ID。
         """
         if v_list is None:
             return None
@@ -935,10 +676,10 @@ class DeleteDocumentReq(DeleteReq):
     @classmethod
     def validate_ids(cls, v_list: list[str] | None) -> list[str] | None:
         """
-        Validate document IDs without enforcing UUIDv1.
+        校验文档 ID 列表，但不强制要求 UUID 格式。
 
-        Connector-backed documents can use non-UUID identifiers, so we only
-        enforce uniqueness here and leave existence checks to the delete API.
+        连接器导入的文档可能使用非 UUID 标识，因此这里只检查唯一性，
+        是否真实存在交给删除 API 再判断。
         """
         if v_list is None:
             return None
@@ -1013,7 +754,7 @@ class BaseListReq(BaseModel):
     @field_validator("id", mode="before")
     @classmethod
     def validate_id(cls, v: Any) -> str:
-        """Validate and normalize an optional list filter id."""
+        """校验并规范化列表过滤条件里的可选 id。"""
         return validate_uuid1_hex(v)
 
     @field_validator("page_size")
@@ -1029,7 +770,7 @@ class ListDatasetReq(BaseListReq):
     ext: Annotated[dict, Field(default={})]
 
 
-# ---- File Management Request Models ----
+# ---- 文件管理请求模型 ----
 # 文件管理相关请求体
 
 
@@ -1086,18 +827,7 @@ def validate_immutable_fields(update_doc_req: UpdateDocumentReq, doc):
     """
     校验更新请求是否试图改动不可变字段（chunk_count / token_count / progress）。
 
-    Validate that immutable fields have not been changed.
-
-    Checks that fields like chunk_count, token_count, and progress
-    cannot be modified directly by the user.
-
-    Args:
-        update_doc_req: The validated update document request.
-        doc: The document model from the database.
-
-    Returns:
-        A tuple of (error_message, error_code) if validation fails,
-        or (None, None) if validation passes.
+    这些字段不能被用户直接修改；若请求值与数据库值不一致，就返回错误。
     """
     if update_doc_req.chunk_count is not None and update_doc_req.chunk_count != int(getattr(doc, "chunk_num", -1)):
         return "Can't change `chunk_count`.", RetCode.DATA_ERROR
@@ -1107,7 +837,7 @@ def validate_immutable_fields(update_doc_req: UpdateDocumentReq, doc):
 
     if update_doc_req.progress is not None:
         progress_from_db = float(getattr(doc, "progress", -1.0))
-        # should not use "==" to compare two float values
+        # 浮点数比较不应直接使用 ==
         if not math.isclose(update_doc_req.progress, progress_from_db):
             return "Can't change `progress`.", RetCode.DATA_ERROR
 
@@ -1116,22 +846,13 @@ def validate_immutable_fields(update_doc_req: UpdateDocumentReq, doc):
 
 def validate_document_name(req_doc_name: str, doc, docs_from_name):
     """
-    Validate document name update.
+    校验文档重命名是否合法。
 
-    Checks that the new document name is valid:
-    - Must be a string
-    - Must not exceed the file name length limit
-    - File extension cannot be changed
-    - Must not duplicate an existing document name in the same dataset.
-
-    Args:
-        req_doc_name: The new document name to validate.
-        doc: The document model from the database.
-        docs_from_name: Query result for documents with the new name.
-
-    Returns:
-        A tuple of (error_message, error_code) if validation fails,
-        or (None, None) if validation passes.
+    规则包括：
+    - 必须是字符串
+    - 不得超过文件名长度限制
+    - 不允许修改扩展名
+    - 同一数据集内不能与现有文档重名
     """
     if not isinstance(req_doc_name, str):
         return f"AttributeError('{type(req_doc_name).__name__}' object has no attribute 'encode')", RetCode.EXCEPTION_ERROR
@@ -1148,18 +869,9 @@ def validate_document_name(req_doc_name: str, doc, docs_from_name):
 
 def validate_chunk_method(doc, chunk_method=None):
     """
-    Validate chunk method update.
+    校验文档的 chunk_method 更新是否合法。
 
-    Checks if the chunk method is valid for the given document,
-    particularly for visual documents or specific file types.
-
-    Args:
-        doc: The document model from the database.
-        chunk_method: The chunk method to validate.
-
-    Returns:
-        A tuple of (error_message, error_code) if validation fails,
-        or (None, None) if validation passes.
+    主要用于拦截空字符串，以及当前尚不支持的可视化文档类型。
     """
     if chunk_method is not None and len(chunk_method) == 0:  # will not be detected in UpdateDocumentReq
         return "`chunk_method` (empty string) is not valid", RetCode.DATA_ERROR

@@ -56,7 +56,7 @@ class UserNotFoundError(AdminException):
 
 
 class UserAlreadyExistsError(AdminException):
-    """用户名已存在，无法再创建（HTTP 409 Conflict）。"""
+    """用户名已存在，无法再创建（HTTP 409 冲突）。"""
 
     def __init__(self, username):
         super().__init__(f"User '{username}' already exists", 409)

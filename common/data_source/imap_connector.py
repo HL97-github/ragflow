@@ -1,3 +1,28 @@
+"""IMAP 邮件数据源连接器。
+
+【这个文件是干什么的？】
+- 负责通过标准 IMAP 协议读取邮箱中的邮件与附件，并把它们转换成 RAGFlow 的 `Document`。
+
+【在项目中的角色】
+- 它是一个带 checkpoint 的邮件类连接器，既能逐邮箱分页恢复，也能输出瘦文档快照，适配长时间运行的同步任务。
+
+【几个初学者需要知道的概念】
+- IMAP 是面向邮箱文件夹（mailbox）的协议，邮件通常先按 mailbox 再按 message id 遍历。
+- 这里的 checkpoint 会记录“待处理的邮箱列表”和“当前邮箱剩余邮件 ID”，便于中断后续跑。
+- 一封邮件本体和它的附件会被拆成多个 `Document`。
+- 增量同步主要靠 IMAP `SEARCH SINCE/BEFORE` 先筛日期，再在代码里二次精确比较 UTC 时间。
+- 鉴权采用最常见的用户名 + 密码方式。
+
+【谁调用它？】
+- 一般由带 checkpoint 的同步 worker、权限同步流程和邮箱数据源配置校验逻辑调用。
+
+补充说明：
+- 对接系统：任意支持 IMAP over SSL 的邮件系统。
+- 数据类型：邮件头、邮件正文、附件二进制内容。
+- 鉴权方式：IMAP 用户名 + 密码。
+- 增量同步：依赖邮件日期与 `start/end` 时间窗口，checkpoint 负责断点续传。
+"""
+
 import copy
 import email
 import hashlib
@@ -52,9 +77,7 @@ class Header(str, Enum):
 
 
 class EmailHeaders(BaseModel):
-    """
-    Model for email headers extracted from IMAP messages.
-    """
+    """保存从 IMAP 邮件中提取出的关键邮件头。"""
 
     id: str
     subject: str
@@ -94,7 +117,7 @@ class EmailHeaders(BaseModel):
             except (TypeError, ValueError):
                 return None
 
-        # It's possible for the subject line to not exist or be an empty string.
+        # 邮件主题可能不存在，或存在但为空字符串。
         subject = _decode(header=Header.SUBJECT_HEADER) or "Unknown Subject"
         from_ = _decode(header=Header.FROM_HEADER)
         to = _decode(header=Header.TO_HEADER)
@@ -119,8 +142,8 @@ class EmailHeaders(BaseModel):
                 date_key=(_as_utc(parsed_date).isoformat() if parsed_date else (date_str or "")),
             )
 
-        # If any of the above are `None`, model validation will fail.
-        # Therefore, no guards (i.e.: `if <header> is None: raise RuntimeError(..)`) were written.
+        # 如果上述字段里仍有 `None`，Pydantic 模型校验会直接失败；
+        # 因此这里不再额外写一层显式的空值保护。
         return cls.model_validate(
             {
                 "id": message_id,
@@ -138,16 +161,15 @@ class CurrentMailbox(BaseModel):
     todo_email_ids: list[str]
 
 
-# An email has a list of mailboxes.
-# Each mailbox has a list of email-ids inside of it.
+# 一个邮箱账号下会有多个 mailbox（文件夹），每个 mailbox 里又有多封邮件 ID。
 #
-# Usage:
-# To use this checkpointer, first fetch all the mailboxes.
-# Then, pop a mailbox and fetch all of its email-ids.
-# Then, pop each email-id and fetch its content (and parse it, etc..).
-# When you have popped all email-ids for this mailbox, pop the next mailbox and repeat the above process until you're done.
+# checkpoint 的使用方式是：
+# 1. 先拿到所有 mailbox；
+# 2. 逐个取出 mailbox，并获取其中待处理的 email id；
+# 3. 再逐个读取邮件正文、解析、产出文档；
+# 4. 当前 mailbox 处理完后，再切换到下一个 mailbox。
 #
-# For initial checkpointing, set both fields to `None`.
+# 首次初始化 checkpoint 时，这两个字段都设为 `None`。
 class ImapCheckpoint(ConnectorCheckpoint):
     todo_mailboxes: list[str] | None = None
     current_mailbox: CurrentMailbox | None = None
@@ -181,10 +203,10 @@ class ImapConnector(
 
     def _get_mail_client(self) -> imaplib.IMAP4_SSL:
         """
-        Returns a new `imaplib.IMAP4_SSL` instance.
+        返回一个新的 `imaplib.IMAP4_SSL` 实例。
 
-        The `imaplib.IMAP4_SSL` object is supposed to be an "ephemeral" object; it's not something that you can login,
-        logout, then log back into again. I.e., the following will fail:
+        `imaplib.IMAP4_SSL` 更适合“短生命周期”使用，而不是一个对象里反复 login/logout。
+        也就是说，下面这种写法通常会失败：
 
         ```py
         mail_client.login(..)
@@ -192,10 +214,10 @@ class ImapConnector(
         mail_client.login(..)
         ```
 
-        Therefore, you need a fresh, new instance in order to operate with IMAP. This function gives one to you.
+        因此每次真正执行 IMAP 操作时，都应创建一个新的客户端实例。
 
-        # Notes
-        This function will throw an error if the credentials have not yet been set.
+        说明：
+        如果凭证尚未设置，这个函数会直接抛错。
         """
 
         def get_or_raise(name: str) -> str:
@@ -230,8 +252,7 @@ class ImapConnector(
         mail_client = self._get_mail_client()
 
         if checkpoint.todo_mailboxes is None:
-            # This is the dummy checkpoint.
-            # Fill it with mailboxes first.
+            # 这是初始 dummy checkpoint，先把待处理邮箱列表填进去。
             if self._mailboxes:
                 checkpoint.todo_mailboxes = _sanitize_mailbox_names(self._mailboxes)
             else:
@@ -289,7 +310,7 @@ class ImapConnector(
 
         return checkpoint
 
-    # impls for BaseConnector
+    # BaseConnector 接口实现
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
         self._credentials = credentials
@@ -298,12 +319,12 @@ class ImapConnector(
     def validate_connector_settings(self) -> None:
         self._get_mail_client()
 
-    # impls for CredentialsConnector
+    # CredentialsConnector 接口实现
 
     def set_credentials_provider(self, credentials_provider: CredentialsProviderInterface) -> None:
         self._credentials = credentials_provider.get_credentials()
 
-    # impls for CheckpointedConnector
+    # CheckpointedConnector 接口实现
 
     def load_from_checkpoint(
         self,
@@ -319,7 +340,7 @@ class ImapConnector(
     def validate_checkpoint_json(self, checkpoint_json: str) -> ImapCheckpoint:
         return ImapCheckpoint.model_validate_json(json_data=checkpoint_json)
 
-    # impls for CheckpointedConnectorWithPermSync
+    # CheckpointedConnectorWithPermSync 接口实现
 
     def load_from_checkpoint_with_perm_sync(
         self,
@@ -396,13 +417,13 @@ def _fetch_all_mailboxes_for_email_account(mail_client: imaplib.IMAP4_SSL) -> li
             logging.warning(f"Expected the mailbox data to be of type str, instead got {type(mailboxes_raw)=} {mailboxes_raw}; skipping")
             continue
 
-        # The mailbox LIST response output can be found here:
+        # IMAP LIST 响应格式可参考：
         # https://www.rfc-editor.org/rfc/rfc3501.html#section-7.2.2
         #
-        # The general format is:
+        # 一般格式如下：
         # `(<name-attributes>) <hierarchy-delimiter> <mailbox-name>`
         #
-        # The below regex matches on that pattern; from there, we select the 3rd match (index 2), which is the mailbox-name.
+        # 下面的正则就是在匹配这个结构，并取第 3 段（索引 2）作为 mailbox 名称。
         match = re.match(r'\([^)]*\)\s+"([^"]+)"\s+"?(.+?)"?$', mailboxes_str)
         if not match:
             logging.warning(f"Invalid mailbox-data formatting structure: {mailboxes_str=}; skipping")
@@ -643,8 +664,8 @@ def _extract_email_body_text(email_msg: Message) -> str:
     body = None
     for part in email_msg.walk():
         if part.is_multipart():
-            # Multipart parts are *containers* for other parts, not the actual content itself.
-            # Therefore, we skip until we find the individual parts instead.
+            # multipart 部分只是其他子部分的“容器”，并不是真正的正文内容。
+            # 所以先跳过，继续向下找到真正承载内容的叶子节点。
             continue
 
         charset = part.get_content_charset() or "utf-8"
@@ -669,9 +690,10 @@ def _extract_email_body_text(email_msg: Message) -> str:
 
 
 def _sanitize_mailbox_names(mailboxes: list[str]) -> list[str]:
-    """
-    Mailboxes with special characters in them must be enclosed by double-quotes, as per the IMAP protocol.
-    Just to be safe, we wrap *all* mailboxes with double-quotes.
+    """把 mailbox 名统一包上双引号。
+
+    按 IMAP 协议，带特殊字符的 mailbox 名必须加双引号。为了稳妥起见，这里对所有
+    mailbox 都统一加引号。
     """
     return [f'"{mailbox}"' for mailbox in mailboxes if mailbox]
 
@@ -701,7 +723,7 @@ if __name__ == "__main__":
     from common.data_source.utils import load_all_docs_from_checkpoint_connector
 
     class OnyxStaticCredentialsProvider(CredentialsProviderInterface["OnyxStaticCredentialsProvider"]):
-        """Implementation (a very simple one!) to handle static credentials."""
+        """一个很简单的静态凭证提供器实现。"""
 
         def __init__(
             self,

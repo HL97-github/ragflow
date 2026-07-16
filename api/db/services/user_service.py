@@ -70,22 +70,22 @@ class UserService(CommonService):
         if "access_token" in kwargs:
             access_token = kwargs["access_token"]
 
-            # Reject empty, None, or whitespace-only access tokens
+            # 拒绝空值、None 或纯空白的 access token
             if not access_token or not str(access_token).strip():
                 logging.warning("UserService.query: Rejecting empty access_token query")
                 return cls.model.select().where(cls.model.id == "INVALID_EMPTY_TOKEN")  # Returns empty result
 
-            # Reject tokens that are too short (should be UUID, 32+ chars)
+            # 拒绝过短的 token（正常应为 UUID，至少 32 个字符）
             if len(str(access_token).strip()) < 32:
                 logging.warning(f"UserService.query: Rejecting short access_token query: {len(str(access_token))} chars")
                 return cls.model.select().where(cls.model.id == "INVALID_SHORT_TOKEN")  # Returns empty result
 
-            # Reject tokens that start with "INVALID_" (from logout)
+            # 拒绝以 "INVALID_" 开头的 token（登出后会打上该前缀）
             if str(access_token).startswith("INVALID_"):
                 logging.warning("UserService.query: Rejecting invalidated access_token")
                 return cls.model.select().where(cls.model.id == "INVALID_LOGOUT_TOKEN")  # Returns empty result
 
-        # Call parent query method for valid requests
+        # 校验通过后，交给父类 query 方法继续查
         return super().query(cols=cols, reverse=reverse, order_by=order_by, **kwargs)
 
     @classmethod

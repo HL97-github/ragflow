@@ -57,7 +57,7 @@ def check_db() -> tuple[bool, dict]:
     """轻量探测关系库：执行 SELECT 1，返回 (是否成功, 耗时等元信息)。"""
     st = timer()
     try:
-        # lightweight probe; works for MySQL/Postgres
+        # 轻量探针；适用于 MySQL / PostgreSQL
         DB.execute_sql("SELECT 1")
         return True, {"elapsed": f"{(timer() - st) * 1000.0:.1f}"}
     except Exception as e:
@@ -78,7 +78,7 @@ def check_doc_engine() -> tuple[bool, dict]:
     st = timer()
     try:
         meta = settings.docStoreConn.health()
-        # treat any successful call as ok
+        # 只要成功返回就视为健康
         return True, {"elapsed": f"{(timer() - st) * 1000.0:.1f}", **(meta or {})}
     except Exception as e:
         return False, {"elapsed": f"{(timer() - st) * 1000.0:.1f}", "error": str(e)}
@@ -123,10 +123,10 @@ def get_infinity_status():
 
 def get_oceanbase_status():
     """
-    Get OceanBase health status and performance metrics.
+    获取 OceanBase 的健康状态与性能指标。
 
-    Returns:
-        dict: OceanBase status with health information and performance metrics
+    返回:
+        含健康信息与性能指标的状态字典。
     """
     doc_engine = os.getenv("DOC_ENGINE", "elasticsearch")
     if doc_engine != "oceanbase":
@@ -136,7 +136,7 @@ def get_oceanbase_status():
         health_info = ob_conn.health()
         performance_metrics = ob_conn.get_performance_metrics()
 
-        # Combine health and performance metrics
+        # 合并健康信息与性能指标
         status = "alive" if health_info.get("status") == "healthy" else "timeout"
 
         return {"status": status, "message": {"health": health_info, "performance": performance_metrics}}
@@ -149,18 +149,9 @@ def get_oceanbase_status():
 
 def check_oceanbase_health() -> dict:
     """
-    Check OceanBase health status with comprehensive metrics.
+    检查 OceanBase 的健康状态，并返回更完整的指标信息。
 
-    This function provides detailed health information including:
-    - Connection status
-    - Query latency
-    - Storage usage
-    - Query throughput (QPS)
-    - Slow query statistics
-    - Connection pool statistics
-
-    Returns:
-        dict: Health status with detailed metrics
+    返回内容包括连接状态、查询延迟、存储使用量、QPS、慢查询与连接池统计等。
     """
     doc_engine = os.getenv("DOC_ENGINE", "elasticsearch")
     if doc_engine != "oceanbase":
@@ -171,10 +162,10 @@ def check_oceanbase_health() -> dict:
         health_info = ob_conn.health()
         performance_metrics = ob_conn.get_performance_metrics()
 
-        # Determine overall health status
+        # 判定整体健康状态
         connection_status = performance_metrics.get("connection", "unknown")
 
-        # If connection is disconnected, return unhealthy
+        # 若连接已断开，则直接视为不健康
         if connection_status == "disconnected" or health_info.get("status") != "healthy":
             return {
                 "status": "unhealthy",
@@ -193,9 +184,9 @@ def check_oceanbase_health() -> dict:
                 },
             }
 
-        # Check if healthy (connected and low latency)
+        # 连接正常且延迟较低时视为健康
         is_healthy = (
-            connection_status == "connected" and performance_metrics.get("latency_ms", float("inf")) < 1000  # Latency under 1 second
+            connection_status == "connected" and performance_metrics.get("latency_ms", float("inf")) < 1000  # 延迟低于 1 秒
         )
 
         return {
@@ -233,9 +224,10 @@ def get_mysql_status():
 
 def _minio_scheme_and_verify():
     """
-    Determine URL scheme (http/https) and SSL verify flag for MinIO health check.
-    Uses MINIO.secure for scheme and MINIO.verify for certificate verification
-    (e.g. self-signed certs when verify is False).
+    为 MinIO 健康检查计算 URL 协议（http/https）与 SSL 校验开关。
+
+    协议由 ``MINIO.secure`` 决定，证书校验由 ``MINIO.verify`` 决定；
+    当 ``verify=False`` 时，可用于自签名证书场景。
     """
     secure = settings.MINIO.get("secure", False)
     if isinstance(secure, str):
@@ -253,9 +245,10 @@ def _minio_scheme_and_verify():
 
 def check_minio_alive():
     """
-    Check MinIO service liveness via /minio/health/live.
-    Uses http or https and optional certificate verification based on
-    MINIO.secure and MINIO.verify configuration.
+    通过 ``/minio/health/live`` 检查 MinIO 存活状态。
+
+    会根据 ``MINIO.secure`` 与 ``MINIO.verify`` 的配置决定使用
+    http/https 以及是否校验证书。
     """
     start_time = timer()
     try:

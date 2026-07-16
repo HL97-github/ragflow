@@ -1,28 +1,26 @@
-"""Azure Blob Storage data-source connector.
+"""Azure Blob Storage 数据源连接器。
 
-Ingests blobs from a user's Azure container into a RAGFlow knowledge
-base.  This is distinct from RAGFlow's own Azure storage *backend*
-(``rag/utils/azure_sas_conn.py``, ``rag/utils/azure_spn_conn.py``),
-which stores RAGFlow's own files.
+【这个文件是干什么的？】
+- 负责从用户自己的 Azure Blob 容器中读取对象（blob），并把它们转换为 RAGFlow 知识库可索引的文档。
 
-Auth supports three mutually exclusive modes, selected explicitly by the
-caller-supplied ``auth_mode`` (the UI hides the other modes' fields but
-does not clear them, so we must not guess from whichever field happens to
-be populated). When ``auth_mode`` is absent (older configs / direct API
-callers) we fall back to field precedence:
+【在项目中的角色】
+- 它是一个带 checkpoint 的对象存储型连接器。它与 RAGFlow 自己拿来存内部文件的 Azure 存储后端不同，这里接的是“用户的业务数据源”。
 
-  1. **Connection string** — ``connection_string`` credential; one line,
-     everything embedded.  Good for dev / testing.
-  2. **Account key** — ``account_name`` + ``account_key``; maps to the
-     same underlying SAS-less AccountKey credential.
-  3. **SAS token** — ``container_url`` + ``sas_token``; the shape that
-     ``RAGFlowAzureSasBlob`` already uses.
+【几个初学者需要知道的概念】
+- Azure Blob 里的“文件”在 SDK 里通常叫 blob，本质上是对象存储里的对象。
+- 这个连接器支持三种互斥鉴权方式：连接串、账号名+账号 key、容器 URL + SAS token。
+- `prefix` 可以把同步范围限制在容器内的某个路径前缀下。
+- 每个 blob 的 ETag 会作为 `fingerprint` 输出，后续索引链路可用它判断内容是否真的变化。
+- 这里的增量同步主要依赖 `last_modified` 与轮询时间窗口比较，而不是本连接器自己持久化 ETag 状态。
 
-Incremental runs are scoped by the poll time window
-(``since_epoch`` < last-modified <= ``until_epoch``).
-Each blob's ETag is also emitted as the document fingerprint, which the
-indexing pipeline persists as ``content_hash`` so unchanged blobs are not
-re-embedded. The connector itself keeps no cross-run ETag state.
+【谁调用它？】
+- 一般由带 checkpoint 的同步任务、权限同步流程和清理流程调用。
+
+补充说明：
+- 对接系统：Azure Blob Storage。
+- 数据类型：容器中的 blob 内容及其元数据。
+- 鉴权方式：连接串 / account key / SAS token 三选一。
+- 增量同步：比较 `last_modified` 与 `since_epoch/until_epoch` 时间窗口。
 """
 
 from __future__ import annotations
@@ -47,8 +45,7 @@ from common.data_source.models import ConnectorCheckpoint, SlimDocument
 
 logger = logging.getLogger(__name__)
 
-# Extensions we ingest; mirrors the same set used by the OneDrive
-# connector so behaviour is consistent across all file-based sources.
+# 受支持扩展名与 OneDrive 连接器尽量保持一致，减少跨文件源行为差异。
 _SUPPORTED_EXTENSIONS = {
     ".pdf",
     ".docx",
@@ -70,24 +67,24 @@ _AZURE_ENDPOINT_SUFFIX = "blob.core.windows.net"
 
 
 class AzureBlobCheckpoint(ConnectorCheckpoint):
-    """Checkpoint marker for the Azure Blob connector.
+    """Azure Blob 连接器使用的 checkpoint 标记。
 
-    The connector keeps no cross-run state of its own: a single
-    ``load_from_checkpoint`` pass lists the container once and sets
-    ``has_more=False``. Incremental scoping comes from the poll time
-    window, and per-blob change detection from the document fingerprint
-    (ETag) the pipeline persists as ``content_hash``.
+    这个连接器本身并不持久化复杂的跨轮状态：一次 `load_from_checkpoint`
+    会把容器列举一遍，然后把 `has_more` 设为 `False`。
+
+    增量范围主要来自轮询时间窗口，而单个 blob 是否发生内容变化，则依赖后续
+    索引链路持久化的 `fingerprint`（即 ETag）。
     """
 
 
 class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPermSync):
-    """Azure Blob Storage data-source connector.
+    """Azure Blob Storage 数据源连接器。
 
-    Authenticates with one of three credential modes (connection string,
-    account key, or SAS token), chosen by ``auth_mode``, and enumerates
-    blobs in the configured container under an optional prefix. Each blob's
-    ETag is surfaced as the document fingerprint so the pipeline can skip
-    re-embedding unchanged blobs across runs.
+    通过 `auth_mode` 选择三种鉴权模式之一（连接串、账号 key、SAS token），
+    然后遍历指定容器及其可选 `prefix` 下的 blob。
+
+    每个 blob 的 ETag 会作为文档指纹暴露出去，使后续流水线能够跳过未变化内容，
+    避免重复 embedding。
     """
 
     def __init__(
@@ -100,13 +97,13 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
         self.batch_size = batch_size
         self.prefix = (prefix or "").lstrip("/")
         self.allow_images = allow_images
-        # Explicitly selected credential mode: "connection_string",
-        # "account_key", or "sas_token". Empty falls back to precedence.
+        # 显式选择的鉴权模式只能是 "connection_string"、"account_key"、
+        # "sas_token" 三种之一；若为空，再回退到字段优先级推断。
         self.auth_mode = (auth_mode or "").strip().lower()
         self._container_client = None
 
     # ------------------------------------------------------------------
-    # Auth
+    # 鉴权
     # ------------------------------------------------------------------
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
@@ -119,11 +116,10 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
         sas_token = credentials.get("sas_token")
         container_name = credentials.get("container_name") or ""
 
-        # Honor the explicitly selected auth mode. The UI hides inactive
-        # credential fields but does not clear them, so a user who fills one
-        # mode and then switches can leave stale values behind; selecting by
-        # field precedence would then authenticate with the wrong mode.
-        # Fall back to precedence only when no auth_mode was supplied.
+        # 优先遵循显式选择的鉴权模式。
+        # 原因是前端界面虽然会隐藏未选中的字段，但不一定会清空它们；
+        # 如果只按“哪个字段有值”来猜，可能会误用旧凭证。
+        # 只有旧配置没传 auth_mode 时，才回退到字段优先级推断。
         mode = self.auth_mode
         if not mode:
             if conn_str:
@@ -155,8 +151,8 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
             elif mode == "sas_token":
                 if not (container_url and sas_token):
                     raise ConnectorMissingCredentialError("Azure Blob: container_url and sas_token are required for the sas_token auth mode")
-                # mirrors RAGFlowAzureSasBlob; strip a leading "?" so we
-                # never produce a double-"?" that breaks SAS auth.
+                # 与 RAGFlowAzureSasBlob 的处理保持一致，去掉前导 `?`，
+                # 避免拼接出双问号导致 SAS 鉴权失效。
                 normalized_sas = str(sas_token).lstrip("?")
                 full_url = f"{container_url}?{normalized_sas}"
                 self._container_client = ContainerClient.from_container_url(full_url)
@@ -172,7 +168,7 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
         return None
 
     # ------------------------------------------------------------------
-    # Validation
+    # 配置校验
     # ------------------------------------------------------------------
 
     def validate_connector_settings(self) -> None:
@@ -180,9 +176,7 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
             raise ConnectorMissingCredentialError("Azure Blob")
 
         try:
-            # get_container_properties() costs one API call; it returns
-            # the ETag and last-modified of the container, proving both
-            # the credential and the container name are valid.
+            # 通过一次轻量 API 调用同时验证容器存在性与凭证可用性。
             self._container_client.get_container_properties()
         except Exception as exc:
             msg = str(exc)
@@ -196,7 +190,7 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
             raise UnexpectedValidationError(f"Azure Blob validation failed ({code}): {msg[:300]}") from exc
 
     # ------------------------------------------------------------------
-    # Checkpoint helpers
+    # Checkpoint 辅助方法
     # ------------------------------------------------------------------
 
     def build_dummy_checkpoint(self) -> AzureBlobCheckpoint:
@@ -209,7 +203,7 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
             return self.build_dummy_checkpoint()
 
     # ------------------------------------------------------------------
-    # Core data loading
+    # 核心加载逻辑
     # ------------------------------------------------------------------
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Any:
@@ -239,7 +233,7 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
         self,
         callback: Any = None,
     ) -> Generator[list[SlimDocument], None, None]:
-        """Yield batches of slim documents for prune / permission sync."""
+        """按批返回瘦文档，用于清理失效索引或权限同步。"""
         if self._container_client is None:
             raise ConnectorMissingCredentialError("Azure Blob")
 
@@ -262,7 +256,7 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
             yield batch
 
     # ------------------------------------------------------------------
-    # Internal document iteration
+    # 内部文档迭代逻辑
     # ------------------------------------------------------------------
 
     def _iter_documents(
@@ -285,22 +279,14 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
                 if not _has_supported_extension(name, self.allow_images):
                     continue
 
-                # Raw ETag (always present); Azure updates it on every
-                # write. Emitted below as the document fingerprint so the
-                # pipeline persists it as content_hash and skips re-embedding
-                # unchanged blobs across runs.
+                # Azure 会在每次写入时更新 ETag。
+                # 这里把它作为文档指纹输出，方便后续把它持久化成 content_hash，
+                # 从而跳过内容未变化的重复 embedding。
                 current_etag = (blob_props.etag or "").strip('"')
 
-                # Time-window filter: strict lower bound, inclusive upper
-                # bound (``since_epoch`` < last-modified <= ``until_epoch``).
-                # Excluding last-modified == since_epoch (the prior run's
-                # watermark, which that run already yielded) avoids stable
-                # duplicate re-fetches on the boundary — matching the
-                # Salesforce connector's ``> since``. Enforcing the upper
-                # bound keeps blobs modified mid-run from leaking into this
-                # window; they're picked up by the next run (whose lower bound
-                # is this run's upper bound), so an update can never fall into
-                # a gap between windows.
+                # 时间窗口使用“下界严格大于、上界小于等于”：
+                # `since_epoch < last_modified <= until_epoch`。
+                # 这样可避免边界重复抓取，也能避免运行中途新写入的数据落入时间缝隙。
                 last_modified: datetime | None = blob_props.last_modified
                 if last_modified:
                     ts = last_modified.timestamp()
@@ -309,13 +295,9 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
                     if until_epoch and ts > until_epoch:
                         continue
 
-                # Download blob content. A blob that was deleted between the
-                # listing and this fetch is genuinely gone — skip it. Any
-                # other failure (throttling, transient 5xx, network) must
-                # abort the run: the sync framework advances its watermark
-                # from successfully yielded docs, so silently skipping a
-                # transiently-failed blob while newer blobs succeed would
-                # move the watermark past it and drop it permanently.
+                # 接下来真正下载 blob 内容。
+                # 如果它在“列举后、下载前”被删除，说明对象确实不存在了，可以安全跳过；
+                # 但其他错误（限流、5xx、网络异常）必须中止同步，避免水位推进后永久漏数。
                 try:
                     blob_client = self._container_client.get_blob_client(name)
                     data = blob_client.download_blob().readall()
@@ -364,7 +346,7 @@ class AzureBlobConnector(CheckpointedConnectorWithPermSync, SlimConnectorWithPer
 
 
 # ----------------------------------------------------------------------
-# Module-level helpers
+# 模块级辅助函数
 # ----------------------------------------------------------------------
 
 
@@ -384,13 +366,12 @@ def _has_supported_extension(name: str, allow_images: bool) -> bool:
 
 
 def _is_blob_gone(exc: Exception) -> bool:
-    """True when a download failed because the blob no longer exists.
+    """判断下载失败是否因为 blob 已经不存在。
 
-    Azure raises ``ResourceNotFoundError`` (status 404, error code
-    ``BlobNotFound``) when a blob listed moments earlier has since been
-    deleted. That is not data loss — the blob is gone — so it is safe to
-    skip. Detected by attribute and string so we need not import the Azure
-    exception type at module load.
+    Azure 在“刚刚列出来的 blob 随后被删除”时，通常会抛出 404 / `BlobNotFound`。
+    这种情况不是数据丢失，而是对象确实已经没了，因此可以安全跳过。
+
+    这里通过属性和字符串判断，而不是在模块加载时直接导入 Azure 异常类型。
     """
     if getattr(exc, "status_code", None) == 404:
         return True
@@ -402,8 +383,7 @@ def _is_blob_gone(exc: Exception) -> bool:
 
 
 def _container_name(client: Any) -> str:
-    """Extract the container name from a ContainerClient without
-    importing the Azure SDK at module level."""
+    """在不于模块级导入 Azure SDK 的前提下，从 `ContainerClient` 取出容器名。"""
     try:
         return client.container_name
     except AttributeError:

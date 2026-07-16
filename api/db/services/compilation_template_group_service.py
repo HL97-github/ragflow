@@ -13,6 +13,29 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+编译模板分组服务
+================================================================================
+
+【这个文件是干什么的？】
+这个模块负责管理 `CompilationTemplateGroup` 及其子模板，
+包括分组的创建、更新、删除、列表查询，以及把分组解析成子模板 ID 列表。
+
+【在项目中的角色】
+它位于编译模板能力的更高一层抽象。单个模板描述一种编译配置，
+而模板组负责把多份模板按规则组合起来，供知识库解析和编排流程整体引用。
+
+【几个初学者需要知道的概念】
+1. 一个分组下面可以挂多个 `CompilationTemplate` 子模板。
+2. `scope` 用来区分这个分组是服务“文件解析”还是“数据集产物解析”。
+3. 某些 tree 模板支持 `rechunk`，这种能力会直接改写原始 chunk，因此同组内只能有一个。
+
+【谁调用它？】
+通常由模板分组管理 API、知识库解析配置界面和后端编排器调用。
+================================================================================
+"""
+
 
 from peewee import fn
 
@@ -27,14 +50,16 @@ SCOPE_DATASET = "dataset"
 
 
 class GroupValidationError(ValueError):
+    """模板分组校验失败时抛出的异常。"""
+
     pass
 
 
 def _derive_scope(templates: list[dict]) -> str:
-    """Derive the group's scope from its child templates.
+    """根据子模板推导分组的作用域。
 
-    One artifacts child = dataset scope (and must be the only child).
-    Otherwise file scope, with no artifacts allowed.
+    如果唯一的子模板是 `artifacts`，则该分组属于 `dataset` 作用域。
+    否则默认属于 `file` 作用域，并且不允许把 `artifacts` 与其他模板混用。
     """
     if not templates:
         raise GroupValidationError("A template group must contain at least one template.")
@@ -50,14 +75,12 @@ def _derive_scope(templates: list[dict]) -> str:
 
 
 def _enforce_single_rechunk_tree(templates: list[dict]) -> None:
-    """At most one tree-kind child in the group may enable re-chunking.
+    """限制一个分组里最多只有一个启用了重新切块的 tree 模板。
 
-    Re-chunking soft-deletes the doc's original chunks via
-    ``available_int=0`` and inserts merged replacements; running two
-    such templates would race on the same source chunks and produce
-    non-deterministic output. Per-tenant invariant is enforced
-    server-side here and mirrored client-side in
-    ``group-interface.ts``.
+    `rechunk` 会把文档原始 chunk 通过 ``available_int=0`` 软删除，
+    再写入合并后的替代 chunk。如果同组内有两个这样的模板，
+    它们会竞争同一批源 chunk，导致输出结果不稳定、不可预测。
+    这个约束在服务端这里强制执行，前端 `group-interface.ts` 也会做同样限制。
     """
     rechunk_trees = 0
     for t in templates:
@@ -72,19 +95,23 @@ def _enforce_single_rechunk_tree(templates: list[dict]) -> None:
 
 
 class CompilationTemplateGroupService(CommonService):
+    """编译模板分组及其子模板的统一服务。"""
+
     model = CompilationTemplateGroup
 
     @classmethod
     def ensure_table(cls) -> None:
+        """在表不存在时创建分组表。"""
         if not cls.model.table_exists():
             cls.model.create_table(safe=True)
 
     # ------------------------------------------------------------------
-    # Read paths
+    # 读取路径
     # ------------------------------------------------------------------
 
     @classmethod
     def _group_to_dict(cls, group: CompilationTemplateGroup, templates: list[CompilationTemplate]) -> dict:
+        """把分组模型和子模板列表转换成接口返回结构。"""
         from api.db.services.compilation_template_service import CompilationTemplateService
 
         return {
@@ -107,6 +134,7 @@ class CompilationTemplateGroupService(CommonService):
         orderby: str = "create_time",
         desc: bool = True,
     ) -> list[dict]:
+        """列出租户保存的模板分组。"""
         cls.ensure_table()
         query = cls.model.select().where(
             cls.model.tenant_id == tenant_id,
@@ -143,6 +171,7 @@ class CompilationTemplateGroupService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_saved(cls, group_id: str, tenant_id: str) -> dict | None:
+        """读取租户下指定 ID 的模板分组及其子模板。"""
         group = cls.model.get_or_none(
             cls.model.id == group_id,
             cls.model.tenant_id == tenant_id,
@@ -163,10 +192,10 @@ class CompilationTemplateGroupService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_for_resolution(cls, tenant_id: str) -> list[dict]:
-        """Light list used by frontend pickers (dataset parse-config dropdown).
+        """返回给前端选择器使用的轻量分组列表。
 
-        Returns one row per group with just the fields the picker needs +
-        the child template ids so the orchestrator can resolve them later.
+        这里主要服务数据集解析配置下拉框，所以每个分组只返回必要字段，
+        再附带子模板 ID，方便后续编排器继续解析。
         """
         cls.ensure_table()
         groups = list(
@@ -206,6 +235,7 @@ class CompilationTemplateGroupService(CommonService):
     @classmethod
     @DB.connection_context()
     def name_exists(cls, tenant_id: str, name: str, exclude_id: str = "") -> bool:
+        """判断租户下是否存在同名分组。"""
         cls.ensure_table()
         query = cls.model.select(fn.COUNT(cls.model.id)).where(
             cls.model.tenant_id == tenant_id,
@@ -219,8 +249,9 @@ class CompilationTemplateGroupService(CommonService):
     @classmethod
     @DB.connection_context()
     def resolve_template_ids(cls, group_id: str, tenant_id: str) -> list[str]:
-        """Resolve a group id to its child template ids. Used by the orchestrator
-        when reading ``parser_config.compilation_template_group_id``.
+        """把分组 ID 解析成其子模板 ID 列表。
+
+        后端编排器在读取 ``parser_config.compilation_template_group_id`` 时会调用它。
         """
         cls.ensure_table()
         group = cls.model.get_or_none(
@@ -241,12 +272,13 @@ class CompilationTemplateGroupService(CommonService):
         return [r.id for r in rows]
 
     # ------------------------------------------------------------------
-    # Write paths
+    # 写入路径
     # ------------------------------------------------------------------
 
     @classmethod
     @DB.connection_context()
     def create_group(cls, tenant_id: str, name: str, description: str, templates: list[dict]) -> dict:
+        """创建一个模板分组，并同时插入全部子模板。"""
         cls.ensure_table()
         scope = _derive_scope(templates)
         group_id = get_uuid()
@@ -275,6 +307,7 @@ class CompilationTemplateGroupService(CommonService):
         description: str | None,
         templates: list[dict] | None,
     ) -> dict | None:
+        """更新分组元数据，并按提交内容同步子模板集合。"""
         cls.ensure_table()
         existing = cls.model.get_or_none(
             cls.model.id == group_id,
@@ -313,8 +346,8 @@ class CompilationTemplateGroupService(CommonService):
                     target = current_by_id.get(child_id) if child_id else None
                     if child_id and target is None:
                         raise GroupValidationError(f"Template {child_id} does not belong to this group.")
-                    # Older clients did not send child ids. Preserve their
-                    # existing ids by matching the submitted order.
+                    # 旧版客户端不会提交子模板 ID。
+                    # 为了兼容这类请求，这里按提交顺序回填到现有子模板上。
                     if target is None and not child_id and index < len(current_children):
                         target = current_children[index]
 
@@ -380,6 +413,7 @@ class CompilationTemplateGroupService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_group(cls, group_id: str, tenant_id: str) -> bool:
+        """软删除一个分组，并连带软删除其全部有效子模板。"""
         cls.ensure_table()
         existing = cls.model.get_or_none(
             cls.model.id == group_id,
@@ -405,6 +439,7 @@ class CompilationTemplateGroupService(CommonService):
         *,
         index: int,
     ) -> str:
+        """向指定分组插入一个新的子模板。"""
         kind = str((child or {}).get("kind") or "").strip()
         name = str((child or {}).get("name") or "").strip()
         config = (child or {}).get("config") or {}
@@ -438,6 +473,7 @@ class CompilationTemplateGroupService(CommonService):
 
     @classmethod
     def _purge_stale_invalid_children(cls, tenant_id: str, names: list[str]) -> None:
+        """清理已失效且重名的旧子模板，避免垃圾数据堆积。"""
         cleaned_names = [name for name in {str(name).strip() for name in names} if name]
         if not cleaned_names:
             return
@@ -449,15 +485,18 @@ class CompilationTemplateGroupService(CommonService):
         ).execute()
 
     # ------------------------------------------------------------------
-    # Lookup helpers used by the orchestrator
+    # 提供给编排器的查询辅助方法
     # ------------------------------------------------------------------
 
     @classmethod
     @DB.connection_context()
     def get_for_kb(cls, group_id: str, tenant_id: str) -> dict | None:
-        """Like ``get_saved`` but returns ``None`` quietly and avoids the
-        ``_to_saved_dict`` LLM-lookup branch — for orchestrator use where
-        we only need the scope + child rows.
+        """面向知识库编排器读取分组信息。
+
+        它和 ``get_saved`` 类似，但更轻量：
+        1. 找不到时直接安静地返回 ``None``；
+        2. 不走 ``_to_saved_dict`` 中的默认 LLM 补全分支；
+        3. 只返回编排器真正需要的作用域和子模板行。
         """
         cls.ensure_table()
         group = cls.model.get_or_none(

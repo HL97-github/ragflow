@@ -116,10 +116,10 @@ def init_superuser(nickname=DEFAULT_SUPERUSER_NICKNAME, email=DEFAULT_SUPERUSER_
         embd_mdl = LLMBundle(tenant["id"], embd_model_config)
         v, c = embd_mdl.encode(["Hello!"])
         if c == 0:
-            # Don't log the model identifier verbatim: CodeQL flags it
-            # as potential sensitive data in clear text. The ID itself
-            # is non-sensitive, but the pattern matches any string
-            # sourced from tenant config that could carry credentials.
+            # 不要原样打印模型标识：CodeQL 会把它标成
+            # 明文潜在敏感数据。虽然这个 ID 本身并不敏感，
+            # 但规则会匹配任何
+            # 来自租户配置且可能携带凭据的字符串。
             logging.error("embedding model failed sanity-check encode")
 
 
@@ -179,7 +179,7 @@ def init_web_data():
 
 # ----- 系统设置表种子 -----
 def init_table():
-    # init system_settings
+    # 初始化 system_settings
     with open(os.path.join(get_project_base_directory(), "conf", "system_settings.json"), "r") as f:
         records_from_file = json.load(f)["system_settings"]
 
@@ -196,7 +196,7 @@ def init_table():
 
     len_to_save = len(to_save)
     if len_to_save > 0:
-        # not initialized
+        # 尚未初始化
         try:
             SystemSettingsService.insert_many(to_save, len_to_save)
         except Exception as e:

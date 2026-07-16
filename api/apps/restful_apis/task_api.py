@@ -18,13 +18,23 @@
 Task（后台任务）REST API
 ================================================================================
 
-【本模块管什么？】
-  取消或停止正在运行的后台任务（如文档解析、索引构建），通过 Redis 标志位通知 worker。
+【这个文件是干什么的？】
+  提供后台任务的停止与取消接口，主要用于终止文档解析、索引构建或其他异步工作。
 
-【URL 前缀】
-  完整路径：/api/v1/tasks/...
+【在项目中的角色】
+  - 负责把“用户发起的停止任务请求”落到 Redis 取消标记与数据库任务状态上。
+  - 让前端可以主动终止长时间运行的后台任务。
+
+【几个初学者需要知道的概念】
+  - Cancel Flag：写入 Redis 的取消标记，后台 worker 会据此尽快停下。
+  - Task Progress：数据库中任务的进度和状态信息，UI 会读取它展示当前状态。
+  - Document Run Status：某些任务归属于文档，取消时还需要同步更新文档状态。
+
+【谁调用它？】
+  - 文档解析、索引构建等任务列表页上的“停止/取消”操作。
 ================================================================================
 """
+
 import logging
 from datetime import datetime
 
@@ -43,7 +53,7 @@ from rag.utils.redis_conn import REDIS_CONN
 @manager.route("/tasks/<task_id>/cancel", methods=["POST"])  # noqa: F821
 @login_required
 async def cancel_task(task_id):
-    """Cancel a running task."""
+    """取消一个正在运行的后台任务。"""
     return await _cancel_task(task_id)
 
 
@@ -66,8 +76,8 @@ async def patch_task(task_id):
 
 async def _cancel_task(task_id):
     """
-    Sets a Redis cancel flag, updates the task progress to -1 (cancelled),
-        and marks the associated document's run status as CANCEL if applicable.
+    写入 Redis 取消标记，并把任务进度更新为 -1（已取消）；如果任务关联了
+    文档，还会把该文档的运行状态同步标记为 `CANCEL`。
     """
     try:
         REDIS_CONN.set(f"{task_id}-cancel", "x")
@@ -82,11 +92,11 @@ async def _cancel_task(task_id):
     if not exists:
         return get_json_result(data=True)
 
-    # Append a cancellation message so the user can see it in progress_msg.
+    # 追加一条取消说明，方便用户在 `progress_msg` 里看到是谁停掉了任务。
     try:
         cancel_msg = f"\n{datetime.now().strftime('%H:%M:%S')} Task stopped by user."
-        # Only transition to -1 if the task is still in a non-terminal state,
-        # mirroring TaskService.update_progress semantics.
+        # 只有任务仍处在非终态时，才把进度切到 -1，
+        # 这里与 `TaskService.update_progress` 的语义保持一致。
         TaskService.model.update(
             progress_msg=TaskService.model.progress_msg + cancel_msg,
             progress=-1,
@@ -94,8 +104,8 @@ async def _cancel_task(task_id):
     except Exception as e:
         logging.warning("Failed to update task %s progress after cancellation: %s", task_id, str(e))
 
-    # If the task belongs to a document, also mark the document's run status as
-    # cancelled so that the UI reflects the state correctly.
+    # 如果该任务归属于某个文档，还要把文档的运行状态一起标成取消，
+    # 这样前端界面才能正确显示。
     try:
         from api.db.services.document_service import DocumentService
 

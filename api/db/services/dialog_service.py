@@ -82,12 +82,11 @@ def _chunk_kb_id_for_doc(row_dict, kb_ids, doc_id):
 
 async def _hydrate_chunk_vectors(retriever, chunks, tenant_ids, kb_ids):
     """
-    Citation prep: on the ES backend the main retrieval call deliberately
-    skips fetching the chunk embedding. insert_citations needs it, so we
-    pull the vectors for just the candidate chunks right before computing
-    answer-vs-chunk similarity. Chunks without an ES chunk_id (e.g. web
-    search results) keep whatever placeholder they were given. Other
-    backends still carry vectors in the chunk, so we skip the round-trip.
+    为引用插入做准备：在 ES 后端中，主检索流程会刻意跳过 chunk 向量的拉取。
+    `insert_citations` 需要这些向量，因此会在计算“答案与 chunk 相似度”前，
+    只为候选 chunk 补拉一次向量。没有 ES `chunk_id` 的 chunk（例如联网搜索结
+    果）会保留原先的占位值；其他后端本来就会把向量带在 chunk 里，因此无需再走
+    这次补查。
     """
     if settings.DOC_ENGINE_INFINITY or settings.DOC_ENGINE_OCEANBASE:
         return
@@ -101,8 +100,8 @@ async def _hydrate_chunk_vectors(retriever, chunks, tenant_ids, kb_ids):
             break
     if not dim:
         return
-    # Skip chunks that already have a non-zero vector (e.g. parent chunks
-    # produced by retrieval_by_children copy the child vector inline).
+    # 跳过已经带有非零向量的 chunk（例如父 chunk
+    # 由 retrieval_by_children 直接内联复制子 chunk 向量的情况）。
     chunk_ids = []
     for ck in chunks:
         cid = ck.get("chunk_id")
@@ -116,7 +115,7 @@ async def _hydrate_chunk_vectors(retriever, chunks, tenant_ids, kb_ids):
         return
     try:
         vectors = await retriever.fetch_chunk_vectors(chunk_ids, tenant_ids, kb_ids, dim)
-    except Exception as e:  # noqa: BLE001 - degrade gracefully on hydrate failure
+    except Exception as e:  # noqa: BLE001 - 向量补齐失败时优雅降级
         logger.warning("fetch_chunk_vectors failed; citations will use placeholders: %s", e)
         return
     if not vectors:
@@ -161,30 +160,30 @@ class DialogService(CommonService):
 
     @classmethod
     def save(cls, **kwargs):
-        """Save a new record to database.
+        """向数据库保存一条新记录。
 
-        This method creates a new record in the database with the provided field values,
-        forcing an insert operation rather than an update.
+        该方法使用传入字段值在数据库中创建新记录，
+        强制执行插入而不是更新。
 
-        Args:
-            **kwargs: Record field values as keyword arguments.
+        参数：
+            **kwargs: 记录字段值，按关键字参数传入。
 
-        Returns:
-            Model instance: The created record object.
+        返回：
+            Model 实例：创建后的记录对象。
         """
         sample_obj = cls.model(**kwargs).save(force_insert=True)
         return sample_obj
 
     @classmethod
     def update_many_by_id(cls, data_list):
-        """Update multiple records by their IDs.
+        """按 ID 批量更新多条记录。
 
-        This method updates multiple records in the database, identified by their IDs.
-        It automatically updates the update_time and update_date fields for each record.
+        该方法根据记录 ID 批量更新数据库中的多条记录。
+        它会自动更新每条记录的 update_time 和 update_date 字段。
 
-        Args:
-            data_list (list): List of dictionaries containing record data to update.
-                             Each dictionary must include an 'id' field.
+        参数：
+            data_list (list): 包含待更新记录数据的字典列表。
+                             每个字典都必须包含 `id` 字段。
         """
         with DB.atomic():
             for data in data_list:
@@ -594,7 +593,7 @@ def repair_bad_citation_formats(answer: str, kbinfos: dict, idx: set):
 
 # ----- RAG 主聊天链路（检索 + 生成）-----
 async def async_chat(dialog, messages, stream=True, **kwargs):
-    """Dialog 问答主入口：知识库检索（或联网）→ 拼 Prompt → 调 LLM → 装饰引用/TTS。
+    """对话问答主入口：知识库检索（或联网）→ 拼 Prompt → 调 LLM → 装饰引用/TTS。
 stream=True 时以 async generator yield 增量；否则 yield 一次完整结果。"""
     logging.debug("Begin async_chat")
     assert messages[-1]["role"] == "user", "The last content of this conversation is not from user."
@@ -647,7 +646,7 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
                 trace_id = langfuse_tracer.create_trace_id()
                 trace_context = {"trace_id": trace_id}
         except Exception:
-            # Skip langfuse tracing if connection fails
+            # 如果连接失败，则跳过 langfuse tracing
             pass
 
     check_langfuse_tracer_ts = timer()
@@ -678,11 +677,11 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
     include_reference_metadata, metadata_fields = _resolve_reference_metadata(prompt_config, request_payload=kwargs)
     field_map = KnowledgebaseService.get_field_map(dialog.kb_ids)
     logging.debug(f"field_map retrieved: {field_map}")
-    # try to use sql if field mapping is good to go
+    # 如果字段映射齐备，优先尝试走 SQL
     if field_map:
         logging.debug("Use SQL to retrieval:{}".format(questions[-1]))
         ans = await use_sql(questions[-1], field_map, dialog.tenant_id, chat_mdl, prompt_config.get("quote", True), dialog.kb_ids)
-        # For aggregate queries (COUNT, SUM, etc.), chunks may be empty but answer is still valid
+        # 对聚合查询（COUNT、SUM 等），即使 chunks 为空，答案也可能仍然有效
         if ans and (ans.get("reference", {}).get("chunks") or ans.get("answer")):
             if include_reference_metadata and ans.get("reference", {}).get("chunks"):
                 if len(dialog.kb_ids) != 1 and any(not c.get("kb_id") for c in ans["reference"]["chunks"]):
@@ -742,7 +741,7 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
         logging.debug("Proceeding with retrieval")
         tenant_ids = list(set([kb.tenant_id for kb in kbs]))
         knowledges = []
-        # replaced by extension of reasoning: 0, 1, 2
+        # 已被更高阶的推理扩展替代：0、1、2
         if False:  # prompt_config.get("reasoning", False) or kwargs.get("reasoning"):
             reasoner = DeepResearcher(
                 chat_mdl,
@@ -833,8 +832,8 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
         yield {"answer": empty_res, "reference": kbinfos, "prompt": "\n\n### Query:\n%s" % " ".join(questions), "audio_binary": tts(tts_mdl, empty_res), "final": True}
         return
 
-    # Only overwrite kwargs["knowledge"] when retrieval produced something;
-    # otherwise preserve any caller-supplied value.
+    # 仅在检索结果非空时覆盖 kwargs["knowledge"]；
+    # 否则保留调用方原本传入的值。
     knowledge_text = "\n\n------\n\n".join(knowledges)
     if knowledge_text:
         kwargs["knowledge"] = "\n------\n" + knowledge_text
@@ -843,8 +842,8 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
     gen_conf = dialog.llm_setting
 
     system_content = prompt_config["system"].format(**kwargs) + attachments_
-    # If knowledge was retrieved but the template has no {knowledge}
-    # placeholder, auto-append it so the LLM still sees the context.
+    # 如果检索到了 knowledge，但模板里没有 {knowledge}
+    # 占位符，则自动补到模板后面，确保 LLM 能看到上下文。
     if knowledges and "{knowledge}" not in prompt_config.get("system", ""):
         system_content += kwargs["knowledge"]
     msg = [{"role": "system", "content": system_content}]
@@ -875,8 +874,8 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
             idx = set([])
             normalized_answer = normalize_arabic_digits(answer) or ""
             if embd_mdl and not CITATION_MARKER_PATTERN.search(normalized_answer):
-                # Main retrieval no longer ships chunk vectors back from ES.
-                # Pull them on demand for the chunks we are about to cite.
+                # 主检索链路已不再从 ES 返回 chunk 向量。
+                # 对即将引用的 chunks，再按需补拉向量。
                 await _hydrate_chunk_vectors(retriever, kbinfos.get("chunks", []), tenant_ids, dialog.kb_ids)
                 answer, idx = retriever.insert_citations(
                     answer,
@@ -934,7 +933,7 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
             f"  - Token speed: {int(tk_num / (generate_result_time_cost / 1000.0))}/s"
         )
 
-        # Add a condition check to call the end method only if langfuse_generation exists
+        # 仅在 langfuse_generation 存在时才调用 end 方法
         if langfuse_generation is not None:
             langfuse_output = "\n" + re.sub(r"^.*?(### Query:.*)", r"\1", prompt, flags=re.DOTALL)
             langfuse_output = {"time_elapsed:": re.sub(r"\n", "  \n", langfuse_output), "created_at": time.time()}
@@ -1011,7 +1010,7 @@ async def use_sql(question, field_map, tenant_id, chat_mdl, quota=True, kb_ids=N
 失败返回 None。"""
     logging.debug(f"use_sql: Question: {question}")
 
-    # Determine which document engine we're using
+    # 判断当前使用的是哪种文档引擎
     if settings.DOC_ENGINE_INFINITY:
         doc_engine = "infinity"
     elif settings.DOC_ENGINE_OCEANBASE:
@@ -1026,63 +1025,62 @@ async def use_sql(question, field_map, tenant_id, chat_mdl, quota=True, kb_ids=N
             logger.warning("SQL injection guard rejected invalid %s value (length=%d)", label, len(str(value)))
             raise ValueError(f"Invalid {label} format: {value!r}")
 
-    # Construct the full table name
-    # For Elasticsearch: ragflow_{tenant_id} (kb_id is in WHERE clause)
-    # For Infinity: ragflow_{tenant_id}_{kb_id} (each KB has its own table)
+    # 构造完整表名
+    # Elasticsearch：使用 ragflow_{tenant_id}（kb_id 放在 WHERE 子句中）
+    # Infinity：使用 ragflow_{tenant_id}_{kb_id}（每个知识库一张表）
     base_table = index_name(tenant_id)
     if doc_engine == "infinity" and kb_ids and len(kb_ids) == 1:
-        # Infinity: append kb_id to table name — validate before interpolating
+        # Infinity：把 kb_id 拼到表名后面，插值前先校验
         _assert_valid_uuid(kb_ids[0], "kb_id")
         table_name = f"{base_table}_{kb_ids[0]}"
         logging.debug(f"use_sql: Using Infinity table name: {table_name}")
     else:
-        # Elasticsearch/OpenSearch: use base index name
+        # Elasticsearch/OpenSearch：使用基础索引名
         table_name = base_table
         logging.debug(f"use_sql: Using ES/OS table name: {table_name}")
 
     expected_doc_name_column = "docnm" if doc_engine == "infinity" else "docnm_kwd"
 
     def has_source_columns(columns):
-        """Return True if the result set contains the columns needed to build source citations."""
+        """如果结果集包含构建来源引用所需的列，则返回 True。"""
         normalized_names = {str(col.get("name", "")).lower() for col in columns}
         return "doc_id" in normalized_names and bool({"docnm_kwd", "docnm"} & normalized_names)
 
     def is_aggregate_sql(sql_text):
-        """Return True if *sql_text* contains an aggregate function (COUNT, SUM, AVG, MAX, MIN, DISTINCT)."""
+        """如果 *sql_text* 中包含聚合函数（COUNT、SUM、AVG、MAX、MIN、DISTINCT），则返回 True。"""
         return bool(re.search(r"(count|sum|avg|max|min|distinct)\s*\(", (sql_text or "").lower()))
 
     def normalize_sql(sql):
-        """Strip LLM artefacts from *sql* and return a clean, executable SQL string.
+        """清理 *sql* 中的 LLM 产物，并返回可直接执行的 SQL 字符串。
 
-        Removes ``<think>`` reasoning blocks, Chinese reasoning markers, markdown
-        code fences, and trailing semicolons that some engines reject.
+        会移除 ``<think>`` 推理块、中文推理标记、Markdown 代码围栏，
+        以及部分引擎不接受的尾部分号。
         """
         logging.debug(f"use_sql: Raw SQL from LLM: {repr(sql[:500])}")
-        # Remove think blocks if present (format: </think>...)
+        # 如有 think 块则移除（格式：</think>...）
         sql = re.sub(r"</think>\n.*?\n\s*", "", sql, flags=re.DOTALL)
         sql = re.sub(r"思考\n.*?\n", "", sql, flags=re.DOTALL)
-        # Remove markdown code blocks (```sql ... ```)
+        # 移除 Markdown 代码块（```sql ... ```）
         sql = re.sub(r"```(?:sql)?\s*", "", sql, flags=re.IGNORECASE)
         sql = re.sub(r"```\s*$", "", sql, flags=re.IGNORECASE)
-        # Remove trailing semicolon that ES SQL parser doesn't like
+        # 去掉 ES SQL 解析器不喜欢的尾部分号
         return sql.rstrip().rstrip(";").strip()
 
     def add_kb_filter(sql):
-        """Inject a validated kb_id WHERE filter into *sql* for ES/OceanBase engines.
+        """为 ES/OceanBase 的 *sql* 注入经过校验的 `kb_id` WHERE 过滤条件。
 
-        Infinity encodes the knowledge-base scope in the table name, so this
-        function is a no-op for that engine.  All kb_id values are validated as
-        canonical UUIDs before interpolation to prevent SQL injection.
+        Infinity 会把知识库范围编码进表名，因此对该引擎来说这里是空操作。
+        所有 `kb_id` 在插值前都会校验为规范 UUID，以防止 SQL 注入。
         """
-        # Add kb_id filter for ES/OS only (Infinity already has it in table name)
+        # 仅对 ES/OS 添加 kb_id 过滤（Infinity 已编码在表名中）
         if doc_engine == "infinity" or not kb_ids:
             return sql
 
-        # Validate all kb_ids are UUIDs before interpolating into SQL
+        # 在插值进 SQL 前，先校验所有 kb_id 都是合法 UUID
         for kid in kb_ids:
             _assert_valid_uuid(kid, "kb_id")
 
-        # Build kb_filter: single KB or multiple KBs with OR
+        # 构造 kb_filter：单知识库或多知识库 OR 条件
         if len(kb_ids) == 1:
             kb_filter = f"kb_id = '{kb_ids[0]}'"
         else:
@@ -1099,15 +1097,15 @@ async def use_sql(question, field_map, tenant_id, chat_mdl, quota=True, kb_ids=N
         return sql
 
     def is_row_count_question(q: str) -> bool:
-        """Return True if *q* is asking for a total row count of a dataset or table."""
+        """如果 *q* 询问的是数据集或表格的总行数，则返回 True。"""
         q = (q or "").lower()
         if not re.search(r"\bhow many rows\b|\bnumber of rows\b|\brow count\b", q):
             return False
         return bool(re.search(r"\bdataset\b|\btable\b|\bspreadsheet\b|\bexcel\b", q))
 
-    # Generate engine-specific SQL prompts
+    # 生成各引擎专用的 SQL 提示词
     if doc_engine == "infinity":
-        # Build Infinity prompts with JSON extraction context
+        # 构造带 JSON 提取上下文的 Infinity 提示词
         json_field_names = list(field_map.keys())
         row_count_override = f"SELECT COUNT(*) AS rows FROM {table_name}" if is_row_count_question(question) else None
         sys_prompt = """You are a Database Administrator. Write SQL for a table with JSON 'chunk_data' column.
@@ -1138,7 +1136,7 @@ Write SQL using json_extract_string() with exact field names. Include doc_id, do
             table_name, ", ".join(json_field_names), "\n".join([f"  - {field}" for field in json_field_names]), question
         )
     elif doc_engine == "oceanbase":
-        # Build OceanBase prompts with JSON extraction context
+        # 构造带 JSON 提取上下文的 OceanBase 提示词
         json_field_names = list(field_map.keys())
         row_count_override = f"SELECT COUNT(*) AS rows FROM {table_name}" if is_row_count_question(question) else None
         sys_prompt = """You are a Database Administrator. Write SQL for a table with JSON 'chunk_data' column.
@@ -1167,7 +1165,7 @@ Write SQL using json_extract_string() with exact field names. Include doc_id, do
             table_name, ", ".join(json_field_names), "\n".join([f"  - {field}" for field in json_field_names]), question
         )
     else:
-        # Build ES/OS prompts with direct field access
+        # 构造使用字段直访方式的 ES/OS 提示词
         row_count_override = None
         sys_prompt = """You are a Database Administrator. Write SQL queries.
 
@@ -1245,9 +1243,9 @@ Return ONLY SQL.""".format(table_name, "\n".join([f"  - {k} ({v})" for k, v in f
         logging.debug(f"use_sql: Retrieved {len(tbl.get('rows', []))} rows, columns: {[c['name'] for c in tbl.get('columns', [])]}")
     except Exception as e:
         logging.warning(f"use_sql: Initial SQL execution FAILED with error: {e}")
-        # Build retry prompt with error information
+        # 构造带错误信息的重试提示词
         if doc_engine in ("infinity", "oceanbase"):
-            # Build Infinity error retry prompt
+            # 构造 Infinity 的错误重试提示词
             json_field_names = list(field_map.keys())
             user_prompt = """
 Table name: {};
@@ -1264,7 +1262,7 @@ The SQL error you provided last time is as follows:
 Please correct the error and write SQL again using json_extract_string(chunk_data, '$.field_name') syntax with the correct field names. Only SQL, no explanations.
 """.format(table_name, "\n".join([f"  - {field}" for field in json_field_names]), question, e)
         else:
-            # Build ES/OS error retry prompt
+            # 构造 ES/OS 的错误重试提示词
             user_prompt = """
         Table name: {};
         Table of database fields are as follows (use the field names directly in SQL):
@@ -1318,58 +1316,58 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
     logging.debug(f"use_sql: column_idx={column_idx}")
     logging.debug(f"use_sql: field_map={field_map}")
 
-    # Helper function to map column names to display names
+    # 将列名映射为展示名的辅助函数
     def map_column_name(col_name):
         if col_name.lower() == "count(star)":
             return "COUNT(*)"
 
-        # First, try to extract AS alias from any expression (aggregate functions, json_extract_string, etc.)
-        # Pattern: anything AS alias_name
+        # 先尝试从任意表达式中提取 AS 别名（聚合函数、json_extract_string 等）
+        # 模式：任意内容 AS alias_name
         as_match = re.search(r"\s+AS\s+([^\s,)]+)", col_name, re.IGNORECASE)
         if as_match:
             alias = as_match.group(1).strip("\"'")
 
-            # Use the alias for display name lookup
+            # 优先用别名查展示名
             if alias in field_map:
                 display = field_map[alias]
                 return re.sub(r"(/.*|（[^（）]+）)", "", display)
-            # If alias not in field_map, try to match case-insensitively
+            # 若别名不在 field_map 中，则尝试大小写不敏感匹配
             for field_key, display_value in field_map.items():
                 if field_key.lower() == alias.lower():
                     return re.sub(r"(/.*|（[^（）]+）)", "", display_value)
-            # Return alias as-is if no mapping found
+            # 若找不到映射，则原样返回别名
             return alias
 
-        # Try direct mapping first (for simple column names)
+        # 先尝试直接映射（适用于简单列名）
         if col_name in field_map:
             display = field_map[col_name]
-            # Clean up any suffix patterns
+            # 清理可能存在的后缀模式
             return re.sub(r"(/.*|（[^（）]+）)", "", display)
 
-        # Try case-insensitive match for simple column names
+        # 对简单列名再尝试一次大小写不敏感匹配
         col_lower = col_name.lower()
         for field_key, display_value in field_map.items():
             if field_key.lower() == col_lower:
                 return re.sub(r"(/.*|（[^（）]+）)", "", display_value)
 
-        # For aggregate expressions or complex expressions without AS alias,
-        # try to replace field names with display names
+        # 对没有 AS 别名的聚合/复杂表达式，
+        # 尝试把字段名替换为展示名
         result = col_name
         for field_name, display_name in field_map.items():
-            # Replace field_name with display_name in the expression
+            # 在表达式中把 field_name 替换为 display_name
             result = result.replace(field_name, display_name)
 
-        # Clean up any suffix patterns
+        # 清理可能存在的后缀模式
         result = re.sub(r"(/.*|（[^（）]+）)", "", result)
         return result
 
-    # compose Markdown table
+    # 组装 Markdown 表格
     columns = "|" + "|".join([map_column_name(tbl["columns"][i]["name"]) for i in column_idx]) + ("|Source|" if docid_idx and doc_name_idx else "|")
 
     line = "|" + "|".join(["------" for _ in range(len(column_idx))]) + ("|------|" if docid_idx and doc_name_idx else "")
 
-    # Build rows ensuring column names match values - create a dict for each row
-    # keyed by column name to handle any SQL column order
+    # 构造表格行并确保列名和值一一对应：先为每一行构建字典
+    # 以列名为键，从而兼容任意 SQL 列顺序
     rows = []
     for row_idx, r in enumerate(tbl["rows"]):
         row_dict = {tbl["columns"][i]["name"]: r[i] for i in range(len(tbl["columns"])) if i < len(r)}
@@ -1380,7 +1378,7 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
             col_name = tbl["columns"][col_idx]["name"]
             value = row_dict.get(col_name, " ")
             row_values.append(remove_redundant_spaces(str(value)).replace("None", " "))
-        # Add Source column with citation marker if Source column exists
+        # 若存在 Source 列，则补上引用标记
         if docid_idx and doc_name_idx:
             row_values.append(f" ##{row_idx}$$")
         row_str = "|" + "|".join(row_values) + "|"
@@ -1394,30 +1392,30 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
 
     if not docid_idx or not doc_name_idx:
         logging.warning(f"use_sql: SQL missing required doc_id or docnm_kwd field. docid_idx={docid_idx}, doc_name_idx={doc_name_idx}. SQL: {sql}")
-        # For aggregate queries (COUNT, SUM, AVG, MAX, MIN, DISTINCT), fetch doc_id, docnm_kwd separately
-        # to provide source chunks, but keep the original table format answer
+        # 对聚合查询（COUNT、SUM、AVG、MAX、MIN、DISTINCT），单独补查 doc_id、docnm_kwd
+        # 为了补齐来源 chunk，需要额外查询；但最终答案仍保持原始表格格式
         if is_aggregate_sql(sql):
-            # Keep original table format as answer
+            # 保持原表格格式作为答案
             answer = "\n".join([columns, line, rows])
 
-            # Now fetch doc_id, docnm_kwd to provide source chunks
-            # Extract WHERE clause from the original SQL
+            # 再补查 doc_id、docnm_kwd，用于构建来源 chunk
+            # 从原 SQL 中提取 WHERE 子句
             where_match = re.search(r"\bwhere\b(.+?)(?:\bgroup by\b|\border by\b|\blimit\b|$)", sql, re.IGNORECASE)
             if where_match:
                 where_clause = where_match.group(1).strip()
-                # Build a query to get source fields with the same WHERE clause.
-                # Single-KB queries can derive kb_id from the dialog, while multi-KB
-                # ES/OS queries need the row value for metadata enrichment.
+                # 构造一个携带相同 WHERE 条件的查询，用来回取来源字段。
+                # 单知识库查询可从 dialog 推导 kb_id；多知识库的 ES/OS
+                # 查询则需要从结果行里取 kb_id，供后续元数据补全使用。
                 chunks_kb_column = ", kb_id" if not (kb_ids and len(kb_ids) == 1) else ""
                 chunks_sql = f"select doc_id, {expected_doc_name_column}{chunks_kb_column} from {table_name} where {where_clause}"
-                # Add LIMIT to avoid fetching too many chunks
+                # 加上 LIMIT，避免一次性拉取过多 chunk
                 if "limit" not in chunks_sql.lower():
                     chunks_sql += " limit 20"
                 logging.debug(f"use_sql: Fetching chunks with SQL: {chunks_sql}")
                 try:
                     chunks_tbl = settings.retriever.sql_retrieval(chunks_sql, format="json")
                     if chunks_tbl.get("rows") and len(chunks_tbl["rows"]) > 0:
-                        # Build chunks reference - use case-insensitive matching
+                        # 构建 chunks 引用，列名匹配使用大小写不敏感方式
                         chunks_did_idx = next((i for i, c in enumerate(chunks_tbl["columns"]) if c["name"].lower() == "doc_id"), None)
                         chunks_dn_idx = next((i for i, c in enumerate(chunks_tbl["columns"]) if c["name"].lower() in ["docnm_kwd", "docnm"]), None)
                         chunks_kb_idx = next((i for i, c in enumerate(chunks_tbl["columns"]) if c["name"].lower() in ["kb_id", "kb_id_kwd"]), None)
@@ -1432,7 +1430,7 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
                                 elif chunks_kb_idx is not None:
                                     chunk["kb_id"] = r[chunks_kb_idx]
                                 chunks.append(chunk)
-                            # Build doc_aggs
+                            # 构建 doc_aggs
                             doc_aggs = {}
                             for r in chunks_tbl["rows"]:
                                 doc_id = r[chunks_did_idx]
@@ -1445,9 +1443,9 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
                             return {"answer": answer, "reference": {"chunks": chunks, "doc_aggs": doc_aggs_list}, "prompt": sys_prompt}
                 except Exception as e:
                     logging.warning(f"use_sql: Failed to fetch chunks: {e}")
-            # Fallback: return answer without chunks
+            # 回退：返回不带 chunks 的答案
             return {"answer": answer, "reference": {"chunks": [], "doc_aggs": []}, "prompt": sys_prompt}
-        # Fallback to table format for other cases
+        # 其他情况回退到纯表格格式
         return {"answer": "\n".join([columns, line, rows]), "reference": {"chunks": [], "doc_aggs": []}, "prompt": sys_prompt}
 
     docid_idx = list(docid_idx)[0]
@@ -1508,7 +1506,7 @@ def clean_tts_text(text: str) -> str:
 
 
 def tts(tts_mdl, text):
-    """有 TTS 模型时合成语音（带缓存）；否则返回 None。"""
+    """有 TTS 模型时合成语音（带缓存）；否则返回 `None`。"""
     if not tts_mdl or not text:
         return None
     text = clean_tts_text(text)
@@ -1764,8 +1762,8 @@ async def async_ask(question, kb_ids, tenant_id, chat_llm_name=None, search_conf
 
     async def decorate_answer(answer):
         nonlocal knowledges, kbinfos, sys_prompt
-        # Main retrieval no longer ships chunk vectors back from ES. Pull
-        # them on demand for the chunks we are about to cite.
+        # 主检索链路已不再从 ES 返回 chunk 向量。 Pull
+        # 仅为即将参与引用的 chunks 按需补拉向量。
         await _hydrate_chunk_vectors(retriever, kbinfos.get("chunks", []), tenant_ids, kb_ids)
         answer, idx = retriever.insert_citations(answer, [ck["content_ltks"] for ck in kbinfos["chunks"]], [ck["vector"] for ck in kbinfos["chunks"]], embd_mdl, tkweight=0.7, vtweight=0.3)
         idx = set([kbinfos["chunks"][int(i)]["doc_id"] for i in idx])
@@ -1932,21 +1930,19 @@ async def rag_agent(dialog, messages, stream=True, **kwargs):
 
         return {"answer": think + answer, "reference": refs, "prompt": "", "created_at": time.time()}
 
-    # The agentic-search graph composes the final cited answer itself, so we
-    # stream its tokens straight to the client instead of relaying a tool
-    # result through a second outer-LLM pass.
+    # agentic-search 图会自行产出最终带引用的答案，因此这里直接把它的 token
+    # 流给前端，而不是先拿工具结果再交给外层 LLM 二次转述。
 
     chat_mdl.bind_tools(None, rag_tools.tools)
-    # `rag` composes the full cited answer itself, so treat it as terminal: once
-    # the model calls it, stream its result and stop — otherwise the model would
-    # have to relay the (citation-bearing) answer through another round, which
-    # small models mangle or drop, so the client receives nothing.
+    # `rag` 会自行产出完整且带引用的答案，因此应把它当作终态工具：
+    # 一旦模型调用它，就直接流式返回并结束。否则模型还得再转述一轮带引用
+    # 的答案，而小模型常会在这一步改坏或丢掉内容，最终前端什么也收不到。
     if getattr(chat_mdl, "mdl", None) is not None:
         chat_mdl.mdl.terminal_tools = {"rag"}
     gen_conf = dialog.llm_setting
     if stream:
-        # Surface the agentic pipeline's bracket-tagged progress logs to the
-        # client as <think> content, interleaved with the real token stream.
+        # 把 agentic 流水线里带方括号标记的进度日志，作为 <think> 内容透传给前端，
+        # 并与真实 token 流交错输出。
         from rag.advanced_rag.think_log import install_think_log_handler, set_think_log_sink, reset_think_log_sink
 
         install_think_log_handler()
@@ -1987,7 +1983,7 @@ async def rag_agent(dialog, messages, stream=True, **kwargs):
                 _, kind, value, state = item
                 if state is not None:
                     last_state = state
-                # A real stream event follows the logs -> close the log think block.
+                # 一旦真实流事件接在日志后面，就关闭日志对应的 think 块。
                 if log_think_open:
                     yield {"answer": "", "reference": {}, "audio_binary": None, "final": False, "end_to_think": True}
                     log_think_open = False

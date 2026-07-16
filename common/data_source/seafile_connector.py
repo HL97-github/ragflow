@@ -1,4 +1,27 @@
-"""SeaFile connector with granular sync support"""
+"""SeaFile 数据源连接器。
+
+【这个文件是干什么的？】
+- 负责连接 SeaFile，支持按账号、资料库（library）或目录粒度同步文件，并把文件内容转成 RAGFlow 的 `Document`。
+
+【在项目中的角色】
+- 它是一个文件型连接器，既支持全量加载，也支持按时间窗口轮询和瘦文档快照；相比普通网盘连接器，它还支持更细粒度的同步范围控制。
+
+【几个初学者需要知道的概念】
+- SeaFile 里的“资料库”通常对应 `repo`，可以理解为一个独立文件空间。
+- 连接器支持两类鉴权：账号级 token / 用户名密码，以及资料库级 repo token。
+- `sync_scope` 决定扫描范围：整个账号、单个资料库，或资料库下某个目录。
+- 增量同步依赖条目的 `mtime` 时间字段，与 `start/end` 时间窗口比较。
+- 瘦文档快照会使用更严格的目录读取策略，避免在清理过期索引时把“请求失败”误判成“目录为空”。
+
+【谁调用它？】
+- 一般由数据源同步任务、权限同步流程和失效文档清理流程调用。
+
+补充说明：
+- 对接系统：SeaFile。
+- 数据类型：资料库中的文件内容、目录结构与文件元数据。
+- 鉴权方式：账号 token / 用户名密码，或 repo token。
+- 增量同步：基于 `mtime` 的时间窗口过滤。
+"""
 
 import logging
 from datetime import datetime, timezone
@@ -35,20 +58,20 @@ logger = logging.getLogger(__name__)
 
 
 class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """SeaFile connector supporting account-, library- and directory-level sync.
+    """支持账号级、资料库级、目录级同步的 SeaFile 连接器。
 
-    API endpoints used:
-        Account token (api2):
-            GET  /api2/account/info/
-            GET  /api2/repos/
-            GET  /api2/repos/{repo_id}/
-            GET  /api2/repos/{repo_id}/dir/?p=...
-            GET  /api2/repos/{repo_id}/file/?p=...&reuse=1
+    使用到的接口：
+        账号 token（`/api2`）：
+            GET `/api2/account/info/`
+            GET `/api2/repos/`
+            GET `/api2/repos/{repo_id}/`
+            GET `/api2/repos/{repo_id}/dir/?p=...`
+            GET `/api2/repos/{repo_id}/file/?p=...&reuse=1`
 
-        Repo token (api/v2.1/via-repo-token):
-            GET  /api/v2.1/via-repo-token/repo-info/
-            GET  /api/v2.1/via-repo-token/dir/?path=...
-            GET  /api/v2.1/via-repo-token/download-link/?path=...
+        repo token（`/api/v2.1/via-repo-token`）：
+            GET `/api/v2.1/via-repo-token/repo-info/`
+            GET `/api/v2.1/via-repo-token/dir/?path=...`
+            GET `/api/v2.1/via-repo-token/download-link/?path=...`
     """
 
     def __init__(
@@ -67,8 +90,8 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self.repo_id = repo_id
         self.sync_path = self._normalise_path(sync_path)
 
-        self.token: Optional[str] = None  # account-level
-        self.repo_token: Optional[str] = None  # library-scoped
+        self.token: Optional[str] = None  # 账号级 token，可访问账号下的资料库列表。
+        self.repo_token: Optional[str] = None  # 资料库级 token，权限范围更窄。
         self.current_user_email: Optional[str] = None
         self.size_threshold: int = BLOB_STORAGE_SIZE_THRESHOLD
 
@@ -85,29 +108,29 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @staticmethod
     def _parse_mtime(raw_mtime) -> datetime:
-        """Parse mtime from SeaFile API response.
+        """解析 SeaFile API 返回的 `mtime`。
 
-        Handles:
-            - Unix timestamp as int:  1575514722
-            - Unix timestamp as str:  "1575514722"
-            - ISO 8601 datetime str:  "2026-02-15T17:26:53+01:00"
-            - None / missing
+        支持：
+            - 整型 Unix 时间戳：`1575514722`
+            - 字符串形式的 Unix 时间戳：`"1575514722"`
+            - ISO 8601 时间串：`"2026-02-15T17:26:53+01:00"`
+            - 缺失值 / `None`
         """
         if not raw_mtime:
             return datetime.now(timezone.utc)
 
-        # Try as unix timestamp (int or numeric string)
+        # 先尝试按 Unix 时间戳解析。
         if isinstance(raw_mtime, (int, float)):
             return datetime.fromtimestamp(raw_mtime, tz=timezone.utc)
 
         if isinstance(raw_mtime, str):
-            # Try numeric string first
+            # 字符串优先按纯数字时间戳处理。
             try:
                 return datetime.fromtimestamp(int(raw_mtime), tz=timezone.utc)
             except ValueError:
                 pass
 
-            # Try ISO 8601
+            # 再退回到 ISO 8601 解析。
             try:
                 return datetime.fromisoformat(raw_mtime)
             except ValueError:
@@ -126,7 +149,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @property
     def _use_repo_token(self) -> bool:
-        """Whether we should use repo-token endpoints."""
+        """当前是否应走 repo token 专用接口。"""
         return self.repo_token is not None
 
     def _account_headers(self) -> dict[str, str]:
@@ -141,12 +164,12 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         if not self.repo_token:
             raise ConnectorMissingCredentialError("Repo token not set")
         return {
-            "Authorization": f"Bearer {self.repo_token}",  # <-- Bearer, not Token
+            "Authorization": f"Bearer {self.repo_token}",  # repo token 这里要求 Bearer，而不是 Token。
             "Accept": "application/json",
         }
 
     def _account_get(self, endpoint: str, params: Optional[dict] = None):
-        """GET against /api2/... using the account token."""
+        """使用账号 token 请求 `/api2/...` 接口。"""
         url = f"{self.seafile_url}/api2/{endpoint.lstrip('/')}"
         resp = rl_requests.get(
             url,
@@ -157,7 +180,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return resp
 
     def _repo_token_get(self, endpoint: str, params: Optional[dict] = None):
-        """GET against /api/v2.1/via-repo-token/... using the repo token."""
+        """使用 repo token 请求 `/api/v2.1/via-repo-token/...` 接口。"""
         url = f"{self.seafile_url}/api/v2.1/via-repo-token/{endpoint.lstrip('/')}"
         resp = rl_requests.get(
             url,
@@ -233,7 +256,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return info
 
     def _validate_repo_token(self) -> None:
-        """Validate repo token using /api/v2.1/via-repo-token/repo-info/"""
+        """通过 `/api/v2.1/via-repo-token/repo-info/` 校验 repo token。"""
         try:
             resp = self._repo_token_get("repo-info/")
             resp.raise_for_status()
@@ -243,7 +266,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                 info.get("repo_name", "?"),
                 info.get("repo_id", self.repo_id),
             )
-            # Update repo_id from response if not set
+            # 如果初始化时没有显式传 repo_id，这里顺手从接口结果补全。
             if not self.repo_id and info.get("repo_id"):
                 self.repo_id = info["repo_id"]
         except Exception as e:
@@ -296,7 +319,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @retry(tries=3, delay=1, backoff=2)
     def _get_libraries(self) -> list[dict]:
-        """List all libraries (account token only)."""
+        """列出当前账号可见的所有资料库（仅账号 token 可用）。"""
         resp = self._account_get("/repos/")
         resp.raise_for_status()
         libraries = resp.json()
@@ -308,7 +331,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @retry(tries=3, delay=1, backoff=2)
     def _get_repo_info_via_account(self, repo_id: str) -> Optional[dict]:
-        """GET /api2/repos/{repo_id}/ — account token."""
+        """使用账号 token 请求 `/api2/repos/{repo_id}/`。"""
         try:
             resp = self._account_get(f"/repos/{repo_id}/")
             resp.raise_for_status()
@@ -319,7 +342,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @retry(tries=3, delay=1, backoff=2)
     def _get_repo_info_via_repo_token(self) -> Optional[dict]:
-        """GET /api/v2.1/via-repo-token/repo-info/ — repo token."""
+        """使用 repo token 请求 `/api/v2.1/via-repo-token/repo-info/`。"""
         try:
             resp = self._repo_token_get("repo-info/")
             resp.raise_for_status()
@@ -329,11 +352,11 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             return None
 
     def _get_repo_info(self) -> Optional[dict]:
-        """Get repo info using whichever token is available."""
+        """使用当前可用的 token 方式获取资料库信息。"""
         if self._use_repo_token:
             info = self._get_repo_info_via_repo_token()
             if info:
-                # Normalise keys to match account-token response shape
+                # 统一字段名，尽量与账号 token 返回结构保持一致。
                 return {
                     "id": info.get("repo_id", self.repo_id),
                     "name": info.get("repo_name", self.repo_id),
@@ -349,17 +372,17 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         *,
         raise_on_failure: bool = False,
     ) -> list[dict]:
-        """List directory contents using the appropriate endpoint.
+        """使用合适的接口列出目录内容。
 
-        When ``raise_on_failure`` is True (used for slim snapshots), HTTP/API errors
-        propagate so callers do not treat a failed listing as an empty directory.
+        当 `raise_on_failure=True`（瘦快照场景）时，HTTP/API 错误会继续向外抛出，
+        防止调用方把“列目录失败”误当成“目录为空”。
         """
         try:
             if self._use_repo_token:
-                # GET /api/v2.1/via-repo-token/dir/?path=/foo
+                # repo token 模式下，目录列表走专用接口。
                 resp = self._repo_token_get("dir/", params={"path": path})
             else:
-                # GET /api2/repos/{repo_id}/dir/?p=/foo
+                # 账号 token 模式下，目录列表走 `/api2/repos/{repo_id}/dir/`。
                 resp = self._account_get(
                     f"/repos/{repo_id}/dir/",
                     params={"p": path},
@@ -367,7 +390,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
             resp.raise_for_status()
             data = resp.json()
 
-            # v2.1 wraps entries in {"dirent_list": [...]}
+            # v2.1 版本会把结果包装在 `{"dirent_list": [...]}` 里。
             if isinstance(data, dict) and "dirent_list" in data:
                 return data["dirent_list"]
             return data
@@ -385,16 +408,16 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
 
     @retry(tries=3, delay=1, backoff=2)
     def _get_file_download_link(self, repo_id: str, path: str) -> Optional[str]:
-        """Get a temporary download URL for a file."""
+        """获取文件的临时下载链接。"""
         try:
             if self._use_repo_token:
-                # GET /api/v2.1/via-repo-token/download-link/?path=/foo.pdf
+                # repo token 模式的下载地址接口。
                 resp = self._repo_token_get(
                     "download-link/",
                     params={"path": path},
                 )
             else:
-                # GET /api2/repos/{repo_id}/file/?p=/foo.pdf&reuse=1
+                # 账号 token 模式下的下载地址接口。
                 resp = self._account_get(
                     f"/repos/{repo_id}/file/",
                     params={"p": path, "reuse": 1},
@@ -540,7 +563,7 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                         source=DocumentSource.SEAFILE,
                         semantic_identifier=f"{repo_name}{file_path}",
                         extension=get_file_ext(file_name),
-                        doc_updated_at=modified,  # <-- already parsed
+                        doc_updated_at=modified,  # 这里的时间已经由 `_parse_mtime` 统一解析为 datetime。
                         size_bytes=len(blob),
                     )
                 )
@@ -575,11 +598,13 @@ class SeaFileConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         self,
         callback: Any = None,
     ) -> GenerateSlimDocumentOutput:
-        """Full snapshot of file IDs eligible for indexing (no downloads).
+        """生成当前可索引文件 ID 的完整快照（不下载文件内容）。
 
-        Uses ``seafile:{repo_id}:{file_id}`` matching :meth:`_yield_seafile_documents`.
-        Listing uses strict directory reads (errors propagate) so partial snapshots
-        are never treated as authoritative for stale-document cleanup.
+        这里的 ID 形式与 `_yield_seafile_documents` 保持一致：
+        `seafile:{repo_id}:{file_id}`。
+
+        同时会使用严格列目录模式，让异常继续传播，避免“部分快照”被错误地当成
+        清理失效文档的权威结果。
         """
         del callback
         logger.info(

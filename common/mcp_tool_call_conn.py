@@ -14,6 +14,29 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+MCP 工具调用连接器（你可以把它理解成“把 MCP 会话封装成同步可调用对象”）
+================================================================================
+
+【这个文件是干什么的？】
+  负责建立到 MCP Server 的客户端会话，支持列出工具、调用工具、关闭会话，
+  并把异步 MCP 通信包装成更易被上层同步 / 线程化代码使用的接口。
+
+【在项目中的角色】
+  - 是 RAGFlow 接入外部 MCP 工具生态的重要桥接层。
+  - 把事件循环、后台线程、传输协议（SSE / Streamable HTTP）这些细节从业务侧隔离开。
+
+【几个初学者需要知道的概念】
+  - MCP（Model Context Protocol）是一套让模型调用外部工具的协议。
+  - 这里每个 `MCPToolCallSession` 内部都会启动自己的事件循环，并用线程托管。
+  - 上层通过同步方法 `tool_call()` 发请求，底层再跨线程把任务塞进异步会话执行。
+
+【谁调用它？】
+  - Agent 工具调用层、MCP server 适配层、需要把 MCP 工具转成 OpenAI function tools 的模块。
+================================================================================
+"""
+
 import asyncio
 import logging
 import threading
@@ -24,29 +47,35 @@ from dataclasses import dataclass
 from string import Template
 from typing import Any, Literal, Protocol
 
-from typing_extensions import override
-
-from common.constants import MCPServerType
 from mcp.client.session import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
+from typing_extensions import override
+
+from common.constants import MCPServerType
 
 MCPTaskType = Literal["list_tools", "tool_call"]
 MCPTask = tuple[MCPTaskType, dict[str, Any], asyncio.Queue[Any]]
 
 
 class ToolCallSession(Protocol):
+    """上层真正需要的最小协议：给定工具名和参数，返回文本结果。"""
+
     def tool_call(self, name: str, arguments: dict[str, Any], timeout: float | int = 10) -> str: ...
 
 
 @dataclass(frozen=True)
 class MCPToolBinding:
+    """记录 MCP 工具与其所属会话的绑定关系。"""
+
     session: ToolCallSession
     original_name: str
 
 
 class MCPToolCallSession(ToolCallSession):
+    """封装单个 MCP Server 会话，并暴露同步风格的工具调用接口。"""
+
     _ALL_INSTANCES: weakref.WeakSet["MCPToolCallSession"] = weakref.WeakSet()
 
     def __init__(self, mcp_server: Any, server_variables: dict[str, Any] | None = None, custom_header=None) -> None:
@@ -58,6 +87,7 @@ class MCPToolCallSession(ToolCallSession):
         self._queue = asyncio.Queue()
         self._close = False
 
+        # 每个会话维护自己的事件循环，并放到单独线程里持续运行。
         self._event_loop = asyncio.new_event_loop()
         self._thread_pool = ThreadPoolExecutor(max_workers=1)
         self._thread_pool.submit(self._event_loop.run_forever)
@@ -65,6 +95,7 @@ class MCPToolCallSession(ToolCallSession):
         asyncio.run_coroutine_threadsafe(self._mcp_server_loop(), self._event_loop)
 
     async def _mcp_server_loop(self) -> None:
+        """建立到底层 MCP Server 的连接，并持续处理排队任务。"""
         url = self._mcp_server.url.strip()
         raw_headers: dict[str, str] = self._mcp_server.headers or {}
         custom_header: dict[str, str] = self._custom_header or {}
@@ -82,7 +113,7 @@ class MCPToolCallSession(ToolCallSession):
             headers[nh] = nv
 
         if self._mcp_server.server_type == MCPServerType.SSE:
-            # SSE transport
+            # SSE 传输方式。
             try:
                 async with sse_client(url, headers) as stream:
                     async with ClientSession(*stream) as client_session:
@@ -102,7 +133,7 @@ class MCPToolCallSession(ToolCallSession):
                 await self._process_mcp_tasks(None, msg)
 
         elif self._mcp_server.server_type == MCPServerType.STREAMABLE_HTTP:
-            # Streamable HTTP transport
+            # Streamable HTTP 传输方式。
             try:
                 async with streamablehttp_client(url, headers) as (read_stream, write_stream, _):
                     async with ClientSession(read_stream, write_stream) as client_session:
@@ -126,6 +157,7 @@ class MCPToolCallSession(ToolCallSession):
             await self._process_mcp_tasks(None, f"Unsupported MCP server type: {self._mcp_server.server_type}, id: {self._mcp_server.id}")
 
     async def _process_mcp_tasks(self, client_session: ClientSession | None, error_message: str | None = None) -> None:
+        """持续消费队列中的 MCP 任务，并把结果写回各自的结果队列。"""
         while not self._close:
             try:
                 mcp_task, arguments, result_queue = await asyncio.wait_for(self._queue.get(), timeout=1)
@@ -164,6 +196,7 @@ class MCPToolCallSession(ToolCallSession):
                 break
 
     async def _call_mcp_server(self, task_type: MCPTaskType, request_timeout: float | int = 8, **kwargs) -> Any:
+        """把一次任务投递进后台事件循环，并等待结果。"""
         if self._close:
             raise ValueError("Session is closed")
 
@@ -181,12 +214,13 @@ class MCPToolCallSession(ToolCallSession):
             raise
 
     async def _call_mcp_tool(self, name: str, arguments: dict[str, Any], request_timeout: float | int = 10) -> str:
+        """异步调用 MCP 工具，并把常见结果格式收敛成字符串。"""
         result: CallToolResult = await self._call_mcp_server("tool_call", name=name, arguments=arguments, request_timeout=request_timeout)
 
         if result.isError:
             return f"MCP server error: {result.content}"
 
-        # For now, we only support text content
+        # 当前只支持文本型返回内容。
         if not result.content:
             return "MCP server returned empty content."
         if isinstance(result.content[0], TextContent):
@@ -195,6 +229,7 @@ class MCPToolCallSession(ToolCallSession):
             return f"Unsupported content type {type(result.content)}"
 
     async def _get_tools_from_mcp_server(self, request_timeout: float | int = 8) -> list[Tool]:
+        """异步列出 MCP Server 上暴露的所有工具。"""
         try:
             result: ListToolsResult = await self._call_mcp_server("list_tools", request_timeout=request_timeout)
             return result.tools
@@ -202,6 +237,7 @@ class MCPToolCallSession(ToolCallSession):
             raise
 
     def get_tools(self, timeout: float | int = 10) -> list[Tool]:
+        """同步列出工具；内部通过跨线程事件循环拿结果。"""
         if self._close:
             raise ValueError("Session is closed")
 
@@ -218,6 +254,7 @@ class MCPToolCallSession(ToolCallSession):
 
     @override
     def tool_call(self, name: str, arguments: dict[str, Any], timeout: float | int = 10) -> str:
+        """同步调用工具；给上层暴露最简单的阻塞式接口。"""
         if self._close:
             return "Error: Session is closed"
 
@@ -235,6 +272,7 @@ class MCPToolCallSession(ToolCallSession):
             return f"Error calling tool '{name}': {e}."
 
     async def close(self) -> None:
+        """异步关闭当前会话，并尽量清空仍在排队的任务。"""
         if self._close:
             return
 
@@ -265,6 +303,7 @@ class MCPToolCallSession(ToolCallSession):
         self.__class__._ALL_INSTANCES.discard(self)
 
     def close_sync(self, timeout: float | int = 5) -> None:
+        """同步关闭当前会话。"""
         if not self._event_loop.is_running():
             logging.warning(f"Event loop already stopped for {self._mcp_server.id}")
             return
@@ -282,6 +321,7 @@ class MCPToolCallSession(ToolCallSession):
 
 
 def close_multiple_mcp_toolcall_sessions(sessions: list[MCPToolCallSession]) -> None:
+    """批量关闭多个 MCP 会话。"""
     logging.info(f"Want to clean up {len(sessions)} MCP sessions")
 
     async def _gather_and_stop() -> None:
@@ -309,7 +349,7 @@ def close_multiple_mcp_toolcall_sessions(sessions: list[MCPToolCallSession]) -> 
 
 
 def shutdown_all_mcp_sessions():
-    """Gracefully shutdown all active MCPToolCallSession instances."""
+    """优雅关闭当前仍然活跃的所有 `MCPToolCallSession` 实例。"""
     sessions = list(MCPToolCallSession._ALL_INSTANCES)
     if not sessions:
         logging.info("No MCPToolCallSession instances to close.")
@@ -321,6 +361,7 @@ def shutdown_all_mcp_sessions():
 
 
 def mcp_tool_metadata_to_openai_tool(mcp_tool: Tool | dict, function_name: str | None = None) -> dict[str, Any]:
+    """把 MCP 工具元数据转换成 OpenAI function tool 结构。"""
     if isinstance(mcp_tool, dict):
         return {
             "type": "function",

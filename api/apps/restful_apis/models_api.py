@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+模型查询与默认模型接口
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块提供模型列表查询和默认模型配置接口，主要面向租户查看自己已添加的
+  模型，以及读取或设置默认聊天/向量/重排等模型。
+
+【在项目中的角色】
+  - 暴露与“租户模型配置”相关的 REST API。
+  - 负责基础权限判断和请求参数解析。
+  - 把具体业务委托给 `models_api_service`。
+
+【几个初学者需要知道的概念】
+  - 默认模型：系统在未显式指定模型时的兜底模型配置。
+  - 已添加模型：租户已经绑定到自己账号下的可用模型实例。
+  - `owner_tenant_id`：团队场景下，允许在有权限时查看所属租户的模型。
+
+【谁调用它？】
+  - 前端模型设置页面。
+  - 需要读取默认模型配置的管理接口或页面。
+================================================================================
+"""
+
 import logging
 
 from quart import request
@@ -33,7 +58,7 @@ from api.utils.api_utils import (
 @add_tenant_id_to_kwargs
 def get_added_models(tenant_id: str):
     """
-    List tenant all added models.
+    列出指定租户已添加的全部模型。
     ---
     tags:
       - Models
@@ -109,7 +134,7 @@ def get_added_models(tenant_id: str):
 @add_tenant_id_to_kwargs
 def get_default_models(tenant_id: str):
     """
-    List tenant default models.
+    列出租户当前配置的默认模型。
     ---
     tags:
       - Models
@@ -164,7 +189,7 @@ def get_default_models(tenant_id: str):
 @add_tenant_id_to_kwargs
 async def set_default_models(tenant_id: str):
     """
-    Set or clear a tenant default model.
+    设置或清空租户某一类默认模型。
     ---
     tags:
       - Models

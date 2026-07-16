@@ -1,3 +1,28 @@
+"""
+================================================================================
+LINE 渠道适配器（把 LINE webhook 消息桥接到 RAGFlow 助手）
+================================================================================
+
+【这个文件是干什么的？】
+  实现 LINE 平台的 webhook 接入与消息回发：共享一个 aiohttp 服务监听 LINE 回调，
+  解析签名与事件，抽取文本消息并归一为 `IncomingMessage`，再把 RAGFlow 生成的回答
+  通过 reply 或 push API 发回到 LINE 会话。
+
+【在项目中的角色】
+  - 它是统一 `Channel` 抽象在 LINE 平台上的实现。
+  - 上层只管理渠道生命周期和会话桥接，LINE 特有的 webhook、reply token、push 消息规则都在这里处理。
+
+【几个初学者需要知道的概念】
+  - webhook：LINE 会把用户消息主动 POST 到本服务，不是本服务自己去轮询。
+  - reply token：LINE 对单条入站消息给出的临时回复凭据，只能使用一次，而且有效期很短。
+  - 共享服务：多个 LINE 账号可复用同一个本地 HTTP 监听端口，只按 `account_id` 分发。
+
+【谁调用它？】
+  - `api.channels.line.__init__` 导入本模块后，会把 `_build` 注册进渠道注册表。
+  - `api.channels.bootstrap` 会创建 `LineChannel`，收到消息后再把它接入 RAGFlow 助手。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import logging
@@ -137,7 +162,7 @@ class LineChannel(Channel):
         self.parser = WebhookParser(account.channel_secret)
         self._config = Configuration(access_token=account.channel_access_token)
         self._server: Optional[_SharedWebhookServer] = None
-        # LINE reply tokens are single-use and expire ~30s after the event.
+        # LINE 的 reply token 只能使用一次，而且通常会在事件发生后约 30 秒内过期。
         self._reply_tokens: Dict[str, str] = {}
 
     async def start(self) -> None:

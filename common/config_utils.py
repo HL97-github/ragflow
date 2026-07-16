@@ -14,18 +14,42 @@
 #  limitations under the License.
 #
 
-import os
-import copy
-import logging
-import importlib
-from filelock import FileLock
+"""
+================================================================================
+配置读取与写回工具（你可以把它理解成“service_conf.yaml 的装载器”）
+================================================================================
 
-from common.file_utils import get_project_base_directory
-from common.constants import SERVICE_CONF
+【这个文件是干什么的？】
+  负责读取 YAML 配置、合并全局配置和本地覆盖配置，并提供少量配置解密与更新能力。
+
+【在项目中的角色】
+  - 是 `common/settings.py` 等模块初始化全局配置时的重要依赖。
+  - 把配置文件路径解析、YAML 读写、敏感字段脱敏打印集中在一处。
+
+【几个初学者需要知道的概念】
+  - `service_conf.yaml` 是主配置，`local.service_conf.yaml` 会覆盖同名字段。
+  - `ruamel.yaml` 是 YAML 解析库，比手写字符串处理更稳妥。
+  - 模块级 `CONFIGS` 在 import 时就会加载，所以这个文件会较早参与启动流程。
+
+【谁调用它？】
+  - `common/settings.py`、数据库初始化、认证配置、存储配置等启动逻辑。
+================================================================================
+"""
+
+import copy
+import importlib
+import logging
+import os
+
+from filelock import FileLock
 from ruamel.yaml import YAML
+
+from common.constants import SERVICE_CONF
+from common.file_utils import get_project_base_directory
 
 
 def load_yaml_conf(conf_path):
+    """读取 YAML 配置文件；相对路径会自动按项目根目录解析。"""
     if not os.path.isabs(conf_path):
         conf_path = os.path.join(get_project_base_directory(), conf_path)
     try:
@@ -37,6 +61,7 @@ def load_yaml_conf(conf_path):
 
 
 def rewrite_yaml_conf(conf_path, config):
+    """把配置对象重新写回 YAML 文件。"""
     if not os.path.isabs(conf_path):
         conf_path = os.path.join(get_project_base_directory(), conf_path)
     try:
@@ -48,15 +73,21 @@ def rewrite_yaml_conf(conf_path, config):
 
 
 def conf_realpath(conf_name):
+    """返回配置文件在 `conf/` 目录下的绝对路径。"""
     conf_path = f"conf/{conf_name}"
     return os.path.join(get_project_base_directory(), conf_path)
 
 
 def read_config(conf_name=SERVICE_CONF):
+    """
+    读取配置并把本地覆盖层合并到全局配置上。
+
+    规则是：若存在 `local.<conf_name>`，则它的同名键覆盖主配置。
+    """
     local_config = {}
     local_path = conf_realpath(f"local.{conf_name}")
 
-    # load local config file
+    # 先读取本地覆盖配置。
     if os.path.exists(local_path):
         local_config = load_yaml_conf(local_path)
         if not isinstance(local_config, dict):
@@ -76,6 +107,11 @@ CONFIGS = read_config()
 
 
 def show_configs():
+    """
+    打印当前配置，但会对常见敏感字段做脱敏处理。
+
+    这样既方便排查问题，又避免把密码、access key 直接打到日志里。
+    """
     msg = f"Current configs, from {conf_realpath(SERVICE_CONF)}:"
     for k, v in CONFIGS.items():
         if isinstance(v, dict):
@@ -109,6 +145,7 @@ def show_configs():
 
 
 def get_base_config(key, default=None):
+    """按键读取基础配置；若缺失，则回退到默认值或同名环境变量。"""
     if key is None:
         return None
     if default is None:
@@ -117,6 +154,11 @@ def get_base_config(key, default=None):
 
 
 def decrypt_database_password(password):
+    """
+    按配置决定是否解密数据库密码。
+
+    解密函数通过 `encrypt_module` 动态导入，格式约定为 `module_path#function_name`。
+    """
     encrypt_password = get_base_config("encrypt_password", False)
     encrypt_module = get_base_config("encrypt_module", False)
     private_key = get_base_config("private_key", None)
@@ -134,6 +176,7 @@ def decrypt_database_password(password):
 
 
 def decrypt_database_config(database=None, passwd_key="password", name="database"):
+    """读取数据库配置，并只对指定密码字段做解密。"""
     if not database:
         database = get_base_config(name, {})
 
@@ -142,6 +185,11 @@ def decrypt_database_config(database=None, passwd_key="password", name="database
 
 
 def update_config(key, value, conf_name=SERVICE_CONF):
+    """
+    线程 / 进程安全地更新配置文件中的单个键。
+
+    这里用 `FileLock`，避免多个进程同时写配置导致文件损坏。
+    """
     conf_path = conf_realpath(conf_name=conf_name)
     if not os.path.isabs(conf_path):
         conf_path = os.path.join(get_project_base_directory(), conf_path)

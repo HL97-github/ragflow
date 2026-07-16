@@ -20,17 +20,23 @@
 Chat（对话助手）REST API
 ================================================================================
 
-【本模块管什么？】
-  管理「聊天助手」配置与会话：创建对话应用、绑定知识库、管理会话与消息、
-  流式对话补全、语音合成/转写、思维导图与推荐问题等。
+【这个文件是干什么的？】
+  提供聊天助手的配置与对话接口，包括应用管理、会话消息、流式回答、语音相关能力、推荐问题和思维导图等。
 
-【URL 前缀】
-  完整路径：/api/v1 + 路由路径（如 POST /api/v1/chats 创建对话助手）。
+【在项目中的角色】
+  - 这是 `/api/v1/chats/...` 相关接口的入口，负责把前端聊天页请求接到对话与检索服务层。
+  - 协调知识库、模型配置、检索结果和最终响应格式。
 
-【阅读建议】
-  对话补全核心在 session_completion；辅助函数负责校验 LLM/知识库 ID、构建响应结构。
+【几个初学者需要知道的概念】
+  - Chat 应用：面向终端用户的对话助手，可绑定知识库和模型配置。
+  - Reference：回答中引用到的知识片段，前端通常会把它渲染成出处列表。
+  - Rerank：召回后再排序的模型，用来提升最终命中的片段质量。
+
+【谁调用它？】
+  - Web 聊天助手页面，以及依赖聊天助手接口的外部客户端。
 ================================================================================
 """
+
 import json
 import logging
 import math
@@ -69,22 +75,19 @@ from rag.prompts.template import load_prompt
 
 
 def _sanitize_json_floats(obj):
-    """Replace NaN/Infinity floats with None so the result is RFC 8259 JSON.
+    """把 NaN / Infinity 浮点值替换成 `None`，确保结果是 RFC 8259 合法 JSON。
 
-    `json.dumps` emits the literal tokens `NaN`/`Infinity` by default
-    (allow_nan=True). Those tokens are valid Python JSON output but invalid
-    per the JSON spec, and downstream proxies / Go consumers reject the
-    response with `failed to encode response: json: unsupported value: NaN`
-    (fixes #15245). Retrieval scores (similarity, vector_similarity,
-    term_similarity) can become NaN when an aggregation runs over an empty
-    set or when a similarity denominator is zero, so the chat completions
-    stream is the realistic trigger.
+    `json.dumps` 默认会直接输出 `NaN` / `Infinity` 字面量（`allow_nan=True`），
+    这虽然是 Python 能接受的 JSON 输出，却不符合标准 JSON 规范，下游代理或 Go
+    消费端会报 `failed to encode response: json: unsupported value: NaN`
+    （修复 #15245）。检索分数（`similarity`、`vector_similarity`、`term_similarity`）
+    在空聚合或除数为 0 时最容易出现这类值，所以聊天补全流是最常见触发点。
 
-    `isinstance(obj, float)` alone catches Python float and numpy.float64
-    (a float subclass) but misses numpy.float32 / numpy.float16 and any
-    other duck-typed numeric. Probe via math.isnan/isinf in a try/except
-    so any object math can evaluate gets sanitized — without changing
-    upstream callers like chunks_format or rag/nlp/search.py.
+    只用 `isinstance(obj, float)` 还不够，它虽然能抓到 Python `float` 和
+    `numpy.float64`，却会漏掉 `numpy.float32`、`numpy.float16` 以及其他类浮点对象。
+    这里通过 `math.isnan` / `math.isinf` 包一层 `try/except` 做探测，让所有可参与
+    数学判断的对象都能被清理掉，而不用去改 `chunks_format` 或 `rag/nlp/search.py`
+    这些上游调用方。
     """
     try:
         if math.isnan(obj) or math.isinf(obj):
@@ -278,7 +281,7 @@ def _normalize_completion_messages(req):
     if not msg[-1].get("id"):
         msg[-1]["id"] = get_uuid()
 
-    # till now, message and msg are sharing the same copy
+    # 到这里为止，`messages` 和 `msg` 仍共享同一份底层对象。
     return (messages, msg), None
 
 
@@ -332,7 +335,7 @@ async def _validate_rerank_id(rerank_id, tenant_id):
 #         if parameter.get("optional"):
 #             continue
 #         if prompt_config.get("system", "").find("{%s}" % parameter["key"]) < 0:
-#             return f"Parameter '{parameter['key']}' is not used"
+#             return f"参数 '{parameter['key']}' 未被使用"
 #     return None
 
 
@@ -384,11 +387,11 @@ async def create():
         if not ok:
             return get_data_error_result(message="Tenant not found!")
 
-        # Validate tenant_id should not be provided
+        # 校验请求中不应提供 tenant_id
         if req.get("tenant_id"):
             return get_data_error_result(message="`tenant_id` must not be provided.")
 
-        # Validate name
+        # 校验名称
         name, err = _validate_name(req.get("name"), required=True)
         if err:
             return get_data_error_result(message=err)
@@ -743,7 +746,7 @@ async def bulk_delete_chats():
             if not ids:
                 return get_json_result(data={})
         else:
-            # keep backward compatibility, DELETE with chat_id in request body
+            # 为保持向后兼容，仍支持在请求体中通过 chat_id 执行 DELETE
             chat_id = req.get("chat_id")
             if chat_id:
                 try:
@@ -781,7 +784,7 @@ async def bulk_delete_chats():
 @manager.route("/chats/<chat_id>/sessions", methods=["POST"])  # noqa: F821
 @login_required
 async def create_session(chat_id):
-    """Create a new conversation session for the given chat, owned by the authenticated user."""
+    """为指定聊天助手创建一个新的对话会话，归当前已认证用户所有。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
     try:
@@ -1193,7 +1196,7 @@ async def recommendation():
 @manager.route("/chat/completions", methods=["POST"])  # noqa: F821
 @login_required
 async def session_completion(chat_id_in_arg=""):
-    """Handle chat completion requests, streaming or non-streaming, scoped to the authenticated user."""
+    """处理聊天补全请求，支持流式或非流式，并且作用域限定为当前已认证用户。"""
     req = await get_request_json()
     normalized, error = _normalize_completion_messages(req)
     if error:
@@ -1281,20 +1284,20 @@ async def session_completion(chat_id_in_arg=""):
         stream_mode = req.pop("stream", True)
 
         def _format_answer(ans):
-            """Wrap a raw answer dict with session and chat identifiers."""
+            """给原始回答字典补上会话与聊天标识。"""
             formatted = structure_answer(conv, ans, message_id, session_id)
             if chat_id:
                 formatted["chat_id"] = chat_id
             return formatted
 
         async def stream():
-            """Yield SSE-formatted chunks from the async chat generator."""
+            """从异步聊天生成器中逐段产出 SSE 格式的数据块。"""
             nonlocal dia, msg, req, conv
             try:
                 if legacy:
-                    # v0.23.0-style streaming: emit accumulated answer text and
-                    # reconstruct raw <think>...</think> markers from the newer
-                    # start_to_think/end_to_think events.
+                    # 兼容 v0.23.0 风格的流式输出：发送累计答案文本，
+                    # 并根据新的 start_to_think/end_to_think 事件
+                    # 还原原始的 <think>...</think> 标记。
                     legacy_answer = ""
                     final_answer = None
                     async for ans in rag_agent(dia, msg, True, session_id=session_id, **req):

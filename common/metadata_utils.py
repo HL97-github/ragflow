@@ -13,6 +13,29 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+元数据过滤与 Schema 工具（手工过滤、自动过滤、结构规范化）
+================================================================================
+
+【这个文件是干什么的？】
+  负责把元数据过滤条件转换成内部格式、在内存中执行过滤、调用 LLM 自动生成过滤条件，
+  并提供 metadata schema 的构造与规范化能力。
+
+【在项目中的角色】
+  - 是“按文档元数据筛选 doc_ids”这条链路的公共入口。
+  - 既支持纯 Python 内存过滤，也支持在有 `kb_ids` 时尝试把条件下推到 ES/Infinity。
+
+【几个初学者需要知道的概念】
+  - metadata filter 可以来自手动配置，也可以让 LLM 根据问题自动生成。
+  - “下推”能提升性能，但不是所有条件都能安全翻译到底层引擎，因此保留内存回退路径。
+  - JSON Schema 用来描述“一个对象应该有哪些字段、字段类型是什么”。
+
+【谁调用它？】
+  - 检索层、问答链路、需要根据元数据筛文档的知识库查询流程。
+================================================================================
+"""
+
 import ast
 import logging
 from typing import Any, Callable, Dict
@@ -21,6 +44,7 @@ import json_repair
 
 
 def convert_conditions(metadata_condition):
+    """把前端 / LLM 产出的条件格式转换成内部统一的 `{op,key,value}` 结构。"""
     if metadata_condition is None:
         metadata_condition = {}
     op_mapping = {"is": "=", "not is": "≠", ">=": "≥", "<=": "≤", "!=": "≠"}
@@ -28,6 +52,12 @@ def convert_conditions(metadata_condition):
 
 
 def meta_filter(metas: dict, filters: list[dict], logic: str = "and"):
+    """
+    在 Python 内存里执行元数据过滤，返回匹配到的 doc_id 列表。
+
+    `metas` 的结构通常是：
+    `metadata_key -> {metadata_value -> [doc_id, ...]}`
+    """
     doc_ids = None
 
     def normalize_string_values(value):
@@ -41,26 +71,25 @@ def meta_filter(metas: dict, filters: list[dict], logic: str = "and"):
         ids = []
         for input, docids in v2docs.items():
             if operator in ["=", "≠", ">", "<", "≥", "≤"]:
-                # Check if input is in YYYY-MM-DD date format
+                # 先判断是否是 YYYY-MM-DD 日期格式，以便走日期比较分支。
                 input_str = str(input).strip()
                 value_str = str(value).strip()
 
-                # Strict date format detection: YYYY-MM-DD (must be 10 chars with correct format)
+                # 严格识别日期格式：YYYY-MM-DD。
                 is_input_date = len(input_str) == 10 and input_str[4] == "-" and input_str[7] == "-" and input_str[:4].isdigit() and input_str[5:7].isdigit() and input_str[8:10].isdigit()
 
                 is_value_date = len(value_str) == 10 and value_str[4] == "-" and value_str[7] == "-" and value_str[:4].isdigit() and value_str[5:7].isdigit() and value_str[8:10].isdigit()
 
                 if is_value_date:
-                    # Query value is in date format
+                    # 查询值是日期：只有数据本身也是日期格式时才做比较。
                     if is_input_date:
-                        # Data is also in date format: perform date comparison
                         input = input_str
                         value = value_str
                     else:
-                        # Data is not in date format: skip this record (no match)
+                        # 数据不是日期格式：这条记录直接视为不匹配。
                         continue
                 else:
-                    # Query value is not in date format: use original logic
+                    # 查询值不是日期：沿用原先的 literal_eval 比较逻辑。
                     try:
                         if isinstance(input, list):
                             input = input[0]
@@ -69,13 +98,13 @@ def meta_filter(metas: dict, filters: list[dict], logic: str = "and"):
                     except Exception:
                         pass
 
-                    # Convert strings to lowercase
+                    # 字符串比较统一转小写，减少大小写差异带来的影响。
                     if isinstance(input, str):
                         input = input.lower()
                     if isinstance(value, str):
                         value = value.lower()
             else:
-                # Non-comparison operators: maintain original logic
+                # 非比较类运算符沿用原先逻辑，对字符串 / 列表统一做小写规范化。
                 input = normalize_string_values(input)
                 value = normalize_string_values(value)
 
@@ -119,7 +148,7 @@ def meta_filter(metas: dict, filters: list[dict], logic: str = "and"):
     for f in filters:
         k = f["key"]
         if k not in metas:
-            # Key not found in metas: treat as no match
+            # 指定 key 根本不存在时，直接视为不匹配。
             ids = []
         else:
             v2docs = metas[k]
@@ -149,31 +178,17 @@ async def apply_meta_data_filter(
     metas_loader: Callable[[], dict] | None = None,
 ) -> list[str] | None:
     """
-    Apply metadata filtering rules and return the filtered doc_ids.
+    应用元数据过滤规则，并返回过滤后的 `doc_ids`。
 
-    meta_data_filter supports three modes:
-    - auto: generate filter conditions via LLM (gen_meta_filter)
-    - semi_auto: generate conditions using selected metadata keys only
-    - manual: directly filter based on provided conditions
+    `meta_data_filter` 支持三种模式：
+    - `auto`：通过 LLM 自动生成过滤条件
+    - `semi_auto`：仅围绕指定 metadata key 生成条件
+    - `manual`：直接使用给定条件过滤
 
-    When ``kb_ids`` is supplied, metadata filters are pushed down to the doc metadata
-    index (ES/Infinity) via ``DocMetadataService.filter_doc_ids_by_metadata`` instead
-    of being evaluated in Python over ``metas``. The in-memory ``meta_filter`` path
-    remains the fallback so callers without a KB scope, or backends without push-down
-    support, behave exactly as before.
-
-    ``metas`` may be supplied eagerly or via ``metas_loader``. The loader is
-    only invoked when the metadata dict is actually needed — i.e. for the LLM
-    context in ``auto`` / ``semi_auto`` modes, or as the in-memory fallback
-    when push-down can't service a request. ``manual`` mode that lands on the
-    push-down path therefore skips the expensive
-    ``get_flatted_meta_by_kbs`` round-trip entirely.
-
-    Returns:
-        list of doc_ids, ["-999"] when manual filters yield no result, or None
-        when auto/semi_auto filters return empty.
+    当提供了 `kb_ids` 时，会优先尝试把过滤条件下推到 ES / Infinity，
+    而不是在 Python 里遍历整份 `metas`。
     """
-    from rag.prompts.generator import gen_meta_filter  # move from the top of the file to avoid circular import
+    from rag.prompts.generator import gen_meta_filter  # 挪到函数内，避免循环导入
 
     doc_ids = list(base_doc_ids) if base_doc_ids else []
 
@@ -182,9 +197,7 @@ async def apply_meta_data_filter(
 
     method = meta_data_filter.get("method")
 
-    # Memoised metadata loader. ``_get_metas`` materialises the dict at most
-    # once per call; downstream branches that never reach an in-memory eval
-    # leave the loader untouched.
+    # 懒加载元数据：只有真正需要内存过滤或给 LLM 提供上下文时才取值。
     cached_metas: dict | None = metas
 
     def _get_metas() -> dict:
@@ -194,7 +207,7 @@ async def apply_meta_data_filter(
         return cached_metas
 
     def _run_metadata_filter(conditions: list[dict], logic: str) -> list[str]:
-        """Run conditions through ES/Infinity push-down when possible, in-memory otherwise."""
+        """优先尝试 ES / Infinity 下推；不行时回退到内存过滤。"""
         if conditions and kb_ids:
             try:
                 from api.db.services.doc_metadata_service import DocMetadataService
@@ -206,7 +219,7 @@ async def apply_meta_data_filter(
             except Exception as e:
                 logging.error(f"Metadata filter push down errored: {e}")
 
-        # In-memory fallback
+        # 下推失败或不适用时，回退到内存过滤。
         logging.debug("Metadata filter falls back to in-memory filter")
         return meta_filter(_get_metas(), conditions, logic)
 
@@ -256,11 +269,10 @@ def _try_meta_pushdown(
     conditions: list[dict],
     logic: str,
 ) -> list[str] | None:
-    """Attempt the ES push-down path; return ``None`` to fall back in-memory.
+    """
+    尝试走 ES 下推路径；若不适用则返回 `None`，让调用方回退到内存过滤。
 
-    Lazy-imports ``DocMetadataService`` so this module stays usable in
-    environments where the API/db layer hasn't been wired up (e.g. unit tests
-    that exercise ``meta_filter`` directly).
+    这里对 `DocMetadataService` 做懒导入，保证本模块在未完整接入 API / DB 层的测试环境里也可单独使用。
     """
     try:
         from api.db.services.doc_metadata_service import DocMetadataService
@@ -275,6 +287,7 @@ def _try_meta_pushdown(
 
 
 def dedupe_list(values: list) -> list:
+    """按字符串形式去重，并保留原有顺序。"""
     seen = set()
     deduped = []
     for item in values:
@@ -287,6 +300,13 @@ def dedupe_list(values: list) -> list:
 
 
 def update_metadata_to(metadata, meta):
+    """
+    把新的元数据合并进已有 metadata 结构中。
+
+    - 支持 `meta` 是字符串（尝试修复并解析 JSON）
+    - 只接受字符串或字符串列表作为值
+    - 对列表值做去重
+    """
     if not meta:
         return metadata
     if isinstance(meta, str):
@@ -322,6 +342,7 @@ def update_metadata_to(metadata, meta):
 
 
 def metadata_schema(metadata: dict | list | None) -> Dict[str, Any]:
+    """把 metadata 描述列表转换成 JSON Schema 的 `properties` 结构。"""
     if not metadata:
         return {}
     properties = {}
@@ -348,6 +369,7 @@ def metadata_schema(metadata: dict | list | None) -> Dict[str, Any]:
 
 
 def _is_json_schema(obj: dict) -> bool:
+    """粗略判断对象是否已经是 JSON Schema 结构。"""
     if not isinstance(obj, dict):
         return False
     if "$schema" in obj:
@@ -356,6 +378,7 @@ def _is_json_schema(obj: dict) -> bool:
 
 
 def _is_metadata_list(obj: list) -> bool:
+    """判断对象是否像 metadata 描述列表。"""
     if not isinstance(obj, list) or not obj:
         return False
     for item in obj:
@@ -374,6 +397,7 @@ def _is_metadata_list(obj: list) -> bool:
 
 
 def turn2jsonschema(obj: dict | list) -> Dict[str, Any]:
+    """把 JSON Schema 或 metadata 描述列表统一转换成标准 JSON Schema。"""
     if isinstance(obj, dict) and _is_json_schema(obj):
         return obj
     if isinstance(obj, list) and _is_metadata_list(obj):

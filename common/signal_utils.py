@@ -14,16 +14,39 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+信号调试工具（tracemalloc 快照开关）
+================================================================================
+
+【这个文件是干什么的？】
+  提供两个信号处理函数，用于启动 `tracemalloc` 并导出内存快照，或停止内存跟踪。
+
+【在项目中的角色】
+  - 主要服务于线上 / 本地排查内存问题。
+  - 收到特定信号后，进程可以在不中断主业务的前提下输出一份内存分析快照。
+
+【几个初学者需要知道的概念】
+  - `tracemalloc` 是 Python 标准库里的内存分配跟踪工具。
+  - “快照”会把当前内存分配信息写到文件，后续可离线分析。
+  - Windows 和类 Unix 平台的 RSS 读取方式不同，所以这里做了分支处理。
+
+【谁调用它？】
+  - 进程启动时绑定信号的调试逻辑，以及排查内存上涨问题的运维流程。
+================================================================================
+"""
+
+import logging
 import os
 import sys
-from datetime import datetime
-import logging
 import tracemalloc
+from datetime import datetime
+
 from common.log_utils import get_project_base_directory
 
 
-# SIGUSR1 handler: start tracemalloc and take snapshot
 def start_tracemalloc_and_snapshot(signum, frame):
+    """启动 `tracemalloc`（若尚未启动），并立即导出一份快照文件。"""
     if not tracemalloc.is_tracing():
         logging.info("start tracemalloc")
         tracemalloc.start()
@@ -49,8 +72,8 @@ def start_tracemalloc_and_snapshot(signum, frame):
     logging.info(f"taken snapshot {snapshot_file}. max RSS={max_rss / 1000:.2f} MB, current memory usage: {current / 10**6:.2f} MB, Peak memory usage: {peak / 10**6:.2f} MB")
 
 
-# SIGUSR2 handler: stop tracemalloc
 def stop_tracemalloc(signum, frame):
+    """停止 `tracemalloc` 跟踪。"""
     if tracemalloc.is_tracing():
         logging.info("stop tracemalloc")
         tracemalloc.stop()

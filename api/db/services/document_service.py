@@ -281,17 +281,17 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_parsing_status_by_kb_ids(cls, kb_ids: list[str]) -> dict[str, dict[str, int]]:
-        """Return aggregated document parsing status counts grouped by dataset (kb_id).
+        """按数据集（kb_id）聚合文档解析状态计数。
 
-        For each kb_id, counts documents in each run-status bucket:
-            - unstart_count  (run == "0")
-            - running_count   (run == "1")
-            - cancel_count    (run == "2")
-            - done_count      (run == "3")
-            - fail_count      (run == "4")
+        对每个 `kb_id`，统计各运行状态桶中的文档数量：
+            - `unstart_count`（`run == "0"`）
+            - `running_count`（`run == "1"`）
+            - `cancel_count`（`run == "2"`）
+            - `done_count`（`run == "3"`）
+            - `fail_count`（`run == "4"`）
 
-        Returns a dict keyed by kb_id, e.g.
-            {"kb-abc": {"unstart_count": 10, "running_count": 2, ...}, ...}
+        返回值是一个以 `kb_id` 为键的字典，例如：
+            `{"kb-abc": {"unstart_count": 10, "running_count": 2, ...}, ...}`
         """
         if not kb_ids:
             return {}
@@ -367,7 +367,7 @@ class DocumentService(CommonService):
         fields = [cls.model.id, cls.model.kb_id]
         docs = cls.model.select(*fields).where(cls.model.kb_id.in_(kb_ids))
         docs.order_by(cls.model.create_time.asc())
-        # maybe cause slow query by deep paginate, optimize later
+        # 深分页可能较慢，后续再优化
         offset, limit = 0, 100
         res = []
         while True:
@@ -407,15 +407,15 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_id_content_hash_map_by_kb_and_source_type(cls, kb_id, source_type, page_size=500):
-        """Return {doc_id: content_hash} for the connector's existing docs.
+        """返回连接器现有文档的 {doc_id: content_hash} 映射。
 
-        Used by the fingerprint-bypass path to decide which keys can skip a
-        re-fetch -- if the connector's listing fingerprint equals content_hash,
-        the body hasn't changed since the last sync.
+        供“指纹绕过”路径使用，用来判断哪些键可以跳过重新抓取:
+        如果连接器列表里的 fingerprint 与 `content_hash` 一致，
+        说明自上次同步以来正文没有变化。
 
-        Ordered by create_time so LIMIT/OFFSET pagination is stable under
-        concurrent writes; without this, page boundaries can drop or duplicate
-        rows and the resulting map would silently miss entries.
+        这里按 `create_time` 排序，确保在并发写入场景下，
+        `LIMIT/OFFSET` 分页仍然稳定；否则分页边界可能发生丢行或重行，
+        最终得到的映射会静默漏项。
         """
         fields = [cls.model.id, cls.model.content_hash]
         docs = (
@@ -444,7 +444,7 @@ class DocumentService(CommonService):
         fields = [cls.model.id, cls.model.kb_id, cls.model.token_num, cls.model.chunk_num, Knowledgebase.tenant_id]
         docs = cls.model.select(*fields).join(Knowledgebase, on=(Knowledgebase.id == cls.model.kb_id)).where(cls.model.created_by == creator_id)
         docs.order_by(cls.model.create_time.asc())
-        # maybe cause slow query by deep paginate, optimize later
+        # 深分页可能较慢，后续再优化
         offset, limit = 0, 100
         res = []
         while True:
@@ -478,27 +478,27 @@ class DocumentService(CommonService):
         chunk_index_name = search.index_name(tenant_id)
         chunk_index_exists = settings.docStoreConn.index_exist(chunk_index_name, doc.kb_id)
 
-        # Cancel all running tasks first using preset function in task_service.py --- set cancel flag in Redis
+        # 先调用 task_service.py 中的预设函数取消所有运行中的任务，并在 Redis 中打取消标记
         try:
             cancel_all_task_of(doc.id)
             logging.info(f"Cancelled all tasks for document {doc.id}")
         except Exception as e:
             logging.warning(f"Failed to cancel tasks for document {doc.id}: {e}")
 
-        # Delete tasks from database
+        # 从数据库删除任务
         try:
             TaskService.filter_delete([Task.doc_id == doc.id])
         except Exception as e:
             logging.warning(f"Failed to delete tasks for document {doc.id}: {e}")
 
-        # Delete chunk images (non-critical, log and continue)
+        # 删除 chunk 图片（非关键路径，记录日志后继续）
         try:
             if chunk_index_exists:
                 cls.delete_chunk_images(doc, tenant_id)
         except Exception as e:
             logging.warning(f"Failed to delete chunk images for document {doc.id}: {e}")
 
-        # Delete thumbnail (non-critical, log and continue)
+        # 删除缩略图（非关键路径，记录日志后继续）
         try:
             if doc.thumbnail and not doc.thumbnail.startswith(IMG_BASE64_PREFIX):
                 if settings.STORAGE_IMPL.obj_exist(doc.kb_id, doc.thumbnail):
@@ -506,15 +506,15 @@ class DocumentService(CommonService):
         except Exception as e:
             logging.warning(f"Failed to delete thumbnail for document {doc.id}: {e}")
 
-        # Delete chunks from doc store - this is critical, log errors
+        # 从文档存储中删除 chunks：这是关键步骤，需要记录错误
         try:
             settings.docStoreConn.delete({"doc_id": doc.id}, chunk_index_name, doc.kb_id)
         except Exception as e:
             logging.error(f"Failed to delete chunks from doc store for document {doc.id}: {e}")
 
-        # Prune this doc's line from the KB's tree-kind navigation
-        # markdown (best-effort — the markdown is a downstream artifact,
-        # and failure here must not block the document delete).
+        # 从知识库树状导航 Markdown 中裁剪掉该文档对应的条目
+        # 这是尽力而为的操作：该 Markdown 属于下游产物，
+        # 即使失败也不能阻塞文档删除。
         try:
             from rag.advanced_rag.knowlege_compile.dataset_nav import (
                 remove_dataset_nav_doc_sync,
@@ -526,13 +526,13 @@ class DocumentService(CommonService):
                 f"Failed to prune dataset_nav for document {doc.id}: {e}",
             )
 
-        # Delete document metadata (non-critical, log and continue)
+        # 删除文档元数据（非关键路径，记录日志后继续）
         try:
             DocMetadataService.delete_document_metadata(doc.id, doc.kb_id, tenant_id)
         except Exception as e:
             logging.warning(f"Failed to delete metadata for document {doc.id}: {e}")
 
-        # Cleanup knowledge graph references (non-critical, log and continue)
+        # 清理知识图谱引用（非关键路径，记录日志后继续）
         try:
             if chunk_index_exists:
                 graph_source = settings.docStoreConn.get_fields(
@@ -624,14 +624,14 @@ class DocumentService(CommonService):
                 | (cls.model.id.in_(unfinished_task_query))
                 | ((cls.model.progress == -1) & (cls.model.run == TaskStatus.FAIL.value) & (cls.model.id.in_(docs_with_non_failed_tasks)))
             ),
-        )  # including GraphRAG/RAPTOR/Mindmap; re-sync failed docs
+        )  # 包括 GraphRAG/RAPTOR/Mindmap；重新同步失败文档
         return list(docs.dicts())
 
     # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def increment_chunk_num(cls, doc_id, kb_id, token_num, chunk_num, duration):
-        """Atomically add chunk/token counters on the document and its knowledge base."""
+        """以原子方式增加文档及其知识库上的 chunk/token 计数。"""
         with DB.atomic():
             num = (
                 cls.model.update(
@@ -676,7 +676,7 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def decrement_chunk_num(cls, doc_id, kb_id, token_num, chunk_num, duration):
-        """Atomically subtract chunk/token counters on the document and its knowledge base."""
+        """以原子方式减少文档及其知识库上的 chunk/token 计数。"""
         with DB.atomic():
             num = (
                 cls.model.update(
@@ -714,10 +714,10 @@ class DocumentService(CommonService):
     @retry_deadlock_operation()
     @DB.connection_context()
     def delete_document_and_update_kb_counts(cls, doc_id) -> bool:
-        """Atomically delete the document row and update KB counters.
+        """以原子方式删除文档记录，并同步更新知识库计数。
 
-        Returns True if the document was deleted by this call, False if it was
-        already deleted by a concurrent request (idempotent).
+        若文档由本次调用删除，则返回 `True`；若它已被并发请求提前删除，
+        则返回 `False`（保持幂等）。
         """
         with DB.atomic():
             doc = (
@@ -747,7 +747,7 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def clear_chunk_num(cls, doc_id):
-        """Deprecated: use delete_document_and_update_kb_counts instead."""
+        """已废弃：请改用 delete_document_and_update_kb_counts。"""
         doc = cls.model.get_by_id(doc_id)
         assert doc, "Can't find document in database."
 
@@ -952,7 +952,7 @@ class DocumentService(CommonService):
         if not keep_progress:
             info["progress"] = random.random() * 1 / 100.0
             info["run"] = TaskStatus.RUNNING.value
-            # keep the doc in DONE state when keep_progress=True for GraphRAG, RAPTOR and Mindmap tasks
+            # 对 GraphRAG、RAPTOR 和 Mindmap 任务，当 keep_progress=True 时保持文档处于 DONE 状态
 
         cls.model.update(info).where((cls.model.id == doc_id) & ((cls.model.run.is_null(True)) | (cls.model.run != TaskStatus.CANCEL.value))).execute()
 
@@ -990,15 +990,15 @@ class DocumentService(CommonService):
                 finished = True
                 bad = 0
                 e, doc = DocumentService.get_by_id(d["id"])
-                status = doc.run  # TaskStatus.RUNNING.value
+                status = doc.run  # 通常为 TaskStatus.RUNNING.value
                 if status == TaskStatus.CANCEL.value:
                     continue
                 doc_progress = doc.progress if doc and doc.progress else 0.0
                 special_task_running = False
                 priority = 0
-                # Count this document's own not-yet-started tasks per priority so
-                # they can be excluded from the "tasks ahead in the queue" figure
-                # for the matching priority queue.
+                # 按优先级统计该文档自身尚未开始的任务数，
+                # 以便把它们从“队列前方待处理任务数”里扣除
+                # （仅针对对应优先级队列）。
                 own_queued_by_priority = {}
                 for t in tsks:
                     task_type = (t.task_type or "").lower()
@@ -1024,13 +1024,13 @@ class DocumentService(CommonService):
                 elif not finished:
                     status = TaskStatus.RUNNING.value
 
-                # only for special task and parsed docs and unfinished
+                # 仅对特殊任务、已解析文档且尚未完成的场景生效
                 freeze_progress = special_task_running and doc_progress >= 1 and not finished
                 msg = "\n".join(sorted(msg))
                 begin_at = d.get("process_begin_at")
                 if not begin_at:
                     begin_at = datetime.now()
-                    # fallback
+                    # 兜底处理
                     cls.update_by_id(d["id"], {"process_begin_at": begin_at})
 
                 info = {"process_duration": max(datetime.timestamp(datetime.now()) - begin_at.timestamp(), 0), "run": status}
@@ -1039,9 +1039,9 @@ class DocumentService(CommonService):
                 if msg:
                     info["progress_msg"] = msg
                     if msg.endswith("created task graphrag") or msg.endswith("created task raptor") or msg.endswith("created task mindmap"):
-                        # Exclude this document's own queued tasks in the same
-                        # priority queue: they are not "ahead" of itself, they
-                        # ARE the work being waited on.
+                        # 排除该文档自己在同一优先级队列中的排队任务：
+                        # 它们并不在“它自己前面”，
+                        # 而正是它正在等待被执行的工作。
                         queue_ahead = max(0, get_queue_length(priority) - own_queued_by_priority.get(priority, 0))
                         info["progress_msg"] += "\n%d tasks are ahead in the queue..." % queue_ahead
                 else:
@@ -1085,17 +1085,17 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def knowledgebase_basic_info(cls, kb_id: str) -> dict[str, int]:
-        # cancelled: run == "2"
+        # 已取消：run == "2"
         cancelled = cls.model.select(fn.COUNT(1)).where((cls.model.kb_id == kb_id) & (cls.model.run == TaskStatus.CANCEL)).scalar()
         downloaded = cls.model.select(fn.COUNT(1)).where(cls.model.kb_id == kb_id, cls.model.source_type != "local").scalar()
 
         row = (
             cls.model.select(
-                # finished: progress == 1
+                # 已完成：progress == 1
                 fn.COALESCE(fn.SUM(Case(None, [(cls.model.progress == 1, 1)], 0)), 0).alias("finished"),
-                # failed: progress == -1
+                # 失败：progress == -1
                 fn.COALESCE(fn.SUM(Case(None, [(cls.model.progress == -1, 1)], 0)), 0).alias("failed"),
-                # processing: 0 <= progress < 1
+                # 处理中：0 <= progress < 1
                 fn.COALESCE(
                     fn.SUM(
                         Case(
@@ -1142,8 +1142,8 @@ class DocumentService(CommonService):
 
 def queue_raptor_o_graphrag_tasks(sample_doc, ty, priority, fake_doc_id="", doc_ids=None):
     """
-    You can provide a fake_doc_id to bypass the restriction of tasks at the knowledgebase level.
-    Optionally, specify a list of doc_ids to determine which documents participate in the task.
+    可以传入 `fake_doc_id`，以绕过知识库级别的任务限制。
+    也可以额外指定 `doc_ids` 列表，用于限定哪些文档参与该任务。
     """
     if doc_ids is None:
         doc_ids = []
@@ -1179,18 +1179,17 @@ def queue_raptor_o_graphrag_tasks(sample_doc, ty, priority, fake_doc_id="", doc_
 
 
 def queue_per_doc_raptor_task(doc, priority):
-    """Queue a doc-scoped RAPTOR task.
+    """为单文档入队一个 RAPTOR 任务。
 
-    Distinct from :func:`queue_raptor_o_graphrag_tasks` (which is KB-scoped
-    and uses ``GRAPH_RAPTOR_FAKE_DOC_ID`` as the task's ``doc_id`` so it
-    fans out across the dataset). Here the task's ``doc_id`` is the real
-    document id, so ``TaskHandler._run_raptor`` runs only on this doc's
-    chunks and the RAPTOR summaries it produces are scoped to this doc.
+    这与 :func:`queue_raptor_o_graphrag_tasks` 不同：后者是知识库级任务，
+    会把 ``GRAPH_RAPTOR_FAKE_DOC_ID`` 作为任务的 `doc_id`，从而把执行范围
+    扩散到整个数据集。这里的任务 `doc_id` 是真实文档 ID，因此
+    ``TaskHandler._run_raptor`` 只会处理当前文档的 chunks，生成的 RAPTOR
+    摘要也只属于该文档。
 
-    Triggered automatically at the tail of standard chunking when the
-    doc's ``parser_config["raptor"]["use_raptor"]`` is true. No
-    cross-task dedup — within one chunking-task execution this helper is
-    called at most once, which is the only invariant the caller needs.
+    当普通切块流程收尾时，如果文档的 ``parser_config["raptor"]["use_raptor"]``
+    为 true，就会自动触发这里。它不做跨任务去重；在一次切块任务执行过程里，
+    该辅助函数最多只会被调用一次，这也是调用方唯一需要依赖的约束。
     """
     chunking_config = DocumentService.get_chunking_config(doc["id"])
     hasher = xxhash.xxh64()
@@ -1212,9 +1211,9 @@ def queue_per_doc_raptor_task(doc, priority):
     task["digest"] = hasher.hexdigest()
     bulk_insert_into_db(Task, [task], True)
 
-    # Redis message carries ``doc_ids`` for downstream consumers
-    # (TaskHandler._run_raptor reads it). Identical to the fake-doc
-    # path's convention so we don't have to special-case the executor.
+    # Redis 消息里携带 ``doc_ids``，供下游消费者使用
+    # （TaskHandler._run_raptor 会读取它）。这与 fake-doc
+    # 路径的约定保持一致，因此无需为执行器单独特判。
     task["doc_ids"] = [doc["id"]]
     assert REDIS_CONN.queue_product(
         settings.get_svr_queue_name(priority, "raptor"),
@@ -1223,30 +1222,32 @@ def queue_per_doc_raptor_task(doc, priority):
     return task["id"]
 
 
-# Short-lived per-priority cache for the genuine queued-task backlog so the
-# per-document progress sync does not issue a COUNT query for every document
-# each cycle. Keyed by priority (None means "all priorities").
+# 按优先级缓存真实排队任务积压量，缓存生命周期较短，避免
+# 每轮逐文档进度同步时都为每个文档额外发起一次 COUNT 查询
+# 。缓存以 priority 为键（None 表示“所有优先级”）。
 _PENDING_TASK_COUNT_CACHE = {}
 _PENDING_TASK_COUNT_TTL_SECONDS = 3.0
 
 
 def get_pending_task_count(priority=None):
-    """Count tasks that are genuinely still waiting to be processed.
+    """统计真正仍在等待处理的任务数。
 
-    A task counts as "waiting" when it has not started yet (progress == 0) and
-    its document is neither cancelled nor failed. We deliberately do NOT require
-    the document to be RUNNING with progress in [0, 1): special tasks (graphrag/
-    raptor/mindmap) are queued via ``begin2parse(keep_progress=True)`` while the
-    document's own progress may already be 1, so requiring RUNNING/progress<1
-    would undercount them and wrongly drop the cap to 0 while Redis lag is still
-    non-zero. Only cancelled documents (run == CANCEL) and failed ones
-    (progress < 0) are excluded, plus soft-deleted (invalid) documents.
+    当任务尚未开始（`progress == 0`），且其所属文档既未取消也未失败时，
+    就算作“仍在等待处理”。
 
-    When ``priority`` is given, only tasks queued at that priority are counted,
-    so the figure stays consistent with the per-priority Redis queue it caps.
+    这里有意不要求文档必须处于 `RUNNING` 且 `progress` 位于 `[0, 1)`。
+    原因是 graphrag/raptor/mindmap 这类特殊任务会通过
+    ``begin2parse(keep_progress=True)`` 入队，而此时文档自身进度可能已经是 1。
+    如果仍强依赖 `RUNNING/progress<1`，就会低估等待任务数，并在 Redis lag
+    仍然非零时错误地把上限压成 0。
 
-    Returns None when the count cannot be determined, so callers can fall back
-    to the raw Redis stream lag.
+    这里会排除已取消文档（`run == CANCEL`）、失败文档（`progress < 0`），
+    以及软删除（invalid）文档。
+
+    当传入 ``priority`` 时，只统计该优先级下排队的任务，从而与对应优先级的
+    Redis 队列保持一致。
+
+    若无法得出计数，则返回 `None`，以便调用方回退到原始 Redis stream lag。
     """
     now = monotonic()
     cached = _PENDING_TASK_COUNT_CACHE.get(priority)
@@ -1269,24 +1270,22 @@ def get_pending_task_count(priority=None):
 
 
 def get_queue_length(priority, suffix="common"):
-    """Return how many tasks are ahead in the processing queue.
+    """返回处理队列前方还有多少任务。
 
-    The Redis stream consumer-group ``lag`` counts every message that has not
-    yet been delivered to a task executor, including messages whose tasks were
-    already cancelled/stopped. Those messages only stop counting once an
-    executor happens to read them, so after a user stops parsing the lag can
-    stay inflated indefinitely and parsing appears to hang forever
-    ("N tasks are ahead in the queue...").
+    Redis stream consumer-group 的 ``lag`` 会统计所有尚未投递给 task executor
+    的消息，其中也包括那些已经被取消 / 停止的任务消息。这些消息只有在某个
+    executor 恰好读到它们之后才会不再计数，因此用户停止解析后，lag 可能长时间
+    虚高，让界面看起来像一直卡在
+    “前方还有 N 个任务排队中...”。
 
-    To keep the figure honest, the raw lag is capped by the number of tasks
-    that are genuinely still waiting in the database, which self-heals the
-    moment work is cancelled or completes.
+    为了让这个数字更可信，这里会用数据库中“真正还在等待”的任务数去限制原始 lag。
+    一旦任务被取消或完成，结果就会自行恢复正常。
     """
     group_info = REDIS_CONN.queue_info(settings.get_svr_queue_name(priority, suffix), SVR_CONSUMER_GROUP_NAME)
     lag = int(group_info.get("lag", 0) or 0) if group_info else 0
 
-    # Nothing queued in Redis: the answer is 0 regardless of the DB backlog, so
-    # short-circuit to avoid a COUNT/JOIN on every progress-sync cycle.
+    # 如果 Redis 中没有排队消息，则无论数据库里积压多少，结果都应为 0，因此
+    # 这里直接短路返回，避免每次进度同步都做 COUNT/JOIN。
     if lag <= 0:
         return 0
 

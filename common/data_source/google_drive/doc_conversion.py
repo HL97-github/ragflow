@@ -1,3 +1,24 @@
+"""
+================================================================================
+负责把 Google Drive 文件下载并转换成标准 `Document` / `SlimDocument` / section 结果。
+================================================================================
+
+【这个文件是干什么的？】
+  负责把 Google Drive 文件下载并转换成标准 `Document` / `SlimDocument` / section 结果。
+
+【在项目中的角色】
+  它承接 Google Drive Connector 抓取链路的后半段，把“找到的文件”真正转成可索引内容。
+
+【几个初学者需要知道的概念】
+  - Google 原生文档（Docs/Sheets/Slides）常需要先导出成其他格式。
+  - 图片、PDF、Office 文档、纯文本的处理路径并不相同。
+  - 下载失败、权限失败、文件过大等情况会被转换成 `ConnectorFailure` 或跳过。
+
+【谁调用它？】
+  Google Drive Connector，以及需要把 Drive 文件转成统一文档对象的流程。
+================================================================================
+"""
+
 import io
 import logging
 import mimetypes
@@ -18,7 +39,7 @@ from common.data_source.google_util.resource import GoogleDriveService, get_driv
 from common.data_source.models import ConnectorFailure, Document, DocumentFailure, ImageSection, SlimDocument, TextSection
 from common.data_source.utils import get_file_ext
 
-# Image types that should be excluded from processing
+# 应当从处理流程中排除的图片类型。
 EXCLUDED_IMAGE_TYPES = [
     "image/bmp",
     "image/tiff",
@@ -75,12 +96,12 @@ ACCEPTED_IMAGE_FILE_EXTENSIONS = [
 ALL_ACCEPTED_FILE_EXTENSIONS = ACCEPTED_PLAIN_TEXT_FILE_EXTENSIONS + ACCEPTED_DOCUMENT_FILE_EXTENSIONS + ACCEPTED_IMAGE_FILE_EXTENSIONS
 
 MAX_RETRIEVER_EMAILS = 20
-CHUNK_SIZE_BUFFER = 64  # extra bytes past the limit to read
-# This is not a standard valid Unicode char, it is used by the docs advanced API to
-# represent smart chips (elements like dates and doc links).
+CHUNK_SIZE_BUFFER = 64  # 允许在阈值之外额外多读一点，避免边界截断。
+# 这不是标准 Unicode 可见字符，而是 Docs 高级 API 用来表示 smart chip 的特殊字符。
+# 例如日期、文档链接等元素都会以它作为占位。
 SMART_CHIP_CHAR = "\ue907"
 WEB_VIEW_LINK_KEY = "webViewLink"
-# Fallback templates for generating web links when Drive omits webViewLink.
+# 当 Drive 没返回 `webViewLink` 时，用这些模板兜底生成链接。
 _FALLBACK_WEB_VIEW_LINK_TEMPLATES = {
     GDriveMimeType.DOC.value: "https://docs.google.com/document/d/{}/view",
     GDriveMimeType.SPREADSHEET.value: "https://docs.google.com/spreadsheets/d/{}/view",
@@ -90,7 +111,7 @@ _FALLBACK_WEB_VIEW_LINK_TEMPLATES = {
 
 class PermissionSyncContext(BaseModel):
     """
-    This is the information that is needed to sync permissions for a document.
+    这是同步文档权限所需的上下文信息。
     """
 
     primary_admin_email: str
@@ -115,12 +136,12 @@ def onyx_document_id_from_drive_file(file: GoogleDriveFileType) -> str:
             link,
         )
     parsed_url = urlparse(link)
-    parsed_url = parsed_url._replace(query="")  # remove query parameters
+    parsed_url = parsed_url._replace(query="")  # 去掉查询参数。
     spl_path = parsed_url.path.split("/")
     if spl_path and (spl_path[-1] in ["edit", "view", "preview"]):
         spl_path.pop()
         parsed_url = parsed_url._replace(path="/".join(spl_path))
-    # Remove query parameters and reconstruct URL
+    # 去掉查询参数后重新拼出 URL。
     return urlunparse(parsed_url)
 
 
@@ -133,38 +154,35 @@ def _find_nth(haystack: str, needle: str, n: int, start: int = 0) -> int:
 
 
 def align_basic_advanced(basic_sections: list[TextSection | ImageSection], adv_sections: list[TextSection]) -> list[TextSection | ImageSection]:
-    """Align the basic sections with the advanced sections.
-    In particular, the basic sections contain all content of the file,
-    including smart chips like dates and doc links. The advanced sections
-    are separated by section headers and contain header-based links that
-    improve user experience when they click on the source in the UI.
+    """对齐基础分段与高级分段结果。
+    基础分段包含文件的全部内容，包括日期、文档链接等 smart chip。
+    高级分段则会按标题切段，并带上基于标题的跳转链接，能提升 UI 中点击来源时的体验。
 
-    There are edge cases in text matching (i.e. the heading is a smart chip or
-    there is a smart chip in the doc with text containing the actual heading text)
-    that make the matching imperfect; this is hence done on a best-effort basis.
+    由于文本匹配存在一些边界情况（例如标题本身就是 smart chip，或 smart chip 文本中
+    恰好又包含真实标题内容），这里的对齐只能按“尽力而为”的策略处理。
     """
     if len(adv_sections) <= 1:
-        return basic_sections  # no benefit from aligning
+        return basic_sections  # 如果没有足够的高级分段，就没有必要对齐。
 
     basic_full_text = "".join([section.text for section in basic_sections if isinstance(section, TextSection)])
     new_sections: list[TextSection | ImageSection] = []
     heading_start = 0
     for adv_ind in range(1, len(adv_sections)):
         heading = adv_sections[adv_ind].text.split(HEADING_DELIMITER)[0]
-        # retrieve the longest part of the heading that is not a smart chip
+        # 取标题中最长的、不是 smart chip 的那部分文本作为匹配键。
         heading_key = max(heading.split(SMART_CHIP_CHAR), key=len).strip()
         if heading_key == "":
             logging.warning(f"Cannot match heading: {heading}, its link will come from the following section")
             continue
         heading_offset = heading.find(heading_key)
 
-        # count occurrences of heading str in previous section
+        # 统计该标题关键字在上一段中出现了多少次。
         heading_count = adv_sections[adv_ind - 1].text.count(heading_key)
 
         prev_start = heading_start
         heading_start = _find_nth(basic_full_text, heading_key, heading_count, start=prev_start) - heading_offset
         if heading_start < 0:
-            logging.warning(f"Heading key {heading_key} from heading {heading} not found in basic text")
+            logging.warning(f"无法在基础文本中找到标题 {heading} 对应的匹配键 {heading_key}")
             heading_start = prev_start
             continue
 
@@ -175,28 +193,28 @@ def align_basic_advanced(basic_sections: list[TextSection | ImageSection], adv_s
             )
         )
 
-    # handle last section
+    # 处理最后一个分段。
     new_sections.append(TextSection(link=adv_sections[-1].link, text=basic_full_text[heading_start:]))
     return new_sections
 
 
 def is_valid_image_type(mime_type: str) -> bool:
     """
-    Check if mime_type is a valid image type.
+    判断 `mime_type` 是否为受支持的图片类型。
 
     Args:
-        mime_type: The MIME type to check
+        mime_type: 待检查的 MIME type。
 
     Returns:
-        True if the MIME type is a valid image type, False otherwise
+        如果是有效图片类型则返回 True，否则返回 False。
     """
     return bool(mime_type) and mime_type.startswith("image/") and mime_type not in EXCLUDED_IMAGE_TYPES
 
 
 def is_gdrive_image_mime_type(mime_type: str) -> bool:
     """
-    Return True if the mime_type is a common image type in GDrive.
-    (e.g. 'image/png', 'image/jpeg')
+    判断该 `mime_type` 是否为 Google Drive 中常见的图片类型。
+    例如 `image/png`、`image/jpeg`。
     """
     return is_valid_image_type(mime_type)
 
@@ -261,10 +279,10 @@ def _download_file_blob(
 
 def download_request(service: GoogleDriveService, file_id: str, size_threshold: int) -> bytes:
     """
-    Download the file from Google Drive.
+    从 Google Drive 下载文件内容。
     """
-    # For other file types, download the file
-    # Use the correct API call for downloading files
+    # 其他类型文件走直接下载路径。
+    # 使用对应的下载 API。
     request = service.files().get_media(fileId=file_id)
     return _download_request(request, file_id, size_threshold)
 
@@ -292,24 +310,24 @@ def _download_and_extract_sections_basic(
     allow_images: bool,
     size_threshold: int,
 ) -> list[TextSection | ImageSection]:
-    """Extract text and images from a Google Drive file."""
+    """从 Google Drive 文件中提取文本和图片。"""
     file_id = file["id"]
     file_name = file["name"]
     mime_type = file["mimeType"]
     link = file.get(WEB_VIEW_LINK_KEY, "")
 
-    # For non-Google files, download the file
-    # Use the correct API call for downloading files
-    # lazy evaluation to only download the file if necessary
+    # 对非 Google 原生文件，直接下载原文件。
+    # 使用对应的下载 API。
+    # 使用惰性求值，只有在确实需要时才下载文件。
     def response_call() -> bytes:
         return download_request(service, file_id, size_threshold)
 
     if is_gdrive_image_mime_type(mime_type):
-        # Skip images if not explicitly enabled
+        # 如果没有显式允许图片处理，则直接跳过图片。
         if not allow_images:
             return []
 
-        # Store images for later processing
+        # 把图片保存下来，供后续处理。
         sections: list[TextSection | ImageSection] = []
 
         def store_image_and_create_section(**kwargs):
@@ -329,10 +347,10 @@ def _download_and_extract_sections_basic(
             logging.error(f"Failed to process image {file_name}: {e}")
         return sections
 
-    # For Google Docs, Sheets, and Slides, export as plain text
+    # 对 Google Docs / Sheets / Slides，先导出为纯文本。
     if mime_type in GOOGLE_MIME_TYPES_TO_EXPORT:
         export_mime_type = GOOGLE_MIME_TYPES_TO_EXPORT[mime_type]
-        # Use the correct API call for exporting files
+        # 使用正确的导出 API。
         request = service.files().export_media(fileId=file_id, mimeType=export_mime_type)
         response = _download_request(request, file_id, size_threshold)
         if not response:
@@ -342,7 +360,7 @@ def _download_and_extract_sections_basic(
         text = response.decode("utf-8")
         return [TextSection(link=link, text=text)]
 
-    # Process based on mime type
+    # 根据 MIME type 走不同处理路径。
     if mime_type == "text/plain":
         try:
             text = response_call().decode("utf-8")
@@ -383,7 +401,7 @@ def _download_and_extract_sections_basic(
         text, _pdf_meta, images = read_pdf_file(io.BytesIO(response_call()))
         pdf_sections: list[TextSection | ImageSection] = [TextSection(link=link, text=text)]
 
-        # Process embedded images in the PDF
+        # 处理 PDF 中嵌入的图片。
         try:
             for idx, (img_data, img_name) in enumerate(images):
                 section, embedded_id = store_image_and_create_section(
@@ -397,7 +415,7 @@ def _download_and_extract_sections_basic(
             logging.error(f"Failed to process PDF images in {file_name}: {e}")
         return pdf_sections
 
-    # Final attempt at extracting text
+    # 最后一次兜底尝试：尽量抽取文本。
     file_ext = get_file_ext(file.get("name", ""))
     if file_ext not in ALL_ACCEPTED_FILE_EXTENSIONS:
         logging.warning(f"Skipping file {file.get('name')} due to extension.")
@@ -421,12 +439,12 @@ def _convert_drive_item_to_document(
     size_threshold: int,
     retriever_email: str,
     file: GoogleDriveFileType,
-    # if not specified, we will not sync permissions
-    # will also be a no-op if EE is not enabled
+    # 如果未传入，则不执行权限同步。
+    # 即便传入，在未启用相关企业能力时也会退化为 no-op。
     permission_sync_context: PermissionSyncContext | None,
 ) -> Document | ConnectorFailure | None:
     """
-    Main entry point for converting a Google Drive file => Document object.
+    把 Google Drive 文件转换为 `Document` 对象的主入口。
     """
 
     def _get_drive_service() -> GoogleDriveService:
@@ -512,25 +530,24 @@ def convert_drive_item_to_document(
     creds: Any,
     allow_images: bool,
     size_threshold: int,
-    # if not specified, we will not sync permissions
-    # will also be a no-op if EE is not enabled
+    # 如果未传入，则不执行权限同步。
+    # 即便传入，在未启用相关企业能力时也会退化为 no-op。
     permission_sync_context: PermissionSyncContext | None,
     retriever_emails: list[str],
     file: GoogleDriveFileType,
 ) -> Document | ConnectorFailure | None:
     """
-    Attempt to convert a drive item to a document with each retriever email
-    in order. returns upon a successful retrieval or a non-403 error.
+    按顺序尝试多个检索邮箱，把 Drive 条目转换成文档。
+    一旦成功，或遇到非 403 错误，就立即返回。
 
-    We used to always get the user email from the file owners when available,
-    but this was causing issues with shared folders where the owner was not included in the service account
-    now we use the email of the account that successfully listed the file. There are cases where a
-    user that can list a file cannot download it, so we retry with file owners and admin email.
+    过去我们会优先使用文件 owner 的邮箱，但这在共享文件夹场景里容易出问题，
+    因为 owner 可能并不在 service account 的可代理范围内。
+    现在优先使用“成功列出该文件的账号邮箱”；如果列得出却下不来，再回退尝试 owner 和管理员邮箱。
     """
     first_error = None
     doc_or_failure = None
     retriever_emails = retriever_emails[:MAX_RETRIEVER_EMAILS]
-    # use seen instead of list(set()) to avoid re-ordering the retriever emails
+    # 使用 `seen` 去重，而不是 `list(set())`，避免打乱邮箱尝试顺序。
     seen = set()
     for retriever_email in retriever_emails:
         if retriever_email in seen:
@@ -545,9 +562,9 @@ def convert_drive_item_to_document(
             permission_sync_context,
         )
 
-        # There are a variety of permissions-based errors that occasionally occur
-        # when retrieving files. Often when these occur, there is another user
-        # that can successfully retrieve the file, so we try the next user.
+        # 下载文件时偶尔会遇到多种权限相关错误。
+        # 很多时候，换一个用户身份去拉同一个文件就能成功。
+        # 因此这里会继续尝试下一个候选邮箱。
         if doc_or_failure is None or isinstance(doc_or_failure, Document) or not (isinstance(doc_or_failure.exception, HttpError) and doc_or_failure.exception.status_code in [401, 403, 404]):
             return doc_or_failure
 
@@ -557,8 +574,8 @@ def convert_drive_item_to_document(
             first_error.failure_message += f"\n\n{doc_or_failure.failure_message}"
 
     if first_error and isinstance(first_error.exception, HttpError) and first_error.exception.status_code == 403:
-        # This SHOULD happen very rarely, and we don't want to break the indexing process when
-        # a high volume of 403s occurs early. We leave a verbose log to help investigate.
+        # 这类情况理论上应当非常少见，我们也不希望因为前期一波 403 就直接打断整个索引流程。
+        # 所以这里只打详细日志，方便后续排查。
         logging.error(
             f"Skipping file id: {file.get('id')} name: {file.get('name')} due to 403 error.Attempted to retrieve with {retriever_emails},got the following errors: {first_error.failure_message}"
         )
@@ -569,8 +586,8 @@ def convert_drive_item_to_document(
 def build_slim_document(
     creds: Any,
     file: GoogleDriveFileType,
-    # if not specified, we will not sync permissions
-    # will also be a no-op if EE is not enabled
+    # 如果未传入，则不执行权限同步。
+    # 即便传入，在未启用相关企业能力时也会退化为 no-op。
     permission_sync_context: PermissionSyncContext | None,
 ) -> SlimDocument | None:
     if file.get("mimeType") in [DRIVE_FOLDER_TYPE, DRIVE_SHORTCUT_TYPE]:

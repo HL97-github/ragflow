@@ -67,23 +67,23 @@ from common import settings
 class FileService(CommonService):
     """虚拟文件树、上传路径、文件夹操作。"""
 
-    # Service class for managing file operations and storage
+    # 管理文件操作与存储的服务类
     model = File
 
     @classmethod
     @DB.connection_context()
     def get_by_pf_id(cls, tenant_id, pf_id, page_number, items_per_page, orderby, desc, keywords):
-        # Get files by parent folder ID with pagination and filtering
-        # Args:
-        #     tenant_id: ID of the tenant
-        #     pf_id: Parent folder ID
-        #     page_number: Page number for pagination
-        #     items_per_page: Number of items per page
-        #     orderby: Field to order by
-        #     desc: Boolean indicating descending order
-        #     keywords: Search keywords
-        # Returns:
-        #     Tuple of (file_list, total_count)
+        # 按父文件夹 ID 获取文件，并支持分页与过滤
+        # 参数：
+        #     tenant_id: 租户 ID
+        #     pf_id: 父文件夹 ID
+        #     page_number: 分页页码
+        #     items_per_page: 每页数量
+        #     orderby: 排序字段
+        #     desc: 是否倒序
+        #     keywords: 搜索关键词
+        # 返回：
+        #     (file_list, total_count) 元组
         if keywords:
             files = cls.model.select().where((cls.model.tenant_id == tenant_id), (cls.model.parent_id == pf_id), (fn.LOWER(cls.model.name).contains(keywords.lower())), ~(cls.model.id == pf_id))
         else:
@@ -97,8 +97,8 @@ class FileService(CommonService):
         files = files.paginate(page_number, items_per_page)
 
         res_files = list(files.dicts())
-        # Deduplicate by file ID as a safety net against any leftover duplicate rows
-        # (e.g. duplicate 'skills' or '.knowledgebase' folders created by race conditions).
+        # 按文件 ID 去重，作为兜底，防止残留的重复记录
+        # （例如并发竞争导致重复创建的 `skills` 或 `.knowledgebase` 文件夹）。
         seen_ids = set()
         unique_files = []
         for file in res_files:
@@ -129,11 +129,11 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_kb_id_by_file_id(cls, file_id):
-        # Get dataset IDs associated with a file
-        # Args:
-        #     file_id: File ID
-        # Returns:
-        #     List of dictionaries containing dataset IDs and names
+        # 获取与文件关联的数据集 ID
+        # 参数：
+        #     file_id: 文件 ID
+        # 返回：
+        #     包含数据集 ID 与名称的字典列表
         kbs = (
             cls.model.select(*[Knowledgebase.id, Knowledgebase.name, File2Document.document_id])
             .join(File2Document, on=(File2Document.file_id == file_id))
@@ -151,12 +151,12 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_pf_id_name(cls, id, name):
-        # Get file by parent folder ID and name
-        # Args:
-        #     id: Parent folder ID
-        #     name: File name
-        # Returns:
-        #     File object or None if not found
+        # 根据父文件夹 ID 和名称获取文件
+        # 参数：
+        #     id: 父文件夹 ID
+        #     name: 文件名
+        # 返回：
+        #     文件对象；若不存在则返回 None
         file = cls.model.select().where((cls.model.parent_id == id) & (cls.model.name == name))
         if file.count():
             e, file = cls.get_by_id(file[0].id)
@@ -168,14 +168,14 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_id_list_by_id(cls, id, name, count, res):
-        # Recursively get list of file IDs by traversing folder structure
-        # Args:
-        #     id: Starting folder ID
-        #     name: List of folder names to traverse
-        #     count: Current depth in traversal
-        #     res: List to store results
-        # Returns:
-        #     List of file IDs
+        # 递归遍历文件夹结构，获取文件 ID 列表
+        # 参数：
+        #     id: 起始文件夹 ID
+        #     name: 要遍历的文件夹名列表
+        #     count: 当前遍历深度
+        #     res: 用于存放结果的列表
+        # 返回：
+        #     文件 ID 列表
         if count < len(name):
             file = cls.get_by_pf_id_name(id, name[count])
             if file:
@@ -189,12 +189,12 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_innermost_file_ids(cls, folder_id, result_ids):
-        # Get IDs of all files in the deepest level of folders
-        # Args:
-        #     folder_id: Starting folder ID
-        #     result_ids: List to store results
-        # Returns:
-        #     List of file IDs
+        # 获取文件夹树最内层所有文件的 ID
+        # 参数：
+        #     folder_id: 起始文件夹 ID
+        #     result_ids: 用于存放结果的列表
+        # 返回：
+        #     文件 ID 列表
         subfiles = cls.model.select().where((cls.model.parent_id == folder_id) & (cls.model.id != folder_id))
         for subfile in subfiles:
             if subfile.type == FileType.FOLDER.value:
@@ -223,16 +223,16 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def create_folder(cls, file, parent_id, name, count, tenant_id, created_by):
-        # Recursively create folder structure
-        # Args:
-        #     file: Current file object
-        #     parent_id: Parent folder ID
-        #     name: List of folder names to create
-        #     count: Current depth in creation
-        #     tenant_id: Tenant ID
-        #     created_by: Created by user ID
-        # Returns:
-        #     Created file object
+        # 递归创建文件夹结构
+        # 参数：
+        #     file: 当前文件对象
+        #     parent_id: 父文件夹 ID
+        #     name: 待创建的文件夹名称列表
+        #     count: 当前创建深度
+        #     tenant_id: 租户 ID
+        #     created_by: 创建者用户 ID
+        # 返回：
+        #     创建出的文件对象
         if count > len(name) - 2:
             return file
         else:
@@ -244,11 +244,11 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def is_parent_folder_exist(cls, parent_id):
-        # Check if parent folder exists
-        # Args:
-        #     parent_id: Parent folder ID
-        # Returns:
-        #     Boolean indicating if folder exists
+        # 检查父文件夹是否存在
+        # 参数：
+        #     parent_id: 父文件夹 ID
+        # 返回：
+        #     文件夹是否存在
         parent_files = cls.model.select().where(cls.model.id == parent_id)
         if parent_files.count():
             return True
@@ -258,11 +258,11 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_root_folder(cls, tenant_id):
-        # Get or create root folder for tenant
-        # Args:
-        #     tenant_id: Tenant ID
-        # Returns:
-        #     Root folder dictionary
+        # 获取或创建租户根文件夹
+        # 参数：
+        #     tenant_id: 租户 ID
+        # 返回：
+        #     根文件夹字典
         for file in cls.model.select().where((cls.model.tenant_id == tenant_id), (cls.model.parent_id == cls.model.id)):
             return file.to_dict()
 
@@ -283,11 +283,11 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_kb_folder(cls, tenant_id):
-        # Get dataset folder for tenant
-        # Args:
-        #     tenant_id: Tenant ID
-        # Returns:
-        #     Knowledge base folder dictionary
+        # 获取租户的数据集目录
+        # 参数：
+        #     tenant_id: 租户 ID
+        # 返回：
+        #     知识库文件夹字典
         root_folder = cls.get_root_folder(tenant_id)
         root_id = root_folder["id"]
         kb_folder = cls.model.select().where((cls.model.tenant_id == tenant_id), (cls.model.parent_id == root_id), (cls.model.name == KNOWLEDGEBASE_FOLDER_NAME)).first()
@@ -299,18 +299,18 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def new_a_file_from_kb(cls, tenant_id, name, parent_id, ty=FileType.FOLDER.value, size=0, location=""):
-        # Create a new file from dataset, or return the existing one.
-        # Includes deduplication to handle race conditions where concurrent
-        # requests may have created duplicate entries.
-        # Args:
-        #     tenant_id: Tenant ID
-        #     name: File name
-        #     parent_id: Parent folder ID
-        #     ty: File type
-        #     size: File size
-        #     location: File location
-        # Returns:
-        #     Created or existing file dictionary
+        # 从数据集创建新文件；若已存在则直接返回。
+        # 包含去重逻辑，以处理并发竞争场景下
+        # 请求可能创建出重复条目的情况。
+        # 参数：
+        #     tenant_id: 租户 ID
+        #     name: 文件名
+        #     parent_id: 父文件夹 ID
+        #     ty: 文件类型
+        #     size: 文件大小
+        #     location: 文件存储位置
+        # 返回：
+        #     创建好的或已存在的文件字典
         existing = list(cls.model.select().where((cls.model.tenant_id == tenant_id) & (cls.model.parent_id == parent_id) & (cls.model.name == name)).order_by(cls.model.create_time.asc()))
         if existing:
             if len(existing) > 1:
@@ -343,12 +343,12 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def init_skills_folder(cls, root_id, tenant_id):
-        # Initialize skills folder if not exists.
-        # Deduplicates duplicate entries that may have been created
-        # by concurrent race conditions (TOCTOU).
-        # Args:
-        #     root_id: Root folder ID
-        #     tenant_id: Tenant ID
+        # 如果不存在则初始化 skills 文件夹。
+        # 去重可能由于并发竞争而创建出的重复记录
+        # （TOCTOU 场景）。
+        # 参数：
+        #     root_id: 根文件夹 ID
+        #     tenant_id: 租户 ID
         existing = list(cls.model.select().where((cls.model.name == SKILLS_FOLDER_NAME) & (cls.model.parent_id == root_id) & (cls.model.tenant_id == tenant_id)).order_by(cls.model.create_time.asc()))
         if existing:
             if len(existing) > 1:
@@ -380,12 +380,12 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def init_knowledgebase_docs(cls, root_id, tenant_id):
-        # Initialize dataset documents.
-        # Deduplicates duplicate entries that may have been created
-        # by concurrent race conditions (TOCTOU).
-        # Args:
-        #     root_id: Root folder ID
-        #     tenant_id: Tenant ID
+        # 初始化数据集文档目录。
+        # 去重可能由于并发竞争而创建出的重复记录
+        # （TOCTOU 场景）。
+        # 参数：
+        #     root_id: 根文件夹 ID
+        #     tenant_id: 租户 ID
         existing = list(
             cls.model.select().where((cls.model.name == KNOWLEDGEBASE_FOLDER_NAME) & (cls.model.parent_id == root_id) & (cls.model.tenant_id == tenant_id)).order_by(cls.model.create_time.asc())
         )
@@ -413,11 +413,11 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_parent_folder(cls, file_id):
-        # Get parent folder of a file
-        # Args:
-        #     file_id: File ID
-        # Returns:
-        #     Parent folder object
+        # 获取文件的父文件夹
+        # 参数：
+        #     file_id: 文件 ID
+        # 返回：
+        #     父文件夹对象
         file = cls.model.select().where(cls.model.id == file_id)
         if file.count():
             e, file = cls.get_by_id(file[0].parent_id)
@@ -430,11 +430,11 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_parent_folders(cls, start_id):
-        # Get all parent folders in path
-        # Args:
-        #     start_id: Starting file ID
-        # Returns:
-        #     List of parent folder objects
+        # 获取路径上的所有父文件夹
+        # 参数：
+        #     start_id: 起始文件 ID
+        # 返回：
+        #     父文件夹对象列表
         parent_folders = []
         current_id = start_id
         while current_id:
@@ -450,11 +450,11 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def insert(cls, file):
-        # Insert a new file record
-        # Args:
-        #     file: File data dictionary
-        # Returns:
-        #     Created file object
+        # 插入新的文件记录
+        # 参数：
+        #     file: 文件数据字典
+        # 返回：
+        #     创建出的文件对象
         if not cls.save(**file):
             raise RuntimeError("Database error (File)!")
         return File(**file)
@@ -542,7 +542,7 @@ class FileService(CommonService):
 
         safe_parent_path = sanitize_path(parent_path)
 
-        # Merge parser_config_override with KB parser_config if provided
+        # 如果提供了 parser_config_override，则与 KB 的 parser_config 合并
         base_parser_config = kb.parser_config or {}
         if parser_config_override and isinstance(parser_config_override, dict):
             merged_parser_config = {**base_parser_config, **parser_config_override}
@@ -566,10 +566,10 @@ class FileService(CommonService):
                         err.append(file.filename + ": " + user_msg)
                         continue
                     blob = file.read()
-                    # Connector-supplied fingerprint (e.g. xxhash128(S3 ETag))
-                    # takes precedence: for connector-sourced docs the bypass
-                    # path uses the fingerprint as content_hash, so reverting
-                    # to xxhash128(blob) here would defeat it.
+                    # 连接器提供的指纹（例如 xxhash128(S3 ETag)）
+                    # 优先级更高：对于来自连接器的文档，旁路路径会
+                    # 使用该指纹作为 content_hash，因此如果这里回退为
+                    # xxhash128(blob)，就会破坏这一路径。
                     incoming_fp = getattr(file, "fingerprint", None)
                     new_hash = incoming_fp or xxhash.xxh128(blob).hexdigest()
                     old_hash = doc.content_hash or ""
@@ -743,15 +743,15 @@ class FileService(CommonService):
 
     @staticmethod
     def _validate_url_for_crawl(url: str) -> tuple[str, str]:
-        """Raise ValueError if the URL is not safe to crawl (SSRF guard).
+        """如果 URL 不适合抓取（SSRF 防护），则抛出 ValueError。
 
-        Delegates to :func:`common.ssrf_guard.assert_url_is_safe`, which
-        validates the scheme, hostname, and every DNS-resolved address, and
-        returns ``(hostname, resolved_ip)`` for DNS pinning.
+        该方法委托 :func:`common.ssrf_guard.assert_url_is_safe` 执行校验，它
+        会验证 scheme、hostname 以及 DNS 解析出的每一个地址，并
+        返回 ``(hostname, resolved_ip)`` 以用于 DNS 固定。
 
-        Only the scheme and host (and port when present) are forwarded to the
-        guard so that credentials or query parameters in *url* are never
-        written to the log.
+        传给防护逻辑的只有 scheme、host（以及存在时的 port），
+        这样 *url* 中的凭据或查询参数就不会被写入
+        日志。
         """
         from urllib.parse import urlparse
 
@@ -787,15 +787,15 @@ class FileService(CommonService):
 
             _MAX_CRAWL_REDIRECTS = 10
 
-            # Pre-resolve the full redirect chain so that AsyncWebCrawler never
-            # follows a server-sent redirect to an unvalidated (potentially
-            # internal) host. Each hop is SSRF-checked before being followed;
-            # the validated (hostname, ip) pairs are pinned via Chromium's
-            # --host-resolver-rules so the browser cannot re-resolve any of them
-            # through a fresh DNS query.
+            # 预先解析完整重定向链，确保 AsyncWebCrawler 不会
+            # 跟随服务端重定向到未经校验的（潜在的）
+            # 内网主机。每一跳在跟随前都要通过 SSRF 检查；
+            # 校验通过的 (hostname, ip) 对会通过 Chromium 的
+            # --host-resolver-rules 固定下来，避免浏览器再次解析
+            # 这些主机名并发起新的 DNS 查询。
             current_url = url
             current_hostname, current_ip = FileService._validate_url_for_crawl(current_url)
-            # Accumulate MAP rules for every hostname we encounter in the chain.
+            # 为重定向链中遇到的每个主机名累积 MAP 规则。
             host_pins: dict[str, str] = {current_hostname: current_ip}
 
             for _ in range(_MAX_CRAWL_REDIRECTS):
@@ -822,9 +822,9 @@ class FileService(CommonService):
             else:
                 raise ValueError(f"Exceeded {_MAX_CRAWL_REDIRECTS} redirects fetching {url!r}")
 
-            # Build a single MAP rule string covering every validated hostname
-            # in the redirect chain. Chromium uses the pinned IP for each,
-            # skipping DNS entirely and eliminating the rebinding window.
+            # 构造一条覆盖所有已校验主机名的 MAP 规则字符串
+            # 用于整个重定向链。Chromium 会为每个主机使用固定 IP，
+            # 从而完全跳过 DNS，消除 DNS rebinding 窗口。
             _map_rules = ",".join(f"MAP {h} {ip}" for h, ip in host_pins.items())
 
             from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, DefaultMarkdownGenerator, PruningContentFilter, CrawlResult
@@ -839,8 +839,8 @@ class FileService(CommonService):
                 )
                 async with AsyncWebCrawler(config=browser_config) as crawler:
                     crawler_config = CrawlerRunConfig(markdown_generator=DefaultMarkdownGenerator(content_filter=PruningContentFilter()), pdf=True, screenshot=False)
-                    # Use the final resolved URL so the browser starts at the
-                    # redirect destination rather than re-following the chain.
+                    # 使用最终解析出的 URL，使浏览器直接从
+                    # 重定向目标开始，而不是重新跟随整条链。
                     result: CrawlResult = await crawler.arun(url=current_url, config=crawler_config)
                     return result
 

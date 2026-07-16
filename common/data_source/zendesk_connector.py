@@ -1,3 +1,24 @@
+"""
+================================================================================
+Zendesk 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 对接 Zendesk，抓取帮助中心文章或工单及其评论，并转换成内部文档。
+
+【在项目中的角色】
+  - 它负责 Zendesk 数据源的两条主路径：文章索引和工单索引，同时维护 checkpoint 以便断点续跑。
+
+【几个初学者需要知道的概念】
+  - Help Center Article：Zendesk 帮助中心文章。
+- Ticket：客服工单。
+- Cursor / start_time：Zendesk 的不同接口用不同的增量分页方式。
+
+【谁调用它？】
+  - 索引任务、增量同步任务、轻量文档同步流程。
+================================================================================
+"""
+
 import copy
 import logging
 import time
@@ -17,8 +38,8 @@ from common.data_source.interfaces import CheckpointOutput, CheckpointOutputWrap
 from common.data_source.models import BasicExpertInfo, ConnectorCheckpoint, ConnectorFailure, Document, DocumentFailure, GenerateSlimDocumentOutput, SecondsSinceUnixEpoch, SlimDocument
 from common.data_source.utils import retry_builder, time_str_to_utc, rate_limit_builder
 
-MAX_PAGE_SIZE = 30  # Zendesk API maximum
-MAX_AUTHOR_MAP_SIZE = 50_000  # Reset author map cache if it gets too large
+MAX_PAGE_SIZE = 30  # Zendesk API 的最大分页大小
+MAX_AUTHOR_MAP_SIZE = 50_000  # 作者缓存过大时重置，避免无限膨胀
 _SLIM_BATCH_SIZE = 1000
 
 
@@ -49,7 +70,7 @@ def request_with_rate_limit(client: ZendeskClient, max_calls_per_minute: int | N
         if response.status_code == 429:
             retry_after = response.headers.get("Retry-After")
             if retry_after is not None:
-                # Sleep for the duration indicated by the Retry-After header
+                # 按 Retry-After 头指定的时长休眠
                 time.sleep(int(retry_after))
 
         elif response.status_code == 403 and response.json().get("error") == "SupportProductInactive":
@@ -78,7 +99,7 @@ def _get_content_tag_mapping(client: ZendeskClient) -> dict[str, str]:
             for tag in data.get("records", []):
                 content_tags[tag["id"]] = tag["name"]
 
-            # Check if there are more pages
+            # 检查是否还有下一页
             if data.get("meta", {}).get("has_more", False):
                 params["page[after]"] = data["meta"]["after_cursor"]
             else:
@@ -138,13 +159,13 @@ def _get_tickets(client: ZendeskClient, start_time: int | None = None) -> Iterat
             break
 
 
-# TODO: maybe these don't need to be their own functions?
+# TODO：后续可以再评估这些函数是否值得单独保留。
 def _get_tickets_page(client: ZendeskClient, start_time: int | None = None) -> ZendeskPageResponse:
     params = {"start_time": start_time or 0}
 
-    # NOTE: for some reason zendesk doesn't seem to be respecting the start_time param
-    # in my local testing with very few tickets. We'll look into it if this becomes an
-    # issue in larger deployments
+    # 注意：在本地少量 ticket 的测试里，
+    # Zendesk 看起来并不总会严格遵守 start_time 参数。
+    # 如果在更大规模部署里成为问题，再继续深入排查。
     data = client.make_request("incremental/tickets.json", params)
     if data.get("error") == "SupportProductInactive":
         raise ValueError("Zendesk Support Product is not active for this account, No tickets to index")
@@ -156,8 +177,8 @@ def _get_tickets_page(client: ZendeskClient, start_time: int | None = None) -> Z
 
 
 def _fetch_author(client: ZendeskClient, author_id: str | int) -> BasicExpertInfo | None:
-    # Skip fetching if author_id is invalid
-    # cast to str to avoid issues with zendesk changing their types
+    # author_id 非法时直接跳过
+    # 先转成 str，避免 Zendesk 字段类型波动带来问题
     if not author_id or str(author_id) == "-1":
         return None
 
@@ -166,7 +187,7 @@ def _fetch_author(client: ZendeskClient, author_id: str | int) -> BasicExpertInf
         user = author_data.get("user")
         return BasicExpertInfo(display_name=user.get("name"), email=user.get("email")) if user and user.get("name") and user.get("email") else None
     except requests.exceptions.HTTPError:
-        # Handle any API errors gracefully
+        # API 异常时优雅降级，不让单个作者查询拖垮流程
         return None
 
 
@@ -189,13 +210,13 @@ def _article_to_document(
 
     text = parse_html_page_basic(article.get("body") or "")
     blob = text.encode("utf-8", errors="replace")
-    # Build metadata
+    # 组装 metadata
     metadata: dict[str, str | list[str]] = {
         "labels": [str(label) for label in article.get("label_names", []) if label],
         "content_tags": [content_tags[tag_id] for tag_id in article.get("content_tag_ids", []) if tag_id in content_tags],
     }
 
-    # Remove empty values
+    # 去掉空值
     metadata = {k: v for k, v in metadata.items() if v}
 
     return new_author_mapping, Document(
@@ -261,7 +282,7 @@ def _ticket_to_document(
     if ticket_type := ticket.get("type"):
         metadata["ticket_type"] = ticket_type
 
-    # Fetch comments for the ticket
+    # 拉取该工单的评论
     comments_data = client.make_request(f"tickets/{ticket.get('id')}/comments", {})
     comments = comments_data.get("comments", [])
 
@@ -296,10 +317,10 @@ def _is_indexable_ticket(ticket: dict[str, Any]) -> bool:
 
 
 class ZendeskConnectorCheckpoint(ConnectorCheckpoint):
-    # We use cursor-based paginated retrieval for articles
+    # article 走基于 cursor 的分页
     after_cursor_articles: str | None
 
-    # We use timestamp-based paginated retrieval for tickets
+    # ticket 走基于时间戳的分页
     next_start_time_tickets: int | None
 
     cached_author_map: dict[str, BasicExpertInfo] | None
@@ -314,12 +335,12 @@ class ZendeskConnector(SlimConnectorWithPermSync, CheckpointedConnector[ZendeskC
     ) -> None:
         self.content_type = content_type
         self.subdomain = ""
-        # Fetch all tags ahead of time
+        # 预先拉取所有 tag，后续可直接复用
         self.content_tags: dict[str, str] = {}
         self.calls_per_minute = calls_per_minute
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        # Subdomain is actually the whole URL
+        # 这里传进来的 subdomain 实际上可能是完整 URL
         subdomain = credentials["zendesk_subdomain"].replace("https://", "").split(".zendesk.com")[0]
         self.subdomain = subdomain
 
@@ -342,7 +363,7 @@ class ZendeskConnector(SlimConnectorWithPermSync, CheckpointedConnector[ZendeskC
             raise ZendeskCredentialsNotSetUpError()
         if checkpoint.cached_content_tags is None:
             checkpoint.cached_content_tags = _get_content_tag_mapping(self.client)
-            return checkpoint  # save the content tags to the checkpoint
+            return checkpoint  # 先把 content tags 写进 checkpoint
         self.content_tags = checkpoint.cached_content_tags
 
         if self.content_type == "articles":
@@ -361,7 +382,7 @@ class ZendeskConnector(SlimConnectorWithPermSync, CheckpointedConnector[ZendeskC
         checkpoint: ZendeskConnectorCheckpoint,
     ) -> CheckpointOutput[ZendeskConnectorCheckpoint]:
         checkpoint = copy.deepcopy(checkpoint)
-        # This one is built on the fly as there may be more many more authors than tags
+        # 这个映射按需构建，因为作者数量可能远多于 tag
         author_map: dict[str, BasicExpertInfo] = checkpoint.cached_author_map or {}
         after_cursor = checkpoint.after_cursor_articles
         doc_batch: list[Document] = []
@@ -409,8 +430,8 @@ class ZendeskConnector(SlimConnectorWithPermSync, CheckpointedConnector[ZendeskC
             checkpoint.has_more = False
             return checkpoint
 
-        # Sometimes no documents are retrieved, but the cursor
-        # is still updated so the connector makes progress.
+        # 有时这一轮虽然没产出文档，但 cursor 仍然前进，
+        # 这样连接器整体还是在推进。
         yield from doc_batch
         checkpoint.after_cursor_articles = after_cursor
 
@@ -530,7 +551,7 @@ class ZendeskConnector(SlimConnectorWithPermSync, CheckpointedConnector[ZendeskC
         try:
             _get_article_page(self.client, start_time=0)
         except HTTPError as e:
-            # Check for HTTP status codes
+            # 根据 HTTP 状态码细分校验错误
             if e.response.status_code == 401:
                 raise CredentialExpiredError("Your Zendesk credentials appear to be invalid or expired (HTTP 401).") from e
             elif e.response.status_code == 403:

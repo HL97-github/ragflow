@@ -1,3 +1,24 @@
+"""
+================================================================================
+提供 Google 体系（Drive/Gmail 等）Connector 共用的分页、错误处理、环境凭证加载和文本清洗工具。
+================================================================================
+
+【这个文件是干什么的？】
+  提供 Google 体系（Drive/Gmail 等）Connector 共用的分页、错误处理、环境凭证加载和文本清洗工具。
+
+【在项目中的角色】
+  它把 Google API 的一些通用调用模式抽出来，降低具体 Connector 的重复实现。
+
+【几个初学者需要知道的概念】
+  - Google API 很多列表接口都通过 `nextPageToken` 做分页。
+  - OAuth 与 Service Account 是两类不同的凭证来源。
+  - 某些字段需要清洗后再入库，否则可能触发编码或数据库字符集问题。
+
+【谁调用它？】
+  Google Drive、Gmail 相关 Connector，以及 `google_util` 下的其他辅助模块。
+================================================================================
+"""
+
 import json
 import logging
 import os
@@ -14,7 +35,7 @@ from common.data_source.google_drive.model import GoogleDriveFileType
 from common.data_source.google_util.oauth_flow import ensure_oauth_token_dict
 
 
-# See https://developers.google.com/drive/api/reference/rest/v3/files/list for more
+# 更多字段说明可参考 Google Drive `files.list` 官方文档。
 class GoogleFields(str, Enum):
     ID = "id"
     CREATED_TIME = "createdTime"
@@ -31,15 +52,15 @@ ORDER_BY_KEY = "orderBy"
 
 def get_file_owners(file: GoogleDriveFileType, primary_admin_email: str) -> list[str]:
     """
-    Get the owners of a file if the attribute is present.
+    如果文件对象里带有 owners 字段，就提取其所有者邮箱。
     """
     return [email for owner in file.get("owners", []) if (email := owner.get("emailAddress")) and email.split("@")[-1] == primary_admin_email.split("@")[-1]]
 
 
-# included for type purposes; caller should not need to address
-# Nones unless max_num_pages is specified. Use
-# execute_paginated_retrieval_with_max_pages instead if you want
-# the early stop + yield None after max_num_pages behavior.
+# 这里保留该分支主要是为了类型表达；调用方通常不需要关心。
+# 除非设置了 `max_num_pages`，否则不会产出分页 token。若需要
+# “提前停止并在达到页数上限后返回 token”的行为，请改用
+# `execute_paginated_retrieval_with_max_pages`。
 def execute_paginated_retrieval(
     retrieval_function: Callable,
     list_key: str | None = None,
@@ -79,14 +100,14 @@ def _execute_paginated_retrieval(
     max_num_pages: int | None = None,
     **kwargs: Any,
 ) -> Iterator[GoogleDriveFileType | str]:
-    """Execute a paginated retrieval from Google Drive API
+    """执行 Google Drive API 的分页抓取。
+
     Args:
-        retrieval_function: The specific list function to call (e.g., service.files().list)
-        list_key: If specified, each object returned by the retrieval function
-                  will be accessed at the specified key and yielded from.
-        continue_on_404_or_403: If True, the retrieval will continue even if the request returns a 404 or 403 error.
-        max_num_pages: If specified, the retrieval will stop after the specified number of pages and yield None.
-        **kwargs: Arguments to pass to the list function
+        retrieval_function: 要调用的具体 list 函数（例如 `service.files().list`）。
+        list_key: 如果指定，则从返回对象中的该 key 取出列表并逐条产出。
+        continue_on_404_or_403: 若为 True，则遇到 404 或 403 时继续执行。
+        max_num_pages: 如果指定，则抓取达到该页数后停止，并产出下一页 token。
+        **kwargs: 传给 list 函数的参数。
     """
     if "fields" not in kwargs or "nextPageToken" not in kwargs["fields"]:
         raise ValueError("fields must contain nextPageToken for execute_paginated_retrieval")
@@ -119,7 +140,7 @@ def _execute_single_retrieval(
     continue_on_404_or_403: bool = False,
     **request_kwargs: Any,
 ) -> GoogleDriveFileType:
-    """Execute a single retrieval from Google Drive API"""
+    """执行一次 Google Drive API 抓取。"""
     try:
         results = retrieval_function(**request_kwargs).execute()
 
@@ -194,30 +215,30 @@ def get_credentials_from_env(email: str, oauth: bool = False, source="drive") ->
 
 def clean_string(text: str | None) -> str | None:
     """
-    Clean a string to make it safe for insertion into MySQL (utf8mb4).
-    - Normalize Unicode
-    - Remove control characters / zero-width characters
-    - Optionally remove high-plane emoji and symbols
+    清洗字符串，使其更适合写入 MySQL（utf8mb4）。
+    - 做 Unicode 归一化
+    - 去掉控制字符和零宽字符
+    - 视情况移除高位 emoji 与特殊符号
     """
     if text is None:
         return None
 
-    # 0. Ensure the value is a string
+    # 0. 确保输入值先被转成字符串。
     text = str(text)
 
-    # 1. Normalize Unicode (NFC)
+    # 1. 做 Unicode NFC 归一化。
     text = unicodedata.normalize("NFC", text)
 
-    # 2. Remove ASCII control characters (except tab, newline, carriage return)
+    # 2. 去掉 ASCII 控制字符（保留 tab、换行、回车）。
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
 
-    # 3. Remove zero-width characters / BOM
+    # 3. 去掉零宽字符和 BOM。
     text = re.sub(r"[\u200b-\u200d\uFEFF]", "", text)
 
-    # 4. Remove high Unicode characters (emoji, special symbols)
+    # 4. 去掉高位 Unicode 字符（例如 emoji 和特殊符号）。
     text = re.sub(r"[\U00010000-\U0010FFFF]", "", text)
 
-    # 5. Final fallback: strip any invalid UTF-8 sequences
+    # 5. 最后兜底，丢弃所有非法 UTF-8 序列。
     try:
         text.encode("utf-8")
     except UnicodeEncodeError:

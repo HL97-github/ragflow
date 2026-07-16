@@ -150,12 +150,12 @@ def credit_doc_chunking_task(doc_id: str, task_id: str) -> int | None:
 
 
 def trim_header_by_lines(text: str, max_length) -> str:
-    # Trim header text to maximum length while preserving line breaks
-    # Args:
-    #     text: Input text to trim
-    #     max_length: Maximum allowed length
-    # Returns:
-    #     Trimmed text
+    # 在保留换行的前提下，将头部文本裁剪到最大长度
+    # 参数：
+    #     text: 待裁剪文本
+    #     max_length: 允许的最大长度
+    # 返回：
+    #     裁剪后的文本
     len_text = len(text)
     if len_text <= max_length:
         return text
@@ -166,18 +166,18 @@ def trim_header_by_lines(text: str, max_length) -> str:
 
 
 class TaskService(CommonService):
-    """Service class for managing document processing tasks.
+    """管理文档处理任务的服务类。
 
-    This class extends CommonService to provide specialized functionality for document
-    processing task management, including task creation, progress tracking, and chunk
-    management. It handles various document types (PDF, Excel, etc.) and manages their
-    processing lifecycle.
+    该类继承 CommonService，为文档处理任务提供专门能力，
+    包括任务创建、进度跟踪和分块管理。
+    它负责处理多种文档类型（PDF、Excel 等）及其
+    完整处理生命周期。
 
-    The class implements a robust task queue system with retry mechanisms and progress
-    tracking, supporting both synchronous and asynchronous task execution.
+    该类实现了一个健壮的任务队列系统，带有重试机制与进度
+    跟踪能力，同时支持同步和异步任务执行。
 
-    Attributes:
-        model: The Task model class for database operations.
+    属性：
+        model: 用于数据库操作的 Task 模型类。
     """
 
     model = Task
@@ -185,18 +185,18 @@ class TaskService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_task(cls, task_id, doc_ids=[]):
-        """Retrieve detailed task information by task ID.
+        """根据任务 ID 获取详细任务信息。
 
-        This method fetches comprehensive task details including associated document,
-        dataset, and tenant information. It also handles task retry logic and
-        progress updates.
+        该方法会拉取完整的任务详情，包括关联文档、
+        数据集和租户信息，同时处理任务重试逻辑与
+        进度更新。
 
         Args:
-            task_id (str): The unique identifier of the task to retrieve.
+            task_id (str): 待获取任务的唯一标识。
 
         Returns:
-            dict: Task details dictionary containing all task information and related metadata.
-                 Returns None if task is not found or has exceeded retry limit.
+            dict: 包含任务全部信息及相关元数据的详情字典。
+                 如果任务不存在或已超过重试上限，则返回 None。
         """
         doc_id = cls.model.doc_id
         if doc_id == CANVAS_DEBUG_DOC_ID and doc_ids:
@@ -262,17 +262,17 @@ class TaskService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_tasks(cls, doc_id: str):
-        """Retrieve all tasks associated with a document.
+        """获取与某个文档关联的全部任务。
 
-        This method fetches all processing tasks for a given document, ordered by page
-        number and creation time. It includes task progress and chunk information.
+        该方法获取指定文档的所有处理任务，按页码
+        和创建时间排序，返回任务进度及 chunk 信息。
 
         Args:
-            doc_id (str): The unique identifier of the document.
+            doc_id (str): 文档的唯一标识。
 
         Returns:
-            list[dict]: List of task dictionaries containing task details.
-                       Returns None if no tasks are found.
+            list[dict]: 包含任务详情的字典列表。
+                       若未找到任务则返回 None。
         """
         fields = [
             cls.model.id,
@@ -290,17 +290,17 @@ class TaskService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_tasks_progress_by_doc_ids(cls, doc_ids: list[str]):
-        """Retrieve all tasks associated with specific documents.
+        """获取与指定多个文档关联的全部任务。
 
-        This method fetches all processing tasks for given document ids, ordered by
-        creation time. It includes task progress and chunk information.
+        该方法获取给定文档 ID 列表对应的所有处理任务，按
+        创建时间排序，并包含进度与 chunk 信息。
 
         Args:
-            doc_ids (str): The unique identifier of the document.
+            doc_ids (str): 文档唯一标识列表。
 
         Returns:
-            list[dict]: List of task dictionaries containing task details.
-                       Returns None if no tasks are found.
+            list[dict]: 包含任务详情的字典列表。
+                       若未找到任务则返回 None。
         """
         fields = [cls.model.id, cls.model.doc_id, cls.model.from_page, cls.model.progress, cls.model.progress_msg, cls.model.digest, cls.model.chunk_ids, cls.model.create_time]
         tasks = cls.model.select(*fields).order_by(cls.model.create_time.desc()).where(cls.model.doc_id.in_(doc_ids))
@@ -312,14 +312,14 @@ class TaskService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_chunk_ids(cls, id: str, chunk_ids: str):
-        """Update the chunk IDs associated with a task.
+        """更新任务关联的 chunk ID。
 
-        This method updates the chunk_ids field of a task, which stores the IDs of
-        processed document chunks in a space-separated string format.
+        该方法更新任务的 chunk_ids 字段，该字段用于存储
+        已处理文档分块的 ID，格式为空格分隔字符串。
 
         Args:
-            id (str): The unique identifier of the task.
-            chunk_ids (str): Space-separated string of chunk identifiers.
+            id (str): 任务唯一标识。
+            chunk_ids (str): 以空格分隔的 chunk 标识字符串。
         """
         cls.model.update(chunk_ids=chunk_ids).where(cls.model.id == id).execute()
 
@@ -328,14 +328,14 @@ class TaskService(CommonService):
     def get_ongoing_doc_name(cls):
         """Get names of documents that are currently being processed.
 
-        This method retrieves information about documents that are in the processing state,
-        including their locations and associated IDs. It uses database locking to ensure
-        thread safety when accessing the task information.
+        该方法获取当前处于处理中状态的文档信息，
+        包括其存储位置和关联 ID，并通过数据库锁保证
+        访问任务信息时的线程安全。
 
         Returns:
-            list[tuple]: A list of tuples, each containing (parent_id/kb_id, location)
-                        for documents currently being processed. Returns empty list if
-                        no documents are being processed.
+            list[tuple]: 元组列表，每项包含 (parent_id/kb_id, location)
+                        ，表示当前正在处理的文档；如果
+                        没有文档在处理中，则返回空列表。
         """
         with DB.lock("get_task", -1):
             docs = (
@@ -380,15 +380,15 @@ class TaskService(CommonService):
     def do_cancel(cls, id):
         """Check if a task should be cancelled based on its document status.
 
-        This method determines whether a task should be cancelled by checking the
-        associated document's run status and progress. A task should be cancelled
-        if its document is marked for cancellation or has negative progress.
+        该方法通过检查任务关联文档的状态，判断任务是否应被取消。
+        如果文档被标记为取消，或进度为负，则任务应被取消。
+        这是取消判断的依据。
 
         Args:
             id (str): The unique identifier of the task to check.
 
         Returns:
-            bool: True if the task should be cancelled, False otherwise.
+            bool: 若任务应取消则返回 True，否则返回 False。
         """
         task = cls.model.get_by_id(id)
         _, doc = DocumentService.get_by_id(task.doc_id)
@@ -397,22 +397,22 @@ class TaskService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_progress(cls, id, info):
-        """Update the progress information for a task.
+        """更新任务的进度信息。
 
-        This method updates both the progress message and completion percentage of a task.
-        It handles platform-specific behavior (macOS vs others) and uses database locking
-        when necessary to ensure thread safety.
+        该方法同时更新任务的进度消息和完成百分比。
+        它会处理平台差异（macOS 与其他平台），并在必要时使用数据库锁
+        来保证线程安全。
 
-        Update Rules:
-            - progress_msg: Always appends the new message to the existing one, and trims the result to max 3000 lines.
-            - progress: Updates when (a) new progress >= 1 (allows recovery from -1), or
-                        (b) current progress != -1 AND (new progress is -1 OR greater than existing).
+        更新规则：
+            - progress_msg: 始终将新消息追加到旧消息后，并把结果裁剪到最多 3000 行。
+            - progress: 仅在以下情况下更新：(a) 新进度 >= 1（允许从 -1 恢复），或
+                        (b) 当前进度 != -1，且（新进度为 -1 或大于已有值）。
 
         Args:
             id (str): The unique identifier of the task to update.
-            info (dict): Dictionary containing progress information with keys:
-                        - progress_msg (str, optional): Progress message to append
-                        - progress (float, optional): Progress percentage (0.0 to 1.0)
+            info (dict): 包含进度信息的字典，键包括：
+                        - progress_msg (str, optional): 需要追加的进度消息
+                        - progress (float, optional): 进度百分比（0.0 到 1.0）
         """
         task = cls.model.get_by_id(id)
         if not task:
@@ -450,29 +450,29 @@ class TaskService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_doc_ids(cls, doc_ids):
-        """Delete task associated with a document."""
+        """删除与文档关联的任务。"""
         return cls.model.delete().where(cls.model.doc_id.in_(doc_ids)).execute()
 
 
 def queue_tasks(doc: dict, bucket: str, name: str, priority: int):
-    """Create and queue document processing tasks.
+    """创建并入队文档处理任务。
 
-    This function creates processing tasks for a document based on its type and configuration.
-    It handles different document types (PDF, Excel, etc.) differently and manages task
-    chunking and configuration. It also implements task reuse optimization by checking
-    for previously completed tasks.
+    该函数根据文档类型和配置，为文档创建处理任务。
+    它会针对不同文档类型（PDF、Excel 等）采用不同处理方式，并管理任务
+    分块与配置；同时还会通过检查
+    已完成任务来实现任务复用优化。
 
     Args:
-        doc (dict): Document dictionary containing metadata and configuration.
-        bucket (str): Storage bucket name where the document is stored.
-        name (str): File name of the document.
-        priority (int, optional): Priority level for task queueing (default is 0).
+        doc (dict): 包含元数据和配置的文档字典。
+        bucket (str): 文档所在的存储 bucket 名称。
+        name (str): 文档文件名。
+        priority (int, optional): 入队优先级，默认 0。
 
-    Note:
-        - For PDF documents, tasks are created per page range based on configuration
-        - For Excel documents, tasks are created per row range
-        - Task digests are calculated for optimization and reuse
-        - Previous task chunks may be reused if available
+    说明：
+        - 对 PDF 文档，会按配置的页范围拆分任务
+        - 对 Excel 文档，会按行范围拆分任务
+        - 会计算任务摘要用于优化与复用
+        - 若可用，会复用历史任务的 chunk
     """
 
     def new_task():
@@ -519,7 +519,7 @@ def queue_tasks(doc: dict, bucket: str, name: str, priority: int):
     else:
         parse_task_array.append(new_task())
 
-    # Determine suffix based on parser_id (consistent with SAAS version line 444)
+    # 根据 parser_id 确定队列后缀（与 SAAS 版本第 444 行保持一致）
     suffix = "common" if doc["parser_id"] != "resume" else "resume"
 
     chunking_config = DocumentService.get_chunking_config(doc["id"])
@@ -568,25 +568,25 @@ def queue_tasks(doc: dict, bucket: str, name: str, priority: int):
 
 
 def reuse_prev_task_chunks(task: dict, prev_tasks: list[dict], chunking_config: dict):
-    """Attempt to reuse chunks from previous tasks for optimization.
+    """尝试复用历史任务的 chunk，以提升效率。
 
-    This function checks if chunks from previously completed tasks can be reused for
-    the current task, which can significantly improve processing efficiency. It matches
-    tasks based on page ranges and configuration digests.
+    该函数会检查先前已完成任务的 chunk 是否可被当前任务复用，
+    这样可以显著提高处理效率。它会根据
+    页范围和配置摘要来匹配任务。
 
     Args:
-        task (dict): Current task dictionary to potentially reuse chunks for.
-        prev_tasks (list[dict]): List of previous task dictionaries to check for reuse.
-        chunking_config (dict): Configuration dictionary for chunk processing.
+        task (dict): 当前任务字典，可能会为其复用 chunk。
+        prev_tasks (list[dict]): 用于检查复用的历史任务字典列表。
+        chunking_config (dict): chunk 处理的配置字典。
 
     Returns:
-        int: Number of chunks successfully reused. Returns 0 if no chunks could be reused.
+        int: 成功复用的 chunk 数；若无法复用则返回 0。
 
-    Note:
-        Chunks can only be reused if:
-        - A previous task exists with matching page range and configuration digest
-        - The previous task was completed successfully (progress = 1.0)
-        - The previous task has valid chunk IDs
+    说明：
+        只有满足以下条件时，chunk 才能被复用：
+        - 存在页范围和配置摘要都匹配的历史任务
+        - 历史任务已成功完成（progress = 1.0）
+        - 历史任务包含有效的 chunk ID
     """
     idx = 0
     while idx < len(prev_tasks):

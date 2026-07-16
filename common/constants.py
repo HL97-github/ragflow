@@ -14,9 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+common 层全局常量（你可以把它理解成“跨模块共享的固定值字典”）
+================================================================================
+
+【这个文件是干什么的？】
+  集中定义 `common/` 乃至更大范围都会复用的常量、枚举、任务类型、存储类型和默认配置模板。
+
+【在项目中的角色】
+  - 避免在代码里散落“魔法字符串 / 魔法数字”。
+  - 让 API、任务系统、文档解析、MCP、存储层等多个模块对同一概念使用一致命名。
+
+【几个初学者需要知道的概念】
+  - 枚举（Enum）比裸字符串更适合表示一组受限状态值。
+  - `StrEnum` 的成员既是枚举，又能直接当字符串使用。
+  - 这一类常量文件通常会被全仓库广泛 import，因此要尽量只放“不会触发重逻辑”的定义。
+
+【谁调用它？】
+  - `common/`、`api/`、`rag/` 以及任务执行、解析、存储、MCP 相关模块。
+================================================================================
+"""
+
 import os
-from enum import Enum, IntEnum
-from enum import StrEnum
+from enum import Enum, IntEnum, StrEnum
 
 SERVICE_CONF = "service_conf.yaml"
 RAG_FLOW_SERVICE_NAME = "ragflow"
@@ -25,8 +46,11 @@ SANDBOX_ARTIFACT_EXPIRE_DAYS = int(os.environ.get("SANDBOX_ARTIFACT_EXPIRE_DAYS"
 
 
 class CustomEnum(Enum):
+    """给枚举补充一些常用辅助方法。"""
+
     @classmethod
     def valid(cls, value):
+        """判断一个值是否属于当前枚举。"""
         try:
             cls(value)
             return True
@@ -35,14 +59,18 @@ class CustomEnum(Enum):
 
     @classmethod
     def values(cls):
+        """返回当前枚举所有 value。"""
         return [member.value for member in cls.__members__.values()]
 
     @classmethod
     def names(cls):
+        """返回当前枚举所有 name。"""
         return [member.name for member in cls.__members__.values()]
 
 
 class RetCode(IntEnum, CustomEnum):
+    """接口 / 服务层共用返回码。"""
+
     SUCCESS = 0
     NOT_EFFECTIVE = 10
     EXCEPTION_ERROR = 100
@@ -84,6 +112,8 @@ class ActiveEnum(Enum):
 
 
 class LLMType(StrEnum):
+    """模型能力类型。"""
+
     CHAT = "chat"
     EMBEDDING = "embedding"
     ASR = "asr"
@@ -94,6 +124,8 @@ class LLMType(StrEnum):
 
 
 class ModelTypeBinary(Enum):
+    """把模型能力表示成位标记，便于组合判断。"""
+
     CHAT = 0b0000001  # 1 << 0 = 1
     EMBEDDING = 0b0000010  # 1 << 1 = 2
     ASR = 0b0000100  # 1 << 2 = 4
@@ -121,6 +153,8 @@ class ConnectorTaskType(StrEnum):
 
 
 class ParserType(StrEnum):
+    """文档解析类型。"""
+
     PRESENTATION = "presentation"
     LAWS = "laws"
     MANUAL = "manual"
@@ -139,6 +173,8 @@ class ParserType(StrEnum):
 
 
 class FileSource(StrEnum):
+    """文档 / 文件来源类型。"""
+
     LOCAL = ""
     KNOWLEDGEBASE = "knowledgebase"
     RSS = "rss"
@@ -179,6 +215,8 @@ class FileSource(StrEnum):
 
 
 class PipelineTaskType(StrEnum):
+    """流水线任务类型。"""
+
     PARSE = "Parse"
     DOWNLOAD = "Download"
     RAPTOR = "RAPTOR"
@@ -201,6 +239,8 @@ VALID_PIPELINE_TASK_TYPES = {
 
 
 class MCPServerType(StrEnum):
+    """MCP 服务端传输协议类型。"""
+
     SSE = "sse"
     STREAMABLE_HTTP = "streamable-http"
 
@@ -209,6 +249,8 @@ VALID_MCP_SERVER_TYPES = {MCPServerType.SSE, MCPServerType.STREAMABLE_HTTP}
 
 
 class Storage(Enum):
+    """底层对象存储实现类型。"""
+
     MINIO = 1
     AZURE_SPN = 2
     AZURE_SAS = 3
@@ -219,6 +261,8 @@ class Storage(Enum):
 
 
 class MemoryType(Enum):
+    """记忆类型位标记。"""
+
     RAW = 0b0001  # 1 << 0 = 1 (0b00000001)
     SEMANTIC = 0b0010  # 1 << 1 = 2 (0b00000010)
     EPISODIC = 0b0100  # 1 << 2 = 4 (0b00000100)
@@ -234,7 +278,7 @@ class ForgettingPolicy(StrEnum):
     FIFO = "FIFO"
 
 
-# environment
+# 下面这些环境变量名暂时只保留备忘，不在当前代码路径里直接引用。
 # ENV_STRONG_TEST_COUNT = "STRONG_TEST_COUNT"
 # ENV_RAGFLOW_SECRET_KEY = "RAGFLOW_SECRET_KEY"
 # ENV_REGISTER_ENABLED = "REGISTER_ENABLED"
@@ -300,9 +344,9 @@ SVR_QUEUE_NAME = "te"
 SVR_CONSUMER_GROUP_NAME = "rag_flow_svr_task_broker"
 TAG_FLD = "tag_feas"
 
-# Maximum page number used as "unlimited" sentinel value.
-# Parsing layer (chunk/Pdf.__call__) uses MAXIMUM_PAGE_NUMBER.
-# Task/DB layer (Task model) uses MAXIMUM_PAGE_NUMBER * 1000 to avoid collision with user-specified page ranges.
+# 用作“无限制页码”的哨兵值。
+# 解析层（chunk / Pdf.__call__）使用 MAXIMUM_PAGE_NUMBER；
+# 任务 / DB 层（Task model）为了避免和用户真实页码范围冲突，会使用它的 1000 倍。
 MAXIMUM_PAGE_NUMBER = 100000
 MAXIMUM_TASK_PAGE_NUMBER = MAXIMUM_PAGE_NUMBER * 1000
 

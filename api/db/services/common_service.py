@@ -107,13 +107,13 @@ class CommonService:
 
     （以下为原英文说明保留要点）Base service class that provides common database operations.
 
-    This class serves as a foundation for all service classes in the application,
-    implementing standard CRUD operations and common database query patterns.
-    It uses the Peewee ORM for database interactions and provides a consistent
-    interface for database operations across all derived service classes.
+    该类是应用中所有 Service 类的基础，
+    实现了标准 CRUD 操作和常见数据库查询模式。
+    它使用 Peewee ORM 与数据库交互，并提供统一的
+    数据库操作接口，供所有派生 Service 类复用。
 
-    Attributes:
-        model: The Peewee model class that this service operates on. Must be set by subclasses.
+    属性：
+        model: 当前服务操作的 Peewee 模型类，必须由子类设置。
     """
 
     model = None
@@ -121,39 +121,39 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def query(cls, cols=None, reverse=None, order_by=None, **kwargs):
-        """Execute a database query with optional column selection and ordering.
+        """执行数据库查询，并支持可选的字段选择与排序。
 
-        This method provides a flexible way to query the database with various filters
-        and sorting options. It supports column selection, sort order control, and
-        additional filter conditions.
+        该方法提供了一种灵活的数据库查询方式，支持多种过滤条件
+        和排序选项，支持字段选择、排序方向控制以及
+        额外过滤条件。
 
         Args:
-            cols (list, optional): List of column names to select. If None, selects all columns.
-            reverse (bool, optional): If True, sorts in descending order. If False, sorts in ascending order.
-            order_by (str, optional): Column name to sort results by.
-            **kwargs: Additional filter conditions passed as keyword arguments.
+            cols (list, optional): 要选择的字段名列表；若为 None，则选择全部字段。
+            reverse (bool, optional): True 表示降序，False 表示升序。
+            order_by (str, optional): 排序字段名。
+            **kwargs: 以关键字参数形式传入的额外过滤条件。
 
         Returns:
-            peewee.ModelSelect: A query result containing matching records.
+            peewee.ModelSelect: 包含匹配记录的查询结果。
         """
         return cls.model.query(cols=cols, reverse=reverse, order_by=order_by, **kwargs)
 
     @classmethod
     @DB.connection_context()
     def get_all(cls, cols=None, reverse=None, order_by=None):
-        """Retrieve all records from the database with optional column selection and ordering.
+        """从数据库中取回所有记录，并支持可选字段选择和排序。
 
-        This method fetches all records from the model's table with support for
-        column selection and result ordering. If no order_by is specified and reverse
-        is True, it defaults to ordering by create_time.
+        该方法从模型对应的数据表中获取所有记录，支持
+        字段选择和结果排序。如果未指定 order_by 且设置了 reverse，
+        则默认按 create_time 排序。
 
         Args:
-            cols (list, optional): List of column names to select. If None, selects all columns.
-            reverse (bool, optional): If True, sorts in descending order. If False, sorts in ascending order.
-            order_by (str, optional): Column name to sort results by. Defaults to 'create_time' if reverse is specified.
+            cols (list, optional): 要选择的字段名列表；若为 None，则选择全部字段。
+            reverse (bool, optional): True 表示降序，False 表示升序。
+            order_by (str, optional): 排序字段名。 Defaults to 'create_time' if reverse is specified.
 
         Returns:
-            peewee.ModelSelect: A query containing all matching records.
+            peewee.ModelSelect: 包含所有匹配记录的查询对象。
         """
         if cols:
             query_records = cls.model.select(*cols)
@@ -171,35 +171,35 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def get(cls, **kwargs):
-        """Get a single record matching the given criteria.
+        """获取一条符合给定条件的记录。
 
-        This method retrieves a single record from the database that matches
-        the specified filter conditions.
+        该方法从数据库中取回一条符合指定
+        过滤条件的记录。
 
         Args:
-            **kwargs: Filter conditions as keyword arguments.
+            **kwargs: 以关键字参数形式给出的过滤条件。
 
         Returns:
-            Model instance: Single matching record.
+            Model instance: 唯一匹配的记录。
 
         Raises:
-            peewee.DoesNotExist: If no matching record is found.
+            peewee.DoesNotExist: 当未找到匹配记录时抛出。
         """
         return cls.model.get(**kwargs)
 
     @classmethod
     @DB.connection_context()
     def get_or_none(cls, **kwargs):
-        """Get a single record or None if not found.
+        """获取一条记录；若不存在则返回 None。
 
-        This method attempts to retrieve a single record matching the given criteria,
-        returning None if no match is found instead of raising an exception.
+        该方法尝试取回一条符合给定条件的记录，
+        若未命中则返回 None，而不是抛异常。
 
         Args:
-            **kwargs: Filter conditions as keyword arguments.
+            **kwargs: 以关键字参数形式给出的过滤条件。
 
         Returns:
-            Model instance or None: Matching record if found, None otherwise.
+            Model instance or None: 若找到则返回记录，否则返回 None。
         """
         try:
             return cls.model.get(**kwargs)
@@ -209,16 +209,16 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def save(cls, **kwargs):
-        """Save a new record to database.
+        """向数据库保存一条新记录。
 
-        This method creates a new record in the database with the provided field values,
-        forcing an insert operation rather than an update.
+        该方法使用传入字段值在数据库中创建新记录，
+        强制执行插入而不是更新。
 
         Args:
-            **kwargs: Record field values as keyword arguments.
+            **kwargs: 记录字段值，按关键字参数传入。
 
         Returns:
-            Model instance: The created record object.
+            Model instance: 创建后的记录对象。
         """
         sample_obj = cls.model(**kwargs).save(force_insert=True)
         return sample_obj
@@ -226,13 +226,13 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def insert(cls, **kwargs):
-        """Insert a new record with automatic ID and timestamps.
+        """插入一条新记录，并自动填充 ID 与时间戳。
 
-        This method creates a new record with automatically generated ID and timestamp fields.
-        It handles the creation of create_time, create_date, update_time, and update_date fields.
+        该方法会创建一条新记录，并自动生成 ID 与时间戳字段。
+        会负责填充 create_time、create_date、update_time 和 update_date。
 
         Args:
-            **kwargs: Record field values as keyword arguments.
+            **kwargs: 记录字段值，按关键字参数传入。
 
         Returns:
             Model instance: The newly created record object.
@@ -251,14 +251,14 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def insert_many(cls, data_list, batch_size=100):
-        """Insert multiple records in batches.
+        """分批插入多条记录。
 
-        This method efficiently inserts multiple records into the database using batch processing.
-        It automatically sets creation timestamps for all records.
+        该方法通过批处理高效地向数据库插入多条记录。
+        它会自动为所有记录设置创建时间戳。
 
         Args:
             data_list (list): List of dictionaries containing record data to insert.
-            batch_size (int, optional): Number of records to insert in each batch. Defaults to 100.
+            batch_size (int, optional): 每批插入的记录数，默认 100。
         """
         current_ts = current_timestamp()
         current_datetime = datetime_format(datetime.now())
@@ -275,14 +275,14 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def update_many_by_id(cls, data_list):
-        """Update multiple records by their IDs.
+        """按 ID 批量更新多条记录。
 
-        This method updates multiple records in the database, identified by their IDs.
-        It automatically updates the update_time and update_date fields for each record.
+        该方法根据记录 ID 批量更新数据库中的多条记录。
+        它会自动更新每条记录的 update_time 和 update_date 字段。
 
         Args:
-            data_list (list): List of dictionaries containing record data to update.
-                             Each dictionary must include an 'id' field.
+            data_list (list): 包含待更新记录数据的字典列表。
+                             每个字典都必须包含 `id` 字段。
         """
 
         timestamp = current_timestamp()
@@ -298,12 +298,12 @@ class CommonService:
     @DB.connection_context()
     @retry_db_operation
     def update_by_id(cls, pid, data):
-        # Update a single record by ID
-        # Args:
-        #     pid: Record ID
-        #     data: Updated field values
-        # Returns:
-        #     Number of records updated
+        # 按 ID 更新单条记录
+        # 参数：
+        #     pid: 记录 ID
+        #     data: 更新后的字段值
+        # 返回：
+        #     更新的记录数
         data["update_time"] = current_timestamp()
         data["update_date"] = datetime_format(datetime.now())
         num = cls.model.update(data).where(cls.model.id == pid).execute()
@@ -312,11 +312,11 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def get_by_id(cls, pid):
-        # Get a record by ID
-        # Args:
-        #     pid: Record ID
-        # Returns:
-        #     Tuple of (success, record)
+        # 按 ID 获取记录
+        # 参数：
+        #     pid: 记录 ID
+        # 返回：
+        #     (success, record) 元组
         try:
             obj = cls.model.get_or_none(cls.model.id == pid)
             if obj:
@@ -328,12 +328,12 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def get_by_ids(cls, pids, cols=None):
-        # Get multiple records by their IDs
-        # Args:
-        #     pids: List of record IDs
-        #     cols: List of columns to select
-        # Returns:
-        #     Query of matching records
+        # 按多个 ID 获取记录
+        # 参数：
+        #     pids: 记录 ID 列表
+        #     cols: 要选择的字段列表
+        # 返回：
+        #     匹配记录的查询对象
         if cols:
             objs = cls.model.select(*cols)
         else:
@@ -343,21 +343,21 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def delete_by_id(cls, pid):
-        # Delete a record by ID
-        # Args:
-        #     pid: Record ID
-        # Returns:
-        #     Number of records deleted
+        # 按 ID 删除记录
+        # 参数：
+        #     pid: 记录 ID
+        # 返回：
+        #     删除的记录数
         return cls.model.delete().where(cls.model.id == pid).execute()
 
     @classmethod
     @DB.connection_context()
     def delete_by_ids(cls, pids):
-        # Delete multiple records by their IDs
-        # Args:
-        #     pids: List of record IDs
-        # Returns:
-        #     Number of records deleted
+        # 按多个 ID 删除记录
+        # 参数：
+        #     pids: 记录 ID 列表
+        # 返回：
+        #     删除的记录数
         with DB.atomic():
             res = cls.model.delete().where(cls.model.id.in_(pids)).execute()
             return res
@@ -365,11 +365,11 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def filter_delete(cls, filters):
-        # Delete records matching given filters
-        # Args:
-        #     filters: List of filter conditions
-        # Returns:
-        #     Number of records deleted
+        # 删除符合给定过滤条件的记录
+        # 参数：
+        #     filters: 过滤条件列表
+        # 返回：
+        #     删除的记录数
         with DB.atomic():
             num = cls.model.delete().where(*filters).execute()
             return num
@@ -377,23 +377,23 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def filter_update(cls, filters, update_data):
-        # Update records matching given filters
-        # Args:
-        #     filters: List of filter conditions
-        #     update_data: Updated field values
-        # Returns:
-        #     Number of records updated
+        # 更新符合给定过滤条件的记录
+        # 参数：
+        #     filters: 过滤条件列表
+        #     update_data: 更新后的字段值
+        # 返回：
+        #     更新的记录数
         with DB.atomic():
             return cls.model.update(update_data).where(*filters).execute()
 
     @staticmethod
     def cut_list(tar_list, n):
-        # Split a list into chunks of size n
-        # Args:
-        #     tar_list: List to split
-        #     n: Chunk size
-        # Returns:
-        #     List of tuples containing chunks
+        # 按大小 n 将列表切分为多个分块
+        # 参数：
+        #     tar_list: 待切分列表
+        #     n: 分块大小
+        # 返回：
+        #     包含各分块的元组列表
         length = len(tar_list)
         arr = range(length)
         result = [tuple(tar_list[x : (x + n)]) for x in arr[::n]]
@@ -402,14 +402,14 @@ class CommonService:
     @classmethod
     @DB.connection_context()
     def filter_scope_list(cls, in_key, in_filters_list, filters=None, cols=None):
-        # Get records matching IN clause filters with optional column selection
-        # Args:
-        #     in_key: Field name for IN clause
-        #     in_filters_list: List of values for IN clause
-        #     filters: Additional filter conditions
-        #     cols: List of columns to select
-        # Returns:
-        #     List of matching records
+        # 按 IN 条件获取记录，并支持可选字段选择
+        # 参数：
+        #     in_key: IN 条件对应的字段名
+        #     in_filters_list: IN 条件的取值列表
+        #     filters: 额外过滤条件
+        #     cols: 要选择的字段列表
+        # 返回：
+        #     匹配记录列表
         in_filters_tuple_list = cls.cut_list(in_filters_list, 20)
         if not filters:
             filters = []

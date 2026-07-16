@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+"""
+================================================================================
+时间处理工具（时间戳、日期字符串、ISO 时间互转）
+================================================================================
+
+【这个文件是干什么的？】
+  提供当前时间戳获取、时间戳与日期字符串互转、ISO 8601 格式转换等常用函数。
+
+【在项目中的角色】
+  - 给日志、任务状态、数据库字段、接口返回等场景提供统一的时间格式化方式。
+  - 避免各处手写时间转换逻辑，导致格式不一致。
+
+【几个初学者需要知道的概念】
+  - Unix 时间戳通常是从 1970-01-01 00:00:00 UTC 起累计的秒或毫秒数。
+  - ISO 8601 是常见的跨系统时间字符串格式，例如 `2024-01-01T12:00:00Z`。
+  - 微秒（microsecond）经常会让日志或展示不整齐，所以这里有“去微秒”的规范化函数。
+
+【谁调用它？】
+  - 需要生成时间戳、打印时间、比较时间间隔或解析外部时间字段的模块。
+================================================================================
+"""
+
 import datetime
 import logging
 import time
@@ -20,33 +42,15 @@ import time
 
 def current_timestamp():
     """
-    Get the current timestamp in milliseconds.
+    获取当前 Unix 时间戳（毫秒）。
 
-    Returns:
-        int: Current Unix timestamp in milliseconds (13 digits)
-
-    Example:
-        >>> current_timestamp()
-        1704067200000
+    返回值是 13 位整数，适合前后端接口和数据库字段使用。
     """
     return int(time.time() * 1000)
 
 
 def timestamp_to_date(timestamp, format_string="%Y-%m-%d %H:%M:%S"):
-    """
-    Convert a timestamp to formatted date string.
-
-    Args:
-        timestamp: Unix timestamp in milliseconds. If None or empty, uses current time.
-        format_string: Format string for the output date (default: "%Y-%m-%d %H:%M:%S")
-
-    Returns:
-        str: Formatted date string
-
-    Example:
-        >>> timestamp_to_date(1704067200000)
-        '2024-01-01 08:00:00'
-    """
+    """把毫秒级时间戳转换成格式化日期字符串。"""
     if timestamp is None or timestamp == "":
         timestamp = current_timestamp()
         logging.debug("timestamp_to_date received empty timestamp; using current_timestamp() fallback")
@@ -57,20 +61,7 @@ def timestamp_to_date(timestamp, format_string="%Y-%m-%d %H:%M:%S"):
 
 
 def date_string_to_timestamp(time_str, format_string="%Y-%m-%d %H:%M:%S"):
-    """
-    Convert a date string to timestamp in milliseconds.
-
-    Args:
-        time_str: Date string to convert
-        format_string: Format of the input date string (default: "%Y-%m-%d %H:%M:%S")
-
-    Returns:
-        int: Unix timestamp in milliseconds
-
-    Example:
-        >>> date_string_to_timestamp("2024-01-01 00:00:00")
-        1704067200000
-    """
+    """把日期字符串转换成毫秒级时间戳。"""
     time_array = time.strptime(time_str, format_string)
     time_stamp = int(time.mktime(time_array) * 1000)
     return time_stamp
@@ -78,71 +69,26 @@ def date_string_to_timestamp(time_str, format_string="%Y-%m-%d %H:%M:%S"):
 
 def datetime_format(date_time: datetime.datetime) -> datetime.datetime:
     """
-    Normalize a datetime object by removing microsecond component.
+    规范化 `datetime` 对象，去掉微秒部分。
 
-    Creates a new datetime object with only year, month, day, hour, minute, second.
-    Microseconds are set to 0.
-
-    Args:
-        date_time: datetime object to normalize
-
-    Returns:
-        datetime.datetime: New datetime object without microseconds
-
-    Example:
-        >>> dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
-        >>> datetime_format(dt)
-        datetime.datetime(2024, 1, 1, 12, 30, 45)
+    返回一个新的 `datetime`，只保留年、月、日、时、分、秒。
     """
     return datetime.datetime(date_time.year, date_time.month, date_time.day, date_time.hour, date_time.minute, date_time.second)
 
 
 def get_format_time() -> datetime.datetime:
-    """
-    Get current datetime normalized without microseconds.
-
-    Returns:
-        datetime.datetime: Current datetime with microseconds set to 0
-
-    Example:
-        >>> get_format_time()
-        datetime.datetime(2024, 1, 1, 12, 30, 45)
-    """
+    """获取当前时间，并去掉微秒部分。"""
     return datetime_format(datetime.datetime.now())
 
 
 def delta_seconds(date_string: str):
-    """
-    Calculate seconds elapsed from a given date string to now.
-
-    Args:
-        date_string: Date string in "YYYY-MM-DD HH:MM:SS" format
-
-    Returns:
-        float: Number of seconds between the given date and current time
-
-    Example:
-        >>> delta_seconds("2024-01-01 12:00:00")
-        3600.0  # If current time is 2024-01-01 13:00:00
-    """
+    """计算给定日期字符串距离当前时刻已经过去了多少秒。"""
     dt = datetime.datetime.strptime(date_string, "%Y-%m-%d %H:%M:%S")
     return (datetime.datetime.now() - dt).total_seconds()
 
 
 def format_iso_8601_to_ymd_hms(time_str: str) -> str:
-    """
-    Convert ISO 8601 formatted string to "YYYY-MM-DD HH:MM:SS" format.
-
-    Args:
-        time_str: ISO 8601 date string (e.g. "2024-01-01T12:00:00Z")
-
-    Returns:
-        str: Date string in "YYYY-MM-DD HH:MM:SS" format
-
-    Example:
-        >>> format_iso_8601_to_ymd_hms("2024-01-01T12:00:00Z")
-        '2024-01-01 12:00:00'
-    """
+    """把 ISO 8601 时间字符串转成 `YYYY-MM-DD HH:MM:SS` 形式。"""
     from dateutil import parser
 
     try:

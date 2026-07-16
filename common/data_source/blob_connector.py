@@ -1,4 +1,27 @@
-"""Blob storage connector"""
+"""通用对象存储（Blob Storage）数据源连接器。
+
+【这个文件是干什么的？】
+- 负责连接多种 S3 兼容对象存储，把 bucket 中的对象下载为 RAGFlow 可索引的 `Document`。
+
+【在项目中的角色】
+- 它是一个统一的对象存储连接器抽象，复用 S3 风格 API 兼容 Amazon S3、Cloudflare R2、GCS 兼容层、OCI、以及其他 S3 Compatible 存储。
+
+【几个初学者需要知道的概念】
+- 对象存储的“文件路径”本质上是对象 key，不一定真的有目录结构。
+- 这里用 `prefix` 限制扫描范围，相当于“只看某个目录前缀”。
+- 增量同步依赖对象的 `LastModified` 字段，与 `start/end` 时间窗口比较。
+- 连接器会把 ETag 规范化为固定长度指纹，用于后续变更检测。
+- 某些对象存储会返回 multipart ETag，因此不能直接假定它就是原始 MD5。
+
+【谁调用它？】
+- 一般由同步任务、按时间轮询任务以及清理失效文档流程调用。
+
+补充说明：
+- 对接系统：S3、R2、GCS 兼容接口、OCI、S3 Compatible 等对象存储。
+- 数据类型：对象内容、key、大小、更新时间、ETag 等元数据。
+- 鉴权方式：依 bucket 类型不同，可能是 AK/SK、IAM Role、Assume Role、endpoint 等。
+- 增量同步：比较对象 `LastModified` 与 `start/end` 时间窗口。
+"""
 
 import logging
 import os
@@ -33,12 +56,12 @@ from common.data_source.models import (
 
 
 def _normalize_etag(raw_etag: Optional[str]) -> Optional[str]:
-    """Return a 32-char hex fingerprint derived from an S3 ETag.
+    """把 S3 ETag 统一转换成固定长度的 32 字节十六进制指纹。
 
-    S3 ETags are MD5 (32 hex chars) for single-part uploads and "<md5>-<n>"
-    (34+ chars) for multipart. We always hash so the column format is uniform
-    regardless of upload type or provider quirks; equality of the hashed value
-    is sufficient for change detection.
+    单段上传时，S3 ETag 往往就是 32 位 MD5；分段上传时通常类似 `"<md5>-<n>"`。
+    这里统一再哈希一次，避免不同存储厂商或上传方式导致格式不一致。
+
+    对变更检测来说，只要“同一对象内容对应同一指纹”即可，不要求它就是原始 MD5。
     """
     if not raw_etag:
         return None
@@ -46,7 +69,7 @@ def _normalize_etag(raw_etag: Optional[str]) -> Optional[str]:
 
 
 class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
-    """Blob storage connector"""
+    """多厂商对象存储连接器。"""
 
     def __init__(
         self,
@@ -65,22 +88,22 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         self.size_threshold: int | None = BLOB_STORAGE_SIZE_THRESHOLD
         self.bucket_region: Optional[str] = None
         self.european_residency: bool = european_residency
-        # Populated by list_keys() so a subsequent get_value(key) can find the
-        # raw S3 object metadata (LastModified, ETag, Key, Size) without a second
-        # head_object call. Lifetime is one list_keys() pass.
+        # `list_keys()` 运行后会把对象元数据缓存到这里，使得后续 `get_value(key)`
+        # 可以直接重建 Document，而不必再额外发一次 `head_object`。
+        # 这个缓存只在单次 `list_keys()` 过程中有效。
         self._listing_cache: dict[str, dict[str, Any]] = {}
         self._filename_counts: dict[str, int] = {}
 
     def set_allow_images(self, allow_images: bool) -> None:
-        """Set whether to process images"""
+        """设置是否也处理图片对象。"""
         logging.info(f"Setting allow_images to {allow_images}.")
         self._allow_images = allow_images
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Load credentials"""
+        """加载对象存储凭证。"""
         logging.debug(f"Loading credentials for {self.bucket_name} of type {self.bucket_type}")
 
-        # Validate credentials
+        # 先按不同对象存储类型校验必需凭证字段。
         if self.bucket_type == BlobType.R2:
             if not all(credentials.get(key) for key in ["r2_access_key_id", "r2_secret_access_key", "account_id"]):
                 raise ConnectorMissingCredentialError("Cloudflare R2")
@@ -117,10 +140,10 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         else:
             raise ValueError(f"Unsupported bucket type: {self.bucket_type}")
 
-        # Create S3 client
+        # 统一创建 S3 风格客户端。
         self.s3_client = create_s3_client(self.bucket_type, credentials, self.european_residency)
 
-        # Detect bucket region (only important for S3)
+        # 只有原生 S3 场景需要显式探测 region。
         if self.bucket_type == BlobType.S3:
             self.bucket_region = detect_bucket_region(self.s3_client, self.bucket_name)
 
@@ -131,7 +154,7 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         obj: dict[str, Any],
         filename_counts: dict[str, int],
     ) -> Optional[Document]:
-        """Materialize a Document for one S3 object, downloading its body."""
+        """下载单个对象内容，并构造对应的 `Document`。"""
         key = obj["Key"]
         file_name = os.path.basename(key)
         last_modified = obj["LastModified"].replace(tzinfo=timezone.utc)
@@ -161,7 +184,7 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         start: datetime,
         end: datetime,
     ) -> GenerateDocumentsOutput:
-        """Generate bucket objects"""
+        """按批生成 bucket 中的对象文档。"""
         all_objects, filename_counts = self._collect_blob_objects(start, end)
 
         batch: list[Document] = []
@@ -181,12 +204,10 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
             yield batch
 
     def list_keys(self) -> Iterator[KeyRecord]:
-        """Enumerate the full bucket keyspace with per-object fingerprints.
+        """枚举 bucket 中的全部对象键，并附带每个对象的指纹。
 
-        Cheap path: relies on list_objects_v2 which returns ETag in the listing,
-        so no GetObject call is needed. Caches each object's metadata so a
-        subsequent get_value(key) call can rebuild the Document without a second
-        round-trip to S3.
+        这是较轻量的路径：依赖 `list_objects_v2` 返回的 ETag，因此不需要立刻下载对象。
+        同时会缓存对象元数据，供后续 `get_value(key)` 直接重建 `Document`。
         """
         if self.s3_client is None:
             raise ConnectorMissingCredentialError("Blob storage")
@@ -207,11 +228,10 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
             )
 
     def get_value(self, key: str) -> Document:
-        """Materialize the Document for a key previously yielded by list_keys().
+        """把 `list_keys()` 之前产出的 key 还原成完整 `Document`。
 
-        Must be called within the same list_keys() pass that produced the key,
-        since the metadata cache lives on the connector instance and is reset
-        each list_keys() call.
+        由于元数据缓存保存在连接器实例上，并会在下一次 `list_keys()` 时重置，
+        所以它必须在同一轮 `list_keys()` 过程中调用。
         """
         obj = self._listing_cache.get(key)
         if obj is None:
@@ -226,14 +246,14 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         start: datetime,
         end: datetime,
     ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-        """Collect object metadata for files in the requested window."""
+        """收集指定时间窗口内对象的元数据。"""
         if self.s3_client is None:
             raise ConnectorMissingCredentialError("Blob storage")
 
         paginator = self.s3_client.get_paginator("list_objects_v2")
         pages = paginator.paginate(Bucket=self.bucket_name, Prefix=self.prefix)
 
-        # Collect all objects first to count filename occurrences
+        # 先把对象全部收集出来，后面才能判断文件名是否重名。
         all_objects: list[dict[str, Any]] = []
         for page in pages:
             if "Contents" not in page:
@@ -258,7 +278,7 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         file_name: str,
         filename_counts: dict[str, int],
     ) -> str:
-        """Use full relative path only when filenames collide."""
+        """只有发生重名时，才把完整相对路径用作展示名称。"""
         if filename_counts.get(file_name, 0) > 1:
             relative_path = key
             if self.prefix and key.startswith(self.prefix):
@@ -270,7 +290,7 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         self,
         callback: Any = None,
     ) -> GenerateSlimDocumentOutput:
-        """Return a full current snapshot of blob object IDs without downloading content."""
+        """返回当前对象 ID 的完整快照，不下载对象内容。"""
         del callback
 
         all_objects, _ = self._collect_blob_objects(
@@ -289,7 +309,7 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
             yield batch
 
     def load_from_state(self) -> GenerateDocumentsOutput:
-        """Load documents from state"""
+        """执行一次全量加载。"""
         logging.debug("Loading blob objects")
         return self._yield_blob_objects(
             start=datetime(1970, 1, 1, tzinfo=timezone.utc),
@@ -297,7 +317,7 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
         )
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> GenerateDocumentsOutput:
-        """Poll source to get documents"""
+        """按时间窗口轮询对象存储中的更新对象。"""
         if self.s3_client is None:
             raise ConnectorMissingCredentialError("Blob storage")
 
@@ -308,7 +328,7 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
             yield batch
 
     def validate_connector_settings(self) -> None:
-        """Validate connector settings"""
+        """校验连接器配置。"""
         if self.s3_client is None:
             raise ConnectorMissingCredentialError("Blob storage credentials not loaded.")
 
@@ -316,14 +336,14 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
             raise ConnectorValidationError("No bucket name was provided in connector settings.")
 
         try:
-            # Lightweight validation step
+            # 只做一次轻量列表请求，避免校验阶段产生高成本扫描。
             self.s3_client.list_objects_v2(Bucket=self.bucket_name, Prefix=self.prefix, MaxKeys=1)
 
         except Exception as e:
             error_code = getattr(e, "response", {}).get("Error", {}).get("Code", "")
             status_code = getattr(e, "response", {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
 
-            # Common S3 error scenarios
+            # 常见 S3 错误场景统一转换为连接器层的明确异常。
             if error_code in [
                 "AccessDenied",
                 "InvalidAccessKeyId",
@@ -343,13 +363,13 @@ class BlobStorageConnector(LoadConnector, PollConnector, FingerprintConnector):
 
 
 if __name__ == "__main__":
-    # Example usage
+    # 示例用法
     credentials_dict = {
         "aws_access_key_id": os.environ.get("AWS_ACCESS_KEY_ID"),
         "aws_secret_access_key": os.environ.get("AWS_SECRET_ACCESS_KEY"),
     }
 
-    # Initialize connector
+    # 初始化连接器
     connector = BlobStorageConnector(
         bucket_type=os.environ.get("BUCKET_TYPE") or "s3",
         bucket_name=os.environ.get("BUCKET_NAME") or "yyboombucket",

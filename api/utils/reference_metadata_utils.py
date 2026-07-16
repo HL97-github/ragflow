@@ -48,9 +48,10 @@ def resolve_reference_metadata_preferences(
     config_payload: dict | None = None,
 ) -> tuple[bool, set[str] | None]:
     """
-    Resolve metadata include/fields from request and optional config.
-    Request values take precedence over config values.
-    Supports legacy request keys: include_metadata / metadata_fields.
+    从请求和可选配置里解析是否携带元数据及字段集合。
+
+    请求参数优先级高于配置项，同时兼容历史请求键
+    ``include_metadata`` / ``metadata_fields``。
     """
     request_payload = request_payload or {}
     config_payload = config_payload or {}
@@ -94,8 +95,9 @@ def enrich_chunks_with_document_metadata(
     output_field: str = "document_metadata",
 ) -> None:
     """
-    Mutates chunk payloads in-place by attaching `document_metadata`.
-    Field names can be customized for different chunk schemas.
+    原地修改 chunk 负载，为其附加 ``document_metadata``。
+
+    不同 chunk 结构可通过参数自定义字段名。
     """
     if metadata_fields is not None and not metadata_fields:
         return
@@ -116,8 +118,8 @@ def enrich_chunks_with_document_metadata(
     if not doc_ids_by_kb:
         return
 
-    # Resolve service lazily so callers/tests that swap service modules at runtime
-    # (e.g. via monkeypatch) don't get stuck with a stale class reference.
+    # 懒加载 service，避免调用方/测试在运行时替换 service 模块
+    # （例如 monkeypatch）后仍持有过期的类引用。
     from api.db.services.doc_metadata_service import DocMetadataService
 
     metadata_getter = getattr(DocMetadataService, "get_metadata_for_documents", None)

@@ -14,64 +14,64 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+字符串清洗工具（空格整理、Markdown 代码块剥离）
+================================================================================
+
+【这个文件是干什么的？】
+  提供一些轻量的字符串清洗函数，例如删除多余空格、去掉 Markdown 代码块包裹、判断内容是否为空。
+
+【在项目中的角色】
+  - 给提示词处理、文本格式化、模型输出后处理提供统一小工具。
+  - 避免在各处重复写零散的正则表达式。
+
+【几个初学者需要知道的概念】
+  - 正则表达式适合做文本模式替换，但要尽量把用途写清楚，否则后面很难维护。
+  - “冗余空格”并不等于“所有空格”，要保留真正有意义的单词间距。
+
+【谁调用它？】
+  - 需要清洗模型输出、用户输入、Markdown 片段的文本处理流程。
+================================================================================
+"""
+
 import re
 
 
 def remove_redundant_spaces(txt: str):
     """
-    Remove redundant spaces around punctuation marks while preserving meaningful spaces.
+    去掉标点附近多余的空格，同时尽量保留有意义的单词间距。
 
-    This function performs two main operations:
-    1. Remove spaces after left-boundary characters (opening brackets, etc.)
-    2. Remove spaces before right-boundary characters (closing brackets, punctuation, etc.)
-
-    Args:
-        txt (str): Input text to process
-
-    Returns:
-        str: Text with redundant spaces removed
+    主要做两步：
+    1. 去掉左边界字符后的多余空格，例如 `( test` -> `(test`
+    2. 去掉右边界字符前的多余空格，例如 `world !` -> `world!`
     """
-    # First pass: Remove spaces after left-boundary characters
-    # Matches: [non-alphanumeric-and-specific-right-punctuation] + [non-space]
-    # Removes spaces after characters like '(', '<', and other non-alphanumeric chars
-    # Examples:
-    #   "( test" → "(test"
+    # 第一遍：去掉左边界字符后的空格。
     txt = re.sub(r"([^a-z0-9.,\)>]) +([^ ])", r"\1\2", txt, flags=re.IGNORECASE)
 
-    # Second pass: Remove spaces before right-boundary characters
-    # Matches: [non-space] + [non-alphanumeric-and-specific-left-punctuation]
-    # Removes spaces before characters like non-')', non-',', non-'.', and non-alphanumeric chars
-    # Examples:
-    #   "world !" → "world!"
+    # 第二遍：去掉右边界字符前的空格。
     return re.sub(r"([^ ]) +([^a-z0-9.,\(<])", r"\1\2", txt, flags=re.IGNORECASE)
 
 
 def clean_markdown_block(text):
     """
-    Remove Markdown code block syntax from the beginning and end of text.
+    去掉文本首尾的 Markdown 代码块包裹。
 
-    This function cleans Markdown code blocks by removing:
-    - Opening ```Markdown tags (with optional whitespace and newlines)
-    - Closing ``` tags (with optional whitespace and newlines)
-
-    Args:
-        text (str): Input text that may be wrapped in Markdown code blocks
-
-    Returns:
-        str: Cleaned text with Markdown code block syntax removed, and stripped of surrounding whitespace
-
+    例如把：
+    ```markdown
+    hello
+    ```
+    清理成 `hello`。
     """
-    # Remove opening ```Markdown tag with optional whitespace and newlines
-    # Matches: optional whitespace + ```markdown + optional whitespace + optional newline
+    # 去掉开头的 ```markdown 标签及其后可能跟随的空白。
     text = re.sub(r"^\s*```markdown\s*\n?", "", text)
 
-    # Remove closing ``` tag with optional whitespace and newlines
-    # Matches: optional newline + optional whitespace + ``` + optional whitespace at end
+    # 去掉结尾的 ``` 标签及其附近空白。
     text = re.sub(r"\n?\s*```\s*$", "", text)
 
-    # Return text with surrounding whitespace removed
     return text.strip()
 
 
 def is_content_empty(content: str) -> bool:
+    """判断内容是否为空或仅包含空白字符。"""
     return content is None or not str(content).strip()

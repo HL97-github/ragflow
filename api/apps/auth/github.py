@@ -20,14 +20,23 @@
 GitHub OAuth 登录客户端
 ================================================================================
 
-【本模块管什么？】
-  继承 ``OAuthClient``，对接 GitHub 登录；有两点特殊：
-  1. 授权/Token/User API 地址写死为 GitHub 官方 URL（构造时自动写入 config）
-  2. ``/user`` 接口未必返回邮箱，需再请求 ``/user/emails`` 取 primary 邮箱
+【这个文件是干什么的？】
+  实现 GitHub 专用的 OAuth 登录客户端，负责补齐 GitHub 固定端点，并在换到访问令牌后拉取用户资料与主邮箱。
 
-配置 type 填 ``github`` 时由 ``auth.get_auth_client`` 选用本类。
+【在项目中的角色】
+  - 继承通用 `OAuthClient`，复用授权码换令牌与通用用户信息归一化流程。
+  - 处理 GitHub 的特殊点：`/user` 接口不一定直接返回邮箱，需要额外请求 `/user/emails`。
+
+【几个初学者需要知道的概念】
+  - GitHub OAuth 的授权端点、换令牌端点和用户信息端点都是固定地址。
+  - GitHub 邮箱可能有多个，通常需要挑出 `primary` 邮箱作为登录邮箱。
+  - `scope=user:email` 表示允许应用读取用户邮箱信息。
+
+【谁调用它？】
+  - `api/apps/auth/__init__.py` 中的 `get_auth_client()` 工厂函数。
 ================================================================================
 """
+
 from common.http_client import async_request, sync_request
 from .oauth import OAuthClient, UserInfo
 
@@ -47,7 +56,7 @@ class GithubOAuthClient(OAuthClient):
 
     def fetch_user_info(self, access_token, **kwargs):
         """
-        Fetch GitHub user info (synchronous).
+        同步获取 GitHub 用户信息。
         """
         user_info = {}
         try:
@@ -64,7 +73,7 @@ class GithubOAuthClient(OAuthClient):
             raise ValueError(f"Failed to fetch github user info: {e}")
 
     async def async_fetch_user_info(self, access_token, **kwargs):
-        """Async variant of fetch_user_info using httpx."""
+        """使用 httpx 的 `fetch_user_info` 异步版本。"""
         user_info = {}
         headers = {"Authorization": f"Bearer {access_token}"}
         try:

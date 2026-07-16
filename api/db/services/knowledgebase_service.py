@@ -50,17 +50,17 @@ from api.utils.api_utils import get_parser_config, get_data_error_result
 
 
 def _base_model_name(embd_id: str) -> str:
-    """Return the base model name by stripping provider/instance suffix from an embd_id."""
+    """去掉 embd_id 中的 provider/instance 后缀，返回基础模型名。"""
     parts = embd_id.rsplit("@", 2)
     return parts[0]
 
 
 def validate_dataset_embedding_models(kbs):
-    """Validate that all given datasets use the same embedding model (or all use none).
+    """校验给定数据集是否全部使用同一个 embedding 模型（或全部未配置）。
 
-    Returns an error message string on failure, or ``None`` on success.
+    失败时返回错误信息字符串，成功时返回 ``None``。
     """
-    # Either all datasets have an embedding model, or none do. Mixing is not allowed.
+    # 要么所有数据集都有 embedding 模型，要么都没有；不允许混用。
     embd_ids = [kb.embd_id for kb in kbs if kb.embd_id]
     has_embd = len(embd_ids) > 0
     if has_embd and len(embd_ids) != len(kbs):
@@ -75,21 +75,21 @@ def validate_dataset_embedding_models(kbs):
 class KnowledgebaseService(CommonService):
     """知识库创建、权限校验、文档数量与解析器配置。"""
 
-    """Service class for managing dataset operations.
+    """管理数据集操作的服务类。
 
-    This class extends CommonService to provide specialized functionality for dataset
-    management, including document parsing status tracking, access control, and configuration
-    management. It handles operations such as listing, creating, updating, and deleting
-    knowledge bases, as well as managing their associated documents and permissions.
+    该类继承 CommonService，为数据集管理提供专用能力，
+    包括文档解析状态跟踪、访问控制和配置管理等。
+    负责处理列表、创建、更新、删除等操作，
+    同时管理知识库关联的文档与权限。
 
-    The class implements a comprehensive set of methods for:
-    - Document parsing status verification
-    - Knowledge base access control
-    - Parser configuration management
-    - Tenant-based dataset organization
+    该类实现了一组完整的方法，用于：
+    - 校验文档解析状态
+    - 知识库访问控制
+    - 解析器配置管理
+    - 基于租户的数据集组织
 
-    Attributes:
-        model: The Knowledgebase model class for database operations.
+    属性：
+        model: 用于数据库操作的 Knowledgebase 模型类。
     """
 
     model = Knowledgebase
@@ -97,43 +97,43 @@ class KnowledgebaseService(CommonService):
     @classmethod
     def _visibility_and_status_filter(cls, joined_tenant_ids, user_id):
         """
-        Build a Peewee filter expression representing knowledgebase visibility
-        for a given user, combined with a valid-status constraint.
+        构造一个表示知识库可见性的 Peewee 过滤表达式
+        ，并附带有效状态约束。
 
-        Visibility rules:
-        - Team KBs (`permission == TenantPermission.TEAM`) owned by any tenant in `joined_tenant_ids`
-        - KBs owned by the current user (`tenant_id == user_id`)
-        Always constrained to `StatusEnum.VALID`.
+        可见性规则：
+        - `joined_tenant_ids` 中任一租户拥有的团队知识库（`permission == TenantPermission.TEAM`）
+        - 当前用户自己拥有的知识库（`tenant_id == user_id`）
+        并且始终要求 `StatusEnum.VALID`。
         """
         return ((cls.model.tenant_id.in_(joined_tenant_ids) & (cls.model.permission == TenantPermission.TEAM.value)) | (cls.model.tenant_id == user_id)) & (cls.model.status == StatusEnum.VALID.value)
 
     @classmethod
     @DB.connection_context()
     def accessible4deletion(cls, kb_id, user_id):
-        """Check if a dataset can be deleted by a specific user.
+        """检查指定用户是否可以删除某个数据集。
 
-        This method verifies whether a user has permission to delete a dataset
-        by checking if they are the creator of that dataset.
+        该方法通过检查用户是否为数据集创建者，
+        来判断其是否有删除权限。
 
         Args:
-            kb_id (str): The unique identifier of the dataset to check.
-            user_id (str): The unique identifier of the user attempting the deletion.
+            kb_id (str): 待检查数据集的唯一标识。
+            user_id (str): 尝试删除该数据集的用户唯一标识。
 
         Returns:
-            bool: True if the user has permission to delete the dataset,
-                  False if the user doesn't have permission or the dataset doesn't exist.
+            bool: 若用户有权限删除该数据集则为 True，
+                  否则为 False；可能是无权限，也可能是数据集不存在。
 
-        Example:
+        示例：
             >>> KnowledgebaseService.accessible4deletion("kb123", "user456")
             True
 
-        Note:
-            - This method only checks creator permissions
-            - A return value of False can mean either:
-                1. The dataset doesn't exist
-                2. The user is not the creator of the dataset
+        注意：
+            - 该方法只检查创建者权限
+            - 返回 False 可能表示：
+                1. 数据集不存在
+                2. 用户不是该数据集的创建者
         """
-        # Check if a dataset can be deleted by a user
+        # 检查用户是否可以删除该数据集
         docs = cls.model.select(cls.model.id).where(cls.model.id == kb_id, cls.model.created_by == user_id).paginate(0, 1)
         docs = docs.dicts()
         if not docs:
@@ -143,32 +143,32 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def is_parsed_done(cls, kb_id):
-        # Check if all documents in the dataset have completed parsing
+        # 检查数据集中的所有文档是否都已完成解析
         #
-        # Args:
-        #     kb_id: Knowledge base ID
+        # 参数：
+        #     kb_id: 知识库 ID
         #
-        # Returns:
-        #     If all documents are parsed successfully, returns (True, None)
-        #     If any document is not fully parsed, returns (False, error_message)
+        # 返回：
+        #     如果所有文档都已解析成功，则返回 (True, None)
+        #     如果任一文档尚未完成解析，则返回 (False, error_message)
         from common.constants import TaskStatus
         from api.db.services.document_service import DocumentService
 
-        # Get dataset information
+        # 获取数据集信息
         kbs = cls.query(id=kb_id)
         if not kbs:
             return False, "Knowledge base not found"
         kb = kbs[0]
 
-        # Get all documents in the dataset
+        # 获取数据集内全部文档
         docs, _ = DocumentService.get_by_kb_id(kb_id, 1, 1000, "create_time", True, "", [], [])
 
-        # Check parsing status of each document
+        # 检查每个文档的解析状态
         for doc in docs:
-            # If document is being parsed, don't allow chat creation
+            # 如果文档仍在解析中，不允许创建对话
             if doc["run"] == TaskStatus.RUNNING.value or doc["run"] == TaskStatus.CANCEL.value or doc["run"] == TaskStatus.FAIL.value:
                 return False, f"Document '{doc['name']}' in dataset '{kb.name}' is still being parsed. Please wait until all documents are parsed before starting a chat."
-            # If document is not yet parsed and has no chunks, don't allow chat creation
+            # 如果文档尚未解析且没有分块，也不允许创建对话
             if doc["run"] == TaskStatus.UNSTART.value and doc["chunk_num"] == 0:
                 return False, f"Document '{doc['name']}' in dataset '{kb.name}' has not been parsed yet. Please parse all documents before starting a chat."
 
@@ -177,11 +177,11 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_documents_by_ids(cls, kb_ids):
-        # Get document IDs associated with given dataset IDs
-        # Args:
-        #     kb_ids: List of dataset IDs
-        # Returns:
-        #     List of document IDs
+        # 获取给定数据集 ID 对应的文档 ID
+        # 参数：
+        #     kb_ids: 数据集 ID 列表
+        # 返回：
+        #     文档 ID 列表
         doc_ids = cls.model.select(Document.id.alias("document_id")).join(Document, on=(cls.model.id == Document.kb_id)).where(cls.model.id.in_(kb_ids))
         doc_ids = list(doc_ids.dicts())
         doc_ids = [doc["document_id"] for doc in doc_ids]
@@ -190,18 +190,18 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_tenant_ids(cls, joined_tenant_ids, user_id, page_number, items_per_page, orderby, desc, keywords, parser_id=None):
-        # Get knowledge bases by tenant IDs with pagination and filtering
-        # Args:
-        #     joined_tenant_ids: List of tenant IDs
-        #     user_id: Current user ID
-        #     page_number: Page number for pagination
-        #     items_per_page: Number of items per page
-        #     orderby: Field to order by
-        #     desc: Boolean indicating descending order
-        #     keywords: Search keywords
-        #     parser_id: Optional parser ID filter
-        # Returns:
-        #     Tuple of (knowledge_base_list, total_count)
+        # 按租户 ID 获取知识库，并支持分页和过滤
+        # 参数：
+        #     joined_tenant_ids: 租户 ID 列表
+        #     user_id: 当前用户 ID
+        #     page_number: 分页页码
+        #     items_per_page: 每页数量
+        #     orderby: 排序字段
+        #     desc: 是否倒序
+        #     keywords: 搜索关键词
+        #     parser_id: 可选的 parser ID 过滤条件
+        # 返回：
+        #     (knowledge_base_list, total_count) 元组
         fields = [
             cls.model.id,
             cls.model.avatar,
@@ -253,7 +253,7 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_kb_by_tenant_ids(cls, tenant_ids, user_id):
-        # will get all permitted kb, be cautious.
+        # 会获取所有有权限访问的知识库，请谨慎使用。
         fields = [
             cls.model.name,
             cls.model.avatar,
@@ -266,11 +266,11 @@ class KnowledgebaseService(CommonService):
             cls.model.create_date,
             cls.model.update_date,
         ]
-        # find team kb and owned kb
+        # 查找团队知识库和自有知识库
         kbs = cls.model.select(*fields).where(cls._visibility_and_status_filter(tenant_ids, user_id))
-        # sort by create_time asc
+        # 按 create_time 升序排序
         kbs.order_by(cls.model.create_time.asc())
-        # maybe cause slow query by deep paginate, optimize later.
+        # 深分页可能较慢，后续再优化。
         offset, limit = 0, 50
         res = []
         while True:
@@ -285,11 +285,11 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_kb_ids(cls, tenant_id):
-        # Get all dataset IDs for a tenant
-        # Args:
-        #     tenant_id: Tenant ID
-        # Returns:
-        #     List of dataset IDs
+        # 获取租户下的所有数据集 ID
+        # 参数：
+        #     tenant_id: 租户 ID
+        # 返回：
+        #     数据集 ID 列表
         fields = [
             cls.model.id,
         ]
@@ -300,11 +300,11 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_detail(cls, kb_id):
-        # Get detailed information about a dataset
-        # Args:
-        #     kb_id: Knowledge base ID
-        # Returns:
-        #     Dictionary containing dataset details
+        # 获取数据集的详细信息
+        # 参数：
+        #     kb_id: 知识库 ID
+        # 返回：
+        #     包含数据集详情的字典
         fields = [
             cls.model.id,
             cls.model.embd_id,
@@ -348,16 +348,16 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_parser_config(cls, id, config):
-        # Update parser configuration for a dataset
-        # Args:
+        # 更新数据集的解析器配置
+        # 参数：
         #     id: Knowledge base ID
-        #     config: New parser configuration
+        #     config: 新的解析器配置
         e, m = cls.get_by_id(id)
         if not e:
             raise LookupError(f"dataset({id}) not found.")
 
         def dfs_update(old, new):
-            # Deep update of nested configuration
+            # 深度更新嵌套配置
             for k, v in new.items():
                 if k not in old:
                     old[k] = v
@@ -387,11 +387,11 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_field_map(cls, ids):
-        # Get field mappings for knowledge bases
-        # Args:
-        #     ids: List of dataset IDs
-        # Returns:
-        #     Dictionary of field mappings
+        # 获取知识库的字段映射
+        # 参数：
+        #     ids: 数据集 ID 列表
+        # 返回：
+        #     字段映射字典
         conf = {}
         for k in cls.get_by_ids(ids):
             if k.parser_config and "field_map" in k.parser_config:
@@ -401,12 +401,12 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_name(cls, kb_name, tenant_id):
-        # Get dataset by name and tenant ID
-        # Args:
-        #     kb_name: Knowledge base name
-        #     tenant_id: Tenant ID
-        # Returns:
-        #     Tuple of (exists, knowledge_base)
+        # 根据名称和租户 ID 获取数据集
+        # 参数：
+        #     kb_name: 知识库名称
+        #     tenant_id: 租户 ID
+        # 返回：
+        #     (exists, knowledge_base) 元组
         kb = cls.model.select().where((cls.model.name == kb_name) & (cls.model.tenant_id == tenant_id) & (cls.model.status == StatusEnum.VALID.value))
         if kb:
             return True, kb[0]
@@ -415,24 +415,24 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_ids(cls):
-        # Get all dataset IDs
-        # Returns:
-        #     List of all dataset IDs
+        # 获取所有数据集 ID
+        # 返回：
+        #     所有数据集 ID 列表
         return [m["id"] for m in cls.model.select(cls.model.id).dicts()]
 
     @classmethod
     @DB.connection_context()
     def create_with_name(cls, *, name: str, tenant_id: str, parser_id: str | None = None, **kwargs):
-        """Create a dataset (knowledgebase) by name with kb_app defaults.
+        """按名称创建数据集（知识库），并带上 kb_app 默认值。
 
-        This encapsulates the creation logic used in kb_app.create so other callers
-        (including RESTFul endpoints) can reuse the same behavior.
+        这里封装了 kb_app.create 使用的创建逻辑，便于其他调用方
+        （包括 RESTFul 接口）复用同样的行为。
 
         Returns:
-            (ok: bool, model_or_msg): On success, returns (True, Knowledgebase model instance);
-                                      on failure, returns (False, error_message).
+            (ok: bool, model_or_msg): 成功时返回 (True, Knowledgebase 模型实例)；
+                                      失败时返回 (False, error_message)。
         """
-        # Validate name
+        # 校验名称
         if not isinstance(name, str):
             return False, get_data_error_result(message="Dataset name must be string.")
         dataset_name = name.strip()
@@ -441,7 +441,7 @@ class KnowledgebaseService(CommonService):
         if len(dataset_name.encode("utf-8")) > DATASET_NAME_LIMIT:
             return False, get_data_error_result(message=f"Dataset name length is {len(dataset_name)} which is large than {DATASET_NAME_LIMIT}")
 
-        # Deduplicate name within tenant
+        # 在租户内去重名称
         dataset_name = duplicate_name(
             cls.query,
             name=dataset_name,
@@ -449,12 +449,12 @@ class KnowledgebaseService(CommonService):
             status=StatusEnum.VALID.value,
         )
 
-        # Verify tenant exists
+        # 校验租户存在
         ok, _t = TenantService.get_by_id(tenant_id)
         if not ok:
             return False, get_data_error_result(message="Tenant not found.")
 
-        # Build payload
+        # 组装载荷
         kb_id = get_uuid()
         payload = {
             "id": kb_id,
@@ -462,10 +462,10 @@ class KnowledgebaseService(CommonService):
             "tenant_id": tenant_id,
             "created_by": tenant_id,
             "parser_id": (parser_id or "naive"),
-            **kwargs,  # Includes optional fields such as description, language, permission, avatar, parser_config, etc.
+            **kwargs,  # 包含 description、language、permission、avatar、parser_config 等可选字段
         }
 
-        # Update parser_config (always override with validated default/merged config)
+        # 更新 parser_config（始终用校验后的默认/合并配置覆盖）
         payload["parser_config"] = get_parser_config(parser_id, kwargs.get("parser_config"))
         payload["parser_config"]["llm_id"] = _t.llm_id
 
@@ -474,21 +474,21 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_list(cls, joined_tenant_ids, user_id, page_number, items_per_page, orderby, desc, id, name, keywords, parser_id=None):
-        # Get list of knowledge bases with filtering and pagination
-        # Args:
-        #     joined_tenant_ids: List of tenant IDs
-        #     user_id: Current user ID
-        #     page_number: Page number for pagination
-        #     items_per_page: Number of items per page
-        #     orderby: Field to order by
-        #     desc: Boolean indicating descending order
-        #     id: Optional ID filter
-        #     name: Optional name filter
-        #     keywords: Optional keywords filter
-        #     parser_id: Optional parser ID filter
-        # Returns:
-        #     List of knowledge bases
-        #     Total count of knowledge bases
+        # 获取知识库列表，并支持过滤和分页
+        # 参数：
+        #     joined_tenant_ids: 租户 ID 列表
+        #     user_id: 当前用户 ID
+        #     page_number: 分页页码
+        #     items_per_page: 每页数量
+        #     orderby: 排序字段
+        #     desc: 是否倒序
+        #     id: 可选的 ID 过滤条件
+        #     name: 可选的名称过滤条件
+        #     keywords: 可选的关键词过滤条件
+        #     parser_id: 可选的 parser ID 过滤条件
+        # 返回：
+        #     知识库列表
+        #     知识库总数
         kbs = cls.model.select()
         if id:
             kbs = kbs.where(cls.model.id == id)
@@ -514,12 +514,12 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def accessible(cls, kb_id, user_id):
-        # Check if a dataset is accessible by a user
-        # Args:
-        #     kb_id: Knowledge base ID
-        #     user_id: User ID
-        # Returns:
-        #     Boolean indicating accessibility
+        # 检查用户是否可访问某个数据集
+        # 参数：
+        #     kb_id: 知识库 ID
+        #     user_id: 用户 ID
+        # 返回：
+        #     表示是否可访问的布尔值
         e, kb = cls.get_by_id(kb_id)
         if not e:
             return False
@@ -539,12 +539,12 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_kb_by_id(cls, kb_id, user_id):
-        # Get dataset by ID and user ID
-        # Args:
-        #     kb_id: Knowledge base ID
-        #     user_id: User ID
-        # Returns:
-        #     List containing dataset information
+        # 根据数据集 ID 和用户 ID 获取数据集
+        # 参数：
+        #     kb_id: 知识库 ID
+        #     user_id: 用户 ID
+        # 返回：
+        #     包含数据集信息的列表
         e, kb = cls.get_by_id(kb_id)
         if not e or not cls.accessible(kb_id, user_id):
             return []
@@ -553,12 +553,12 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_kb_by_name(cls, kb_name, user_id):
-        # Get dataset by name and user ID
-        # Args:
-        #     kb_name: Knowledge base name
-        #     user_id: User ID
-        # Returns:
-        #     List containing dataset information
+        # 根据数据集名称和用户 ID 获取数据集
+        # 参数：
+        #     kb_name: 知识库名称
+        #     user_id: 用户 ID
+        # 返回：
+        #     包含数据集信息的列表
         kbs = cls.query(name=kb_name, status=StatusEnum.VALID.value)
         for kb in kbs:
             if cls.accessible(kb.id, user_id):
@@ -579,7 +579,7 @@ class KnowledgebaseService(CommonService):
     @DB.connection_context()
     def update_document_number_in_init(cls, kb_id, doc_num):
         """
-        Only use this function when init system
+        仅在系统初始化时使用该函数。
         """
         ok, kb = cls.get_by_id(kb_id)
         if not ok:
@@ -597,7 +597,7 @@ class KnowledgebaseService(CommonService):
             kb.save(only=dirty_fields)
         except ValueError as e:
             if str(e) == "no data to save!":
-                pass  # that's OK
+                pass  # 这是允许的
             else:
                 raise e
 

@@ -1,3 +1,24 @@
+"""
+================================================================================
+封装本地 Google OAuth 授权流程，确保在只有 client config 时也能补全可用 token。
+================================================================================
+
+【这个文件是干什么的？】
+  封装本地 Google OAuth 授权流程，确保在只有 client config 时也能补全可用 token。
+
+【在项目中的角色】
+  它服务于交互式配置流程，把浏览器授权、超时控制和兜底的控制台授权方式统一起来。
+
+【几个初学者需要知道的概念】
+  - OAuth 首次授权通常只拿到 client config，需要用户再完成一次同意流程生成 token。
+  - 本地回调服务模式体验更好，但在端口受限或无浏览器环境下可能失败。
+  - scope 决定令牌能访问哪些 Google 资源。
+
+【谁调用它？】
+  Google 凭证装配工具，以及需要从上传的 OAuth client config 生成 token 的配置流程。
+================================================================================
+"""
+
 import json
 import os
 import threading
@@ -8,7 +29,7 @@ from common.data_source.google_util.constant import GOOGLE_SCOPES
 
 
 def _get_requested_scopes(source: DocumentSource) -> list[str]:
-    """Return the scopes to request, honoring an optional override env var."""
+    """返回要请求的 scope，并允许通过环境变量覆盖。"""
     override = os.environ.get("GOOGLE_OAUTH_SCOPE_OVERRIDE", "")
     if override.strip():
         scopes = [scope.strip() for scope in override.split(",") if scope.strip()]
@@ -50,7 +71,7 @@ def _run_with_timeout(func: Callable[[], Any], timeout_secs: int, timeout_messag
 
 
 def _run_local_server_flow(client_config: dict[str, Any], source: DocumentSource) -> dict[str, Any]:
-    """Launch the standard Google OAuth local-server flow to mint user tokens."""
+    """启动标准的 Google OAuth 本地回调流程，换取用户 token。"""
     from google_auth_oauthlib.flow import InstalledAppFlow  # type: ignore
 
     scopes = _get_requested_scopes(source)
@@ -105,7 +126,7 @@ def _run_local_server_flow(client_config: dict[str, Any], source: DocumentSource
 
 
 def ensure_oauth_token_dict(credentials: dict[str, Any], source: DocumentSource) -> dict[str, Any]:
-    """Return a dict that contains OAuth tokens, running the flow if only a client config is provided."""
+    """确保返回的字典中包含 OAuth token；如果只有 client config，则现场执行一次授权流程。"""
     if "refresh_token" in credentials and "token" in credentials:
         return credentials
 

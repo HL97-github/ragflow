@@ -208,7 +208,7 @@ async def send_email_html(to_email: str, subject: str, template_key: str, **cont
 
 
 async def send_invite_email(to_email, invite_url, tenant_id, inviter):
-    # Reuse the generic HTML sender with 'invite' template
+    # 复用通用 HTML 邮件发送逻辑，套用 invite 模板
     await send_email_html(
         to_email=to_email,
         subject="RAGFlow Invitation",

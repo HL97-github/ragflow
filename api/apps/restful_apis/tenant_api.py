@@ -18,13 +18,23 @@
 Tenant（租户/团队）REST API
 ================================================================================
 
-【本模块管什么？】
-  团队（租户）成员管理：邀请用户、移除成员、列出团队、接受邀请加入团队。
+【这个文件是干什么的？】
+  提供团队成员管理接口，包括列成员、邀请用户、移除成员、列当前用户所属团队和修改团队信息。
 
-【URL 前缀】
-  完整路径：/api/v1/tenants/...
+【在项目中的角色】
+  - 作为多租户/团队协作功能的接口入口。
+  - 负责把用户、团队、邀请邮件和成员关系串联起来。
+
+【几个初学者需要知道的概念】
+  - Tenant：在这个项目里通常表示一个团队或工作空间。
+  - UserTenant：用户与团队的关系记录，包含角色和邀请状态。
+  - 邀请邮件：邀请动作会异步发送邮件，因此会看到后台 fire-and-forget 任务。
+
+【谁调用它？】
+  - 团队成员管理页和邀请成员相关前端操作。
 ================================================================================
 """
+
 import asyncio
 import logging
 from typing import Set
@@ -46,7 +56,7 @@ from common.constants import RetCode, StatusEnum
 from common.misc_utils import get_uuid
 from common.time_utils import delta_seconds
 
-# Keeps strong references to fire-and-forget tasks so they are not GC'd before completion.
+# 保存这些即发即忘任务的强引用，避免任务没跑完就被垃圾回收。
 _background_tasks: Set[asyncio.Task] = set()
 
 

@@ -1,4 +1,23 @@
-"""Discord connector"""
+"""
+================================================================================
+Discord 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 对接 Discord，抓取文本频道与线程中的消息，并转换成内部文档。
+
+【在项目中的角色】
+  - 它为 Discord 数据源提供全量抓取、时间窗口轮询以及 slim 文档输出。
+
+【几个初学者需要知道的概念】
+  - TextChannel：普通文本频道。
+- Thread：频道中的讨论线程。
+- AsyncIterable：Discord SDK 很多接口是异步的，这里又被桥接回同步接口。
+
+【谁调用它？】
+  - 索引任务、增量同步任务、轻量文档同步流程。
+================================================================================
+"""
 
 import asyncio
 import logging
@@ -32,33 +51,33 @@ def _convert_message_to_document(
     message: DiscordMessage,
     sections: list[TextSection],
 ) -> Document:
-    """
-    Convert a discord message to a document
-    Sections are collected before calling this function because it relies on async
-        calls to fetch the thread history if there is one
+    """把一条 Discord 消息转换成文档。
+
+    之所以在外面先准备好 sections，是因为如果消息带线程，
+    历史内容需要通过异步调用先行拉取。
     """
 
     metadata: dict[str, str | list[str]] = {}
     semantic_substring = ""
 
-    # Only messages from TextChannels will make it here, but we have to check for it anyway
+    # 理论上这里只有文本频道消息，但仍然做一次显式判断更稳妥
     if isinstance(message.channel, TextChannel) and (channel_name := message.channel.name):
         metadata["Channel"] = channel_name
         semantic_substring += f" in Channel: #{channel_name}"
 
-    # If there is a thread, add more detail to the metadata, title, and semantic identifier
+    # 如果消息来自线程，就把线程信息补到元数据和语义标识里
     if isinstance(message.channel, Thread):
-        # Threads do have a title
+        # 线程对象会有独立标题
         title = message.channel.name
 
-        # Add more detail to the semantic identifier if available
+        # 把线程标题也拼进语义标识，便于检索时辨认
         semantic_substring += f" in Thread: {title}"
 
     snippet: str = message.content[:_SNIPPET_LENGTH].rstrip() + "..." if len(message.content) > _SNIPPET_LENGTH else message.content
 
     semantic_identifier = f"{message.author.name} said{semantic_substring}: {snippet}"
 
-    # fallback to created_at
+    # 如果没有编辑时间，就退回到创建时间
     doc_updated_at = message.edited_at if message.edited_at else message.created_at
     if doc_updated_at and doc_updated_at.tzinfo is None:
         doc_updated_at = doc_updated_at.replace(tzinfo=timezone.utc)
@@ -103,26 +122,26 @@ async def _fetch_documents_from_channel(
     channel: TextChannel,
     start_time: datetime | None,
 ) -> AsyncIterable[DiscordMessage]:
-    """Yield raw Discord messages for one channel and its threads.
+    """遍历一个频道及其线程中的原始 Discord 消息。
 
-    This stays at the message layer so callers can decide whether they need
-    full Document construction or only lightweight ID accounting.
+    这里先停留在“消息层”，让上层自己决定是要构造成完整文档，
+    还是只做轻量 ID 统计。
     """
-    # Discord's epoch starts at 2015-01-01
+    # Discord 的时间纪元从 2015-01-01 开始
     discord_epoch = datetime(2015, 1, 1, tzinfo=timezone.utc)
     if start_time and start_time < discord_epoch:
         start_time = discord_epoch
 
-    # NOTE: limit=None is the correct way to fetch all messages and threads with pagination
-    # The discord package erroneously uses limit for both pagination AND number of results
-    # This causes the history and archived_threads methods to return 100 results even if there are more results within the filters
-    # Pagination is handled automatically (100 results at a time) when limit=None
+    # 注意：这里必须用 `limit=None`，才能由 SDK 自动完成分页并取全量
+    # 该 SDK 对 `limit` 的语义处理比较混杂，同时影响分页和返回条数
+    # 如果不这么写，历史消息和归档线程常常只返回 100 条
+    # 设成 `None` 后，SDK 会按每次 100 条的节奏自动翻页
 
     async for channel_message in channel.history(
         limit=None,
         after=start_time,
     ):
-        # Skip messages that are not the default type
+        # 跳过系统消息等非默认类型消息
         if channel_message.type != MessageType.default:
             continue
 
@@ -133,7 +152,7 @@ async def _fetch_documents_from_channel(
             limit=None,
             after=start_time,
         ):
-            # Skip messages that are not the default type
+            # 跳过系统消息等非默认类型消息
             if thread_message.type != MessageType.default:
                 continue
 
@@ -146,7 +165,7 @@ async def _fetch_documents_from_channel(
             limit=None,
             after=start_time,
         ):
-            # Skip messages that are not the default type
+            # 跳过系统消息等非默认类型消息
             if thread_message.type != MessageType.default:
                 continue
 
@@ -160,16 +179,16 @@ async def _manage_async_retrieval(
     server_ids: list[int],
     start: datetime | None = None,
 ) -> AsyncIterable[DiscordMessage]:
-    """Fetch Discord messages with the async Discord client.
+    """使用异步 Discord 客户端抓取消息。
 
-    `start` is only used as a lower bound for the underlying fetch. Callers
-    that need a narrower time window should apply their own filtering while
-    iterating so the same full scan can also support deleted-file sync.
+    这里的 `start` 只作为底层抓取的下界。
+    如果上层需要更窄的时间窗口，应在迭代时自行过滤，
+    这样同一套全量扫描逻辑也能兼容其他同步场景。
     """
-    # parse requested_start_date_string to datetime
+    # 把配置中的开始日期字符串解析成 datetime
     pull_date: datetime | None = datetime.strptime(requested_start_date_string, "%Y-%m-%d").replace(tzinfo=timezone.utc) if requested_start_date_string else None
 
-    # Keep the configured start date as the full-scan lower bound.
+    # 把配置里的开始日期当作全量扫描的最早下界
     start_time = max(filter(None, [start, pull_date])) if start or pull_date else None
     proxy_url: str | None = os.environ.get("https_proxy") or os.environ.get("http_proxy")
     if proxy_url:
@@ -202,7 +221,7 @@ async def _manage_async_retrieval(
 
 
 def _iterate_async_messages(async_messages: AsyncIterable[DiscordMessage]) -> Iterable[DiscordMessage]:
-    """Expose async Discord retrieval to the existing synchronous connector API."""
+    """把异步 Discord 抓取桥接成现有同步连接器接口。"""
     item_queue: Queue[DiscordMessage | BaseException | None] = Queue()
 
     async def consume_messages() -> None:
@@ -232,7 +251,7 @@ def _iterate_async_messages(async_messages: AsyncIterable[DiscordMessage]) -> It
 
 
 class DiscordConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
-    """Discord connector for accessing Discord messages and channels"""
+    """用于读取 Discord 消息和频道的连接器。"""
 
     def __init__(
         self,
@@ -259,7 +278,7 @@ class DiscordConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> GenerateDocumentsOutput:
-        """Build merged Discord documents for the requested polling window."""
+        """在给定轮询窗口内，把 Discord 消息合并成批量文档。"""
         doc_batch: list[Document] = []
 
         def _message_created_at(message: DiscordMessage) -> datetime:
@@ -338,19 +357,19 @@ class DiscordConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         return None
 
     def validate_connector_settings(self) -> None:
-        """Validate Discord connector settings"""
+        """校验 Discord 连接器设置。"""
         if not self.discord_bot_token:
             raise ConnectorMissingCredentialError("Discord")
 
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Any:
-        """Poll Discord for recent messages"""
+        """按时间窗口轮询 Discord 最近消息。"""
         return self._manage_doc_batching(
             datetime.fromtimestamp(start, tz=timezone.utc),
             datetime.fromtimestamp(end, tz=timezone.utc),
         )
 
     def load_from_state(self) -> Any:
-        """Load messages from Discord state"""
+        """全量加载 Discord 消息。"""
         return self._manage_doc_batching(None, None)
 
     def retrieve_all_slim_docs_perm_sync(

@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Elasticsearch 连接池
+================================================================================
+
+【这个文件是干什么的？】
+  这个文件负责创建并维护 Elasticsearch 连接入口。项目中的其他模块不需要反复
+  手动 new 客户端，而是统一从这里拿到已经初始化好的连接对象。
+
+【在项目中的角色】
+  - 它是 Elasticsearch 文档存储后端的底层基础设施。
+  - `es_conn_base.py` 会通过这里获取 ES 客户端并在需要时刷新连接。
+  - 它把配置读取、健康检查、版本校验都集中封装起来，减少重复代码。
+
+【几个初学者需要知道的概念】
+  - 连接池 / 连接入口：统一管理数据库连接的创建和复用。
+  - 单例：一个进程里通常只保留一个实例，避免重复建连。
+  - 健康检查：启动时先 `ping()`，确认 Elasticsearch 已经可以接收请求。
+
+【谁调用它？】
+  - `common.doc_store.es_conn_base.ESConnectionBase`
+  - 以及其他需要直接访问 Elasticsearch 客户端的内部模块。
+================================================================================
+"""
 import logging
 import time
 from elasticsearch import Elasticsearch
@@ -25,6 +49,8 @@ ATTEMPT_TIME = 2
 
 @singleton
 class ElasticSearchConnectionPool:
+    """Elasticsearch 连接池单例。"""
+
     def __init__(self):
         if hasattr(settings, "ES"):
             self.ES_CONFIG = settings.ES
@@ -69,7 +95,7 @@ class ElasticSearchConnectionPool:
         if self.es_conn.ping():
             return self.es_conn
         else:
-            # close current if exist
+            # 连接失效时先关闭旧连接，再重新建立连接。
             if self.es_conn:
                 self.es_conn.close()
             self._connect()

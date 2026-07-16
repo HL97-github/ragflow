@@ -1,3 +1,24 @@
+"""
+================================================================================
+提供跨 Connector 复用的限流装饰器和面向 HTTP 429 的简单等待包装。
+================================================================================
+
+【这个文件是干什么的？】
+  提供跨 Connector 复用的限流装饰器和面向 HTTP 429 的简单等待包装。
+
+【在项目中的角色】
+  它帮助连接器在访问外部 API 时主动控制请求频率，或在服务端返回限流信号时做等待重试。
+
+【几个初学者需要知道的概念】
+  - 限流和重试不是一回事，限流是主动控速，重试是失败后的补救。
+  - 很多 SaaS API 会通过 `429` 或 `Retry-After` 告诉客户端何时再试。
+  - 这里的实现偏轻量，适合被多个 Connector 直接复用。
+
+【谁调用它？】
+  Bitbucket 等需要控制请求速率的 Connector，以及公共 HTTP 调用包装层。
+================================================================================
+"""
+
 import time
 import logging
 from collections.abc import Callable
@@ -16,8 +37,7 @@ class RateLimitTriedTooManyTimesError(Exception):
 
 
 class _RateLimitDecorator:
-    """Builds a generic wrapper/decorator for calls to external APIs that
-    prevents making more than `max_calls` requests per `period`
+    """为外部 API 调用构建通用限流包装/装饰器，避免在 `period` 时间内超过 `max_calls` 次请求。
 
     Implementation inspired by the `ratelimit` library:
     https://github.com/tomasbasham/ratelimit.
@@ -75,8 +95,7 @@ class _RateLimitDecorator:
 rate_limit_builder = _RateLimitDecorator
 
 
-"""If you want to allow the external service to tell you when you've hit the rate limit,
-use the following instead"""
+"""如果希望由外部服务通过响应来告知何时触发限流，可以改用下面这组包装。"""
 
 R = TypeVar("R", bound=Callable[..., requests.Response])
 

@@ -13,13 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Chat channel runtime, embedded in the RAGFlow API server.
+"""
+================================================================================
+聊天渠道运行时入口（在 API 进程里托管全部外部机器人）
+================================================================================
 
-Continuously reconciles the running channel bots against the ``chat_channel``
-table: newly added bots are started, deleted ones are stopped, and edited ones
-(credential/type change) are restarted — without restarting the server. Inbound
-messages are answered with a RAG completion routed through the conversation
-wired to that bot. Replaces the standalone ``server.py`` entrypoint.
+【这个文件是干什么的？】
+  这是聊天渠道系统的运行时入口。它会持续对比数据库 `chat_channel` 表中的期望配置
+  与当前已运行的渠道实例：新建的机器人会被启动，删除的会被停止，凭证或渠道类型改动的
+  会被重启，而且整个过程不需要重启 RAGFlow 服务。
+
+【在项目中的角色】
+  - 它相当于“渠道总调度器”，负责导入各平台、注册 builder、启动/停止实例、做热更新。
+  - 也是“外部聊天消息桥接到 RAGFlow 助手”的关键入口：外部消息进来后，会在这里被路由到
+    对应对话，再调用 RAG 生成回复并回发到原平台。
+
+【几个初学者需要知道的概念】
+  - 聊天渠道：钉钉、飞书、企微、Discord、Telegram 等外部消息平台的接入实例。
+  - 对账/收敛（reconcile）：把“数据库里应该运行什么”同步成“进程里实际运行什么”。
+  - 桥接：把平台原始事件转成统一消息对象，再接入 RAGFlow 的会话与问答链路。
+
+【谁调用它？】
+  - API 服务启动流程会启动这里的渠道运行线程。
+  - 各平台 `channel.py` 由这里统一导入并注册；数据库里的聊天渠道配置也由这里周期性读取。
+================================================================================
 """
 
 from __future__ import annotations
@@ -33,7 +50,7 @@ import threading
 
 LOGGER = logging.getLogger(__name__)
 
-# Channel packages bundled under api/channels that self-register on import.
+# `api/channels` 下内置的平台包；导入后会把自己的 builder 注册进注册表。
 _BUNDLED_CHANNELS = (
     "feishu",
     "discord",
@@ -45,15 +62,15 @@ _BUNDLED_CHANNELS = (
     "whatsapp",
 )
 
-# How often (seconds) to reconcile running channels against the database.
+# 运行中的渠道实例与数据库配置做一次对账的时间间隔（秒）。
 _RECONCILE_INTERVAL_SECS = 10
 
 
 def _register_channels() -> None:
-    """Import each bundled channel package so it self-registers a builder.
+    """导入各个平台包，让它们完成自注册。
 
-    Each channel is imported independently: a missing optional dependency only
-    disables that one channel instead of taking down the whole channel server.
+    每个平台独立导入：即使某个平台缺少可选依赖，也只会禁用该平台，
+    不会把整个聊天渠道服务一起拖垮。
     """
     for name in _BUNDLED_CHANNELS:
         try:
@@ -63,7 +80,7 @@ def _register_channels() -> None:
 
 
 def _fingerprint(channel: str, credential: dict) -> str:
-    """Stable hash of the parts that require a channel restart when changed."""
+    """对“会影响渠道重启”的关键配置做稳定哈希。"""
     payload = json.dumps(
         {"channel": channel, "credential": credential},
         sort_keys=True,
@@ -73,7 +90,7 @@ def _fingerprint(channel: str, credential: dict) -> str:
 
 
 def _desired_channels() -> dict:
-    """Return {chat_channel.id: (channel_type, credential, fingerprint)} for enabled bots."""
+    """返回启用中的目标渠道映射：`{chat_channel.id: (渠道类型, 凭证, 指纹)}`。"""
     from api.db.services.chat_channel_service import ChatChannelService
 
     desired: dict = {}
@@ -84,23 +101,21 @@ def _desired_channels() -> dict:
 
 
 def _build_one(account_id: str, channel: str, credential: dict):
-    """Build a single Channel instance, or None if the type has no builder."""
+    """构建单个渠道实例；若该类型未注册 builder，则返回 `None`。"""
     from api.channels.core.registry import build_channels
 
-    # account_id == chat_channel.id.
+    # 这里的 account_id 直接使用 `chat_channel.id`，便于和数据库记录一一对应。
     instances = build_channels({"channels": {channel: {"accounts": {account_id: credential}}}})
     return instances[0] if instances else None
 
 
 def _make_chat_handler(ch):
-    """Build the inbound-message handler bound to a single channel.
+    """构建绑定到单个渠道实例的入站消息处理器。
 
-    Mirrors the non-streaming path of ``session_completion``: the message is
-    appended to a per-end-user conversation under the dialog connected to the
-    bot, a RAG completion is run against that dialog, and the answer is sent
-    back. The connected dialog is resolved per message, so connection changes
-    take effect immediately without restarting the channel. Channels with no
-    connected dialog ignore inbound messages.
+    这条链路和 `session_completion` 的非流式路径基本一致：先把用户消息追加到
+    该机器人绑定对话下、按终端用户维度维护的会话中，再调用 RAG 生成回答，最后把
+    回复发回原平台。对话连接关系会在每条消息到来时重新读取，因此即使后台改了绑定，
+    也能即时生效而无需重启渠道。若机器人尚未连接任何对话，则直接忽略来消息。
     """
     from api.channels.core.base import IncomingMessage, OutgoingMessage
 
@@ -113,7 +128,7 @@ def _make_chat_handler(ch):
         if not (msg.text or "").strip():
             return
 
-        # account_id == chat_channel.id; re-read so a re-connected dialog applies live.
+        # account_id 就是 chat_channel.id；这里重新读取一次，确保“重新绑定对话”能立即生效。
         e, cc = ChatChannelService.get_by_id(ch.account_id)
         if not e or not cc.chat_id:
             LOGGER.info(
@@ -189,10 +204,10 @@ async def _stop_channel(running: dict, account_id: str) -> None:
 
 
 async def _start_channel(running: dict, account_id: str, channel: str, credential: dict, fp: str) -> bool:
-    """Build, wire and start one channel. Returns True on success.
+    """构建、挂接处理器并启动一个渠道实例；成功时返回 `True`。
 
-    Any failure (e.g. invalid credentials) is contained here so a single bad bot
-    config never aborts the reconcile pass for the other channels.
+    任意失败（例如凭证错误）都被限制在这里处理，这样单个坏配置不会中断
+    本轮对账，也不会影响其他渠道继续启动。
     """
     try:
         ch = _build_one(account_id, channel, credential)
@@ -220,21 +235,20 @@ async def _start_channel(running: dict, account_id: str, channel: str, credentia
 
 
 async def _reconcile(running: dict, failed: dict) -> None:
-    """Diff desired (DB) vs running channels and apply start/stop/restart.
+    """比较“数据库目标状态”和“当前运行状态”，并执行启动/停止/重启。
 
-    ``failed`` remembers configs that could not be started so they are not
-    retried (and re-logged) every tick until their credentials change.
+    `failed` 会记住那些当前配置下启动失败的渠道，避免每个轮询周期都重复重试、
+    重复打日志；只有当配置（通常是凭证）发生变化后，才会再次尝试启动。
     """
     desired = await asyncio.to_thread(_desired_channels)
 
-    # Stop channels that were removed or whose credentials/type changed.
+    # 停掉已删除的渠道，或那些“渠道类型 / 凭证”发生变化、需要重启的实例。
     for account_id in list(running.keys()):
         changed = account_id in desired and desired[account_id][2] != running[account_id]["fp"]
         if account_id not in desired or changed:
             await _stop_channel(running, account_id)
 
-    # Drop remembered failures that are gone or whose config changed, so an
-    # edited (hopefully fixed) bot is retried.
+    # 清理已失效的失败记录：被删掉的，或配置已变更的，都允许重新尝试启动。
     for account_id in list(failed.keys()):
         if account_id not in desired or desired[account_id][2] != failed[account_id]:
             failed.pop(account_id, None)
@@ -249,7 +263,7 @@ async def _reconcile(running: dict, failed: dict) -> None:
     except Exception:
         LOGGER.exception("failed to sync WhatsApp gateway enabled=%s", active_whatsapp)
 
-    # Start channels that are new (skip ones already known to fail with this config).
+    # 启动新增渠道；若该配置已知会失败，则先跳过，避免无意义重复重试。
     for account_id, (channel, credential, fp) in desired.items():
         if account_id in running or failed.get(account_id) == fp:
             continue
@@ -258,7 +272,7 @@ async def _reconcile(running: dict, failed: dict) -> None:
 
 
 async def run_channels(stop_event: threading.Event) -> None:
-    """Reconcile and run channels until ``stop_event`` is set."""
+    """持续运行渠道对账循环，直到 `stop_event` 被置位。"""
     _register_channels()
 
     running: dict = {}
@@ -281,7 +295,7 @@ async def run_channels(stop_event: threading.Event) -> None:
 
 
 def start_channel_server(stop_event: threading.Event) -> None:
-    """Thread entrypoint: run the channel event loop, isolating any failure."""
+    """线程入口：启动渠道事件循环，并把异常隔离在该线程内。"""
     try:
         asyncio.run(run_channels(stop_event))
     except Exception as ex:

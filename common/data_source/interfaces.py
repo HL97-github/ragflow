@@ -1,4 +1,23 @@
-"""Interface definitions"""
+"""
+================================================================================
+定义数据源连接器体系里的核心抽象接口、基类、Checkpoint 协议和若干通用类型。
+================================================================================
+
+【这个文件是干什么的？】
+  定义数据源连接器体系里的核心抽象接口、基类、Checkpoint 协议和若干通用类型。
+
+【在项目中的角色】
+  它约束不同 Connector 应该实现哪些方法，从而让上层编排器可以用统一方式驱动全量同步、增量同步和权限同步。
+
+【几个初学者需要知道的概念】
+  - `LoadConnector` / `PollConnector` / `CheckpointedConnector` 分别代表不同抓取模型。
+  - Checkpoint 是“同步进度快照”，用于断点续跑和增量抓取。
+  - `FingerprintConnector` 是更高效的增量能力：先列 key，再按指纹判断是否真的需要下载内容。
+
+【谁调用它？】
+  具体的各类 Connector、`connector_runner.py`、公共工具函数，以及上层索引任务编排逻辑。
+================================================================================
+"""
 
 import abc
 import uuid
@@ -13,11 +32,11 @@ from common.data_source.models import Document, KeyRecord, SlimDocument, Connect
 
 
 class IncrementalCapability(IntEnum):
-    """How a connector handles incremental sync.
+    """连接器处理增量同步的能力分级。
 
-    FULL_RESYNC  -- every sync re-pulls; no per-key state.
-    CURSOR       -- "give me everything since cursor X"; opaque cursor persisted across syncs.
-    FINGERPRINT  -- list_keys() returns (key, fingerprint) cheaply; bodies fetched lazily.
+    FULL_RESYNC  -- 每次同步都重新全量拉取，不保存逐 key 的状态。
+    CURSOR       -- 通过“给我自 cursor X 之后的所有内容”来增量获取，cursor 会持久化保存。
+    FINGERPRINT  -- `list_keys()` 可低成本返回 `(key, fingerprint)`，正文按需懒加载。
     """
 
     FULL_RESYNC = 0
@@ -29,55 +48,55 @@ GenerateDocumentsOutput = Iterator[list[Document]]
 
 
 class LoadConnector(ABC):
-    """Load connector interface"""
+    """全量加载型连接器接口。"""
 
     @abstractmethod
     def load_credentials(self, credentials: Dict[str, Any]) -> Dict[str, Any] | None:
-        """Load credentials"""
+        """加载并规范化凭证。"""
         pass
 
     @abstractmethod
     def load_from_state(self) -> Generator[list[Document], None, None]:
-        """Load documents from state"""
+        """基于当前内部状态加载文档。"""
         pass
 
     def validate_connector_settings(self) -> None:
-        """Validate connector settings"""
+        """校验连接器配置。"""
         pass
 
 
 class PollConnector(ABC):
-    """Poll connector interface"""
+    """按时间窗口轮询的连接器接口。"""
 
     @abstractmethod
     def poll_source(self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch) -> Generator[list[Document], None, None]:
-        """Poll source to get documents"""
+        """按时间范围轮询源系统并产出文档。"""
         pass
 
 
 class CredentialsConnector(ABC):
-    """Credentials connector interface"""
+    """仅负责处理凭证的连接器接口。"""
 
     @abstractmethod
     def load_credentials(self, credentials: Dict[str, Any]) -> Dict[str, Any] | None:
-        """Load credentials"""
+        """加载并规范化凭证。"""
         pass
 
 
 class SlimConnectorWithPermSync(ABC):
-    """Simplified connector interface (with permission sync)"""
+    """支持权限同步的轻量连接器接口。"""
 
     @abstractmethod
     def retrieve_all_slim_docs_perm_sync(
         self,
         callback: Any = None,
     ) -> Generator[list[SlimDocument], None, None]:
-        """Retrieve all simplified documents (with permission sync)"""
+        """抓取所有轻量文档，并携带权限同步信息。"""
         pass
 
 
 class CheckpointedConnectorWithPermSync(ABC):
-    """Checkpoint connector interface (with permission sync)"""
+    """支持权限同步的 Checkpoint 连接器接口。"""
 
     @abstractmethod
     def load_from_checkpoint(
@@ -86,7 +105,7 @@ class CheckpointedConnectorWithPermSync(ABC):
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> Generator[Document | ConnectorFailure, None, ConnectorCheckpoint]:
-        """Load documents from checkpoint"""
+        """从指定 Checkpoint 开始加载文档。"""
         pass
 
     @abstractmethod
@@ -96,17 +115,17 @@ class CheckpointedConnectorWithPermSync(ABC):
         end: SecondsSinceUnixEpoch,
         checkpoint: ConnectorCheckpoint,
     ) -> Generator[Document | ConnectorFailure, None, ConnectorCheckpoint]:
-        """Load documents from checkpoint (with permission sync)"""
+        """从指定 Checkpoint 开始加载文档，并同步权限信息。"""
         pass
 
     @abstractmethod
     def build_dummy_checkpoint(self) -> ConnectorCheckpoint:
-        """Build dummy checkpoint"""
+        """构造一个初始占位 Checkpoint。"""
         pass
 
     @abstractmethod
     def validate_checkpoint_json(self, checkpoint_json: str) -> ConnectorCheckpoint:
-        """Validate checkpoint JSON"""
+        """校验 Checkpoint JSON 并恢复对象。"""
         pass
 
 
@@ -133,11 +152,10 @@ class CredentialsProviderInterface(abc.ABC, Generic[T]):
 
     @abc.abstractmethod
     def get_provider_key(self) -> str:
-        """a unique key that the connector can use to lock around a credential
-        that might be used simultaneously.
+        """返回一个唯一 key，供连接器在凭证可能被并发使用时加锁。
 
-        Will typically be the credential id, but can also just be something random
-        in cases when there is nothing to lock (aka static credentials)
+        通常会直接使用凭证 id；如果本身没有需要加锁的共享对象
+        （例如静态凭证），也可以只是一个随机值。
         """
         raise NotImplementedError
 
@@ -151,18 +169,16 @@ class CredentialsProviderInterface(abc.ABC, Generic[T]):
 
     @abc.abstractmethod
     def is_dynamic(self) -> bool:
-        """If dynamic, the credentials may change during usage ... meaning the client
-        needs to use the locking features of the credentials provider to operate
-        correctly.
+        """如果凭证是动态的，那么它在使用过程中可能发生变化，
+        调用方就需要借助凭证提供器的加锁能力来保证正确性。
 
-        If static, the client can simply reference the credentials once and use them
-        through the entire indexing run.
+        如果是静态凭证，则调用方只需读取一次，随后在整轮索引中复用即可。
         """
         raise NotImplementedError
 
 
 class StaticCredentialsProvider(CredentialsProviderInterface["StaticCredentialsProvider"]):
-    """Implementation (a very simple one!) to handle static credentials."""
+    """静态凭证提供器的简单实现。"""
 
     def __init__(
         self,
@@ -208,7 +224,7 @@ CT = TypeVar("CT", bound=ConnectorCheckpoint)
 
 class BaseConnector(abc.ABC, Generic[CT]):
     REDIS_KEY_PREFIX = "da_connector_data:"
-    # Common image file extensions supported across connectors
+    # 多数 Connector 共同支持的图片后缀名。
     IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
     @abc.abstractmethod
@@ -217,7 +233,7 @@ class BaseConnector(abc.ABC, Generic[CT]):
 
     @staticmethod
     def parse_metadata(metadata: dict[str, Any]) -> list[str]:
-        """Parse the metadata for a document/chunk into a string to pass to Generative AI as additional context"""
+        """把文档或分块的 metadata 解析成字符串，供生成式 AI 作为额外上下文使用。"""
         custom_parser_req_msg = "Specific metadata parsing required, connector has not implemented it."
         metadata_lines = []
         for metadata_key, metadata_value in metadata.items():
@@ -254,7 +270,7 @@ class BaseConnector(abc.ABC, Generic[CT]):
         based on the application level image analysis setting."""
 
     def build_dummy_checkpoint(self) -> CT:
-        # TODO: find a way to make this work without type: ignore
+        # TODO：后续想办法去掉这里的 `type: ignore`。
         return ConnectorCheckpoint(has_more=True)  # type: ignore
 
 
@@ -270,20 +286,20 @@ class CheckpointedConnector(BaseConnector[CT]):
         end: SecondsSinceUnixEpoch,
         checkpoint: CT,
     ) -> CheckpointOutput[CT]:
-        """Yields back documents or failures. Final return is the new checkpoint.
+        """逐条产出文档或失败对象，最终的 `return` 值是新的 Checkpoint。
 
-        Final return can be access via either:
+        最终返回值既可以这样读取：
 
         ```
         try:
             for document_or_failure in connector.load_from_checkpoint(start, end, checkpoint):
                 print(document_or_failure)
         except StopIteration as e:
-            checkpoint = e.value  # Extracting the return value
+            checkpoint = e.value  # 取出生成器的 return 值
             print(checkpoint)
         ```
 
-        OR
+        也可以这样读取：
 
         ```
         checkpoint = yield from connector.load_from_checkpoint(start, end, checkpoint)
@@ -297,17 +313,15 @@ class CheckpointedConnector(BaseConnector[CT]):
 
     @abc.abstractmethod
     def validate_checkpoint_json(self, checkpoint_json: str) -> CT:
-        """Validate the checkpoint json and return the checkpoint object"""
+        """校验 Checkpoint JSON，并返回对应的 Checkpoint 对象。"""
         raise NotImplementedError
 
 
 class CheckpointOutputWrapper(Generic[CT]):
     """
-    Wraps a CheckpointOutput generator to give things back in a more digestible format,
-    specifically for Document outputs.
-    The connector format is easier for the connector implementor (e.g. it enforces exactly
-    one new checkpoint is returned AND that the checkpoint is at the end), thus the different
-    formats.
+    对 `CheckpointOutput` 生成器做一层包装，把输出整理成更容易消费的格式。
+    这种 Connector 原生格式对实现者更友好，例如它强制要求只返回一个新的 checkpoint，
+    且该 checkpoint 必须出现在生成器末尾，因此这里需要转换成上层更顺手的三元组格式。
     """
 
     def __init__(self) -> None:
@@ -321,7 +335,7 @@ class CheckpointOutputWrapper(Generic[CT]):
         None,
         None,
     ]:
-        # grabs the final return value and stores it in the `next_checkpoint` variable
+        # 取出生成器最终的 return 值，并保存到 `next_checkpoint`。
         def _inner_wrapper(
             checkpoint_connector_generator: CheckpointOutput[CT],
         ) -> CheckpointOutput[CT]:
@@ -353,7 +367,7 @@ class CheckpointedConnectorWithPermSyncGH(CheckpointedConnector[CT]):
         raise NotImplementedError
 
 
-# Slim connectors retrieve just the ids of documents
+# Slim Connector 只抓取文档 ID 等轻量信息。
 class SlimConnector(BaseConnector):
     @abc.abstractmethod
     def retrieve_all_slim_docs(
@@ -366,8 +380,8 @@ class ConfluenceUser(BaseModel):
     user_id: str  # accountId in Cloud, userKey in Server
     username: str | None  # Confluence Cloud doesn't give usernames
     display_name: str
-    # Confluence Data Center doesn't give email back by default,
-    # have to fetch it with a different endpoint
+    # Confluence Data Center 默认不会返回邮箱地址。
+    # 需要额外调用其他 endpoint 才能补齐。
     email: str | None
     type: str
 
@@ -404,51 +418,48 @@ class AttachmentProcessingResult(BaseModel):
 
 
 class IndexingHeartbeatInterface(ABC):
-    """Defines a callback interface to be passed to run_indexing_entrypoint."""
+    """定义传给索引入口的心跳回调接口。"""
 
     @abstractmethod
     def should_stop(self) -> bool:
-        """Signal to stop the looping function in flight."""
+        """通知正在运行的循环逻辑尽快停止。"""
 
     @abstractmethod
     def progress(self, tag: str, amount: int) -> None:
-        """Send progress updates to the caller.
-        Amount can be a positive number to indicate progress or <= 0
-        just to act as a keep-alive.
+        """向调用方汇报进度。
+        `amount` 可以是正数，表示实际进度；也可以小于等于 0，仅用于保活。
         """
 
 
 class FingerprintConnector(ABC):
-    """Tier 1 connector: cheap full listing with per-key fingerprint.
+    """一级增量能力连接器：可以低成本全量列举 key，并附带逐 key 指纹。
 
-    Sources that can enumerate their entire keyspace via a metadata-only call
-    (e.g. S3 list_objects_v2 returning ETag + LastModified) implement this to
-    let the orchestrator skip GetObject for keys whose fingerprint hasn't
-    changed since the last sync.
+    如果某个数据源可以通过“只看元数据”的接口枚举完整 key 空间
+    （例如 S3 `list_objects_v2` 返回 ETag + LastModified），就可以实现该接口，
+    让编排器对“自上次同步以来指纹没变”的 key 直接跳过 `GetObject`。
 
-    The fingerprint is an opaque equality token: two equal fingerprints mean
-    the content is unchanged from the orchestrator's point of view. Format is
-    a 32-char hex string so it fits the existing Document.content_hash column;
-    connectors are responsible for normalizing whatever the source exposes
-    (typically by hashing it with xxhash128).
+    fingerprint 是一个黑盒相等性标记：两个指纹相等，就表示从编排器视角看内容没有变化。
+    这里约定使用 32 位十六进制字符串，以便复用现有的 `Document.content_hash` 字段；
+    具体如何把源系统暴露的值归一化成这种格式，由各个 Connector 自己负责
+    （通常会借助 `xxhash128`）。
     """
 
     INCREMENTAL_CAPABILITY: IncrementalCapability = IncrementalCapability.FINGERPRINT
 
     @abstractmethod
     def list_keys(self) -> Iterator[KeyRecord]:
-        """Yield one KeyRecord per object currently in the source.
+        """为源系统当前的每个对象产出一个 `KeyRecord`。
 
-        Must enumerate the full current keyspace -- the orchestrator diffs the
-        result against persisted state to detect adds, updates, and deletes.
+        必须枚举出完整的当前 key 空间，因为编排器会把结果与持久化状态做 diff，
+        从而识别新增、更新和删除。
         """
         raise NotImplementedError
 
     @abstractmethod
     def get_value(self, key: str) -> Document:
-        """Fetch the body for a single key, returning a fully populated Document.
+        """抓取单个 key 的正文，并返回填充完整的 `Document`。
 
-        Called only when list_keys()'s fingerprint differs from the persisted
-        content_hash for that key (or when no persisted fingerprint exists).
+        只有在 `list_keys()` 返回的 fingerprint 与持久化的 `content_hash` 不一致时
+        （或此前根本没有保存过 fingerprint），编排器才会调用它。
         """
         raise NotImplementedError

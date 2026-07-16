@@ -20,13 +20,23 @@
 System（系统运维）REST API
 ================================================================================
 
-【本模块管什么？】
-  系统级接口：健康检查、版本号、各组件状态、公开配置、API Token 管理、日志级别调节。
+【这个文件是干什么的？】
+  提供系统级接口，包括存活探测、版本信息、组件健康状态、公开配置、API Token 管理和日志级别调整。
 
-【URL 前缀】
-  完整路径：/api/v1/system/...
+【在项目中的角色】
+  - 作为后端运维与系统设置相关能力的入口。
+  - 汇总存储、数据库、Redis、文档引擎等组件的状态，供前端和运维系统查看。
+
+【几个初学者需要知道的概念】
+  - Health Check：用于判断服务本身及依赖组件是否健康。
+  - API Token：给外部调用方使用的访问令牌，不同于网页登录会话。
+  - Public Config：允许前端读取的公开系统配置，例如注册开关等。
+
+【谁调用它？】
+  - 系统设置页、健康检查探针和运维监控侧调用方。
 ================================================================================
 """
+
 import json
 import logging
 from datetime import datetime
@@ -58,7 +68,7 @@ async def ping():
 @manager.route("/system/version", methods=["GET"])  # noqa: F821
 def version():
     """
-    Get the current version of the application.
+    获取当前应用版本号。
     ---
     tags:
       - System
@@ -66,13 +76,13 @@ def version():
       - ApiKeyAuth: []
     responses:
       200:
-        description: Version retrieved successfully.
+        description: 成功返回版本信息。
         schema:
           type: object
           properties:
             version:
               type: string
-              description: Version number.
+              description: 版本号。
     """
     return get_json_result(data=get_ragflow_version())
 
@@ -82,7 +92,7 @@ def version():
 @login_required
 def status():
     """
-    Get the system status.
+    获取系统各基础组件的健康状态。
     ---
     tags:
       - System
@@ -90,27 +100,27 @@ def status():
       - ApiKeyAuth: []
     responses:
       200:
-        description: System is operational.
+        description: 系统运行正常。
         schema:
           type: object
           properties:
             es:
               type: object
-              description: Elasticsearch status.
+              description: Elasticsearch 状态。
             storage:
               type: object
-              description: Storage status.
+              description: 存储系统状态。
             database:
               type: object
-              description: Database status.
+              description: 数据库状态。
       503:
-        description: Service unavailable.
+        description: 服务不可用。
         schema:
           type: object
           properties:
             error:
               type: string
-              description: Error message.
+              description: 错误信息。
     """
     res = {}
     st = timer()

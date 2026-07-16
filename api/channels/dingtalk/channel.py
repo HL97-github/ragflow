@@ -1,3 +1,29 @@
+"""
+================================================================================
+钉钉渠道适配器（把钉钉机器人消息桥接到 RAGFlow 助手）
+================================================================================
+
+【这个文件是干什么的？】
+  实现钉钉渠道的具体接入逻辑：通过钉钉开放平台获取网关连接信息、建立 WebSocket、
+  接收机器人消息、做去重与确认（ack），再把文本消息转成统一 `IncomingMessage`
+  交给上层；当 RAGFlow 生成回复后，再通过 `sessionWebhook` 回发到钉钉会话。
+
+【在项目中的角色】
+  - 它是 `api/channels/core/base.py` 中 `Channel` 抽象的钉钉实现。
+  - 上层 `bootstrap.py` 不需要理解钉钉协议，只要调用这里的 `start()`、`stop()`、
+    `send()`，就能把钉钉消息桥接进 RAGFlow 助手。
+
+【几个初学者需要知道的概念】
+  - Stream / WebSocket：钉钉会持续把机器人事件推送到长连接里，不是普通轮询。
+  - sessionWebhook：钉钉在消息事件里给出的临时回复入口，可直接把回答发回当前会话。
+  - 去重：同一条消息可能因重连或回调重放被重复收到，所以要缓存已处理消息 ID。
+
+【谁调用它？】
+  - `api.channels.dingtalk.__init__` 导入本模块后，会把 `_build` 注册进渠道注册表。
+  - `api.channels.bootstrap` 会按数据库配置创建 `DingTalkChannel`，并给它挂上统一消息处理器。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -237,9 +263,8 @@ class DingTalkChannel(Channel):
         return endpoint, ticket
 
     async def _subscribe(self, ws: aiohttp.ClientWebSocketResponse) -> None:
-        # DingTalk Stream uses the `connections/open` ticket to authorize the
-        # websocket connection. We keep this hook for future protocol-specific
-        # frames, but the current minimal integration does not emit anything.
+        # 钉钉 Stream 依赖 `connections/open` 返回的 ticket 为 WebSocket 鉴权。
+        # 这里保留一个订阅钩子，便于将来补充协议特有帧；当前最小接入实现无需额外发送内容。
         _ = ws
 
     async def _handle_ws_payload(self, payload: str) -> None:

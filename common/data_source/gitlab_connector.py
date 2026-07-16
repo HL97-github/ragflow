@@ -1,3 +1,24 @@
+"""
+================================================================================
+GitLab 连接器。
+================================================================================
+
+【这个文件是干什么的？】
+  - 对接 GitLab，抓取 Merge Request、Issue，以及可选的代码文件，并转换成内部文档。
+
+【在项目中的角色】
+  - 它提供一个较轻量的 GitLab 数据接入实现，支持全量读取和按更新时间窗口轮询。
+
+【几个初学者需要知道的概念】
+  - MR（Merge Request）类似 GitHub 的 PR。
+- PollConnector：按时间窗口做增量抓取的接口。
+- SlimDocument：仅保留文档 ID，常用于权限同步或清理。
+
+【谁调用它？】
+  - 索引任务、数据源同步任务以及权限同步流程。
+================================================================================
+"""
+
 import fnmatch
 import itertools
 from collections import deque
@@ -30,7 +51,7 @@ from common.data_source.utils import get_file_ext
 T = TypeVar("T")
 
 
-# List of directories/Files to exclude
+# 需要排除的目录和文件模式
 exclude_patterns = [
     "logs",
     ".github/",
@@ -97,23 +118,23 @@ def _convert_issue_to_document(issue: Any) -> Document:
 
 def _convert_code_to_document(project: Project, file: Any, url: str, projectName: str, projectOwner: str) -> Document:
 
-    # Dynamically get the default branch from the project object
+    # 动态读取项目默认分支，避免把分支名写死
     default_branch = project.default_branch
 
-    # Fetch the file content using the correct branch
+    # 使用默认分支去抓文件内容
     file_content_obj = project.files.get(
         file_path=file["path"],
         ref=default_branch,  # Use the default branch
     )
-    # BoxConnector uses raw bytes for blob. Keep the same here.
+    # 这里沿用其他连接器的做法，直接把原始字节放进 blob
     file_content_bytes = file_content_obj.decode()
     file_url = f"{url}/{projectOwner}/{projectName}/-/blob/{default_branch}/{file['path']}"
 
-    # Try to use the last commit timestamp for incremental sync.
-    # Falls back to "now" if the commit lookup fails.
+    # 尽量使用该文件最近一次提交时间，方便做增量同步
+    # 如果提交时间取不到，就退回到当前时间
     last_commit_at = None
     try:
-        # Query commit history for this file on the default branch.
+        # 查询默认分支上这个文件的提交历史
         commits = project.commits.list(
             ref_name=default_branch,
             path=file["path"],
@@ -129,7 +150,7 @@ def _convert_code_to_document(project: Project, file: Any, url: str, projectName
     except Exception:
         last_commit_at = None
 
-    # Create and return a Document object
+    # 构造并返回内部统一的 `Document` 对象
     doc = Document(
         # Use a stable ID so reruns don't create duplicates.
         id=file_url,
@@ -152,7 +173,7 @@ def _convert_code_to_document(project: Project, file: Any, url: str, projectName
 
 
 def _should_exclude(path: str) -> bool:
-    """Check if a path matches any of the exclude patterns."""
+    """检查路径是否命中排除规则。"""
     return any(fnmatch.fnmatch(path, pattern) for pattern in exclude_patterns)
 
 
@@ -211,10 +232,10 @@ class GitlabConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
         start_utc = start.astimezone(timezone.utc) if start else None
         end_utc = end.astimezone(timezone.utc) if end else None
 
-        # Fetch code files
+        # 先抓代码文件（如果开启）
         if self.include_code_files:
-            # Fetching using BFS as project.report_tree with recursion causing slow load
-            queue = deque([""])  # Start with the root directory
+            # 这里用 BFS 遍历目录树，避免递归接口在大仓库里过慢
+            queue = deque([""])  # 从仓库根目录开始遍历
             while queue:
                 current_path = queue.popleft()
                 files = project.repository_tree(path=current_path, all=True)
@@ -233,7 +254,7 @@ class GitlabConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                                 self.project_owner,
                             )
 
-                            # Apply incremental window filtering for code files too.
+                            # 代码文件同样要按增量时间窗口过滤
                             if start_utc is not None and doc.doc_updated_at <= start_utc:
                                 continue
                             if end_utc is not None and doc.doc_updated_at > end_utc:
@@ -273,7 +294,7 @@ class GitlabConnector(LoadConnector, PollConnector, SlimConnectorWithPermSync):
                 issue_doc_batch: list[Document] = []
                 for issue in issue_batch:
                     issue.updated_at = datetime.strptime(issue.updated_at, "%Y-%m-%dT%H:%M:%S.%f%z")
-                    # Avoid re-syncing the last-seen item.
+                    # 避免把上次边界上的对象重复同步进来
                     if start_utc is not None and issue.updated_at <= start_utc:
                         yield issue_doc_batch
                         return

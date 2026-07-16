@@ -63,10 +63,10 @@ class LLMBundle(LLM4Tenant):
         super().__init__(tenant_id, model_config, lang, **kwargs)
 
     def _start_langfuse_observation(self, **kwargs):
-        # Correlating attributes (session_id/user_id) let Langfuse group all of a
-        # turn's generations. They may come from this bundle (chat/dialog path) or,
-        # for agent runs whose bundles are created without them, from the per-run
-        # context installed by Canvas.run.
+        # 关联属性（session_id/user_id）可以让 Langfuse 将同一轮
+        # 生成聚合起来。它们可能来自当前 bundle（chat/dialog 路径），
+        # 也可能在 agent 运行中由每次运行的上下文提供，
+        # 当 bundle 创建时未显式传入时尤其如此。
         attrs = {}
         if self.langfuse_session_id:
             attrs["session_id"] = self.langfuse_session_id
@@ -101,21 +101,21 @@ class LLMBundle(LLM4Tenant):
         if not total_tokens:
             total_tokens = int(split.get("total_tokens", 0) or 0)
         if (prompt + completion) != total_tokens:
-            # Stale or inconsistent split — keep the total, drop the unreliable split.
+            # 分项数据已过期或不一致时：保留总量，丢弃不可靠的拆分结果。
             prompt, completion = 0, 0
         record_run_token_usage(prompt, completion, total_tokens)
         return {"input": prompt, "output": completion, "total": total_tokens}
 
     def close(self):
-        """Release resources held by this LLMBundle instance."""
+        """释放当前 LLMBundle 实例持有的资源。"""
         super().close()
 
     def __enter__(self):
-        """Enter context manager."""
+        """进入上下文管理器。"""
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Exit context manager and release resources."""
+        """退出上下文管理器并释放资源。"""
         self.close()
         return False
 
@@ -131,21 +131,21 @@ class LLMBundle(LLM4Tenant):
 
         safe_texts = []
         for idx, text in enumerate(texts):
-            # Embedding APIs (OpenAI-compatible, Zhipu, etc.) reject empty or
-            # whitespace-only inputs with errors like "Input at index N cannot
-            # be empty or whitespace only". Upstream parsers can produce such
-            # chunks — e.g. when OCR/vision on an embedded DOCX image returns
-            # nothing, or a table has only empty cells — so coerce to a safe
-            # placeholder here, at the single boundary every embedding path
-            # funnels through.
+            # Embedding API（兼容 OpenAI、智谱等）会拒绝空字符串或
+            # 纯空白输入，并报出类似 “Input at index N cannot
+            # be empty or whitespace only” 的错误。上游解析器可能产生
+            # 这样的 chunk，例如 DOCX 内嵌图片的 OCR/视觉识别没有返回内容，
+            # 或表格里全是空单元格，因此这里将其强制替换为安全的
+            # 占位符；这也是所有 embedding 路径汇聚的单一边界。
+            # 所有调用最终都会经过这里。
             if text is None or not str(text).strip():
                 marker = "None" if text is None else "whitespace-only"
                 logging.warning(
-                    # codeql[py/clear-text-logging-sensitive-data] False positive:
-                    # model_config["llm_name"] is the model identifier (e.g.
+                    # codeql[py/clear-text-logging-sensitive-data] 误报：
+                    # model_config["llm_name"] 是模型标识（例如
                     # "gpt-4"), not an API key or credential. CodeQL flags
-                    # it as a sensitive data source only because it lives
-                    # in the same dict as api_key.
+                    # 之所以被标成敏感数据源，仅仅因为它与
+                    # api_key 存在于同一个字典里。
                     "LLMBundle.encode: empty input at index %d (%s) coerced to placeholder 'None' for model %s",
                     idx,
                     marker,
@@ -179,9 +179,9 @@ class LLMBundle(LLM4Tenant):
         if query is None or not str(query).strip():
             marker = "None" if query is None else "whitespace-only"
             logging.warning(
-                # codeql[py/clear-text-logging-sensitive-data] False positive:
-                # llm_name is a model identifier, not a credential. See the
-                # matching suppression on the encode() warning above.
+                # codeql[py/clear-text-logging-sensitive-data] 误报：
+                # llm_name 是模型标识，不是凭据。参见
+                # 上面 encode() 警告中的对应抑制说明。
                 "LLMBundle.encode_queries: empty query (%s) coerced to placeholder 'None' for model %s",
                 marker,
                 self.model_config["llm_name"],
@@ -324,9 +324,9 @@ class LLMBundle(LLM4Tenant):
 
         for chunk in self.mdl.tts(text):
             if isinstance(chunk, int):
-                # codeql[py/clear-text-logging-sensitive-data] False positive:
-                # llm_name is a model identifier (e.g. "tts-1"), not a
-                # credential. The token count is non-sensitive.
+                # codeql[py/clear-text-logging-sensitive-data] 误报：
+                # llm_name 是模型标识（例如 "tts-1"），不是
+                # 凭据；token 数量也不是敏感信息。
                 logging.info("LLMBundle.tts used_tokens: {}, model_name: {}".format(chunk, self.model_config["llm_name"]))
                 return
             yield chunk

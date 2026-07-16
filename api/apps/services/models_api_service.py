@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+模型配置服务辅助函数
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块封装租户模型配置相关的服务层逻辑，包括解析默认模型、校验模型是否
+  可用、读取已添加模型，以及设置默认聊天/向量/重排等模型。
+
+【在项目中的角色】
+  - 为 `models_api.py` 等接口提供具体业务实现。
+  - 连接租户表、模型提供商表、实例表和模型表。
+  - 统一处理模型类型映射、环境注入模型和默认模型解析规则。
+
+【几个初学者需要知道的概念】
+  - 默认模型：租户在没有显式指定时使用的模型。
+  - 组合模型名：形如 `model@instance@provider` 的字符串。
+  - `tenant_model_id`：租户模型实例表中的具体模型记录 ID。
+
+【谁调用它？】
+  - `api/apps/restful_apis/models_api.py`
+  - 其他需要读取或变更租户默认模型的服务逻辑。
+================================================================================
+"""
+
 import logging
 import os
 
@@ -25,7 +50,7 @@ from api.utils.model_utils import get_model_type_human, calculate_model_type
 from common.constants import ActiveStatusEnum, LLMType
 from common.settings import FACTORY_LLM_INFOS
 
-# Mapping from model_type string to Tenant model field name
+# 模型类型字符串到租户表字段名的映射。
 MODEL_TYPE_TO_FIELD = {
     "chat": "llm_id",
     "embedding": "embd_id",
@@ -73,18 +98,16 @@ def _factory_model_types(llm: dict) -> list[str]:
 
 def _get_model_info(tenant_id: str, default_model: str, model_type: str, model_id: str = ""):
     """
-    Parse a composite model string (modelName@instanceName@providerName or modelName@providerName)
-    and validate that the provider, instance, and model exist.
+    解析组合模型字符串，并校验提供商、实例与模型是否真实存在。
 
-    Returns a dict with model info or None on error.
+    支持的字符串形式包括 `模型名@实例名@提供商名` 和 `模型名@提供商名`。
+    解析成功时返回模型信息字典，失败时返回 `None`。
     """
     if not default_model:
         return None
 
-    # The composite key is right-anchored: provider_name is always the *last*
-    # '@'-separated field. Use rsplit so a model_name that itself contains '@'
-    # (e.g. LM Studio IDs like `text-embedding-nomic-embed-text-v1.5@q8_0`)
-    # remains intact in the leftmost field instead of being truncated.
+    # 组合键从右侧锚定解析：provider_name 永远是最后一个 `@` 分段。
+    # 因此这里使用 rsplit，避免模型名本身包含 `@` 时被错误截断。
     parts = default_model.rsplit("@", 2)
     if len(parts) == 3:
         model_name, instance_name, provider_name = parts
@@ -97,7 +120,7 @@ def _get_model_info(tenant_id: str, default_model: str, model_type: str, model_i
         instance_name = "default"
 
     model_type = MODEL_TAG_TO_TYPE.get(model_type, model_type)
-    # Special case: OCR with infiniflow@default@deepdoc is always enabled
+    # 特例：`infiniflow@default@deepdoc` 这组 OCR 默认认为始终可用。
     if model_type == "ocr" and provider_name == "infiniflow" and instance_name == "default" and model_name == "deepdoc":
         return {
             "model_id": model_id,
@@ -108,7 +131,7 @@ def _get_model_info(tenant_id: str, default_model: str, model_type: str, model_i
             "enable": True,
         }
 
-    # Special case: TEI Builtin embedding model
+    # 特例：TEI 内置 embedding 模型。
     compose_profiles = os.getenv("COMPOSE_PROFILES", "")
     tei_model = os.getenv("TEI_MODEL", "")
     if model_type == "embedding" and "tei-" in compose_profiles and tei_model and model_name == tei_model and (not provider_name or provider_name == "Builtin"):
@@ -121,13 +144,13 @@ def _get_model_info(tenant_id: str, default_model: str, model_type: str, model_i
             "enable": True,
         }
 
-    # Check if the provider exists for the tenant
+    # 先检查该租户是否配置了对应 provider。
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_name(tenant_id, provider_name)
     if not provider_obj:
         logging.warning(f"Provider '{provider_name}' not found for tenant '{tenant_id}'")
         return None
 
-    # Check if the instance exists
+    # 再检查 provider 下是否存在目标实例。
     instance_obj = TenantModelInstanceService.get_by_provider_id_and_instance_name(provider_obj.id, instance_name)
     if not instance_obj:
         logging.warning(f"Instance '{instance_name}' not found for provider '{provider_name}'")
@@ -147,14 +170,15 @@ def _get_model_info(tenant_id: str, default_model: str, model_type: str, model_i
 
 def _check_model_available(tenant_id: str, provider_name: str, instance_name: str, model_name: str, model_type: str):
     """
-    Validate that a model is available for the tenant:
-    - Provider exists for the tenant
-    - Instance exists under the provider
-    - Model is in the LLM factory info for the provider
-    - Model type matches
-    - Model is not disabled in TenantModel table
+    校验某个模型是否对当前租户可用。
 
-    Returns (success, error_message).
+    会检查：
+    - 租户下是否存在该 provider
+    - provider 下是否存在该 instance
+    - 模型类型是否匹配
+    - 模型是否处于启用状态
+
+    返回 `(是否成功, 错误信息)`。
     """
     if provider_name == "infiniflow" and instance_name == "default" and model_name == "deepdoc":
         return True, None
@@ -167,17 +191,17 @@ def _check_model_available(tenant_id: str, provider_name: str, instance_name: st
     if is_tei_builtin_embedding:
         return True, None
 
-    # Check provider
+    # 检查 provider。
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_name(tenant_id, provider_name)
     if not provider_obj:
         return False, f"Provider '{provider_name}' not found"
 
-    # Check instance
+    # 检查 instance。
     instance_obj = TenantModelInstanceService.get_by_provider_id_and_instance_name(provider_obj.id, instance_name)
     if not instance_obj:
         return False, f"Instance '{instance_name}' not found for provider '{provider_name}'"
 
-    # Check model schema
+    # 检查模型定义与启用状态。
     factory_info = [f for f in (FACTORY_LLM_INFOS or []) if f["name"] == provider_name]
     if not factory_info:
         return False, f"Provider '{provider_name}' not found in factory info"
@@ -193,14 +217,13 @@ def _check_model_available(tenant_id: str, provider_name: str, instance_name: st
 
 def list_tenant_default_models(tenant_id: str):
     """
-    List all default models for a tenant.
+    列出租户当前配置的全部默认模型。
 
-    For each model type (chat, embedding, rerank, asr, vision, tts, ocr),
-    reads the composite model ID string from the Tenant record and resolves
-    it into provider/instance/name components.
+    该函数会遍历聊天、向量、重排、语音、视觉等模型类型，并把租户表中的组合
+    模型字符串解析成“提供商 / 实例 / 模型名”三段信息。
 
-    :param tenant_id: tenant ID
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     e, tenant = TenantService.get_by_id(tenant_id)
     if not e:
@@ -222,19 +245,19 @@ def list_tenant_default_models(tenant_id: str):
 
 def set_tenant_default_models(tenant_id: str, model_provider: str, model_instance: str, model_name: str, model_type: str, model_id: str = ""):
     """
-    Set or clear a tenant default model.
+    设置或清空租户某一类默认模型。
 
-    If model_id is provided, resolves it to provider/instance/name and uses it.
-    Otherwise falls back to the legacy model_provider/model_instance/model_name triplet.
-    If all model selectors are empty, clears the default for the given model type.
+    如果传入 `model_id`，优先根据该记录解析出 provider、instance 和 model；
+    否则回退到旧的三元组参数 `model_provider/model_instance/model_name`。
+    如果模型选择参数都为空，则表示清空该类型默认模型。
 
-    :param tenant_id: tenant ID
-    :param model_provider: provider name
-    :param model_instance: instance name
-    :param model_name: model name
-    :param model_type: model type (chat, embedding, rerank, asr, vision, tts, ocr)
-    :param model_id: tenant_model id
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param model_provider: 提供商名称
+    :param model_instance: 实例名称
+    :param model_name: 模型名称
+    :param model_type: 模型类型，如 chat、embedding、rerank 等
+    :param model_id: `tenant_model` 记录 ID
+    :return: `(是否成功, 结果或错误信息)`
     """
     field_name = MODEL_TYPE_TO_FIELD.get(model_type)
     if not field_name:
@@ -270,7 +293,7 @@ def set_tenant_default_models(tenant_id: str, model_provider: str, model_instanc
         default_model = f"{model_obj.model_name}@{instance_obj.instance_name}@{provider_obj.provider_name}"
         tenant_model_id = model_id
     elif model_provider and model_instance and model_name:
-        # Validate and set the default model
+        # 校验并设置默认模型。
         success, msg = _check_model_available(tenant_id, model_provider, model_instance, model_name, model_type)
         if not success:
             return False, msg
@@ -281,7 +304,7 @@ def set_tenant_default_models(tenant_id: str, model_provider: str, model_instanc
         except LookupError as exc:
             return False, str(exc)
     else:
-        # Clear the default model
+        # 清空该类型默认模型。
         default_model = ""
         tenant_model_id = None
 
@@ -292,11 +315,11 @@ def set_tenant_default_models(tenant_id: str, model_provider: str, model_instanc
 
 def list_tenant_added_models(tenant_id: str, model_type_filter: str = None):
     """
-    List all added models for a tenant.
+    列出租户已经添加到账号下的模型。
 
-    :param tenant_id: tenant ID
-    :param model_type_filter: model type filter (chat, embedding, rerank, asr, vision, tts, ocr)
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param model_type_filter: 模型类型过滤条件，如 chat、embedding、rerank 等
+    :return: `(是否成功, 结果或错误信息)`
     """
     e, tenant = TenantService.get_by_id(tenant_id)
     if not e:
@@ -351,7 +374,7 @@ def list_tenant_added_models(tenant_id: str, model_type_filter: str = None):
         for model_record in target_type_records
     ]
 
-    # Add TEI Builtin embedding model if configured
+    # 如果环境里启用了 TEI，则把内置 embedding 模型补到结果中。
     compose_profiles = os.getenv("COMPOSE_PROFILES", "")
     tei_model = os.getenv("TEI_MODEL", "")
     if "tei-" in compose_profiles and tei_model:

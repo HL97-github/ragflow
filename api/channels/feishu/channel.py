@@ -1,3 +1,28 @@
+"""
+================================================================================
+飞书渠道适配器（把飞书/Lark 消息桥接到 RAGFlow 助手）
+================================================================================
+
+【这个文件是干什么的？】
+  实现飞书与 Lark 机器人的接入逻辑：初始化 REST 客户端与 WebSocket 客户端，接收飞书
+  事件消息，把它们归一为统一 `IncomingMessage`，并将 RAGFlow 生成的回答通过飞书消息
+  API 回发给用户或群聊。
+
+【在项目中的角色】
+  - 它是统一 `Channel` 抽象在飞书平台上的实现。
+  - 上层 `bootstrap.py` 只负责把飞书消息接入整体会话链路，底层线程、事件循环与 SDK 细节都封装在这里。
+
+【几个初学者需要知道的概念】
+  - 飞书与 Lark：同一套 SDK，可通过不同 domain 连接国内版或国际版。
+  - 线程隔离：飞书 SDK 会捕获当前事件循环，所以这里专门用独立线程与独立 loop 运行它。
+  - 桥接：飞书原始事件先被标准化，再送入 RAGFlow 对话系统生成回复。
+
+【谁调用它？】
+  - `api.channels.feishu.__init__` 导入本模块后，会把 `_build` 注册进渠道注册表。
+  - `api.channels.bootstrap` 会创建 `FeishuChannel`，并在收到消息后把它路由到对应助手。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import asyncio
@@ -49,7 +74,7 @@ class FeishuChannel(Channel):
         self._rest = lark.Client.builder().app_id(account.app_id).app_secret(account.app_secret).domain(_lark_domain(account.domain)).log_level(lark.LogLevel.DEBUG).build()
 
     async def start(self) -> None:
-        # The channel loop is the cross-thread dispatch target for inbound events.
+        # 渠道主事件循环是跨线程分发入站消息的目标 loop。
         self._loop = asyncio.get_running_loop()
         LOGGER.info("[feishu:%s] starting WebSocket client", self.account_id)
         self._ws_thread = threading.Thread(
@@ -60,19 +85,17 @@ class FeishuChannel(Channel):
         self._ws_thread.start()
 
     def _run_ws(self) -> None:
-        # Everything lark touches must be created and run on THIS thread with its
-        # own event loop. lark captures the running loop when the handler/client
-        # are built and when start() runs; building them on the channel daemon
-        # loop made lark schedule its WebSocket onto that loop, colliding with
-        # run_channels() ("Leaving task ... does not match" / "cannot enter
-        # context: already entered"). A dedicated isolated loop avoids that.
+        # lark 相关对象必须在“这个线程自己的事件循环”里创建并运行。
+        # 因为 lark 会在构建 handler / client 以及 start() 时捕获当前 loop；
+        # 若错误地在渠道守护 loop 上创建，就会让它把 WebSocket 调度到错误的 loop，
+        # 进而和 run_channels() 冲突（例如出现 "Leaving task ... does not match"
+        # 或 "cannot enter context: already entered"）。专用隔离 loop 可以避免此类问题。
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         loop.set_exception_handler(self._handle_loop_exception)
-        # lark_oapi.ws.client stores a module-level `loop` at import time and all
-        # websocket task scheduling goes through that object. Rebind it here so
-        # this Feishu channel uses the thread-local loop instead of the API
-        # server's main loop.
+        # `lark_oapi.ws.client` 在模块级保存了一个 `loop` 变量，后续 WebSocket 任务
+        # 调度都会走它。这里重新绑定为当前线程的 loop，确保飞书渠道使用线程本地 loop，
+        # 而不是 API 服务主线程的事件循环。
         lark_ws_client.loop = loop
         try:
             handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(self._on_message_receive).build()
@@ -84,7 +107,7 @@ class FeishuChannel(Channel):
                 auto_reconnect=False,
                 log_level=lark.LogLevel.DEBUG,
             )
-            # Blocks, running lark's own connect/reconnect loop on this thread.
+            # 这里会阻塞当前线程，运行 lark 自己的连接/重连循环。
             self._ws_client.start()
         except Exception:
             LOGGER.error("[feishu:%s] WebSocket client crashed", self.account_id, exc_info=True)
@@ -101,7 +124,7 @@ class FeishuChannel(Channel):
         loop.default_exception_handler(context)
 
     async def stop(self) -> None:
-        # lark's ws client exposes no clean public stop; disconnect best-effort.
+        # lark 的 WebSocket 客户端没有干净的公共 stop 接口，只能尽力断开。
         client = self._ws_client
         if client is not None:
             for attr in ("stop", "_disconnect", "disconnect"):
@@ -142,7 +165,7 @@ class FeishuChannel(Channel):
             )
 
     def _on_message_receive(self, data: P2ImMessageReceiveV1) -> None:
-        # Runs on the lark-oapi WS thread; bounce into asyncio for downstream handlers.
+        # 这里运行在 lark-oapi 的 WebSocket 线程里，需要再跳回 asyncio loop 继续后续处理。
         try:
             incoming = self._normalize(data)
             if self._loop and not self._loop.is_closed():

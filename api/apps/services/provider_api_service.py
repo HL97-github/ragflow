@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+模型提供商服务逻辑
+================================================================================
+
+【这个文件是干什么的？】
+  这个模块封装模型提供商、实例和实例下模型的核心业务逻辑，包括提供商列表、
+  实例增删改查、模型增删改查，以及 API Key 连通性校验和临时对话测试。
+
+【在项目中的角色】
+  - 作为 `provider_api.py` 的主要服务层实现。
+  - 统一处理模型工厂配置、租户 provider 配置与实例模型表之间的映射关系。
+  - 把不同类型模型的验证逻辑集中到一处维护。
+
+【几个初学者需要知道的概念】
+  - provider：模型提供商，例如 OpenAI、VLLM 等。
+  - instance：某个 provider 下的一组具体接入配置，如 API Key、Base URL、Region。
+  - model_info：一次提交给实例的模型配置列表，描述模型名、类型、最大 token 等。
+
+【谁调用它？】
+  - `api/apps/restful_apis/provider_api.py`
+  - 其他需要动态操作模型提供商配置的后端逻辑。
+================================================================================
+"""
+
 import os
 import json
 import logging
@@ -63,14 +88,14 @@ def _factory_llm_name(llm: dict) -> str:
 
 def list_providers(tenant_id: str, all_available: bool = False):
     """
-    List providers for a tenant.
+    列出租户可见的模型提供商。
 
-    If available_only is True, list all system-wide providers (pool providers).
-    Otherwise, list providers that the tenant has configured, with a has_instance flag.
+    当 `all_available=True` 时，返回系统层面所有可接入的 provider；否则只返回
+    当前租户已经配置过的 provider，并补充 `has_instance` 标记。
 
-    :param tenant_id: tenant ID
-    :param all_available: whether to list all available providers
-    :return: (success, result)
+    :param tenant_id: 租户 ID
+    :param all_available: 是否列出所有可用 provider
+    :return: `(是否成功, 结果)`
     """
     if not FACTORY_LLM_INFOS:
         return False, []
@@ -94,7 +119,7 @@ def list_providers(tenant_id: str, all_available: bool = False):
         providers.sort(key=lambda x: (factory_rank_mapping.get(x["name"]), x["name"]))
         return True, providers
 
-    # List tenant-configured providers
+    # 列出租户已经配置过的 provider。
     factory_names = TenantModelProviderService.list_provider_names_by_tenant_id(tenant_id)
 
     providers = []
@@ -120,15 +145,15 @@ def list_providers(tenant_id: str, all_available: bool = False):
 
 def add_provider(tenant_id: str, provider_name: str):
     """
-    Add a provider (factory) for a tenant.
+    为租户添加一个模型提供商。
 
-    :param tenant_id: tenant ID
-    :param provider_name: provider/factory name
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_name: 提供商 / 工厂名称
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not FACTORY_LLM_INFOS:
         return False, "No providers found"
-    # Check if factory is allowed
+    # 检查该 provider 是否在系统允许列表中。
     allowed_factories = [f["name"] for f in FACTORY_LLM_INFOS]
     if provider_name not in allowed_factories:
         return False, f"Provider '{provider_name}' is not allowed"
@@ -143,11 +168,11 @@ def add_provider(tenant_id: str, provider_name: str):
 
 def delete_provider(tenant_id: str, provider_id_or_name: str):
     """
-    Delete all instances and models for a provider.
+    删除某个提供商及其下的全部实例和模型。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider ID or provider/factory name
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
@@ -165,10 +190,10 @@ def delete_provider(tenant_id: str, provider_id_or_name: str):
 
 def show_provider(provider_id_or_name: str):
     """
-    Show provider details from LLMFactories.
+    读取某个提供商在模型工厂配置中的基础信息。
 
-    :param provider_id_or_name: provider/factory ID or name
-    :return: (success, result_or_error_message)
+    :param provider_id_or_name: 提供商 ID 或名称
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = None
     if provider_id_or_name:
@@ -183,12 +208,15 @@ def show_provider(provider_id_or_name: str):
 
 async def list_provider_models(provider_id_or_name: str, api_key: str = None, base_url: str = None):
     """
-    List all models for a provider from the LLM dictionary.
+    列出某个提供商下可用的模型。
 
-    :param provider_id_or_name: provider ID or provider/factory name
-    :param api_key: api key
-    :param base_url: base url
-    :return: (success, result_or_error_message)
+    结果会合并静态工厂配置中的模型，以及 provider 动态探测得到的远端模型，
+    重名时优先使用远端结果。
+
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param api_key: API Key
+    :param base_url: Base URL
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = None
     if provider_id_or_name:
@@ -216,7 +244,7 @@ async def list_provider_models(provider_id_or_name: str, api_key: str = None, ba
     if not static_llms and not remote_models:
         return True, []
 
-    # Merge static and remote models, preferring remote_models on name conflicts
+    # 合并静态模型和远端模型；同名时优先采用远端结果。
     merged = {m["name"]: m for m in static_llms}
     merged.update({m["name"]: m for m in remote_models})
     models = list(merged.values())
@@ -227,11 +255,11 @@ async def list_provider_models(provider_id_or_name: str, api_key: str = None, ba
 
 def show_provider_model(provider_id_or_name: str, model_name: str):
     """
-    Show a specific model for a provider.
+    查看某个提供商下某个模型的静态定义信息。
 
-    :param provider_id_or_name: provider/factory ID or name
-    :param model_name: model name
-    :return: (success, result_or_error_message)
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param model_name: 模型名称
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = None
     if provider_id_or_name:
@@ -261,19 +289,19 @@ async def update_provider_instance(
     tenant_id: str, provider_id_or_name: str, instance_id_or_name: str, instance_name: str, api_key: str | dict, base_url: str, region: str, model_info: list[dict] = None, verify: bool = True
 ):
     """
-    Update a provider instance.
+    更新某个 provider 实例。
 
-    Updates the instance's api_key, base_url, region, and re-creates all models
-    based on the provided model_info list.
+    该函数会更新实例的 `api_key`、`base_url`、`region`，并根据传入的
+    `model_info` 重新整理实例下的模型集合。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_id_or_name: instance ID or name
-    :param instance_name: instance name (used as a logical identifier)
-    :param api_key: API key
-    :param base_url: base url
-    :param region: region
-    :param model_info: model info, [{
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_id_or_name: 实例 ID 或名称
+    :param instance_name: 实例名称（逻辑标识）
+    :param api_key: API Key
+    :param base_url: Base URL
+    :param region: 区域标识
+    :param model_info: 模型配置列表，形如 [{
         "model_type": ["chat"],  # support multiple
         "model_name": "name",
         "max_tokens": 4096,
@@ -281,8 +309,8 @@ async def update_provider_instance(
             "is_tools": True
         }
     }]
-    :param verify: verify api_key
-    :return: (success, result_or_error_message)
+    :param verify: 是否校验 API Key
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not provider_id_or_name:
         return False, "Provider ID or name is required"
@@ -295,7 +323,7 @@ async def update_provider_instance(
 
     provider_name = provider_obj.provider_name
 
-    # Find the instance
+    # 先定位目标实例。
     instance_obj = None
     if instance_id_or_name:
         _, instance_obj = TenantModelInstanceService.get_by_id(instance_id_or_name)
@@ -313,14 +341,14 @@ async def update_provider_instance(
     if api_key:
         api_key_str = api_key if isinstance(api_key, str) else json.dumps(api_key)
 
-    # Verify api_key
+    # 如有需要，先验证 API Key。
     model_verify_result = {}
     if verify:
         success, msg, model_verify_result = await verify_api_key(provider_name, api_key, base_url, region, model_info)
         if not success:
             return False, msg
 
-    # Update instance record
+    # 更新实例主记录。
     update_dict = {
         "api_key": api_key_str,
     }
@@ -332,25 +360,25 @@ async def update_provider_instance(
         extra_fields["base_url"] = base_url
     if region:
         extra_fields["region"] = region
-    # Preserve existing extra fields not overwritten
+    # 额外字段采用合并策略，尽量保留旧配置里未被覆盖的内容。
     existing_extra = json.loads(instance_obj.extra) if instance_obj.extra else {}
     existing_extra.update(extra_fields)
     update_dict["extra"] = json.dumps(existing_extra)
     TenantModelInstanceService.update_by_id(instance_obj.id, update_dict)
 
-    # Use the (possibly updated) instance_name for model recreation
+    # 后续模型重建使用更新后的实例名。
     effective_instance_name = instance_name
 
-    # Upsert models: add new ones, update existing ones, remove ones no longer selected
+    # 对模型做 upsert：新增缺失项、更新已有项、删除已取消选择的项。
     existing_model_objs = TenantModelService.get_models_by_instance_id(instance_obj.id)
     existing_model_names = {model_obj.model_name: model_obj for model_obj in existing_model_objs}
 
-    # Delete models that are no longer in the submitted model_info
+    # 删除本次提交里已经不再包含的模型。
     submitted_model_names = set()
     if model_info:
         submitted_model_names = {m.get("model_name") for m in model_info if m.get("model_name")}
     elif model_info is not None:
-        # model_info is explicitly an empty list — remove all models
+        # 显式传空列表表示清空该实例下全部模型。
         submitted_model_names = set()
     models_to_remove = set(existing_model_names.keys()) - submitted_model_names
     if models_to_remove:
@@ -370,7 +398,7 @@ async def update_provider_instance(
                     model["extra"] = {"verify": verify_status}
 
             if model_name in existing_model_names:
-                # Update existing model
+                # 更新已有模型。
                 update_dict = {}
                 if isinstance(model.get("model_type"), (str, list)):
                     target_model_type = calculate_model_type(model["model_type"])
@@ -384,13 +412,13 @@ async def update_provider_instance(
                 if update_dict:
                     TenantModelService.update_model(existing_model_names[model_name].id, update_dict)
             else:
-                # Add new model
+                # 补充新增模型。
                 success, _msg = add_model_to_instance(tenant_id, provider_name, effective_instance_name, **model)
                 if not success:
                     msg += _msg
     else:
         if model_info is None:
-            # model_info not provided — add all factory default models (same as create)
+            # 未传 model_info 时，按工厂默认模型集补齐（与创建实例逻辑一致）。
             factory_info = [f for f in FACTORY_LLM_INFOS if f["name"] == provider_name]
             factory_llms = factory_info[0]["llm"]
             for llm in factory_llms:
@@ -433,18 +461,18 @@ async def update_provider_instance(
 
 async def create_provider_instance(tenant_id: str, provider_id_or_name: str, instance_name: str, api_key: str | dict, base_url: str, region: str, model_info: list[dict] = None):
     """
-    Create a provider instance.
+    创建一个新的 provider 实例。
 
-    The instance_name parameter is accepted for API compatibility but in the old
-    model all records under a factory share the same API key configuration.
+    保留 `instance_name` 参数是为了兼容接口形态；在旧模型里，同一工厂下的记录
+    本质上仍共享一套 API Key 接入配置。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_name: instance name (used as a logical identifier)
-    :param api_key: API key
-    :param base_url: base url
-    :param region: region
-    :param model_info: model info, [{
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_name: 实例名称（逻辑标识）
+    :param api_key: API Key
+    :param base_url: Base URL
+    :param region: 区域标识
+    :param model_info: 模型配置列表，形如 [{
         "model_type": ["chat"],  # support multiple
         "model_name": "name",
         "max_tokens": 4096,
@@ -453,7 +481,7 @@ async def create_provider_instance(tenant_id: str, provider_id_or_name: str, ins
             "field2": "'value2"
         }
     }]
-    :return: (success, result_or_error_message)
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not provider_id_or_name:
         return False, "Provider ID or name is required"
@@ -472,7 +500,7 @@ async def create_provider_instance(tenant_id: str, provider_id_or_name: str, ins
     if instance_name == "default":
         return False, "Instance name cannot be 'default'"
 
-    # Check if provider exists in the system
+    # 检查该 provider 是否在系统允许列表中。
     allowed_factories = [f["name"] for f in FACTORY_LLM_INFOS]
     if provider_name not in allowed_factories:
         return False, f"Provider '{provider_name}' is not allowed"
@@ -535,12 +563,12 @@ async def create_provider_instance(tenant_id: str, provider_id_or_name: str, ins
 
 async def create_name_only_provider_instance(tenant_id: str, provider_name: str, instance_name: str):
     """
-    Create a provider instance with only a name (no api_key/base_url validation).
+    只用名称创建一个 provider 实例，不做 API Key / Base URL 校验。
 
-    :param tenant_id: tenant ID
-    :param provider_name: provider/factory name
-    :param instance_name: instance name (used as a logical identifier)
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_name: 提供商名称
+    :param instance_name: 实例名称（逻辑标识）
+    :return: `(是否成功, 结果或错误信息)`
     """
     if not provider_name:
         return False, "Provider name is required"
@@ -562,11 +590,11 @@ async def create_name_only_provider_instance(tenant_id: str, provider_name: str,
 
 def list_provider_instances(tenant_id: str, provider_id_or_name: str):
     """
-    List provider instances for a tenant.
+    列出租户在某个 provider 下创建的全部实例。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
@@ -595,13 +623,16 @@ def list_provider_instances(tenant_id: str, provider_id_or_name: str):
 
 async def verify_api_key(provider_id_or_name: str, api_key: str | dict, base_url: str = None, region: str = None, model_info: list[dict] = None):
     """
-    Verify API key for a provider.
+    校验某个 provider 的 API Key 是否可用。
 
-    :param provider_id_or_name: provider/factory ID or name
-    :param api_key: API key
-    :param base_url: base url
-    :param region: region
-    :param model_info: model info, [{
+    该函数会按模型类型分别尝试最小调用，以确认 embedding、chat、rerank、
+    OCR、TTS、视觉、ASR 等能力是否能正常访问。
+
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param api_key: API Key
+    :param base_url: Base URL
+    :param region: 区域标识
+    :param model_info: 模型配置列表，形如 [{
         "model_type": ["chat"],  # support multiple
         "model_name": "name",
         "max_tokens": 4096,
@@ -610,7 +641,7 @@ async def verify_api_key(provider_id_or_name: str, api_key: str | dict, base_url
             "field2": "'value2"
         }
     }]
-    :return: (success, result_or_error_message)
+    :return: `(是否成功, 结果或错误信息, 每个模型的校验结果)`
     """
     if not provider_id_or_name:
         return False, "Provider ID or name is required", {}
@@ -650,7 +681,7 @@ async def verify_api_key(provider_id_or_name: str, api_key: str | dict, base_url
             return False, f"No models found for provider '{provider_id_or_name}'", {}
 
     model_verify_result = {}
-    # test if api key works
+    # 逐类尝试最小调用，确认 API Key 是否真的可用。
     chat_passed, embd_passed, rerank_passed, ocr_passed, tts_passed, asr_passed, vlm_passed = False, False, False, False, False, False, False
     timeout_seconds = int(os.environ.get("LLM_TIMEOUT_SECONDS", 10))
     extra = {"provider": provider_name}
@@ -843,12 +874,12 @@ async def verify_api_key(provider_id_or_name: str, api_key: str | dict, base_url
 
 def show_provider_instance(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str):
     """
-    Show a specific provider instance.
+    查看某个 provider 实例的详情。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_id_or_name: instance ID or name
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_id_or_name: 实例 ID 或名称
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
@@ -881,13 +912,12 @@ def show_provider_instance(tenant_id: str, provider_id_or_name: str, instance_id
 
 def drop_provider_instances(tenant_id: str, provider_id_or_name: str, instance_id_or_names: list):
     """
-    Drop provider instances.
-    for the specified models/instances.
+    批量删除 provider 实例。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_id_or_names: list of instance IDs or names to drop
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_id_or_names: 待删除的实例 ID 或名称列表
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
@@ -918,18 +948,18 @@ def drop_provider_instances(tenant_id: str, provider_id_or_name: str, instance_i
 
 def list_instance_models(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str, supported_only: bool = False):
     """
-    List models for a provider instance.
+    列出某个 provider 实例下的模型。
 
-    Follows the Go version's logic:
-    - Reads tenant_model table to determine disabled models (records exist = disabled).
-    - Lists all models from the LLM dictionary for the provider.
-    - Models present in tenant_model table are marked "inactive", others "active".
+    这里沿用了 Go 版本的思路：
+    - 从 `tenant_model` 表读取实例下已有模型；
+    - 如 `supported_only=True`，则仅返回工厂配置里声明支持的模型；
+    - 否则返回实例下实际已配置的模型及其状态。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_id_or_name: instance ID or name
-    :param supported_only: if True, only list supported models (from LLM dictionary)
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_id_or_name: 实例 ID 或名称
+    :param supported_only: 为 `True` 时只返回该 provider 支持的模型
+    :return: `(是否成功, 结果或错误信息)`
     """
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
@@ -938,7 +968,7 @@ def list_instance_models(tenant_id: str, provider_id_or_name: str, instance_id_o
         return False, f"No provider found for provider '{provider_id_or_name}'"
 
     if supported_only:
-        # List all models supported by this provider from the LLM dictionary
+        # 只列出该 provider 在工厂配置中声明支持的模型。
         factory_info = [f for f in FACTORY_LLM_INFOS if f["name"] == provider_obj.provider_name]
         if not factory_info:
             return False, f"Provider '{provider_id_or_name}' not found"
@@ -947,14 +977,14 @@ def list_instance_models(tenant_id: str, provider_id_or_name: str, instance_id_o
         models.sort(key=lambda x: (-x["rank"], x["name"]))
         return True, models
 
-    # Build rank mapping from LLM dictionary for the provider
+    # 根据工厂配置为模型建立排序权重映射。
     factory_info = [f for f in FACTORY_LLM_INFOS if f["name"] == provider_obj.provider_name]
     model_rank_map = {}
     if factory_info:
         for llm in factory_info[0].get("llm", []):
             model_rank_map[llm["llm_name"]] = _to_int(llm.get("rank", 500))
 
-    # Get instance
+    # 定位目标实例。
     instance_obj = None
     if instance_id_or_name:
         _, instance_obj = TenantModelInstanceService.get_by_id(instance_id_or_name)
@@ -964,7 +994,7 @@ def list_instance_models(tenant_id: str, provider_id_or_name: str, instance_id_o
         instance_obj = TenantModelInstanceService.get_by_provider_id_and_instance_name(provider_obj.id, instance_id_or_name)
     if not instance_obj:
         return False, f"No instance found for provider '{provider_id_or_name}' and instance '{instance_id_or_name}'"
-    # Get models
+    # 读取实例下实际配置的模型记录。
     model_objs = TenantModelService.get_models_by_instance_id(instance_obj.id)
     model_list = []
     for model in model_objs:
@@ -986,6 +1016,7 @@ def list_instance_models(tenant_id: str, provider_id_or_name: str, instance_id_o
 
 
 def update_instance_models(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str, model_names: list, model_types: list):
+    """批量更新实例下一组模型的 `model_type`。"""
     if not model_names or not model_types:
         return False, "model_name and model_type are required"
 
@@ -1018,6 +1049,7 @@ def update_instance_models(tenant_id: str, provider_id_or_name: str, instance_id
 
 
 def add_model_to_instance(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str, model_name: str, model_type: str | list[str], max_tokens: int = 8192, extra: dict = None):
+    """向指定 provider 实例新增一个模型记录。"""
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
         provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_name(tenant_id, provider_id_or_name)
@@ -1057,33 +1089,31 @@ def add_model_to_instance(tenant_id: str, provider_id_or_name: str, instance_id_
 
 def update_model(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str, model_name: str, update_dict: dict):
     """
-    Enable or disable a model for a provider instance.
+    更新实例下某个模型的状态或附加配置。
 
-    - If the model record exists in tenant_model, update its status.
-    - If the model record does not exist:
-      - status="active": no need to add a record (default is active/enabled).
-      - status="inactive": create a record with status="inactive".
+    - 如果模型记录已存在，就直接更新状态或 extra 信息。
+    - 如果模型记录不存在，则由上层确保它已经被正确创建。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_id_or_name: instance ID or name
-    :param model_name: model name
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_id_or_name: 实例 ID 或名称
+    :param model_name: 模型名称
     :param update_dict:
-        status: "active" or "inactive" (ActiveStatusEnum values)
+        status: "active" 或 "inactive"
         max_tokens: > 0
-    :return: (success, result_or_error_message)
+    :return: `(是否成功, 结果或错误信息)`
     """
     if update_dict.get("status") and update_dict["status"] not in (ActiveStatusEnum.ACTIVE.value, ActiveStatusEnum.INACTIVE.value):
         return False, f"status must be '{ActiveStatusEnum.ACTIVE.value}' or '{ActiveStatusEnum.INACTIVE.value}'"
 
-    # Check if provider exists for this tenant
+    # 先确认当前租户下存在该 provider。
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
         provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_name(tenant_id, provider_id_or_name)
     if not provider_obj:
         return False, f"No provider found for provider '{provider_id_or_name}'"
 
-    # Check if instance exists
+    # 再确认对应实例存在。
     instance_obj = None
     if instance_id_or_name:
         _, instance_obj = TenantModelInstanceService.get_by_id(instance_id_or_name)
@@ -1120,21 +1150,21 @@ def update_model(tenant_id: str, provider_id_or_name: str, instance_id_or_name: 
 
 async def delete_models_from_instance(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str, model_name: list[str]):
     """
-    Delete models from instance.
+    从实例中删除一组模型。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_id_or_name: instance ID or name
-    :param model_name: list of model name
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_id_or_name: 实例 ID 或名称
+    :param model_name: 待删除的模型名称列表
     """
-    # Check if provider exists for this tenant (by ID first, then by name)
+    # 先确认当前租户下存在该 provider（优先按 ID，再按名称）。
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_id(tenant_id, provider_id_or_name)
     if not provider_obj:
         provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_name(tenant_id, provider_id_or_name)
     if not provider_obj:
         return False, f"No provider found for provider '{provider_id_or_name}'"
 
-    # Check if instance exists (by ID first, then by name)
+    # 再确认目标实例存在（优先按 ID，再按名称）。
     instance_obj = None
     if instance_id_or_name:
         _, instance_obj = TenantModelInstanceService.get_by_id(instance_id_or_name)
@@ -1157,16 +1187,16 @@ async def delete_models_from_instance(tenant_id: str, provider_id_or_name: str, 
 
 async def chat_to_model(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str, model_name: str, message: str, stream: bool = False, thinking: bool = False):
     """
-    Chat to a model.
+    用指定实例下的聊天模型做一次测试对话。
 
-    :param tenant_id: tenant ID
-    :param provider_id_or_name: provider/factory ID or name
-    :param instance_id_or_name: instance ID or name
-    :param model_name: model name
-    :param message: chat message
-    :param stream: whether to stream the response
-    :param thinking: whether to enable thinking/reasoning
-    :return: (success, result_or_error_message)
+    :param tenant_id: 租户 ID
+    :param provider_id_or_name: 提供商 ID 或名称
+    :param instance_id_or_name: 实例 ID 或名称
+    :param model_name: 模型名称
+    :param message: 用户消息
+    :param stream: 是否以流式方式返回
+    :param thinking: 是否开启思考 / 推理能力
+    :return: `(是否成功, 结果或错误信息)`
     """
     from api.db.services.llm_service import LLMBundle
 
@@ -1189,7 +1219,7 @@ async def chat_to_model(tenant_id: str, provider_id_or_name: str, instance_id_or
     provider_name = provider_obj.provider_name
     instance_name = instance_obj.instance_name
 
-    # Get model config
+    # 根据 provider + instance + model_name 组装出模型配置。
     composite_name = f"{model_name}@{instance_name}@{provider_name}"
     try:
         model_config = resolve_model_config(tenant_id, LLMType.CHAT, composite_name)
@@ -1204,7 +1234,7 @@ async def chat_to_model(tenant_id: str, provider_id_or_name: str, instance_id_or
     if stream:
         return True, {"type": "stream", "llm": llm, "model_config": model_config}
 
-    # Non-streaming chat
+    # 非流式调用直接等待完整回答。
     try:
         response = await llm.async_chat(
             None,

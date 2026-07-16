@@ -13,6 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+OceanBase 文档存储基类
+================================================================================
+
+【这个文件是干什么的？】
+  这个文件封装了 OceanBase 作为文档存储 / 向量检索后端时的公共逻辑，包括表结构定义、
+  分布式锁保护下的建表建索引、向量列维护、过滤条件拼接、基础 CRUD 辅助能力等。
+
+【在项目中的角色】
+  - 它是 OceanBase 后端的公共基类。
+  - 通过继承 `DocStoreConnection`，把 OceanBase 的访问方式适配成项目统一接口。
+  - 具体的全文检索、向量检索与结果解析细节会在子类里继续实现。
+
+【几个初学者需要知道的概念】
+  - OceanBase：项目支持的一种后端，这里主要通过 `pyobvector` 使用其向量能力。
+  - 文档存储：保存 chunk、向量、标签、元数据，并支持检索与过滤。
+  - 连接池：底层客户端通常维护数据库连接复用，避免频繁重连。
+  - 分布式锁：多个进程可能同时建表 / 建索引，需要锁来避免并发冲突。
+  - base 抽象：公共能力写在基类里，差异化检索逻辑交给子类补充。
+
+【谁调用它？】
+  - OceanBase 相关的具体连接实现子类。
+  - 上层所有通过统一文档存储接口访问 OceanBase 的业务逻辑。
+================================================================================
+"""
 import json
 import logging
 import os
@@ -31,14 +57,14 @@ from common.doc_store.doc_store_base import DocStoreConnection, MatchExpr, Order
 
 ATTEMPT_TIME = 2
 
-# Common templates for OceanBase
+# OceanBase 常用 SQL / 索引命名模板。
 index_name_template = "ix_%s_%s"
 fulltext_index_name_template = "fts_idx_%s"
 fulltext_search_template = "MATCH (%s) AGAINST ('%s' IN NATURAL LANGUAGE MODE)"
 vector_search_template = "cosine_distance(%s, '%s')"
 vector_column_pattern = re.compile(r"q_(?P<vector_size>\d+)_vec")
 
-# Document metadata table columns
+# 文档元数据表的固定列定义。
 doc_meta_columns = [
     Column("id", VARCHAR(256), primary_key=True, comment="document id"),
     Column("kb_id", VARCHAR(256), nullable=False, comment="knowledge base id"),
@@ -49,10 +75,10 @@ doc_meta_column_types = {col.name: col.type for col in doc_meta_columns}
 
 
 def get_value_str(value: Any) -> str:
-    """Convert value to SQL string representation."""
+    """把 Python 值转换成 SQL 字面量字符串。"""
     if isinstance(value, str):
-        # escape_string already handles all necessary escaping for MySQL/OceanBase
-        # including backslashes, quotes, newlines, etc.
+        # `escape_string` 会处理 MySQL / OceanBase 需要的转义，
+        # 包括反斜杠、引号、换行等。
         return f"'{escape_string(value)}'"
     elif isinstance(value, bool):
         return "true" if value else "false"
@@ -66,7 +92,7 @@ def get_value_str(value: Any) -> str:
 
 
 def _try_with_lock(lock_name: str, process_func, check_func, timeout: int = None):
-    """Execute function with distributed lock."""
+    """使用分布式锁执行操作，避免并发 DDL 冲突。"""
     if not timeout:
         timeout = int(os.environ.get("OB_DDL_TIMEOUT", "60"))
 
@@ -96,7 +122,7 @@ def _try_with_lock(lock_name: str, process_func, check_func, timeout: int = None
 
 
 class OBConnectionBase(DocStoreConnection):
-    """Base class for OceanBase document store connections."""
+    """OceanBase 文档存储连接基类。"""
 
     def __init__(self, logger_name: str = "ragflow.ob_conn"):
         from common.doc_store.ob_conn_pool import OB_CONN
@@ -112,7 +138,7 @@ class OBConnectionBase(DocStoreConnection):
         self._table_exists_cache: set[str] = set()
         self._table_exists_cache_lock = threading.RLock()
 
-        # Cache for vector columns: stores (table_name, vector_size) tuples
+        # 向量列存在性缓存：保存 `(table_name, vector_size)` 元组，减少重复探测。
         self._vector_column_cache: set[tuple[str, int]] = set()
         self._vector_column_cache_lock = threading.RLock()
 
@@ -128,45 +154,45 @@ class OBConnectionBase(DocStoreConnection):
         self.enable_hybrid_search = is_true("ENABLE_HYBRID_SEARCH", "false")
         self.use_fulltext_first_fusion_search = is_true("USE_FULLTEXT_FIRST_FUSION_SEARCH", "true")
 
-        # Adjust settings based on hybrid search availability
+        # 如果 Hybrid Search 可用，优先走混合检索，不再直接查原始内容列。
         if self.es is not None and self.search_original_content:
             self.logger.info("HybridSearch is enabled, forcing search_original_content to False")
             self.search_original_content = False
 
     """
-    Template methods - must be implemented by subclasses
+    模板方法：必须由子类实现
     """
 
     @abstractmethod
     def get_index_columns(self) -> list[str]:
-        """Return list of column names that need regular indexes."""
+        """返回需要建立普通索引的列名列表。"""
         raise NotImplementedError("Not implemented")
 
     @abstractmethod
     def get_fulltext_columns(self) -> list[str]:
-        """Return list of column names that need fulltext indexes (without weight suffix)."""
+        """返回需要建立全文索引的列名列表（不带权重后缀）。"""
         raise NotImplementedError("Not implemented")
 
     @abstractmethod
     def get_column_definitions(self) -> list[Column]:
-        """Return list of column definitions for table creation."""
+        """返回建表所需的列定义列表。"""
         raise NotImplementedError("Not implemented")
 
     def get_extra_columns(self) -> list[Column]:
-        """Return list of extra columns to add after table creation. Override if needed."""
+        """返回建表后还要补加的额外列；子类有需要时可覆写。"""
         return []
 
     def get_table_name(self, index_name: str, dataset_id: str) -> str:
-        """Return the actual table name given index_name and dataset_id."""
+        """根据 `index_name` 和 `dataset_id` 计算真实表名。"""
         return index_name
 
     @abstractmethod
     def get_lock_prefix(self) -> str:
-        """Return the lock name prefix for distributed locking."""
+        """返回分布式锁名称前缀。"""
         raise NotImplementedError("Not implemented")
 
     """
-    Database operations
+    数据库基础操作
     """
 
     def db_type(self) -> str:
@@ -182,13 +208,14 @@ class OBConnectionBase(DocStoreConnection):
         raise Exception(f"Variable '{var_name}' not found.")
 
     """
-    Table operations - common implementation using template methods
+    表操作：基于模板方法的公共实现
     """
 
     def _check_table_exists_cached(self, table_name: str) -> bool:
         """
-        Check table existence with cache to reduce INFORMATION_SCHEMA queries.
-        Thread-safe implementation using RLock.
+        带缓存地检查表是否存在，减少对 `INFORMATION_SCHEMA` 的查询。
+
+        这里使用 `RLock` 保证线程安全。
         """
         if table_name in self._table_exists_cache:
             return True
@@ -197,17 +224,17 @@ class OBConnectionBase(DocStoreConnection):
             if not self.client.check_table_exists(table_name):
                 return False
 
-            # Check regular indexes
+            # 检查普通索引是否齐全。
             for column_name in self.get_index_columns():
                 if not self._index_exists(table_name, index_name_template % (table_name, column_name)):
                     return False
 
-            # Check fulltext indexes
+            # 检查全文索引是否齐全。
             for column_name in self.get_fulltext_columns():
                 if not self._index_exists(table_name, fulltext_index_name_template % column_name):
                     return False
 
-            # Check extra columns
+            # 检查额外列是否已经补齐。
             for column in self.get_extra_columns():
                 if not self._column_exist(table_name, column.name):
                     return False
@@ -221,11 +248,11 @@ class OBConnectionBase(DocStoreConnection):
         return True
 
     def _create_table(self, table_name: str):
-        """Create table using column definitions from subclass."""
+        """使用子类提供的列定义创建表。"""
         self._create_table_with_columns(table_name, self.get_column_definitions())
 
     def create_idx(self, index_name: str, dataset_id: str, vector_size: int, parser_id: str = None):
-        """Create index/table with all necessary indexes."""
+        """创建表及其所需的普通索引、全文索引、向量列和向量索引。"""
         table_name = self.get_table_name(index_name, dataset_id)
         lock_prefix = self.get_lock_prefix()
 
@@ -250,10 +277,10 @@ class OBConnectionBase(DocStoreConnection):
                     process_func=lambda cn=column_name: self._add_fulltext_index(table_name, cn),
                 )
 
-            # Add vector column and index (skip metadata refresh, will be done in finally)
+            # 追加向量列和向量索引；metadata 刷新留到 finally 统一执行。
             self._ensure_vector_column_exists(table_name, vector_size, refresh_metadata=False)
 
-            # Add extra columns if any
+            # 如果子类声明了额外列，也在这里补上。
             for column in self.get_extra_columns():
                 _try_with_lock(
                     lock_name=f"{lock_prefix}add_{column.name}_{table_name}",
@@ -268,23 +295,23 @@ class OBConnectionBase(DocStoreConnection):
 
     def create_doc_meta_idx(self, index_name: str):
         """
-        Create a document metadata table.
+        创建文档元数据表。
 
-        Table name pattern: ragflow_doc_meta_{tenant_id}
-        - Per-tenant metadata table for storing document metadata fields
+        表名格式：`ragflow_doc_meta_{tenant_id}`
+        - 每个租户一张元数据表，用于存放文档级元数据字段。
         """
         table_name = index_name
         lock_prefix = self.get_lock_prefix()
 
         try:
-            # Create table with distributed lock
+            # 使用分布式锁保护建表过程。
             _try_with_lock(
                 lock_name=f"{lock_prefix}create_doc_meta_table_{table_name}",
                 check_func=lambda: self.client.check_table_exists(table_name),
                 process_func=lambda: self._create_table_with_columns(table_name, doc_meta_columns),
             )
 
-            # Create index on kb_id for better query performance
+            # 给 `kb_id` 建索引，提升常见查询性能。
             _try_with_lock(
                 lock_name=f"{lock_prefix}add_idx_{table_name}_kb_id",
                 check_func=lambda: self._index_exists(table_name, index_name_template % (table_name, "kb_id")),
@@ -301,8 +328,8 @@ class OBConnectionBase(DocStoreConnection):
             self.client.refresh_metadata([table_name])
 
     def delete_idx(self, index_name: str, dataset_id: str):
-        """Delete index/table."""
-        # For doc_meta tables, use index_name directly as table name
+        """删除索引 / 表。"""
+        # 元数据表直接使用 `index_name` 作为真实表名。
         if index_name.startswith("ragflow_doc_meta_"):
             table_name = index_name
         else:
@@ -315,9 +342,9 @@ class OBConnectionBase(DocStoreConnection):
             raise Exception(f"OBConnection.delete_idx error: {str(e)}")
 
     def index_exist(self, index_name: str, dataset_id: str = None) -> bool:
-        """Check if index/table exists."""
-        # For doc_meta tables, use index_name directly and only check table existence
-        # (metadata tables don't have fulltext/vector indexes that chunk tables have)
+        """检查索引 / 表是否存在。"""
+        # 元数据表只需检查表本身是否存在；
+        # 它不像 chunk 表那样还需要检查全文索引和向量索引。
         if index_name.startswith("ragflow_doc_meta_"):
             if index_name in self._table_exists_cache:
                 return True
@@ -330,7 +357,7 @@ class OBConnectionBase(DocStoreConnection):
         return self._check_table_exists_cached(table_name)
 
     """
-    Table operations - helper methods
+    表操作辅助方法
     """
 
     def _get_count(self, table_name: str, filter_list: list[str] = None) -> int:
@@ -365,7 +392,7 @@ class OBConnectionBase(DocStoreConnection):
         )
 
     def _create_table_with_columns(self, table_name: str, columns: list[Column]):
-        """Create table with specified columns."""
+        """按给定列定义创建表。"""
         if table_name in self.client.metadata_obj.tables:
             self.client.metadata_obj.remove(Table(table_name, self.client.metadata_obj))
 
@@ -435,21 +462,22 @@ class OBConnectionBase(DocStoreConnection):
 
     def _ensure_vector_column_exists(self, table_name: str, vector_size: int, refresh_metadata: bool = True):
         """
-        Ensure vector column and index exist for the given vector size.
-        This method is safe to call multiple times - it will skip if already exists.
-        Uses cache to avoid repeated INFORMATION_SCHEMA queries.
+        确保指定维度的向量列和向量索引存在。
+
+        这个方法可以被重复调用；若目标列和索引已存在，会直接跳过。
+        同时借助缓存减少对 `INFORMATION_SCHEMA` 的重复查询。
 
         Args:
-            table_name: Name of the table
-            vector_size: Size of the vector column
-            refresh_metadata: Whether to refresh SQLAlchemy metadata after changes (default True)
+            table_name: 表名
+            vector_size: 向量列维度
+            refresh_metadata: 改动后是否刷新 SQLAlchemy metadata，默认 `True`
         """
         if vector_size <= 0:
             return
 
         cache_key = (table_name, vector_size)
 
-        # Check cache first
+        # 先查缓存，避免重复访问元数据表。
         if cache_key in self._vector_column_cache:
             return
 
@@ -457,17 +485,17 @@ class OBConnectionBase(DocStoreConnection):
         vector_field_name = f"q_{vector_size}_vec"
         vector_index_name = f"{vector_field_name}_idx"
 
-        # Check if already exists (may have been created by another process)
+        # 先查数据库，可能其他进程已经提前创建好了。
         column_exists = self._column_exist(table_name, vector_field_name)
         index_exists = self._index_exists(table_name, vector_index_name)
 
         if column_exists and index_exists:
-            # Already exists, add to cache and return
+            # 已存在则写入缓存并返回。
             with self._vector_column_cache_lock:
                 self._vector_column_cache.add(cache_key)
             return
 
-        # Create column if needed
+        # 缺列就补列。
         if not column_exists:
             _try_with_lock(
                 lock_name=f"{lock_prefix}add_vector_column_{table_name}_{vector_field_name}",
@@ -475,7 +503,7 @@ class OBConnectionBase(DocStoreConnection):
                 process_func=lambda: self._add_vector_column(table_name, vector_size),
             )
 
-        # Create index if needed
+        # 缺索引就补索引。
         if not index_exists:
             _try_with_lock(
                 lock_name=f"{lock_prefix}add_vector_idx_{table_name}_{vector_field_name}",
@@ -486,7 +514,7 @@ class OBConnectionBase(DocStoreConnection):
         if refresh_metadata:
             self.client.refresh_metadata([table_name])
 
-        # Add to cache after successful creation
+        # 成功创建后写入缓存。
         with self._vector_column_cache_lock:
             self._vector_column_cache.add(cache_key)
 
@@ -499,20 +527,21 @@ class OBConnectionBase(DocStoreConnection):
 
     def _parse_fulltext_columns(self, fulltext_query: str, fulltext_columns: list[str]) -> tuple[dict[str, str], dict[str, float]]:
         """
-        Parse fulltext search columns with optional weight suffix and build search expressions.
+        解析全文检索字段，并构造对应的搜索表达式。
 
         Args:
-            fulltext_query: The escaped fulltext query string
-            fulltext_columns: List of column names, optionally with weight suffix (e.g., "col^0.5")
+            fulltext_query: 已完成转义的全文检索查询字符串
+            fulltext_columns: 字段名列表，可选携带权重后缀，例如 `col^0.5`
 
         Returns:
-            Tuple of (fulltext_search_expr dict, fulltext_search_weight dict)
-            where weights are normalized to 0~1
+            返回一个二元组：
+            - `fulltext_search_expr`：字段到全文搜索表达式的映射；
+            - `fulltext_search_weight`：字段到归一化权重的映射，范围为 0~1。
         """
         fulltext_search_expr: dict[str, str] = {}
         fulltext_search_weight: dict[str, float] = {}
 
-        # get fulltext match expression and weight values
+        # 构造每个字段的全文匹配表达式，并解析权重。
         for field in fulltext_columns:
             parts = field.split("^")
             column_name: str = parts[0]
@@ -521,11 +550,11 @@ class OBConnectionBase(DocStoreConnection):
             fulltext_search_weight[column_name] = column_weight
             fulltext_search_expr[column_name] = fulltext_search_template % (column_name, fulltext_query)
 
-        # adjust the weight to 0~1
+        # 把权重归一化到 0~1。
         weight_sum = sum(fulltext_search_weight.values())
         n = len(fulltext_search_weight)
         if weight_sum <= 0 < n:
-            # All weights are 0 (e.g. "col^0"); use equal weights to avoid ZeroDivisionError
+            # 如果所有权重都是 0（例如 `col^0`），则改成平均分配，避免除零。
             for column_name in fulltext_search_weight:
                 fulltext_search_weight[column_name] = 1.0 / n
         else:
@@ -618,7 +647,7 @@ class OBConnectionBase(DocStoreConnection):
     def delete(self, condition: dict, index_name: str, dataset_id: str) -> int:
         if not self._check_table_exists_cached(index_name):
             return 0
-        # For doc_meta tables, don't add dataset_id to condition
+        # 元数据表不需要额外追加 `dataset_id` 过滤条件。
         if not index_name.startswith("ragflow_doc_meta_"):
             condition[self._get_dataset_id_field()] = dataset_id
         try:
@@ -645,7 +674,7 @@ class OBConnectionBase(DocStoreConnection):
         return 0
 
     """
-    Abstract CRUD methods that must be implemented by subclasses
+    抽象 CRUD 方法：必须由子类实现
     """
 
     @abstractmethod
@@ -675,7 +704,7 @@ class OBConnectionBase(DocStoreConnection):
         raise NotImplementedError("Not implemented")
 
     """
-    Helper functions for search result - abstract methods
+    检索结果辅助方法：抽象定义
     """
 
     @abstractmethod
@@ -699,9 +728,9 @@ class OBConnectionBase(DocStoreConnection):
         raise NotImplementedError("Not implemented")
 
     """
-    SQL - can be overridden by subclasses
+    SQL：子类可按需覆写
     """
 
     def sql(self, sql: str, fetch_size: int, format: str):
-        """Execute SQL query - default implementation."""
+        """执行 SQL 查询；基类默认不提供实现。"""
         return None

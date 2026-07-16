@@ -13,6 +13,29 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+编译模板服务
+================================================================================
+
+【这个文件是干什么的？】
+这个模块负责管理 `CompilationTemplate` 表，并提供系统内置模板、
+租户自定义模板以及 wiki 预设模板的读取与整理能力。
+
+【在项目中的角色】
+它是编译模板能力的数据服务核心。上层接口、知识库解析配置页、
+以及编排逻辑在需要读取模板配置、补默认模型或加载磁盘模板时，都会经过这里。
+
+【几个初学者需要知道的概念】
+1. 这里的“模板”指结构化的编译/解析配置，不是前端页面模板。
+2. `builtin` 模板来自仓库里的 YAML 文件，属于系统预置能力。
+3. 老模板数据未必带 `llm_id`，所以读路径上会补一个默认值，避免前端看到空字段。
+
+【谁调用它？】
+通常由模板管理 API、知识库配置逻辑、初始化种子脚本和编排器调用。
+================================================================================
+"""
+
 
 import logging
 import os
@@ -27,10 +50,13 @@ from common.file_utils import get_project_base_directory
 
 
 class CompilationTemplateService(CommonService):
+    """编译模板表与内置模板文件的统一服务入口。"""
+
     model = CompilationTemplate
 
     @classmethod
     def fill_config_default_llm(cls, config: dict, tenant_id: str | None) -> dict:
+        """为模板配置补齐默认 `llm_id`，但不直接回写数据库。"""
         if not isinstance(config, dict) or config.get("llm_id") or not tenant_id:
             return config
         try:
@@ -49,6 +75,7 @@ class CompilationTemplateService(CommonService):
 
     @classmethod
     def fill_default_llm_for_templates(cls, templates: list[dict], tenant_id: str | None) -> list[dict]:
+        """批量为模板列表补齐默认 `llm_id`。"""
         if not tenant_id:
             return templates
         filled = []
@@ -60,6 +87,7 @@ class CompilationTemplateService(CommonService):
 
     @classmethod
     def _sort_builtins(cls, templates: list[dict]) -> list[dict]:
+        """对内置模板做稳定排序，方便前端展示。"""
         return sorted(
             templates,
             key=lambda template: (
@@ -71,19 +99,19 @@ class CompilationTemplateService(CommonService):
     @classmethod
     @DB.connection_context()
     def ensure_table(cls) -> None:
+        """在目标表不存在时创建数据表。"""
         if not cls.model.table_exists():
             cls.model.create_table(safe=True)
 
     @classmethod
     def _to_saved_dict(cls, template: CompilationTemplate) -> dict:
+        """把数据库模型转换成对外暴露的字典结构。"""
         data = template.to_dict()
         config = data.get("config") or {}
-        # Lazy-fill llm_id with the tenant's default chat model so the
-        # frontend always sees a value (legacy templates predate the
-        # field). The DB row is left untouched — this is a read-side
-        # default. If the tenant has no default chat model set,
-        # silently leave llm_id absent and let the caller fall back
-        # however it likes.
+        # 在读取时懒补 `llm_id`，把租户默认聊天模型带给前端，
+        # 这样旧模板（创建时还没有这个字段）也能拿到一个值。
+        # 这里只是读路径上的默认值，不会修改数据库中的原始记录。
+        # 如果租户本身也没有默认聊天模型，就继续保持缺省，让调用方自行兜底。
         if isinstance(config, dict) and not config.get("llm_id"):
             tenant_id = data.get("tenant_id")
             if tenant_id:
@@ -111,6 +139,7 @@ class CompilationTemplateService(CommonService):
 
     @classmethod
     def _to_builtin_dict(cls, template: CompilationTemplate) -> dict:
+        """把内置模板模型转换成更适合前端使用的字典。"""
         data = template.to_dict()
         return {
             "id": data["id"],
@@ -123,6 +152,7 @@ class CompilationTemplateService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_saved(cls, tenant_id: str, keywords: str = "", kind: str = "", orderby: str = "create_time", desc: bool = True) -> list[dict]:
+        """列出租户保存的自定义模板。"""
         query = cls.model.select().where(
             cls.model.tenant_id == tenant_id,
             cls.model.status == StatusEnum.VALID.value,
@@ -140,6 +170,7 @@ class CompilationTemplateService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_builtins(cls) -> list[dict]:
+        """列出数据库中的全部内置模板。"""
         cls.ensure_table()
         query = cls.model.select().where(cls.model.is_builtin, cls.model.status == StatusEnum.VALID.value).order_by(cls.model.create_time.asc(), cls.model.name.asc())
         return cls._sort_builtins([cls._to_builtin_dict(template) for template in query])
@@ -147,6 +178,7 @@ class CompilationTemplateService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_saved(cls, template_id: str, tenant_id: str) -> dict | None:
+        """读取租户下指定 ID 的模板。"""
         template = cls.model.get_or_none(
             cls.model.id == template_id,
             cls.model.tenant_id == tenant_id,
@@ -157,6 +189,7 @@ class CompilationTemplateService(CommonService):
     @classmethod
     @DB.connection_context()
     def name_exists(cls, tenant_id: str, name: str, exclude_id: str = "") -> bool:
+        """判断租户下是否已存在同名模板。"""
         query = cls.model.select(fn.COUNT(cls.model.id)).where(
             cls.model.tenant_id == tenant_id,
             cls.model.name == name,
@@ -169,6 +202,7 @@ class CompilationTemplateService(CommonService):
     @classmethod
     @DB.connection_context()
     def upsert_builtin(cls, template: dict) -> None:
+        """把一条内置模板写入数据库；已存在则更新。"""
         template_id = template["id"]
         existing = cls.model.get_or_none(cls.model.id == template_id)
         data = {
@@ -188,12 +222,14 @@ class CompilationTemplateService(CommonService):
 
     @classmethod
     def seed_builtins_from_files(cls) -> None:
+        """从磁盘模板文件读取并写入全部内置模板。"""
         cls.ensure_table()
         for template in cls.load_builtins_from_files():
             cls.upsert_builtin(template)
 
     @classmethod
     def load_builtins_from_files(cls) -> list[dict]:
+        """从仓库中的 YAML 文件加载内置编译模板。"""
         template_dir = os.path.join(get_project_base_directory(), "api", "db", "init_data", "compilation_templates")
         if not os.path.exists(template_dir):
             logging.warning("Missing compilation templates: %s", template_dir)
@@ -229,20 +265,17 @@ class CompilationTemplateService(CommonService):
 
     @classmethod
     def load_wiki_presets_from_files(cls) -> list[dict]:
-        """Load wiki page-structure presets from
-        ``api/db/init_data/compilation_templates/wiki/*.yaml``.
+        """从 ``api/db/init_data/compilation_templates/wiki/*.yaml`` 加载 wiki 页面结构预设。
 
-        Each file contributes one preset dict with ``topic`` /
-        ``instruction`` / ``page_example`` fields (plus ``id`` derived
-        from the filename stem so the frontend can key list items
-        even when several presets share the same ``topic`` — which is
-        by design; the UI groups presets by topic).
+        每个文件都会生成一条预设字典，包含 ``topic``、``instruction``、
+        ``page_example`` 等字段；另外还会从文件名派生 ``id``，
+        这样即使多个预设拥有相同的 ``topic``，前端列表也能稳定区分。
+        这种“同 topic 多预设”本来就是设计目标，界面会再按 topic 分组。
 
-        Filesystem-fresh on every call: these are read-only reference
-        data with low request volume, so no DB seed / no ES cache.
-        Same failure-isolation policy as :meth:`load_builtins_from_files`
-        — a single malformed file logs and is skipped; the rest still
-        load. Ordered by filename for stability.
+        这里每次调用都直接读文件系统，不做数据库 seed，也不做 ES 缓存。
+        因为这类数据是只读参考数据，请求量也低。错误隔离策略与
+        :meth:`load_builtins_from_files` 一致：单个坏文件只记日志并跳过，
+        不影响其余文件继续加载。最终按文件名排序，保证结果稳定。
         """
         wiki_dir = os.path.join(
             get_project_base_directory(),
@@ -271,8 +304,7 @@ class CompilationTemplateService(CommonService):
             if not isinstance(doc, dict):
                 logging.warning("wiki preset skipped (not a mapping): %s", path)
                 continue
-            # Missing fields degrade to empty strings so the frontend
-            # doesn't have to null-check every row.
+            # 缺失字段统一退化为空字符串，避免前端每一行都写空值判断。
             presets.append(
                 {
                     "id": os.path.splitext(filename)[0],
