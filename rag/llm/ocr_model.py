@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装 OCR 与 PDF 解析服务的统一调用接口。
+
+=====
+【在项目中的角色】
+它位于文档解析层与外部 OCR 服务之间，把不同后端的配置和调用方式统一起来。
+
+=====
+【几个初学者需要知道的概念】
+1. OCR 既可能解析图片，也可能解析 PDF。
+2. 不同解析服务的配置来源可能来自 UI、环境变量或默认值。
+3. 安全日志需要对密钥类配置做脱敏。
+
+=====
+【谁调用它？】
+文档导入、解析任务、DeepDOC 相关流程和管理侧模型配置都会调用它。
+"""
+
 #
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -25,17 +44,75 @@ from deepdoc.parser.somark_parser import SoMarkParser
 
 
 class Base:
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key: str | dict, model_name: str, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。 类型提示为 `str | dict`。
+        - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.model_name = model_name
 
     def parse_pdf(self, filepath: str, binary=None, **kwargs) -> tuple[Any, Any]:
+        """
+        做什么：
+        - 解析 PDF 内容并返回结构化结果。
+
+        关键参数：
+        - `filepath`：待处理文件的本地路径。 类型提示为 `str`。
+        - `binary`：文件的二进制内容。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回 `tuple[Any, Any]` 类型结果，具体内容由实现逻辑决定。
+        """
         raise NotImplementedError("Please implement parse_pdf!")
 
 
 class MinerUOcrModel(Base, MinerUParser):
+    """
+    做什么：
+    - 对接 `MinerUOcrModel` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "MinerU"
 
     def __init__(self, key: str | dict, model_name: str, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。 类型提示为 `str | dict`。
+        - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         Base.__init__(self, key, model_name, **kwargs)
         raw_config = {}
         if key:
@@ -44,14 +121,26 @@ class MinerUOcrModel(Base, MinerUParser):
             except Exception:
                 raw_config = {}
 
-        # nested {"api_key": {...}} from UI
-        # flat {"MINERU_*": "..."} payload auto-provisioned from env vars
+        # 兼容 UI 传来的嵌套 `{"api_key": {...}}` 结构。
+        # 兼容环境变量自动灌入后的扁平 `{"MINERU_*": "..."}` 结构。
         config = raw_config.get("api_key", raw_config)
         if not isinstance(config, dict):
             config = {}
 
         def _resolve_config(key: str, env_key: str, default=""):
-            # lower-case keys (UI), upper-case MINERU_* (env auto-provision), env vars
+            # 依次兼容小写 UI 键、自动注入的大写 `MINERU_*` 键以及系统环境变量。
+            """
+            做什么：
+            - 获取 `_resolve_config` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - `key`：模型密钥或认证配置。 类型提示为 `str`。
+            - `env_key`：参数 `env_key`，供当前函数内部逻辑使用。 类型提示为 `str`。
+            - `default`：参数 `default`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             return config.get(key, config.get(env_key, os.environ.get(env_key, default)))
 
         self.mineru_api = _resolve_config("mineru_apiserver", "MINERU_APISERVER", "")
@@ -60,7 +149,7 @@ class MinerUOcrModel(Base, MinerUParser):
         self.mineru_server_url = _resolve_config("mineru_server_url", "MINERU_SERVER_URL", "")
         self.mineru_delete_output = bool(int(_resolve_config("mineru_delete_output", "MINERU_DELETE_OUTPUT", 1)))
 
-        # Redact sensitive config keys before logging
+        # 记录日志前先把敏感配置键做脱敏。
         redacted_config = {}
         for k, v in config.items():
             if any(sensitive_word in k.lower() for sensitive_word in ("key", "password", "token", "secret")):
@@ -72,11 +161,36 @@ class MinerUOcrModel(Base, MinerUParser):
         MinerUParser.__init__(self, mineru_api=self.mineru_api, mineru_server_url=self.mineru_server_url)
 
     def check_available(self, backend: Optional[str] = None, server_url: Optional[str] = None) -> tuple[bool, str]:
+        """
+        做什么：
+        - 检查当前后端服务是否可用。
+
+        关键参数：
+        - `backend`：参数 `backend`，供当前函数内部逻辑使用。 类型提示为 `Optional[str]`。
+        - `server_url`：`server_url` 对应的地址字符串。 类型提示为 `Optional[str]`。
+
+        返回：
+        - 返回 `tuple[bool, str]` 类型结果，具体内容由实现逻辑决定。
+        """
         backend = backend or self.mineru_backend
         server_url = server_url or self.mineru_server_url
         return self.check_installation(backend=backend, server_url=server_url)
 
     def parse_pdf(self, filepath: str, binary=None, callback=None, parse_method: str = "raw", **kwargs):
+        """
+        做什么：
+        - 解析 PDF 内容并返回结构化结果。
+
+        关键参数：
+        - `filepath`：待处理文件的本地路径。 类型提示为 `str`。
+        - `binary`：文件的二进制内容。
+        - `callback`：处理过程中的回调函数。
+        - `parse_method`：解析方式或解析策略。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回解析结果；具体结构由对应解析器或 provider 定义。
+        """
         ok, reason = self.check_available()
         if not ok:
             raise RuntimeError(f"MinerU server not accessible: {reason}")
@@ -97,9 +211,32 @@ class MinerUOcrModel(Base, MinerUParser):
 
 
 class PaddleOCROcrModel(Base, PaddleOCRParser):
+    """
+    做什么：
+    - 对接 `PaddleOCROcrModel` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "PaddleOCR"
 
     def __init__(self, key: str | dict, model_name: str, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。 类型提示为 `str | dict`。
+        - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         Base.__init__(self, key, model_name, **kwargs)
         raw_config = {}
         if key:
@@ -108,21 +245,33 @@ class PaddleOCROcrModel(Base, PaddleOCRParser):
             except Exception:
                 raw_config = {}
 
-        # nested {"api_key": {...}} from UI
-        # flat {"PADDLEOCR_*": "..."} payload auto-provisioned from env vars
+        # 兼容 UI 传来的嵌套 `{"api_key": {...}}` 结构。
+        # 兼容环境变量自动灌入后的扁平 `{"PADDLEOCR_*": "..."}` 结构。
         config = raw_config.get("api_key", raw_config)
         if not isinstance(config, dict):
             config = {}
 
         def _resolve_config(key: str, env_key: str, default=""):
-            # lower-case keys (UI), upper-case PADDLEOCR_* (env auto-provision), env vars
+            # 依次兼容小写 UI 键、自动注入的大写 `PADDLEOCR_*` 键以及系统环境变量。
+            """
+            做什么：
+            - 获取 `_resolve_config` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - `key`：模型密钥或认证配置。 类型提示为 `str`。
+            - `env_key`：参数 `env_key`，供当前函数内部逻辑使用。 类型提示为 `str`。
+            - `default`：参数 `default`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             return config.get(key, config.get(env_key, os.environ.get(env_key, default)))
 
         self.paddleocr_base_url = _resolve_config("paddleocr_base_url", "PADDLEOCR_BASE_URL", "") or _resolve_config("paddleocr_api_url", "PADDLEOCR_API_URL", "")
         self.paddleocr_algorithm = _resolve_config("paddleocr_algorithm", "PADDLEOCR_ALGORITHM", "PaddleOCR-VL")
         self.paddleocr_access_token = _resolve_config("paddleocr_access_token", "PADDLEOCR_ACCESS_TOKEN", None)
 
-        # Redact sensitive config keys before logging
+        # 记录日志前先把敏感配置键做脱敏。
         redacted_config = {}
         for k, v in config.items():
             if any(sensitive_word in k.lower() for sensitive_word in ("key", "password", "token", "secret")):
@@ -139,9 +288,33 @@ class PaddleOCROcrModel(Base, PaddleOCRParser):
         )
 
     def check_available(self) -> tuple[bool, str]:
+        """
+        做什么：
+        - 检查当前后端服务是否可用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `tuple[bool, str]` 类型结果，具体内容由实现逻辑决定。
+        """
         return self.check_installation()
 
     def parse_pdf(self, filepath: str, binary=None, callback=None, parse_method: str = "raw", **kwargs):
+        """
+        做什么：
+        - 解析 PDF 内容并返回结构化结果。
+
+        关键参数：
+        - `filepath`：待处理文件的本地路径。 类型提示为 `str`。
+        - `binary`：文件的二进制内容。
+        - `callback`：处理过程中的回调函数。
+        - `parse_method`：解析方式或解析策略。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回解析结果；具体结构由对应解析器或 provider 定义。
+        """
         ok, reason = self.check_available()
         if not ok:
             raise RuntimeError(f"PaddleOCR server not accessible: {reason}")
@@ -150,6 +323,19 @@ class PaddleOCROcrModel(Base, PaddleOCRParser):
         return sections, tables
 
     def parse_image(self, filepath: str, binary=None, callback=None, **kwargs) -> str:
+        """
+        做什么：
+        - 解析图片内容并返回 OCR 文本或结构化结果。
+
+        关键参数：
+        - `filepath`：待处理文件的本地路径。 类型提示为 `str`。
+        - `binary`：文件的二进制内容。
+        - `callback`：处理过程中的回调函数。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+        """
         ok, reason = self.check_available()
         if not ok:
             raise RuntimeError(f"PaddleOCR server not accessible: {reason}")
@@ -161,9 +347,32 @@ class PaddleOCROcrModel(Base, PaddleOCRParser):
 
 
 class OpenDataLoaderOcrModel(Base, OpenDataLoaderParser):
+    """
+    做什么：
+    - 对接 `OpenDataLoaderOcrModel` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenDataLoader"
 
     def __init__(self, key: str | dict, model_name: str, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。 类型提示为 `str | dict`。
+        - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         Base.__init__(self, key, model_name, **kwargs)
         raw_config = {}
         if key:
@@ -177,6 +386,18 @@ class OpenDataLoaderOcrModel(Base, OpenDataLoaderParser):
             config = {}
 
         def _resolve_config(key: str, env_key: str, default=""):
+            """
+            做什么：
+            - 获取 `_resolve_config` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - `key`：模型密钥或认证配置。 类型提示为 `str`。
+            - `env_key`：参数 `env_key`，供当前函数内部逻辑使用。 类型提示为 `str`。
+            - `default`：参数 `default`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             return config.get(key, config.get(env_key, os.environ.get(env_key, default)))
 
         redacted_config = {}
@@ -197,10 +418,34 @@ class OpenDataLoaderOcrModel(Base, OpenDataLoaderParser):
             self.timeout = 600
 
     def check_available(self) -> tuple[bool, str]:
+        """
+        做什么：
+        - 检查当前后端服务是否可用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `tuple[bool, str]` 类型结果，具体内容由实现逻辑决定。
+        """
         ok = self.check_installation()
         return ok, "" if ok else "OpenDataLoader service not reachable"
 
     def parse_pdf(self, filepath: str, binary=None, callback=None, parse_method: str = "raw", **kwargs):
+        """
+        做什么：
+        - 解析 PDF 内容并返回结构化结果。
+
+        关键参数：
+        - `filepath`：待处理文件的本地路径。 类型提示为 `str`。
+        - `binary`：文件的二进制内容。
+        - `callback`：处理过程中的回调函数。
+        - `parse_method`：解析方式或解析策略。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回解析结果；具体结构由对应解析器或 provider 定义。
+        """
         ok, reason = self.check_available()
         if not ok:
             raise RuntimeError(f"OpenDataLoader service not accessible: {reason}")
@@ -217,9 +462,32 @@ class OpenDataLoaderOcrModel(Base, OpenDataLoaderParser):
 
 
 class SoMarkOcrModel(Base, SoMarkParser):
+    """
+    做什么：
+    - 对接 `SoMarkOcrModel` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "SoMark"
 
     def __init__(self, key: str | dict, model_name: str, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。 类型提示为 `str | dict`。
+        - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         Base.__init__(self, key, model_name, **kwargs)
         raw_config: dict = {}
         if isinstance(key, dict):
@@ -231,7 +499,7 @@ class SoMarkOcrModel(Base, SoMarkParser):
             except Exception:
                 raw_config = {}
 
-        # nested {"api_key": {...}} from UI
+        # 兼容 UI 传来的嵌套 `{"api_key": {...}}` 结构。
         # flat {"SOMARK_*": "..."} payload auto-provisioned from env vars
         config = raw_config.get("api_key", raw_config)
         if not isinstance(config, dict):
@@ -240,6 +508,18 @@ class SoMarkOcrModel(Base, SoMarkParser):
         key_as_secret = key if isinstance(key, str) and key and not key.lstrip().startswith("{") else ""
 
         def _resolve(ui_key: str, env_key: str, default=""):
+            """
+            做什么：
+            - 获取 `_resolve` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - `ui_key`：参数 `ui_key`，供当前函数内部逻辑使用。 类型提示为 `str`。
+            - `env_key`：参数 `env_key`，供当前函数内部逻辑使用。 类型提示为 `str`。
+            - `default`：参数 `default`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             return config.get(
                 ui_key,
                 config.get(
@@ -252,6 +532,18 @@ class SoMarkOcrModel(Base, SoMarkParser):
             )
 
         def _resolve_bool(ui_key: str, env_key: str, default: bool) -> bool:
+            """
+            做什么：
+            - 获取 `_resolve_bool` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - `ui_key`：参数 `ui_key`，供当前函数内部逻辑使用。 类型提示为 `str`。
+            - `env_key`：参数 `env_key`，供当前函数内部逻辑使用。 类型提示为 `str`。
+            - `default`：参数 `default`，供当前函数内部逻辑使用。 类型提示为 `bool`。
+
+            返回：
+            - 返回 `bool` 类型结果，具体内容由实现逻辑决定。
+            """
             raw = _resolve(ui_key, env_key, int(default))
             if isinstance(raw, bool):
                 return raw
@@ -277,7 +569,7 @@ class SoMarkOcrModel(Base, SoMarkParser):
         enable_image_understanding = _resolve_bool("somark_enable_image_understanding", "SOMARK_ENABLE_IMAGE_UNDERSTANDING", True)
         keep_header_footer = _resolve_bool("somark_keep_header_footer", "SOMARK_KEEP_HEADER_FOOTER", False)
 
-        # Redact sensitive config keys before logging
+        # 记录日志前先把敏感配置键做脱敏。
         redacted_config = {}
         for k, v in config.items():
             if any(s in k.lower() for s in ("key", "password", "token", "secret")):
@@ -306,9 +598,33 @@ class SoMarkOcrModel(Base, SoMarkParser):
         )
 
     def check_available(self) -> tuple[bool, str]:
+        """
+        做什么：
+        - 检查当前后端服务是否可用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `tuple[bool, str]` 类型结果，具体内容由实现逻辑决定。
+        """
         return self.check_installation()
 
     def parse_pdf(self, filepath: str, binary=None, callback=None, parse_method: str = "raw", **kwargs):
+        """
+        做什么：
+        - 解析 PDF 内容并返回结构化结果。
+
+        关键参数：
+        - `filepath`：待处理文件的本地路径。 类型提示为 `str`。
+        - `binary`：文件的二进制内容。
+        - `callback`：处理过程中的回调函数。
+        - `parse_method`：解析方式或解析策略。 类型提示为 `str`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回解析结果；具体结构由对应解析器或 provider 定义。
+        """
         ok, reason = self.check_available()
         if not ok:
             raise RuntimeError(f"SoMark service not accessible: {reason}")

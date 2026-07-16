@@ -29,6 +29,9 @@ RAGFlow 主程序入口（你可以把它理解成「后端服务的 main 函数
     4. 启动一个 HTTP 服务器，等待前端/用户来访问 API
     5. 同时开一个后台小帮手，定期更新「文档解析进度」
 
+【在项目中的角色】
+  - 作为后端服务启动入口，串起配置初始化、日志、数据库、HTTP 服务和后台线程准备。
+
 【几个初学者需要知道的概念】
   - HTTP 服务：程序监听某个端口（默认 9380），接收浏览器或前端发来的请求。
   - Quart：类似 Flask 的 Python Web 框架，用来写 API 接口。
@@ -37,14 +40,13 @@ RAGFlow 主程序入口（你可以把它理解成「后端服务的 main 函数
   - Redis：一种内存数据库，这里用来放任务队列和分布式锁。
   - MCP：Model Context Protocol，一种让 AI 调用外部工具的协议。
 
-【和本文件配合使用的其他程序（不在本文件里启动）】
+  先看文件最下面的 `if __name__ == '__main__':` 块，那是启动的主流程；
+  再回头看上面的 `update_progress` 和 `signal_handler` 两个函数。
+
+【谁调用它？】
   - api/apps/__init__.py       → 定义所有 API 路由（登录、上传、对话等）
   - rag/svr/task_executor.py   → 独立进程，负责解析 PDF、分块、写入向量库
   - docker 里的 MySQL/Redis/ES → 需要先启动这些基础服务
-
-【阅读建议】
-  先看文件最下面的 `if __name__ == '__main__':` 块，那是启动的主流程；
-  再回头看上面的 `update_progress` 和 `signal_handler` 两个函数。
 ================================================================================
 """
 # 最早打印一行，方便在终端里确认程序已经开始运行
@@ -255,6 +257,7 @@ daemon=True 的含义：
         t.start()
 
     def start_chat_channels():
+        """处理start对话渠道列表。"""
         try:
             from api.channels.bootstrap import start_channel_server
 

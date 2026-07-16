@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Docling PDF 解析适配模块
+================================================================================
+
+【这个文件是干什么的？】
+  对接 Docling 本地库或远端服务，把 PDF 解析结果整理成 RAGFlow 需要的文本分段、表格、图片和位置标签。
+
+【在项目中的角色】
+  - 位于 DeepDoc 解析层，负责把 Docling 输出转换为统一的 PDF 解析接口。
+  - 同时承接页面渲染、边界框提取、截图裁剪和服务端响应兼容逻辑。
+
+【几个初学者需要知道的概念】
+  - 本模块既支持本地转换，也支持通过 `docling_server_url` 访问远端服务。
+  - 下游会消费这里生成的位置标签和裁剪结果，维护时不能随意改格式。
+
+【谁调用它？】
+  - 上层 PDF 解析流程会实例化 `DoclingParser` 并调用 `check_installation()`、`parse_pdf()`。
+  - 需要图片区域截图或大纲信息时，下游也会继续使用这里保存的页面图像和 outlines。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import logging
@@ -47,6 +69,7 @@ try:
 except Exception:
 
     class RAGFlowPdfParser:
+        """本地缺少真实 `RAGFlowPdfParser` 时使用的占位基类，便于类型定义在导入失败时仍可通过语法解析。"""
         pass
 
 
@@ -54,6 +77,7 @@ from deepdoc.parser.utils import extract_pdf_outlines
 
 
 class DoclingContentType(str, Enum):
+    """定义 Docling 解析结果中使用的内容类型枚举。"""
     IMAGE = "image"
     TABLE = "table"
     TEXT = "text"
@@ -62,6 +86,7 @@ class DoclingContentType(str, Enum):
 
 @dataclass
 class _BBox:
+    """表示页面元素边界框的轻量数据结构。"""
     page_no: int
     x0: float
     y0: float
@@ -70,6 +95,7 @@ class _BBox:
 
 
 def _extract_bbox_from_prov(item, prov_attr: str = "prov") -> Optional[_BBox]:
+    """从 Docling 的来源信息中提取标准化边界框。"""
     prov = getattr(item, prov_attr, None)
     if not prov:
         return None
@@ -88,7 +114,9 @@ def _extract_bbox_from_prov(item, prov_attr: str = "prov") -> Optional[_BBox]:
 
 
 class DoclingParser(RAGFlowPdfParser):
+    """封装 Docling 本地与远端 PDF 解析流程。"""
     def __init__(self, docling_server_url: str = "", request_timeout: int = 600):
+        """初始化 Docling 解析器的日志、分页图像与服务端配置。"""
         self.logger = logging.getLogger(self.__class__.__name__)
         self.page_images: list[Image.Image] = []
         self.page_from = 0
@@ -98,10 +126,12 @@ class DoclingParser(RAGFlowPdfParser):
         self.request_timeout = request_timeout
 
     def _effective_server_url(self, docling_server_url: Optional[str] = None) -> str:
+        """解析并返回当前生效的 Docling 服务地址。"""
         return (docling_server_url or self.docling_server_url or "").rstrip("/") or (os.environ.get("DOCLING_SERVER_URL", "").rstrip("/"))
 
     @staticmethod
     def _is_http_endpoint_valid(url: str, timeout: int = 5) -> bool:
+        """检测指定 HTTP 端点是否可访问。"""
         try:
             response = requests.head(url, timeout=timeout, allow_redirects=True)
             return response.status_code in [200, 301, 302, 307, 308]
@@ -113,6 +143,7 @@ class DoclingParser(RAGFlowPdfParser):
                 return False
 
     def check_installation(self, docling_server_url: Optional[str] = None) -> bool:
+        """检查 Docling 本地依赖或远端服务是否可用。"""
         server_url = self._effective_server_url(docling_server_url)
         if server_url:
             for path in ("/openapi.json", "/docs", "/v1/convert/source"):
@@ -132,6 +163,7 @@ class DoclingParser(RAGFlowPdfParser):
             return False
 
     def __images__(self, fnm, zoomin: int = 1, page_from=0, page_to=MAXIMUM_PAGE_NUMBER, callback=None):
+        """把 PDF 页面渲染为图片，供位置标注和裁剪复用。"""
         self.page_from = page_from
         self.page_to = page_to
         bytes_io = None
@@ -151,6 +183,7 @@ class DoclingParser(RAGFlowPdfParser):
                 bytes_io.close()
 
     def _make_line_tag(self, bbox: _BBox) -> str:
+        """把边界框转换为 RAGFlow 位置标签字符串。"""
         if bbox is None:
             return ""
         x0, x1, top, bott = bbox.x0, bbox.x1, bbox.y0, bbox.y1
@@ -161,6 +194,7 @@ class DoclingParser(RAGFlowPdfParser):
 
     @staticmethod
     def extract_positions(txt: str) -> list[tuple[list[int], float, float, float, float]]:
+        """从文本中的位置标签提取页面坐标列表。"""
         poss = []
         for tag in re.findall(r"@@[0-9-]+\t[0-9.\t]+##", txt):
             pn, left, right, top, bottom = tag.strip("#").strip("@").split("\t")
@@ -169,6 +203,7 @@ class DoclingParser(RAGFlowPdfParser):
         return poss
 
     def crop(self, text: str, ZM: int = 1, need_position: bool = False):
+        """根据位置标签从已渲染页面中裁剪示意图片。"""
         imgs = []
         poss = self.extract_positions(text)
         if not poss:
@@ -221,6 +256,7 @@ class DoclingParser(RAGFlowPdfParser):
         return (pic, positions) if need_position else pic
 
     def _iter_doc_items(self, doc) -> Iterable[tuple[str, Any, Optional[_BBox]]]:
+        """遍历 Docling 文档中的可用文本与公式块。"""
         for t in getattr(doc, "texts", []):
             label = getattr(t, "label", "")
             if label in ("formula",):
@@ -237,6 +273,7 @@ class DoclingParser(RAGFlowPdfParser):
                 yield (DoclingContentType.TEXT.value, text, bbox)
 
     def _transfer_to_sections(self, doc, parse_method: str) -> list[tuple[str, ...]]:
+        """把 Docling 文档对象转换为分段结果。"""
         sections: list[tuple[str, ...]] = []
         for typ, payload, bbox in self._iter_doc_items(doc):
             if typ == DoclingContentType.TEXT.value:
@@ -260,6 +297,7 @@ class DoclingParser(RAGFlowPdfParser):
         return sections
 
     def cropout_docling_table(self, page_no: int, bbox: tuple[float, float, float, float], zoomin: int = 1):
+        """按给定边界框裁剪表格或图片区域。"""
         if not getattr(self, "page_images", None):
             return None, ""
 
@@ -288,6 +326,7 @@ class DoclingParser(RAGFlowPdfParser):
         return crop, [pos]
 
     def _transfer_to_tables(self, doc):
+        """把 Docling 表格和图片对象转换为表格结果结构。"""
         tables = []
         for tab in getattr(doc, "tables", []):
             img = None
@@ -317,6 +356,7 @@ class DoclingParser(RAGFlowPdfParser):
 
     @staticmethod
     def _sections_from_remote_text(text: str, parse_method: str) -> list[tuple[str, ...]]:
+        """把远端返回的纯文本整理为统一分段结构。"""
         txt = (text or "").strip()
         if not txt:
             return []
@@ -328,6 +368,7 @@ class DoclingParser(RAGFlowPdfParser):
 
     @staticmethod
     def _extract_remote_document_entries(payload: Any) -> list[dict[str, Any]]:
+        """从多种远端响应格式中提取文档条目列表。"""
         if not isinstance(payload, dict):
             return []
         if isinstance(payload.get("document"), dict):
@@ -349,15 +390,7 @@ class DoclingParser(RAGFlowPdfParser):
 
     @staticmethod
     def _looks_like_chunk_response(payload: Any) -> bool:
-        """Return True iff ``payload`` looks like a chunking endpoint response.
-
-        A chunk response is either a non-empty top-level list or a dict that
-        carries a non-empty ``results`` or ``chunks`` list. A standard
-        conversion response (``{"document": ..., "status": ...}``) does not
-        match, so a server that silently ignored the ``do_chunking`` flag is
-        correctly classified as standard even when the request payload asked
-        for chunking.
-        """
+        """判断远端响应是否符合原生切块接口格式。"""
         if isinstance(payload, list):
             return bool(payload)
         if isinstance(payload, dict):
@@ -377,17 +410,7 @@ class DoclingParser(RAGFlowPdfParser):
         docling_server_url: Optional[str] = None,
         request_timeout: Optional[int] = None,
     ):
-        """
-        Parses a PDF document using a remote Docling server.
-
-        Sends the document with chunking options first, then falls back to a
-        standard conversion payload if the server rejects the chunking parameters.
-        The chunked-vs-standard parsing decision is made from the **response
-        shape**, not the request shape: Docling Serve silently drops unknown
-        fields such as ``do_chunking`` and returns a standard conversion
-        response, so the response is treated as standard even when chunking
-        was requested.
-        """
+        """通过远端 Docling 服务解析 PDF 并兼容切块回退路径。"""
         server_url = self._effective_server_url(docling_server_url)
         if not server_url:
             raise RuntimeError("[Docling] DOCLING_SERVER_URL is not configured.")
@@ -411,8 +434,8 @@ class DoclingParser(RAGFlowPdfParser):
         filename = Path(filepath).name or "input.pdf"
         b64 = base64.b64encode(pdf_bytes).decode("ascii")
 
-        # Standard payloads
-        # Standard fallback payloads (no chunking)
+        # 标准请求载荷。
+        # 标准回退请求载荷（不启用切块）。
         v1_payload_standard = {
             "options": {"from_formats": ["pdf"], "to_formats": ["json", "md", "text"]},
             "sources": [{"kind": "file", "filename": filename, "base64_string": b64}],
@@ -422,7 +445,7 @@ class DoclingParser(RAGFlowPdfParser):
             "file_sources": [{"filename": filename, "base64_string": b64}],
         }
 
-        # --- NEW: Correct API Contract for Chunking ---
+        # 原生切块接口所需的正确请求格式。
         chunking_opts = {
             "from_formats": ["pdf"],
             "to_formats": ["json", "md", "text"],
@@ -430,7 +453,7 @@ class DoclingParser(RAGFlowPdfParser):
             "chunking_options": {
                 "max_tokens": 512,
                 "overlap": 50,
-                "tokenizer": "sentencepiece",  # Required by Docling contract
+                "tokenizer": "sentencepiece",  # 这是 Docling 协议要求的参数。
             },
         }
         v1_payload_chunked = {
@@ -446,7 +469,7 @@ class DoclingParser(RAGFlowPdfParser):
         response_json = None
         is_chunked_response = False
 
-        # Try chunked endpoints first, then fall back to standard if the server is older
+        # 先尝试原生切块接口；若服务端较旧，再回退到标准转换接口。
         for endpoint, payload, chunk_flag in (
             ("/v1/convert/source", v1_payload_chunked, True),
             ("/v1alpha/convert/source", v1alpha_payload_chunked, True),
@@ -475,8 +498,8 @@ class DoclingParser(RAGFlowPdfParser):
                         self.logger.info(f"[Docling] Chunking unavailable, fell back to standard: {endpoint}")
                     break
 
-                # If chunking request is rejected (e.g., 422 Unprocessable Entity on older servers),
-                # log it and let the loop naturally fall back to the standard payload.
+                # 如果切块请求被拒绝（例如旧版本服务返回 422），
+                # 则记录日志，并让循环自然回退到标准请求载荷。
                 if chunk_flag:
                     self.logger.warning(f"[Docling] Server rejected chunking parameters: HTTP {resp.status_code}")
                     continue
@@ -493,20 +516,20 @@ class DoclingParser(RAGFlowPdfParser):
         sections: list[tuple[str, ...]] = []
         tables = []
 
-        # --- NEW: Handle Native Chunked Response ---
+        # 处理服务端返回的原生切块响应。
         if is_chunked_response:
-            # The chunking endpoint returns an array of chunk items
+            # 切块接口会返回切块条目数组。
             chunks = response_json if isinstance(response_json, list) else response_json.get("results", [])
             for chunk_data in chunks:
                 if not isinstance(chunk_data, dict):
                     continue
-                # Depending on the exact docling-serve spec, the text might be nested
+                # 文本字段可能因 docling-serve 版本不同而出现在不同层级。
                 chunk_text = chunk_data.get("text", "")
                 if not chunk_text and isinstance(chunk_data.get("chunk"), dict):
                     chunk_text = chunk_data["chunk"].get("text", "")
 
                 if isinstance(chunk_text, str) and chunk_text.strip():
-                    # Feed the pre-sliced chunks directly into RAGFlow's expected format
+                    # 把已经切好的块直接整理为 RAGFlow 期望的结构。
                     sections.extend(self._sections_from_remote_text(chunk_text, parse_method=parse_method))
 
             if callback:
@@ -516,7 +539,7 @@ class DoclingParser(RAGFlowPdfParser):
 
             self.logger.warning("[Docling] Native chunking returned no usable chunks; trying standard response parsing.")
 
-        # --- FALLBACK: Standard RAGFlow parsing for older docling servers ---
+        # 回退到旧版 Docling 服务适用的标准解析路径。
         docs = self._extract_remote_document_entries(response_json)
         if not docs:
             raise RuntimeError("[Docling] remote response does not contain parsed documents.")
@@ -553,6 +576,7 @@ class DoclingParser(RAGFlowPdfParser):
         docling_server_url: Optional[str] = None,
         request_timeout: Optional[int] = None,
     ):
+        """执行 Docling PDF 解析主流程。"""
         self.outlines = extract_pdf_outlines(binary if binary is not None else filepath)
 
         if not self.check_installation(docling_server_url=docling_server_url):

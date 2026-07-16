@@ -14,24 +14,25 @@
 #  limitations under the License.
 #
 """
-spaCy-based entity and relationship extractor for GraphRAG.
+================================================================================
+功能概述：负责 GraphRAG 的 NER 抽取链路，围绕实体识别、依存关系…
+================================================================================
 
-Combines techniques from **LinearRAG** and **MGranRAG**:
+【这个文件是干什么的？】
+  功能概述：负责 GraphRAG 的 NER 抽取链路，围绕实体识别、依存关系解析与图谱节点构建提供实现。
+  核心流程：主要流程通常包括语言模型或 spaCy 模型准备、实体抽取、关系抽取与结果整理。
+  关键对象：关键对象通常包括 `graph_extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
 
-* **Entity extraction** uses MGranRAG's multi-pass stacking algorithm
-  (hyphen/apostrophe merging → capitalised-word merging → continuous
-  noun/number merging) combined with spaCy NER, then deduplicated via
-  ``ner_all_keywords``.
-* **Relationship inference** follows LinearRAG's *relation-free* approach:
-  entities co-occurring in the same sentence (or nearby sentences) are
-  linked by implicit semantic edges whose description is the shared
-  sentence text (semantic bridging).  Edge weights are optionally TF-
-  normalised.
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
 
-No LLM calls are needed for the extraction step itself.  The LLM is only
-used downstream (inherited from ``Extractor``) for merging / summarising
-duplicate entity descriptions when the same entity appears in multiple
-chunks.
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 import logging
@@ -41,17 +42,14 @@ from rag.graphrag.general.extractor import Extractor
 from rag.llm.chat_model import Base as CompletionLLM
 
 # ---------------------------------------------------------------------------
-# spaCy model loading (lazy, module-level singleton)
+# spaCy 模型采用惰性加载，并以模块级单例复用。
 # ---------------------------------------------------------------------------
 _nlp = None
 _nlp_model_name = ""
 
 
 def _load_spacy_model(model_name: str = "en_core_web_sm"):
-    """Load (or return cached) spaCy language model.
-
-    Automatically downloads the model if it is not yet installed.
-    """
+    """加载spacy、model相关信息，供当前流程继续使用。"""
     global _nlp, _nlp_model_name
     if _nlp is not None and _nlp_model_name == model_name:
         return _nlp
@@ -74,11 +72,11 @@ def _load_spacy_model(model_name: str = "en_core_web_sm"):
 
 
 # ---------------------------------------------------------------------------
-# spaCy ↔ application entity-type mapping
+# spaCy 标签与应用侧实体类型的映射
 # ---------------------------------------------------------------------------
-# spaCy's built-in entity labels → the application-level types used by
-# ``DEFAULT_ENTITY_TYPES``.  Labels not listed here fall through to
-# ``"category"``.
+# 说明：spaCy's built-in entity labels → the application-level types used by
+# 说明：``DEFAULT_ENTITY_TYPES``. Labels not listed here fall through to
+# 说明：``"category"``.
 SPACY_TO_APP_ENTITY_TYPE: dict[str, str] = {
     "PERSON": "person",
     "ORG": "organization",
@@ -97,49 +95,29 @@ SPACY_TO_APP_ENTITY_TYPE: dict[str, str] = {
     "DATE": "event",
 }
 
-# Labels to skip entirely (from LinearRAG: ordinals / cardinals are rarely
-# useful as graph nodes).
+# 需要完全跳过的标签 (from LinearRAG: ordinals / cardinals are rarely
+# 说明：useful as graph nodes).
 _SKIP_SPACY_LABELS = {"ORDINAL", "CARDINAL"}
 
 
 # ---------------------------------------------------------------------------
-# MGranRAG-style multi-pass keyword extraction
+# 说明：MGranRAG-style multi-pass keyword extraction
 # ---------------------------------------------------------------------------
 
 
 def _has_uppercase(text: str) -> bool:
+    """判断 uppercase 是否满足当前流程约束，并返回对应结论。"""
     return any(c.isupper() for c in text)
 
 
 def _replace_word(word: str) -> str:
-    """Normalise spaces around hyphens and apostrophes (from MGranRAG)."""
+    """处理 `_replace_word` 的内部逻辑，围绕 replace、word 完成当前步骤需要的转换或编排。"""
     return word.replace(" - ", "-").replace(" -", "-").replace("- ", "-").replace(" 's", "'s").replace(" 'S", "'S")
 
 
 def extract_keywords(spacy_doc) -> set[str]:
-    """MGranRAG-style 3-pass stacking keyword extraction.
-
-    Phase 1 — Hyphen / apostrophe merging:
-        Tokens connected by ``-`` or ``'s`` are merged into a single
-        phrase labelled ``NP`` (e.g. ``New-York``, ``cat's``).
-
-    Phase 2 — Capitalised-word merging:
-        Consecutive tokens whose ``shape_`` contains ``X`` (i.e. start
-        with an uppercase letter) are merged.  Function words (ADP, CCONJ,
-        DET, PART) between them are absorbed as well, producing phrases
-        like ``King of England``.  Merged results are labelled ``NX``
-        unless already ``PROPN``.
-
-    Phase 3 — Continuous noun / number merging:
-        Consecutive tokens with POS in ``[PROPN, NOUN, NUM, NX, NP]``
-        are merged and labelled ``NNN`` (unless already ``PROPN``).
-
-    Finally, results with a trailing lowercase non-noun word are
-    truncated, and coordinating conjunctions (``and``, ``or``) inside a
-    merged phrase cause it to be split so that each proper noun is
-    extracted individually (e.g. ``Bob and Lucy`` → ``Bob``, ``Lucy``).
-    """
-    # ── Phase 1: hyphen / apostrophe ──────────────────────────────────
+    """抽取keywords相关内容，服务当前模块的内部流程。"""
+    # 说明：── Phase 1: hyphen / apostrophe ──────────────────────────────────
     f1_word: list[str] = []
     f1_shape: list[str] = []
     f1_pos: list[str] = []
@@ -170,7 +148,7 @@ def extract_keywords(spacy_doc) -> set[str]:
             f1_pos_list.append([token.pos_])
             f1_word_list.append([token.text])
 
-    # ── Phase 2: capitalised-word merging ───────────────────────────
+    # 说明：── Phase 2: capitalised-word merging ───────────────────────────
     f2_word: list[str] = []
     f2_shape: list[str] = []
     f2_pos: list[str] = []
@@ -186,7 +164,7 @@ def extract_keywords(spacy_doc) -> set[str]:
 
         if "X" in cs or cp in ("ADP", "CCONJ", "DET", "PART"):
             if f2_word and "X" in f2_shape[-1]:
-                # Merge with previous capitalised token.
+                # 说明：Merge with previous capitalised token.
                 f2_word[-1] += " " + cw
                 f2_shape[-1] += "X"
                 if f2_pos[-1] != "PROPN":
@@ -206,7 +184,7 @@ def extract_keywords(spacy_doc) -> set[str]:
             f2_pos_list.append(cpl)
             f2_word_list.append(cwl)
 
-    # ── Phase 3: continuous noun / number merging ───────────────────
+    # 说明：── Phase 3: continuous noun / number merging ───────────────────
     f3_word: list[str] = []
     f3_shape: list[str] = []
     f3_pos: list[str] = []
@@ -244,7 +222,7 @@ def extract_keywords(spacy_doc) -> set[str]:
             f3_pos_list.append(cpl)
             f3_word_list.append(cwl)
 
-    # ── Final keyword collection ────────────────────────────────────
+    # 说明：── Final keyword collection ────────────────────────────────────
     keywords: set[str] = set()
     for cur in range(len(f3_word)):
         cw = f3_word[cur]
@@ -255,7 +233,7 @@ def extract_keywords(spacy_doc) -> set[str]:
         if cp not in _noun_pos_ext:
             continue
 
-        # Truncate trailing lowercase non-noun / non-number words.
+        # 说明：Truncate trailing lowercase non-noun / non-number words.
         if (
             cwl
             and not _has_uppercase(cwl[-1])
@@ -276,9 +254,9 @@ def extract_keywords(spacy_doc) -> set[str]:
             word = _replace_word(cw)
             keywords.add(word)
 
-        # Split on coordinating conjunctions (and/or) inside merged
-        # phrases so that individual proper nouns are also extracted
-        # (e.g. ``Bob and Lucy`` → ``Bob``, ``Lucy``).
+        # 说明：Split on coordinating conjunctions (and/or) inside merged
+        # 说明：phrases so that individual proper nouns are also extracted
+        # 说明：(e.g. ``Bob and Lucy`` → ``Bob``, ``Lucy``).
         if any(p in ("PROPN", "NOUN", "NUM") for p in cpl):
             cur_kws: list[str] = []
             for pidx, pos in enumerate(cpl):
@@ -295,7 +273,7 @@ def extract_keywords(spacy_doc) -> set[str]:
 
 
 def get_ner(spacy_doc) -> dict[str, str]:
-    """Return ``{entity_text: spaCy_label}`` for all NER entities."""
+    """获取ner相关信息，供当前流程继续使用。"""
     entities_dict: dict[str, str] = {}
     for ent in spacy_doc.ents:
         if ent.label_ in _SKIP_SPACY_LABELS:
@@ -309,66 +287,19 @@ def get_ner(spacy_doc) -> dict[str, str]:
 
 
 def ner_all_keywords(spacy_doc) -> set[str]:
-    """Combine rule-based keyword extraction with spaCy NER (MGranRAG).
-
-    Returns the union of:
-    - keywords from the 3-pass stacking algorithm (``extract_keywords``)
-    - entity texts from spaCy NER (``get_ner``)
-    """
+    """处理 `ner_all_keywords` 的内部逻辑，围绕 ner、all、keywords 完成当前步骤需要的转换或编排。"""
     keywords = extract_keywords(spacy_doc)
     ner_dict = get_ner(spacy_doc)
     return keywords.union(ner_dict.keys())
 
 
 # ---------------------------------------------------------------------------
-# Main extractor class
+# 主抽取器类
 # ---------------------------------------------------------------------------
 
 
 class GraphExtractor(Extractor):
-    """Extract entities and relationships using spaCy (no LLM calls).
-
-    Entity extraction
-        MGranRAG's ``ner_all_keywords`` combines a 3-pass stacking
-        keyword algorithm with spaCy NER, yielding broader coverage than
-        NER alone (e.g. it catches compound nouns, hyphenated terms, and
-        multi-word proper nouns that NER might miss).
-
-    Relationship inference
-        LinearRAG's *relation-free* semantic bridging: entities
-        co-occurring in the same sentence (or within
-        ``max_sentence_distance`` sentences) are linked by an implicit
-        edge.  The edge description is the shared sentence text, which
-        provides natural language context without requiring an LLM.
-
-        Optionally, edge weights are TF-normalised (LinearRAG):
-        ``weight = count(entity_in_chunk) / sum(all_entity_counts_in_chunk)``.
-
-    The ``llm_invoker`` is only used downstream for merging / summarising
-    duplicate descriptions (inherited from ``Extractor``).
-
-    Parameters
-    ----------
-    llm_invoker : CompletionLLM
-        LLM handle (used only for description summarisation, not extraction).
-    language : str
-        Language hint.
-    entity_types : list[str] | None
-        Application-level entity types to keep.  Entities whose mapped
-        type is not in this list are discarded.
-    spacy_model : str
-        Name of the spaCy model to load (default ``en_core_web_sm``).
-    max_sentence_distance : int
-        When inferring relationships, pair entities that co-occur within
-        the same sentence.  If > 1, also pair entities in sentences whose
-        indices differ by at most this value.
-    relationship_strength : int
-        Default weight assigned to every inferred relationship when
-        ``use_tf_weight`` is ``False``.
-    use_tf_weight : bool
-        If ``True``, use TF-normalised weighting (LinearRAG-style) for
-        edge weights instead of the fixed ``relationship_strength``.
-    """
+    """封装 图结构、extractor 相关能力，作为当前模块的核心对象之一。"""
 
     def __init__(
         self,
@@ -380,16 +311,17 @@ class GraphExtractor(Extractor):
         relationship_strength: int = 1,
         use_tf_weight: bool = False,
     ):
+        """初始化 `GraphExtractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         super().__init__(llm_invoker, language, entity_types)
         self._spacy_model_name = spacy_model
         self._max_sentence_distance = max_sentence_distance
         self._relationship_strength = relationship_strength
         self._use_tf_weight = use_tf_weight
-        # Eagerly load the model so import errors surface early.
+        # 说明：Eagerly load the model so import errors surface early.
         self._nlp = _load_spacy_model(spacy_model)
 
     # ------------------------------------------------------------------
-    # Public interface – called by ``Extractor.__call__``
+    # 公共接口 – called by ``Extractor.__call__``
     # ------------------------------------------------------------------
 
     async def _process_single_content(
@@ -400,20 +332,20 @@ class GraphExtractor(Extractor):
         out_results,
         task_id="",
     ):
-        """Process one chunk through spaCy NER + keyword stacking + co-occurrence."""
+        """处理single、content相关内容，服务当前模块的内部流程。"""
         chunk_key = chunk_key_dp[0]
         content = chunk_key_dp[1]
         doc = self._nlp(content)
 
-        # ── 1. Entity extraction (MGranRAG: ner_all_keywords) ────────
-        # Build a mapping from keyword text → spaCy label (if available).
+        # ── 1. 实体抽取 (MGranRAG: ner_all_keywords) ────────
+        # 说明：Build a mapping from keyword text → spaCy label (if available).
         ner_label_map: dict[str, str] = get_ner(doc)
         all_keywords = ner_all_keywords(doc)
 
-        # For each keyword, determine its app-level entity type.
-        # - If the keyword matches a NER entity, use that label.
-        # - Otherwise, infer from POS heuristics.
-        ent_records: dict[str, dict] = {}  # entity_name_upper → record
+        # 说明：For each keyword, determine its app-level entity type.
+        # 说明：- If the keyword matches a NER entity, use that label.
+        # 说明：- Otherwise, infer from POS heuristics.
+        ent_records: dict[str, dict] = {}  # 说明：entity_name_upper → record
         ent_by_sent: dict[int, list[dict]] = defaultdict(list)
 
         for kw in all_keywords:
@@ -421,7 +353,7 @@ class GraphExtractor(Extractor):
             if not kw_upper:
                 continue
 
-            # Determine entity type.
+            # 说明：Determine entity type.
             spacy_label = ner_label_map.get(kw)
             if spacy_label:
                 app_type = SPACY_TO_APP_ENTITY_TYPE.get(spacy_label, "category")
@@ -431,19 +363,19 @@ class GraphExtractor(Extractor):
             if app_type not in self._entity_types_set:
                 continue
 
-            # Determine which sentence this keyword belongs to.
+            # 说明：Determine which sentence this keyword belongs to.
             sent_idx = self._keyword_sent_idx(doc, kw)
 
-            # Description: use the containing sentence (LinearRAG semantic bridging).
-            # sent_text = self._keyword_sent_text(doc, kw)
+            # 说明：Description: use the containing sentence (LinearRAG semantic bridging).
+            # 说明：sent_text = self._keyword_sent_text(doc, kw)
 
             ent_record = dict(
                 entity_name=kw_upper,
                 entity_type=app_type.upper(),
-                description="",  # sent_text or kw,
+                description="",  # 说明：sent_text or kw,
                 source_id=chunk_key,
             )
-            # A keyword may appear multiple times; keep the first.
+            # 说明：A keyword may appear multiple times; keep the first.
             if kw_upper not in ent_records:
                 ent_records[kw_upper] = ent_record
             ent_by_sent[sent_idx].append(ent_record)
@@ -452,10 +384,10 @@ class GraphExtractor(Extractor):
         for name, rec in ent_records.items():
             maybe_nodes[name].append(rec)
 
-        # ── 2. Relationship inference (LinearRAG: sentence co-occurrence) ─
+        # ── 2. 关系推断 (LinearRAG: sentence co-occurrence) ─
         maybe_edges: dict[tuple, list[dict]] = defaultdict(list)
 
-        # Pre-compute TF weights if needed (LinearRAG).
+        # 说明：Pre-compute TF weights if needed (LinearRAG).
         entity_tf: dict[str, float] = {}
         if self._use_tf_weight:
             total_count = sum(content.upper().count(name) for name in ent_records)
@@ -466,12 +398,12 @@ class GraphExtractor(Extractor):
         seen_pairs: set[tuple[str, str]] = set()
         for si in sorted(ent_by_sent.keys()):
             ents_in_range = list(ent_by_sent[si])
-            # Expand with nearby sentences.
+            # 说明：Expand with nearby sentences.
             for offset in range(1, self._max_sentence_distance + 1):
                 for nb_si in (si + offset, si - offset):
                     if nb_si in ent_by_sent:
                         ents_in_range.extend(ent_by_sent[nb_si])
-            # Deduplicate by entity name.
+            # 说明：Deduplicate by entity name.
             unique: dict[str, dict] = {}
             for e in ents_in_range:
                 unique[e["entity_name"]] = e
@@ -485,24 +417,24 @@ class GraphExtractor(Extractor):
                         continue
                     seen_pairs.add(pair)
 
-                    # Relationship description: shared sentence text
-                    # (LinearRAG semantic bridging — the sentence is the
-                    # semantic bridge between entities).
-                    # desc = self._cooccurrence_description(doc, ea["entity_name"], eb["entity_name"])
+                    # 说明：Relationship description: shared sentence text
+                    # 说明：(LinearRAG semantic bridging — the sentence is the
+                    # 说明：semantic bridge between entities).
+                    # 说明：desc = self._cooccurrence_description(doc, ea["entity_name"], eb["entity_name"])
 
-                    # Edge weight: TF-normalised (LinearRAG) or fixed.
+                    # 说明：Edge weight: TF-normalised (LinearRAG) or fixed.
                     if self._use_tf_weight:
                         w = entity_tf.get(ea["entity_name"], 0.0) + entity_tf.get(eb["entity_name"], 0.0)
                         weight = max(w, 0.01)
                     else:
                         weight = self._relationship_strength
 
-                    # Keywords for the edge: the two entity names.
+                    # 说明：Keywords for the edge: the two entity names.
                     edge_record = dict(
                         src_id=pair[0],
                         tgt_id=pair[1],
                         weight=weight,
-                        description="",  # desc,
+                        description="",  # 说明：desc,
                         keywords=[ea["entity_name"], eb["entity_name"]],
                         source_id=chunk_key,
                     )
@@ -517,17 +449,17 @@ class GraphExtractor(Extractor):
             )
 
     # ------------------------------------------------------------------
-    # Helpers
+    # 辅助函数
     # ------------------------------------------------------------------
 
     @property
     def _entity_types_set(self) -> set[str]:
+        """处理 `_entity_types_set` 的内部逻辑，围绕 实体、类型、set 完成当前步骤需要的转换或编排。"""
         return {t.lower() for t in self._entity_types}
 
     @staticmethod
     def _infer_type_from_pos(doc, keyword: str) -> str:
-        """Infer an application-level entity type from POS tags when the
-        keyword was found by the stacking algorithm but not by NER."""
+        """推断类型、from、pos相关内容，服务当前模块的内部流程。"""
         kw_upper = keyword.upper()
         for token in doc:
             if token.text.upper() == kw_upper or token.text.upper().startswith(kw_upper.split()[0]):
@@ -538,14 +470,14 @@ class GraphExtractor(Extractor):
                 if token.pos_ == "NUM":
                     return "event"
                 break
-        # Fallback: check for uppercase → likely a named entity.
+        # 说明：Fallback: check for uppercase → likely a named entity.
         if _has_uppercase(keyword):
             return "person"
         return "category"
 
     @staticmethod
     def _keyword_sent_idx(doc, keyword: str) -> int:
-        """Return the sentence index that contains *keyword*."""
+        """处理 `_keyword_sent_idx` 的内部逻辑，围绕 keyword、sent、idx 完成当前步骤需要的转换或编排。"""
         kw_lower = keyword.lower()
         for i, sent in enumerate(doc.sents):
             if kw_lower in sent.text.lower():
@@ -554,7 +486,7 @@ class GraphExtractor(Extractor):
 
     @staticmethod
     def _keyword_sent_text(doc, keyword: str) -> str | None:
-        """Return the sentence text containing *keyword* (LinearRAG semantic bridging)."""
+        """处理 `_keyword_sent_text` 的内部逻辑，围绕 keyword、sent、文本 完成当前步骤需要的转换或编排。"""
         kw_lower = keyword.lower()
         for sent in doc.sents:
             if kw_lower in sent.text.lower():
@@ -563,24 +495,17 @@ class GraphExtractor(Extractor):
 
     @staticmethod
     def _cooccurrence_description(doc, head_name: str, tail_name: str) -> str:
-        """Derive a relationship description using sentence co-occurrence
-        (LinearRAG) with dependency-path enhancement as fallback.
-
-        If both entities appear in the same sentence, that sentence is
-        used as the description (semantic bridging).  Otherwise, try to
-        find a lowest common ancestor in the dependency tree.  As a last
-        resort, return a generic statement.
-        """
+        """处理 `_cooccurrence_description` 的内部逻辑，围绕 cooccurrence、description 完成当前步骤需要的转换或编排。"""
         head_lower = head_name.lower()
         tail_lower = tail_name.lower()
 
-        # Primary: shared sentence text (LinearRAG semantic bridging).
+        # 说明：Primary: shared sentence text (LinearRAG semantic bridging).
         for sent in doc.sents:
             sent_lower = sent.text.lower()
             if head_lower in sent_lower and tail_lower in sent_lower:
                 return sent.text.strip()
 
-        # Fallback: dependency path via LCA.
+        # 说明：Fallback: dependency path via LCA.
         head_tok = GraphExtractor._find_token_by_text(doc, head_name)
         tail_tok = GraphExtractor._find_token_by_text(doc, tail_name)
         if head_tok is not None and tail_tok is not None:
@@ -597,7 +522,7 @@ class GraphExtractor(Extractor):
             if lca is not None and lca is not head_tok and lca is not tail_tok:
                 return f"{head_name} is related to {tail_name} via '{lca.lemma_}'"
 
-        # Final fallback: nearby sentences.
+        # 说明：Final fallback: nearby sentences.
         head_sent = GraphExtractor._find_sent_for_text(doc, head_lower)
         if head_sent is not None:
             return head_sent.text.strip()
@@ -606,12 +531,12 @@ class GraphExtractor(Extractor):
 
     @staticmethod
     def _find_token_by_text(doc, ent_name: str):
-        """Return the head token of the first spaCy entity matching *ent_name*."""
+        """查找token、by、文本相关信息，供当前流程继续使用。"""
         target = ent_name.upper()
         for ent in doc.ents:
             if ent.text.strip().upper() == target:
                 return ent.root
-        # Fallback: token-level match for keywords not in doc.ents.
+        # 说明：Fallback: token-level match for keywords not in doc.ents.
         for token in doc:
             if token.text.strip().upper() == target:
                 return token
@@ -619,7 +544,7 @@ class GraphExtractor(Extractor):
 
     @staticmethod
     def _find_sent_for_text(doc, text_lower: str):
-        """Return the first ``Span`` whose text contains *text_lower*."""
+        """查找sent、for、文本相关信息，供当前流程继续使用。"""
         for sent in doc.sents:
             if text_lower in sent.text.lower():
                 return sent
@@ -627,7 +552,7 @@ class GraphExtractor(Extractor):
 
     @staticmethod
     def _ancestor_path(token):
-        """Yield *token* then each ancestor up to the root."""
+        """处理 `_ancestor_path` 的内部逻辑，围绕 ancestor、path 完成当前步骤需要的转换或编排。"""
         yield token
         for anc in token.ancestors:
             yield anc

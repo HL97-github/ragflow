@@ -103,6 +103,7 @@ from rag.nlp import search
 
 
 def _compilation_template_group_id_changed(old_config, new_config) -> bool:
+    """处理compilation模板分组idchanged。"""
     from rag.svr.task_executor_refactor.chunk_post_processor import (
         _parser_config_compilation_template_group_ids,
     )
@@ -111,6 +112,7 @@ def _compilation_template_group_id_changed(old_config, new_config) -> bool:
 
 
 def _normalize_parser_config_compilation_template_group_ids(parser_config) -> bool:
+    """规范化parser配置compilation模板分组ids。"""
     from rag.svr.task_executor_refactor.chunk_post_processor import (
         _parser_config_compilation_template_group_ids,
     )
@@ -551,6 +553,7 @@ async def upload_document(dataset_id, tenant_id):
 
 # ----- 上传辅助函数 -----
 async def _upload_web_document(dataset_id, kb, tenant_id):
+    """上传web文档。"""
     form = await request.form
     name = (form.get("name") or "").strip()
     url = form.get("url")
@@ -618,6 +621,7 @@ async def _upload_web_document(dataset_id, kb, tenant_id):
 
 
 async def _upload_empty_document(dataset_id, kb, tenant_id):
+    """上传empty文档。"""
     req = await get_request_json()
     name = (req.get("name") or "").strip()
 
@@ -661,6 +665,7 @@ async def _upload_empty_document(dataset_id, kb, tenant_id):
 
 
 async def _upload_local_documents(kb, tenant_id):
+    """上传local文档列表。"""
     form = await request.form
     files = await request.files
     if "file" not in files:
@@ -986,6 +991,7 @@ def _get_doc_filters_with_request(req, dataset_id: str):
 
 
 def _get_query_values(req_args, *names):
+    """获取查询values。"""
     values = []
     for name in names:
         values.extend(req_args.getlist(name))
@@ -994,6 +1000,7 @@ def _get_query_values(req_args, *names):
 
 
 def _parse_run_status_filter(req_args):
+    """解析run状态filter。"""
     raw_statuses = _get_query_values(req_args, "run", "run_status")
     status_text_to_numeric = {status.name: status.value for status in TaskStatus}
     valid_statuses = set(status_text_to_numeric.values())
@@ -1467,6 +1474,7 @@ async def update_metadata(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def ingest(tenant_id):
+    """处理ingest。"""
     req = await get_request_json()
     try:
         user_id = tenant_id
@@ -1484,6 +1492,7 @@ async def ingest(tenant_id):
 
 
 def _run_sync(user_id: str, req):
+    """运行sync。"""
     for doc_id in req["doc_ids"]:
         if not DocumentService.accessible(doc_id, user_id):
             return RetCode.AUTHENTICATION_ERROR, "No authorization."
@@ -1615,6 +1624,7 @@ async def parse_documents(tenant_id, dataset_id):
     try:
 
         def _run_sync():
+            """运行sync。"""
             kb_table_num_map = {}
             success_count = 0
             for doc_id in valid_doc_ids:
@@ -1726,6 +1736,7 @@ async def stop_parse_documents(tenant_id, dataset_id):
     try:
 
         def _run_sync():
+            """运行sync。"""
             success_count = 0
             for doc_id in valid_doc_ids:
                 e, doc = DocumentService.get_by_id(doc_id)
@@ -1791,6 +1802,7 @@ def _parse_document_image_id(image_id: str) -> tuple[str, str] | None:
 
 
 def _detect_image_content_type_from_bytes(data):
+    """处理detect图片contenttypefrombytes。"""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if data[:3] == b"\xff\xd8\xff":
@@ -1805,6 +1817,7 @@ def _detect_image_content_type_from_bytes(data):
 
 
 def _content_type_for_document_image(object_name, data):
+    """处理contenttypefor文档图片。"""
     ext_match = re.search(r"\.([^.]+)$", object_name.lower())
     if ext_match:
         content_type = CONTENT_TYPE_MAP.get(ext_match.group(1))
@@ -1896,6 +1909,7 @@ def _sandbox_artifact_accessible(filename: str, user_id: str) -> bool:
 
 @DB.connection_context()
 def _sandbox_artifact_session_accessible(session_id: str, user_id: str) -> bool:
+    """处理sandboxartifact会话accessible。"""
     if not session_id:
         return False
     conv = API4Conversation.get_or_none(API4Conversation.id == session_id)
@@ -2119,6 +2133,7 @@ async def get(doc_id):
 
 
 def _mimetype_for_document(doc) -> str:
+    """处理mimetypefor文档。"""
     match = re.search(r"\.([^.]+)$", (doc.name or "").lower())
     if not match:
         return "application/octet-stream"

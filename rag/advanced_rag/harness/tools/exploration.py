@@ -1,4 +1,24 @@
-"""Exploration tools: knowledge graph and wiki lookup."""
+"""
+================================================================================
+功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用与证据组织流程。
+  核心流程：主要流程围绕工作流计划、执行策略、工具注册与上下文汇总展开。
+  关键对象：关键对象通常包括 `exploration` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
 
 import logging
 
@@ -6,13 +26,9 @@ _LOG = logging.getLogger(__name__)
 
 
 async def graph_explore(tools, entity: str, relation: str | None = None, depth: int = 1) -> dict:
-    """Explore relationships in the knowledge graph.
-
-    This is currently a placeholder. The final implementation should call the
-    knowledge graph store.
-    """
+    """处理 `graph_explore` 的内部逻辑，围绕 图结构、explore 完成当前步骤需要的转换或编排。"""
     _LOG.info("graph_explore: entity=%s relation=%s depth=%d", entity, relation, depth)
-    # TODO: implement actual KG walk
+    # 说明：TODO: implement actual KG walk
     from rag.advanced_rag.harness.tools.search import hybrid_search
 
     query = f"{entity} {relation or ''}"
@@ -20,13 +36,9 @@ async def graph_explore(tools, entity: str, relation: str | None = None, depth: 
 
 
 async def wiki_query(tools, topic: str) -> dict:
-    """Query compiled wiki knowledge.
-
-    This is currently a placeholder. The final implementation should call the
-    compiled wiki store.
-    """
+    """处理 `wiki_query` 的内部逻辑，围绕 Wiki 编译、查询 完成当前步骤需要的转换或编排。"""
     _LOG.info("wiki_query: topic=%s", topic)
-    # TODO: implement actual wiki lookup
+    # 说明：TODO: implement actual wiki lookup
     from rag.advanced_rag.harness.tools.search import hybrid_search
 
     return await hybrid_search(tools, query=topic)

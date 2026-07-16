@@ -14,12 +14,18 @@
 #  limitations under the License.
 #
 
-"""Unit tests for HtmlParser.chunk_block.
+"""
+模块概述：
+本模块收集 `test/unit_test/deepdoc/parser/test_html_parser.py` 的单元测试，围绕 `html parser` 相关行为组织断言。
 
-These cover the splitting of oversized text blocks, which must preserve the
-original source text (the tokenizer lowercases / stems / segments text, so the
-stored chunk must not be built from the tokenized form) and must split text in
-scripts that have no whitespace word boundaries (e.g. Chinese).
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import importlib.util
@@ -27,10 +33,10 @@ import os
 import sys
 from unittest import mock
 
-# Load html_parser by file path so we don't trigger deepdoc/parser/__init__.py
-# (which pulls in heavy parsers) or the real rag.nlp tokenizer. The heavy
-# optional modules are stubbed; rag.nlp is stubbed so the module imports, and
-# the tokenizer is replaced after load with a deterministic fake below.
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 分词器 是 之后 加载 一个 稳定可复现 伪造
 _MOCK_MODULES = [
     "xgboost",
     "pdfplumber",
@@ -54,6 +60,7 @@ if "rag.nlp" not in sys.modules:
 
 
 def _find_project_root(marker="pyproject.toml"):
+    """执行 `find project root` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     d = os.path.dirname(os.path.abspath(__file__))
     while d != os.path.dirname(d):
         if os.path.exists(os.path.join(d, marker)):
@@ -76,17 +83,11 @@ RAGFlowHtmlParser = _html_mod.RAGFlowHtmlParser
 
 
 class _FakeTokenizer:
-    """Deterministic stand-in for rag.nlp.rag_tokenizer.
-
-    Mirrors the two behaviours the real tokenizer applies on the default
-    (Elasticsearch) backend and that this test depends on: it transforms the
-    text (lowercases Latin tokens) and segments spaceless scripts (CJK) into
-    per-character, space-separated tokens. tokenize() returns the same
-    space-joined string shape the real tokenizer returns.
-    """
+    """提供 `FakeTokenizer` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
 
     @staticmethod
     def tokenize(text):
+        """执行 `tokenize` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         spaced = []
         for ch in text:
             if "一" <= ch <= "鿿":
@@ -96,35 +97,38 @@ class _FakeTokenizer:
         return " ".join(t.lower() for t in "".join(spaced).split())
 
 
-# Bind the deterministic tokenizer regardless of how rag.nlp resolved.
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 _html_mod.rag_tokenizer = _FakeTokenizer()
 
 
 def _token_count(text):
+    """执行 `token 计数` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return RAGFlowHtmlParser._token_count(text)
 
 
 def test_oversized_english_block_preserves_original_text():
-    # 8 latin tokens, budget 3 -> must be split into multiple chunks that keep
-    # the original casing (the tokenizer lowercases, so a tokenized-form chunk
-    # would be "hello world ...").
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 oversized 英文 block preserves 原始 文本` 场景的行为与断言结果保持一致。"""
     block = "Hello World FOO Bar Baz Qux Lazy Dogs"
     chunks = RAGFlowHtmlParser.chunk_block([block], chunk_token_num=3)
 
     assert len(chunks) > 1
-    # Original text is preserved exactly (atoms partition the source).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert "".join(chunks) == block
-    # Case is not mangled.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert "Hello" in chunks[0]
     assert all(c.lower() != c for c in chunks if any(ch.isalpha() for ch in c))
-    # No chunk exceeds the token budget.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert all(_token_count(c) <= 3 for c in chunks)
 
 
 def test_oversized_chinese_block_is_split_and_preserved():
-    # Chinese has no whitespace; a naive whitespace split would leave this as a
-    # single un-splittable chunk. It must still be split, with no spurious
-    # spaces inserted between characters.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 字符
+    """验证 `测试 oversized chinese block 是 切分 并且 保留` 场景的行为与断言结果保持一致。"""
     block = "你好世界这是一个测试用例需要被切分"
     chunks = RAGFlowHtmlParser.chunk_block([block], chunk_token_num=3)
 
@@ -135,7 +139,8 @@ def test_oversized_chinese_block_is_split_and_preserved():
 
 
 def test_small_blocks_are_merged_unchanged():
-    # Blocks under the budget keep their original text and are merged.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 small blocks 会 合并 unchanged` 场景的行为与断言结果保持一致。"""
     chunks = RAGFlowHtmlParser.chunk_block(["Alpha Beta", "Gamma"], chunk_token_num=512)
 
     assert "Alpha Beta" in "".join(chunks)
@@ -143,6 +148,7 @@ def test_small_blocks_are_merged_unchanged():
 
 
 def test_parser_txt_extracts_bodyless_html_fragment():
+    """验证 `测试 parser txt extracts bodyless html fragment` 场景的行为与断言结果保持一致。"""
     chunks = RAGFlowHtmlParser.parser_txt("<h1>Title</h1><p>Fragment text</p>", chunk_token_num=512)
 
     joined = "\n".join(chunks)

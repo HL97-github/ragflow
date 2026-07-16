@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/common/test_time_utils.py` 的单元测试，围绕 `time utils` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import time
 import datetime
 import pytest
@@ -21,21 +35,21 @@ from common.time_utils import current_timestamp, timestamp_to_date, date_string_
 
 
 class TestCurrentTimestamp:
-    """Test cases for current_timestamp function"""
+    """归类 `TestCurrentTimestamp` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_returns_integer(self):
-        """Test that function returns an integer"""
+        """验证 `测试 返回 integer` 场景的行为与断言结果保持一致。"""
         result = current_timestamp()
         assert isinstance(result, int)
 
     def test_returns_13_digits(self):
-        """Test that returned timestamp has 13 digits (milliseconds)"""
+        """验证 `测试 返回 13 digits` 场景的行为与断言结果保持一致。"""
         result = current_timestamp()
         assert len(str(result)) == 13
 
     def test_approximately_correct_value(self):
-        """Test that returned value is approximately correct compared to current time"""
-        # Get timestamps before and after function call for comparison
+        """验证 `测试 approximately correct 值` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         before = int(time.time() * 1000)
         result = current_timestamp()
         after = int(time.time() * 1000)
@@ -43,40 +57,40 @@ class TestCurrentTimestamp:
         assert before <= result <= after
 
     def test_consistent_with_time_module(self):
-        """Test that result matches time.time() * 1000 calculation"""
+        """验证 `测试 consistent with time 模块` 场景的行为与断言结果保持一致。"""
         expected = int(time.time() * 1000)
         result = current_timestamp()
 
-        # Allow small difference due to execution time (typically 1-2ms)
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert abs(result - expected) <= 10
 
     def test_multiple_calls_increase(self):
-        """Test that multiple calls return increasing timestamps"""
+        """验证 `测试 multiple 调用次数 increase` 场景的行为与断言结果保持一致。"""
         results = [current_timestamp() for _ in range(5)]
 
-        # Check if timestamps are monotonically increasing
-        # (allow equal values as they might be in the same millisecond)
+        # 检查 如果 会
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         for i in range(1, len(results)):
             assert results[i] >= results[i - 1]
 
 
 class TestTimestampToDate:
-    """Test cases for timestamp_to_date function"""
+    """归类 `TestTimestampToDate` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_basic_timestamp_conversion(self):
-        """Test basic timestamp to date conversion with default format"""
-        # Test with a specific timestamp
-        timestamp = 1704067200000  # 2024-01-01 00:00:00 UTC
+        """验证 `测试 basic timestamp conversion` 场景的行为与断言结果保持一致。"""
+        # 测试 一个
+        timestamp = 1704067200000  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = timestamp_to_date(timestamp)
         expected = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(timestamp / 1000))
         assert result == expected
 
     def test_custom_format_string(self):
-        """Test conversion with custom format string"""
-        timestamp = 1704067200000  # 2024-01-01 00:00:00 UTC
+        """验证 `测试 custom format 字符串` 场景的行为与断言结果保持一致。"""
+        timestamp = 1704067200000  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         local = time.localtime(timestamp / 1000)
 
-        # Test different format strings
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result1 = timestamp_to_date(timestamp, "%Y-%m-%d")
         assert result1 == time.strftime("%Y-%m-%d", local)
 
@@ -87,56 +101,56 @@ class TestTimestampToDate:
         assert result3 == time.strftime("%Y/%m/%d %H:%M", local)
 
     def test_zero_timestamp(self):
-        """Test conversion with zero timestamp (epoch)"""
-        timestamp = 0  # 1970-01-01 00:00:00 UTC
+        """验证 `测试 zero timestamp` 场景的行为与断言结果保持一致。"""
+        timestamp = 0  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = timestamp_to_date(timestamp)
-        # Note: Actual result depends on local timezone
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert isinstance(result, str)
         assert len(result) > 0
 
     def test_negative_timestamp(self):
-        """Test conversion with negative timestamp (pre-epoch)"""
-        timestamp = -1000000  # Some time before 1970
+        """验证 `测试 negative timestamp` 场景的行为与断言结果保持一致。"""
+        timestamp = -1000000  # Some 之前 1970
         result = timestamp_to_date(timestamp)
         assert isinstance(result, str)
         assert len(result) > 0
 
     def test_string_timestamp_input(self):
-        """Test that string timestamp input is handled correctly"""
+        """验证 `测试 字符串 timestamp 输入` 场景的行为与断言结果保持一致。"""
         timestamp_str = "1704067200000"
         result = timestamp_to_date(timestamp_str)
         expected = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(timestamp_str) / 1000))
         assert result == expected
 
     def test_float_timestamp_input(self):
-        """Test that float timestamp input is handled correctly"""
+        """验证 `测试 float timestamp 输入` 场景的行为与断言结果保持一致。"""
         timestamp_float = 1704067200000.0
         result = timestamp_to_date(timestamp_float)
         expected = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(timestamp_float) / 1000))
         assert result == expected
 
     def test_different_timezones_handled(self):
-        """Test that function handles timezone conversion properly"""
-        timestamp = 1704067200000  # 2024-01-01 00:00:00 UTC
+        """验证 `测试 different timezones handled` 场景的行为与断言结果保持一致。"""
+        timestamp = 1704067200000  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
-        # The actual result will depend on the system's local timezone
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = timestamp_to_date(timestamp)
         assert isinstance(result, str)
-        # Should contain date components
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert "2024" in result or "08:00:00" in result
 
     def test_millisecond_precision(self):
-        """Test that milliseconds are properly handled (truncated)"""
-        # Test timestamp with milliseconds component
-        timestamp = 1704067200123  # 2024-01-01 00:00:00.123 UTC
+        """验证 `测试 millisecond precision` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        timestamp = 1704067200123  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = timestamp_to_date(timestamp)
 
-        # Milliseconds are truncated, so result should match the base timestamp
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         expected = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(timestamp) / 1000))
         assert result == expected
 
     def test_various_timestamps(self):
-        """Test conversion with various timestamp values"""
+        """验证 `测试 various timestamps` 场景的行为与断言结果保持一致。"""
         test_cases = [1609459200000, 4102444800000]
 
         for timestamp in test_cases:
@@ -145,7 +159,7 @@ class TestTimestampToDate:
             assert result == expected
 
     def test_return_type_always_string(self):
-        """Test that return type is always string regardless of input"""
+        """验证 `测试 返回 类型 always 字符串` 场景的行为与断言结果保持一致。"""
         test_inputs = [1704067200000, None, "", 0, -1000, "1704067200000"]
 
         for timestamp in test_inputs:
@@ -153,35 +167,35 @@ class TestTimestampToDate:
             assert isinstance(result, str)
 
     def test_edge_case_format_strings(self):
-        """Test edge cases with unusual format strings"""
+        """验证 `测试 edge case format strings` 场景的行为与断言结果保持一致。"""
         timestamp = 1704067200000
 
-        # Empty format string
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         result = timestamp_to_date(timestamp, "")
         assert result == ""
 
-        # Single character format
+        # 单个 字符
         result = timestamp_to_date(timestamp, "Y")
         assert isinstance(result, str)
 
-        # Format with only separators
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         result = timestamp_to_date(timestamp, "---")
         assert result == "---"
 
 
 class TestDateStringToTimestamp:
-    """Test cases for date_string_to_timestamp function"""
+    """归类 `TestDateStringToTimestamp` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_basic_date_string_conversion(self):
-        """Test basic date string to timestamp conversion with default format"""
+        """验证 `测试 basic date 字符串 conversion` 场景的行为与断言结果保持一致。"""
         date_string = "2024-01-01 08:00:00"
         result = date_string_to_timestamp(date_string)
         expected = int(time.mktime(time.strptime(date_string, "%Y-%m-%d %H:%M:%S")) * 1000)
         assert result == expected
 
     def test_custom_format_string(self):
-        """Test conversion with custom format strings"""
-        # Test different date formats
+        """验证 `测试 custom format 字符串` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         test_cases = [
             ("2024-01-01", "%Y-%m-%d"),
             ("2024/01/01 12:30:45", "%Y/%m/%d %H:%M:%S"),
@@ -195,24 +209,24 @@ class TestDateStringToTimestamp:
             assert result == expected
 
     def test_return_type_integer(self):
-        """Test that function always returns integer"""
+        """验证 `测试 返回 类型 integer` 场景的行为与断言结果保持一致。"""
         date_string = "2024-01-01 00:00:00"
         result = date_string_to_timestamp(date_string)
         assert isinstance(result, int)
 
     def test_timestamp_in_milliseconds(self):
-        """Test that returned timestamp is in milliseconds (13 digits)"""
+        """验证 `测试 timestamp 在 milliseconds` 场景的行为与断言结果保持一致。"""
         date_string = "2024-01-01 00:00:00"
         result = date_string_to_timestamp(date_string)
         assert len(str(result)) == 13
 
-        # Verify it's milliseconds by checking it's 1000x larger than seconds timestamp
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         seconds_timestamp = time.mktime(time.strptime(date_string, "%Y-%m-%d %H:%M:%S"))
         expected_milliseconds = int(seconds_timestamp * 1000)
         assert result == expected_milliseconds
 
     def test_different_dates(self):
-        """Test conversion with various date strings"""
+        """验证 `测试 different dates` 场景的行为与断言结果保持一致。"""
         test_cases = [
             "2024-01-01    00:00:00",
             "2020-12-31 16:00:00",
@@ -226,50 +240,50 @@ class TestDateStringToTimestamp:
             assert result == expected
 
     def test_epoch_date(self):
-        """Test conversion with epoch date (1970-01-01)"""
-        # Note: The actual value depends on the local timezone
+        """验证 `测试 epoch date` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         date_string = "1970-01-01 00:00:00"
         result = date_string_to_timestamp(date_string)
         assert isinstance(result, int)
-        # Should be a small positive or negative number depending on timezone
-        assert abs(result) < 86400000  # Within 24 hours in milliseconds
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
+        assert abs(result) < 86400000  # Within 24 在
 
     def test_leap_year_date(self):
-        """Test conversion with leap year date"""
-        date_string = "2024-02-29 12:00:00"  # Valid leap year date
+        """验证 `测试 leap year date` 场景的行为与断言结果保持一致。"""
+        date_string = "2024-02-29 12:00:00"  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = date_string_to_timestamp(date_string)
         expected = int(time.mktime(time.strptime(date_string, "%Y-%m-%d %H:%M:%S")) * 1000)
         assert result == expected
 
     def test_date_only_string(self):
-        """Test conversion with date-only format (assumes 00:00:00 time)"""
+        """验证 `测试 date 仅 字符串` 场景的行为与断言结果保持一致。"""
         date_string = "2024-01-01"
         result = date_string_to_timestamp(date_string, "%Y-%m-%d")
-        # Should be equivalent to "2024-01-01 00:00:00" in local timezone
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         expected = int(time.mktime(time.strptime(date_string, "%Y-%m-%d")) * 1000)
         assert result == expected
 
     def test_with_whitespace(self):
-        """Test that function handles whitespace properly"""
+        """验证 `测试 with whitespace` 场景的行为与断言结果保持一致。"""
         test_cases = [
             "  2024-01-01 00:00:00  ",
             "\t2024-01-01 00:00:00\n",
         ]
 
         for date_string in test_cases:
-            # These should raise ValueError due to extra whitespace
+            # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
             with pytest.raises(ValueError):
                 date_string_to_timestamp(date_string)
 
     def test_invalid_date_string(self):
-        """Test that invalid date string raises ValueError"""
+        """验证 `测试 invalid date 字符串` 场景的行为与断言结果保持一致。"""
         invalid_cases = [
             "invalid-date",
-            "2024-13-01 00:00:00",  # Invalid month
-            "2024-01-32 00:00:00",  # Invalid day
-            "2024-01-01 25:00:00",  # Invalid hour
-            "2024-01-01 00:60:00",  # Invalid minute
-            "2024-02-30 00:00:00",  # Invalid date (Feb 30)
+            "2024-13-01 00:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-32 00:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-01 25:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-01 00:60:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-02-30 00:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         ]
 
         for invalid_date in invalid_cases:
@@ -277,11 +291,11 @@ class TestDateStringToTimestamp:
                 date_string_to_timestamp(invalid_date)
 
     def test_mismatched_format_string(self):
-        """Test that mismatched format string raises ValueError"""
+        """验证 `测试 mismatched format 字符串` 场景的行为与断言结果保持一致。"""
         test_cases = [
-            ("2024-01-01 00:00:00", "%Y-%m-%d"),  # Missing time in format
-            ("2024-01-01", "%Y-%m-%d %H:%M:%S"),  # Missing time in date string
-            ("01/01/2024", "%Y-%m-%d"),  # Wrong separator
+            ("2024-01-01 00:00:00", "%Y-%m-%d"),  # Missing 在
+            ("2024-01-01", "%Y-%m-%d %H:%M:%S"),  # Missing 在 字符串
+            ("01/01/2024", "%Y-%m-%d"),  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         ]
 
         for date_string, format_string in test_cases:
@@ -289,27 +303,27 @@ class TestDateStringToTimestamp:
                 date_string_to_timestamp(date_string, format_string)
 
     def test_empty_string_input(self):
-        """Test that empty string input raises ValueError"""
+        """验证 `测试 empty 字符串 输入` 场景的行为与断言结果保持一致。"""
         with pytest.raises(ValueError):
             date_string_to_timestamp("")
 
     def test_none_input(self):
-        """Test that None input raises TypeError"""
+        """验证 `测试 none 输入` 场景的行为与断言结果保持一致。"""
         with pytest.raises(TypeError):
             date_string_to_timestamp(None)
 
 
 class TestDatetimeFormat:
-    """Test cases for datetime_format function"""
+    """归类 `TestDatetimeFormat` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_remove_microseconds(self):
-        """Test that microseconds are removed from datetime object"""
+        """验证 `测试 remove microseconds` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
         result = datetime_format(original_dt)
 
-        # Verify microseconds are 0
+        # 验证 会 0
         assert result.microsecond == 0
-        # Verify other components remain the same
+        # 验证 其他 相同
         assert result.year == 2024
         assert result.month == 1
         assert result.day == 1
@@ -318,22 +332,22 @@ class TestDatetimeFormat:
         assert result.second == 45
 
     def test_datetime_with_zero_microseconds(self):
-        """Test datetime that already has zero microseconds"""
+        """验证 `测试 datetime with zero microseconds` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 0)
         result = datetime_format(original_dt)
 
-        # Should remain the same
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert result == original_dt
         assert result.microsecond == 0
 
     def test_datetime_with_max_microseconds(self):
-        """Test datetime with maximum microseconds value"""
+        """验证 `测试 datetime with max microseconds` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 999999)
         result = datetime_format(original_dt)
 
-        # Microseconds should be removed
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result.microsecond == 0
-        # Other components should remain
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result.year == 2024
         assert result.month == 1
         assert result.day == 1
@@ -342,11 +356,11 @@ class TestDatetimeFormat:
         assert result.second == 45
 
     def test_datetime_with_only_date_components(self):
-        """Test datetime with only date components (time defaults to 00:00:00)"""
+        """验证 `测试 datetime with 仅 date components` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1)
         result = datetime_format(original_dt)
 
-        # Should have zero time components and zero microseconds
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert result.year == 2024
         assert result.month == 1
         assert result.day == 1
@@ -356,7 +370,7 @@ class TestDatetimeFormat:
         assert result.microsecond == 0
 
     def test_datetime_with_midnight(self):
-        """Test datetime at midnight"""
+        """验证 `测试 datetime with midnight` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 0, 0, 0, 123456)
         result = datetime_format(original_dt)
 
@@ -366,7 +380,7 @@ class TestDatetimeFormat:
         assert result.microsecond == 0
 
     def test_datetime_with_end_of_day(self):
-        """Test datetime at end of day (23:59:59)"""
+        """验证 `测试 datetime with end 的 day` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 23, 59, 59, 999999)
         result = datetime_format(original_dt)
 
@@ -376,7 +390,7 @@ class TestDatetimeFormat:
         assert result.microsecond == 0
 
     def test_leap_year_datetime(self):
-        """Test datetime on leap day"""
+        """验证 `测试 leap year datetime` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 2, 29, 14, 30, 15, 500000)
         result = datetime_format(original_dt)
 
@@ -389,68 +403,68 @@ class TestDatetimeFormat:
         assert result.microsecond == 0
 
     def test_returns_new_object(self):
-        """Test that function returns a new datetime object, not the original"""
+        """验证 `测试 返回 新的 对象` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
         result = datetime_format(original_dt)
 
-        # Verify it's a different object
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result is not original_dt
-        # Verify original is unchanged
+        # 验证 原始 是
         assert original_dt.microsecond == 123456
 
     def test_datetime_with_only_seconds(self):
-        """Test datetime with only seconds specified"""
+        """验证 `测试 datetime with 仅 seconds` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45)
         result = datetime_format(original_dt)
 
-        # Should have zero microseconds
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result.microsecond == 0
-        # Other components should match
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result == original_dt.replace(microsecond=0)
 
     def test_immutability_of_original(self):
-        """Test that original datetime object is not modified"""
+        """验证 `测试 immutability 的 原始` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
         original_microsecond = original_dt.microsecond
 
-        # Original should remain unchanged
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert original_dt.microsecond == original_microsecond
         assert original_dt.microsecond == 123456
 
     def test_minimum_datetime_value(self):
-        """Test with minimum datetime value"""
+        """验证 `测试 minimum datetime 值` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime.min
         result = datetime_format(original_dt)
 
-        # Should have zero microseconds
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result.microsecond == 0
-        # Other components should match
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result.year == original_dt.year
         assert result.month == original_dt.month
         assert result.day == original_dt.day
 
     def test_maximum_datetime_value(self):
-        """Test with maximum datetime value"""
+        """验证 `测试 maximum datetime 值` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime.max
         result = datetime_format(original_dt)
 
-        # Should have zero microseconds
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result.microsecond == 0
-        # Other components should match
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result.year == original_dt.year
         assert result.month == original_dt.month
         assert result.day == original_dt.day
 
     def test_timezone_naive_datetime(self):
-        """Test with timezone-naive datetime (should remain naive)"""
+        """验证 `测试 timezone naive datetime` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
         result = datetime_format(original_dt)
 
-        # Should remain timezone-naive
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert result.tzinfo is None
 
     def test_equality_with_replaced_datetime(self):
-        """Test that result equals datetime.replace(microsecond=0)"""
+        """验证 `测试 equality with replaced datetime` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
         result = datetime_format(original_dt)
         expected = original_dt.replace(microsecond=0)
@@ -460,22 +474,22 @@ class TestDatetimeFormat:
     @pytest.mark.parametrize(
         "year,month,day,hour,minute,second,microsecond",
         [
-            (2024, 1, 1, 0, 0, 0, 0),  # Start of day
-            (2024, 12, 31, 23, 59, 59, 999999),  # End of year
-            (2000, 6, 15, 12, 30, 45, 500000),  # Random date
-            (1970, 1, 1, 0, 0, 0, 123456),  # Epoch equivalent
-            (2030, 3, 20, 6, 15, 30, 750000),  # Future date
+            (2024, 1, 1, 0, 0, 0, 0),  # Start 的
+            (2024, 12, 31, 23, 59, 59, 999999),  # End 的
+            (2000, 6, 15, 12, 30, 45, 500000),  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            (1970, 1, 1, 0, 0, 0, 123456),  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            (2030, 3, 20, 6, 15, 30, 750000),  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         ],
     )
     def test_parametrized_datetimes(self, year, month, day, hour, minute, second, microsecond):
-        """Test multiple datetime scenarios using parametrization"""
+        """验证 `测试 parametrized datetimes` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(year, month, day, hour, minute, second, microsecond)
         result = datetime_format(original_dt)
 
-        # Verify microseconds are removed
+        # 验证 会
         assert result.microsecond == 0
 
-        # Verify other components remain the same
+        # 验证 其他 相同
         assert result.year == year
         assert result.month == month
         assert result.day == day
@@ -484,20 +498,20 @@ class TestDatetimeFormat:
         assert result.second == second
 
     def test_consistency_across_multiple_calls(self):
-        """Test that multiple calls with same input produce same output"""
+        """验证 `测试 consistency across multiple 调用次数` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
 
         result1 = datetime_format(original_dt)
         result2 = datetime_format(original_dt)
         result3 = datetime_format(original_dt)
 
-        # All results should be equal
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result1 == result2 == result3
-        # All should have zero microseconds
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result1.microsecond == result2.microsecond == result3.microsecond == 0
 
     def test_type_return(self):
-        """Test that return type is datetime.datetime"""
+        """验证 `测试 类型 返回` 场景的行为与断言结果保持一致。"""
         original_dt = datetime.datetime(2024, 1, 1, 12, 30, 45, 123456)
         result = datetime_format(original_dt)
 
@@ -505,82 +519,82 @@ class TestDatetimeFormat:
 
 
 class TestDeltaSeconds:
-    """Test cases for delta_seconds function"""
+    """归类 `TestDeltaSeconds` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_zero_seconds_difference(self):
-        """Test when given time equals current time"""
-        # Use a time very close to now to minimize test flakiness
+        """验证 `测试 zero seconds difference` 场景的行为与断言结果保持一致。"""
+        # 使用 一个 关闭 到 现在 到 测试
         now = datetime.datetime.now()
         date_string = now.strftime("%Y-%m-%d %H:%M:%S")
         result = delta_seconds(date_string)
-        # Should be very close to 0
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert abs(result) < 1.0
 
     def test_positive_seconds_difference(self):
-        """Test positive time difference (past date)"""
+        """验证 `测试 positive seconds difference` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
         past_time = now - datetime.timedelta(hours=1)
         date_string = past_time.strftime("%Y-%m-%d %H:%M:%S")
         result = delta_seconds(date_string)
-        # Should be approximately 3600 seconds (1 hour)
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert abs(result - 3600.0) < 1.0
 
     def test_negative_seconds_difference(self):
-        """Test negative time difference (future date)"""
+        """验证 `测试 negative seconds difference` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
         future_time = now + datetime.timedelta(hours=1)
         date_string = future_time.strftime("%Y-%m-%d %H:%M:%S")
         result = delta_seconds(date_string)
-        # Should be approximately -3600 seconds (1 hour)
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert abs(result + 3600.0) < 1.0
 
     def test_minutes_difference(self):
-        """Test difference in minutes"""
+        """验证 `测试 minutes difference` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
         past_time = now - datetime.timedelta(minutes=5)
         date_string = past_time.strftime("%Y-%m-%d %H:%M:%S")
         result = delta_seconds(date_string)
-        # Should be approximately 300 seconds (5 minutes)
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert abs(result - 300.0) < 1.0
 
     def test_return_type_float(self):
-        """Test that function returns float"""
+        """验证 `测试 返回 类型 float` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
         date_string = now.strftime("%Y-%m-%d %H:%M:%S")
         result = delta_seconds(date_string)
         assert isinstance(result, float)
 
     def test_days_difference(self):
-        """Test difference across multiple days"""
+        """验证 `测试 days difference` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
         past_time = now - datetime.timedelta(days=1)
         date_string = past_time.strftime("%Y-%m-%d %H:%M:%S")
         result = delta_seconds(date_string)
-        # Should be approximately 86400 seconds (24 hours)
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert abs(result - 86400.0) < 1.0
 
     def test_complex_time_difference(self):
-        """Test complex time difference with all components"""
+        """验证 `测试 complex time difference` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
         past_time = now - datetime.timedelta(hours=2, minutes=30, seconds=15)
         date_string = past_time.strftime("%Y-%m-%d %H:%M:%S")
         result = delta_seconds(date_string)
-        expected = 2 * 3600 + 30 * 60 + 15  # 2 hours + 30 minutes + 15 seconds
+        expected = 2 * 3600 + 30 * 60 + 15  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert abs(result - expected) < 1.0
 
     def test_invalid_date_format(self):
-        """Test that invalid date format raises ValueError"""
+        """验证 `测试 invalid date format` 场景的行为与断言结果保持一致。"""
         invalid_cases = [
-            "2024-01-01",  # Missing time
-            "2024-01-01 12:00",  # Missing seconds
-            "2024/01/01 12:00:00",  # Wrong date separator
-            "01-01-2024 12:00:00",  # Wrong date format
-            "2024-13-01 12:00:00",  # Invalid month
-            "2024-01-32 12:00:00",  # Invalid day
-            "2024-01-01 25:00:00",  # Invalid hour
-            "2024-01-01 12:60:00",  # Invalid minute
-            "2024-01-01 12:00:60",  # Invalid second
-            "invalid datetime string",  # Completely invalid
+            "2024-01-01",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-01 12:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024/01/01 12:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "01-01-2024 12:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-13-01 12:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-32 12:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-01 25:00:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-01 12:60:00",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "2024-01-01 12:00:60",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "invalid datetime string",  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         ]
 
         for invalid_date in invalid_cases:
@@ -588,38 +602,38 @@ class TestDeltaSeconds:
                 delta_seconds(invalid_date)
 
     def test_empty_string(self):
-        """Test that empty string raises ValueError"""
+        """验证 `测试 empty 字符串` 场景的行为与断言结果保持一致。"""
         with pytest.raises(ValueError):
             delta_seconds("")
 
     def test_none_input(self):
-        """Test that None input raises TypeError"""
+        """验证 `测试 none 输入` 场景的行为与断言结果保持一致。"""
         with pytest.raises(TypeError):
             delta_seconds(None)
 
     def test_whitespace_string(self):
-        """Test that whitespace-only string raises ValueError"""
+        """验证 `测试 whitespace 字符串` 场景的行为与断言结果保持一致。"""
         with pytest.raises(ValueError):
             delta_seconds("   ")
 
     def test_very_old_date(self):
-        """Test with very old date"""
+        """验证 `测试 very 旧的 date` 场景的行为与断言结果保持一致。"""
         date_string = "2000-01-01 12:00:00"
         result = delta_seconds(date_string)
-        # Should be a large positive number (many years in seconds)
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result > 0
         assert isinstance(result, float)
 
     def test_very_future_date(self):
-        """Test with very future date"""
+        """验证 `测试 very future date` 场景的行为与断言结果保持一致。"""
         date_string = "2030-01-01 12:00:00"
         result = delta_seconds(date_string)
-        # Should be a large negative number
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert result < 0
         assert isinstance(result, float)
 
     def test_consistency_across_calls(self):
-        """Test that same input produces consistent results"""
+        """验证 `测试 consistency across 调用次数` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
         past_time = now - datetime.timedelta(minutes=10)
         date_string = past_time.strftime("%Y-%m-%d %H:%M:%S")
@@ -628,86 +642,75 @@ class TestDeltaSeconds:
         result2 = delta_seconds(date_string)
         result3 = delta_seconds(date_string)
 
-        # All results should be very close (within 0.1 seconds)
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert abs(result1 - result2) < 0.1
         assert abs(result2 - result3) < 0.1
 
     def test_leap_year_date(self):
-        """Test with leap year date (basic functionality)"""
-        # This test verifies the function can handle leap year dates
-        # without checking specific time differences
+        """验证 `测试 leap year date` 场景的行为与断言结果保持一致。"""
+        # 这里 测试
+        # 不依赖
         date_string = "2024-02-29 12:00:00"
         result = delta_seconds(date_string)
         assert isinstance(result, float)
 
     def test_month_boundary(self):
-        """Test crossing month boundary"""
+        """验证 `测试 month 边界` 场景的行为与断言结果保持一致。"""
         now = datetime.datetime.now()
-        # Use first day of current month at a specific time
+        # 使用 的 当前 一个
         first_day = datetime.datetime(now.year, now.month, 1, 12, 0, 0)
         if first_day < now:
             date_string = first_day.strftime("%Y-%m-%d %H:%M:%S")
             result = delta_seconds(date_string)
-            assert result > 0  # Should be positive if first_day is in past
+            assert result > 0  # Should 如果 是 在
         else:
-            # If we're testing on the first day of month
-            date_string = "2024-01-31 12:00:00"  # Use a known past date
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            date_string = "2024-01-31 12:00:00"  # 使用 一个
             result = delta_seconds(date_string)
             assert result > 0
 
 
 @pytest.mark.p2
 class TestTimestampToDateCurrentTimeFallback:
-    """Regression tests for the None/empty fallback of timestamp_to_date.
-
-    The docstring promises "If None or empty, uses current time", but the
-    fallback assigned ``time.time()`` (seconds) and then divided by 1000 again,
-    producing a date around 1970-01-21 instead of now. The existing
-    ``test_return_type_always_string`` only checks the return type, so it never
-    caught this. These tests pin the behaviour by value.
-    """
+    """归类 `TestTimestampToDateCurrentTimeFallback` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_none_uses_current_time(self, monkeypatch):
-        """None input must resolve to current_timestamp() fallback."""
+        """验证 `测试 none 使用 当前 time` 场景的行为与断言结果保持一致。"""
         fixed_ms = 1704067200123
         monkeypatch.setattr("common.time_utils.current_timestamp", lambda: fixed_ms)
         assert timestamp_to_date(None) == time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fixed_ms / 1000))
 
     def test_empty_string_uses_current_time(self, monkeypatch):
-        """Empty-string input must resolve to current_timestamp() fallback."""
+        """验证 `测试 empty 字符串 使用 当前 time` 场景的行为与断言结果保持一致。"""
         fixed_ms = 1704067200123
         monkeypatch.setattr("common.time_utils.current_timestamp", lambda: fixed_ms)
         assert timestamp_to_date("") == time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fixed_ms / 1000))
 
     def test_zero_timestamp_is_not_treated_as_empty(self):
-        """Zero timestamp should map to Unix epoch, not fallback to current time."""
+        """验证 `测试 zero timestamp 是 不 treated 作为 empty` 场景的行为与断言结果保持一致。"""
         assert timestamp_to_date(0) == time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(0))
 
 
 @pytest.mark.p2
 class TestFormatIso8601ToYmdHms:
-    """Test cases for format_iso_8601_to_ymd_hms function."""
+    """归类 `TestFormatIso8601ToYmdHms` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_standard_utc_z(self):
-        """Standard UTC timestamp with trailing Z."""
+        """验证 `测试 标准 utc z` 场景的行为与断言结果保持一致。"""
         assert format_iso_8601_to_ymd_hms("2024-01-01T12:00:00Z") == "2024-01-01 12:00:00"
 
     def test_explicit_utc_offset(self):
-        """Timestamp with an explicit +00:00 offset."""
+        """验证 `测试 explicit utc offset` 场景的行为与断言结果保持一致。"""
         assert format_iso_8601_to_ymd_hms("2024-01-01T12:00:00+00:00") == "2024-01-01 12:00:00"
 
     def test_ordinal_date_extended(self):
-        """ISO 8601 ordinal date (day-of-year), extended form.
-
-        dateutil.isoparse accepts it but datetime.fromisoformat rejects it,
-        which previously made the function silently return the input unchanged.
-        """
+        """验证 `测试 ordinal date extended` 场景的行为与断言结果保持一致。"""
         assert format_iso_8601_to_ymd_hms("2024-001T12:00:00Z") == "2024-01-01 12:00:00"
 
     def test_ordinal_date_basic(self):
-        """ISO 8601 ordinal date (day-of-year), basic form."""
+        """验证 `测试 ordinal date basic` 场景的行为与断言结果保持一致。"""
         assert format_iso_8601_to_ymd_hms("2024001T120000Z") == "2024-01-01 12:00:00"
 
     def test_invalid_string_returns_original(self):
-        """Unparseable input is returned unchanged."""
+        """验证 `测试 invalid 字符串 返回 原始` 场景的行为与断言结果保持一致。"""
         assert format_iso_8601_to_ymd_hms("not-a-date") == "not-a-date"

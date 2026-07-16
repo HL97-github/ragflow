@@ -1,18 +1,39 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+#  Copyright 2025 The InfiniFlow Authors. 保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  本文件遵循 Apache License 2.0（以下简称“许可证”）。
+#  除非遵守该许可证，否则你不得使用本文件。
+#  你可以在下列地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，否则本软件
+#  按“原样”基础分发，不附带任何保证，
+#  无论明示还是默示，均不提供任何形式的担保或条件。
+#  关于权限与限制的具体条款，请参见许可证正文。
+#  本文件受该许可证约束。
 #
+
+"""
+【这个文件是干什么的？】
+这是 DeepDOC 的 PDF 主解析器实现文件。
+它负责把 PDF 页面转成图片、做 OCR、版面分析、表格结构识别、阅读顺序整理、位置标注与裁剪，
+最终输出适合 RAG 入库的文本块、表格块和图片块。
+=====
+【在项目中的角色】
+它是 DeepDOC 在 PDF 场景下最核心、最复杂的解析入口。
+很多其他能力，例如表格抽取、位置回溯、跨页拼接、视觉补充解析，都会围绕这里的中间结果继续处理。
+=====
+【几个初学者需要知道的概念】
+1. OCR：把页面图片中的文字识别出来。
+2. Layout：版面分析，判断某块区域是正文、标题、表格、图片还是公式。
+3. TSR：表格结构识别，用来恢复单元格、行列和表头关系。
+4. position tag：形如 `@@page\tleft\tright\ttop\tbottom##` 的位置标签，用于后续裁图与定位。
+5. page_cum_height：把多页 PDF 的局部坐标折算成整篇文档累计坐标时使用的高度前缀和。
+=====
+【谁调用它？】
+上层文档解析流程、知识库入库流程、RAG 预处理流水线，以及继承它的视觉解析器，都会直接或间接调用这里。
+"""
 
 import asyncio
 import logging
@@ -54,17 +75,16 @@ if LOCK_KEY_pdfplumber not in sys.modules:
 
 
 class RAGFlowPdfParser:
+    """
+    做什么：PDF 主解析器。
+    关键参数：无。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     def __init__(self, **kwargs):
         """
-        If you have trouble downloading HuggingFace models, -_^ this might help!!
-
-        For Linux:
-        export HF_ENDPOINT=https://hf-mirror.com
-
-        For Windows:
-        Good luck
-        ^_-
-
+        做什么：初始化 OCR、版面识别器、表格识别器和拼接模型。
+        关键参数：重点关注 `**kwargs`。
+        返回：无，主要初始化实例状态。
         """
 
         self.ocr = OCR()
@@ -104,18 +124,43 @@ class RAGFlowPdfParser:
         self.column_num = 1
 
     def __char_width(self, c):
+        """
+        做什么：估算单个字符框的平均字符宽度。
+        关键参数：重点关注 `c`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         return (c["x1"] - c["x0"]) // max(len(c["text"]), 1)
 
     def __height(self, c):
+        """
+        做什么：计算单个文本框的高度。
+        关键参数：重点关注 `c`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         return c["bottom"] - c["top"]
 
     def _x_dis(self, a, b):
+        """
+        做什么：计算两个框在横向上的距离。
+        关键参数：重点关注 `a`、`b`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         return min(abs(a["x1"] - b["x0"]), abs(a["x0"] - b["x1"]), abs(a["x0"] + a["x1"] - b["x0"] - b["x1"]) / 2)
 
     def _y_dis(self, a, b):
+        """
+        做什么：计算两个框在纵向上的中心距离。
+        关键参数：重点关注 `a`、`b`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         return (b["top"] + b["bottom"] - a["top"] - a["bottom"]) / 2
 
     def _match_proj(self, b):
+        """
+        做什么：判断文本是否像条目编号、章节号或项目符号。
+        关键参数：重点关注 `b`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         proj_patt = [
             r"第[零一二三四五六七八九十百]+章",
             r"第[零一二三四五六七八九十百]+[条节]",
@@ -129,6 +174,11 @@ class RAGFlowPdfParser:
         return any([re.match(p, b["text"]) for p in proj_patt])
 
     def _updown_concat_features(self, up, down):
+        """
+        做什么：构造上下相邻文本框是否应拼接的特征向量。
+        关键参数：重点关注 `up`、`down`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         w = max(self.__char_width(up), self.__char_width(down))
         h = max(self.__height(up), self.__height(down))
         y_dis = self._y_dis(up, down)
@@ -176,6 +226,11 @@ class RAGFlowPdfParser:
     @staticmethod
     def sort_X_by_page(arr, threshold):
         # sort using y1 first and then x1
+        """
+        做什么：按页码和大致阅读顺序重排文本框。
+        关键参数：重点关注 `arr`、`threshold`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         arr = sorted(arr, key=lambda r: (r["page_number"], r["x0"], r["top"]))
         for i in range(len(arr) - 1):
             for j in range(i, -1, -1):
@@ -187,6 +242,11 @@ class RAGFlowPdfParser:
         return arr
 
     def _has_color(self, o):
+        """
+        做什么：过滤掉对正文提取价值不高的灰色或特殊字符对象。
+        关键参数：重点关注 `o`。
+        返回：布尔值。
+        """
         if o.get("ncs", "") == "DeviceGray":
             if o["stroking_color"] and o["stroking_color"][0] == 1 and o["non_stroking_color"] and o["non_stroking_color"][0] == 1:
                 if re.match(r"[a-zT_\[\]\(\)-]+", o.get("text", "")):
@@ -198,11 +258,10 @@ class RAGFlowPdfParser:
 
     @staticmethod
     def _is_garbled_char(ch):
-        """Check if a single character is garbled (unmappable from PDF font encoding).
-
-        A character is considered garbled if it falls into Unicode Private Use Areas
-        or certain replacement/control character ranges that typically indicate
-        pdfminer failed to map a CID to a valid Unicode codepoint.
+        """
+        做什么：判断单个字符是否像乱码字符。
+        关键参数：重点关注 `ch`。
+        返回：布尔值。
         """
         if not ch:
             return False
@@ -226,11 +285,10 @@ class RAGFlowPdfParser:
 
     @staticmethod
     def _is_garbled_text(text, threshold=0.5):
-        """Check if a text string contains too many garbled characters.
-
-        Examines each character and determines if the overall proportion
-        of garbled characters exceeds the given threshold. Also detects
-        pdfminer's CID placeholder patterns like '(cid:123)'.
+        """
+        做什么：判断整段文本是否有较高比例的乱码。
+        关键参数：重点关注 `text`、`threshold`。
+        返回：布尔值。
         """
         if not text or not text.strip():
             return False
@@ -250,10 +308,10 @@ class RAGFlowPdfParser:
 
     @staticmethod
     def _has_subset_font_prefix(fontname):
-        """Check if a font name has a subset prefix (e.g. 'DY1+ZLQDm1-1').
-
-        PDF subset fonts use a 6-letter uppercase tag followed by '+' before
-        the actual font name. Some tools use shorter tags (e.g. 'DY1+').
+        """
+        做什么：判断字体名是否带有 PDF 子集字体前缀。
+        关键参数：重点关注 `fontname`。
+        返回：布尔值。
         """
         if not fontname:
             return False
@@ -261,16 +319,10 @@ class RAGFlowPdfParser:
 
     @staticmethod
     def _is_garbled_by_font_encoding(page_chars, min_chars=20):
-        """Detect garbled text caused by broken font encoding mappings.
-
-        Some PDFs (especially older Chinese standards) embed custom fonts that
-        map CJK glyphs to ASCII codepoints. The extracted text appears as
-        random ASCII punctuation/symbols instead of actual CJK characters.
-
-        Detection strategy: if a significant proportion of characters come from
-        subset-embedded fonts and the page produces overwhelmingly ASCII
-        (punctuation, digits, symbols) with virtually no CJK/Hangul/Kana
-        characters, the page is likely garbled due to broken font encoding.
+        """
+        做什么：判断页面字符是否因字体编码错乱而呈现乱码。
+        关键参数：重点关注 `page_chars`、`min_chars`。
+        返回：布尔值。
         """
         if not page_chars or len(page_chars) < min_chars:
             return False
@@ -312,20 +364,9 @@ class RAGFlowPdfParser:
 
     def _evaluate_table_orientation(self, table_img, sample_ratio=0.3):
         """
-        Evaluate the best rotation orientation for a table image.
-
-        Tests 4 rotation angles (0°, 90°, 180°, 270°) and uses OCR
-        confidence scores to determine the best orientation.
-
-        Args:
-            table_img: PIL Image object of the table region
-            sample_ratio: Sampling ratio for quick evaluation
-
-        Returns:
-            tuple: (best_angle, best_img, confidence_scores)
-                - best_angle: Best rotation angle (0, 90, 180, 270)
-                - best_img: Image rotated to best orientation
-                - confidence_scores: Dict of scores for each angle
+        做什么：尝试多种旋转角度，为表格选择更适合 OCR 的朝向。
+        关键参数：重点关注 `table_img`、`sample_ratio`。
+        返回：处理结果；具体类型取决于调用上下文。
         """
 
         rotations = [
@@ -403,17 +444,9 @@ class RAGFlowPdfParser:
 
     def _table_transformer_job(self, ZM, auto_rotate=True):
         """
-        Process table structure recognition.
-
-        When auto_rotate=True, the complete workflow:
-        1. Evaluate table orientation and select the best rotation angle
-        2. Use rotated image for table structure recognition (TSR)
-        3. Re-OCR the rotated image
-        4. Match new OCR results with TSR cell coordinates
-
-        Args:
-            ZM: Zoom factor
-            auto_rotate: Whether to enable auto orientation correction
+        做什么：识别文档中的表格结构，并在需要时做表格旋转纠正。
+        关键参数：重点关注 `ZM`、`auto_rotate`。
+        返回：处理结果；具体类型取决于调用上下文。
         """
         logging.debug("Table processing...")
         imgs, pos = [], []
@@ -506,6 +539,11 @@ class RAGFlowPdfParser:
             self.tb_cpns.extend(pg)
 
         def gather(kwd, fzy=10, ption=0.6):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `kwd`、`fzy`、`ption`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             eles = Recognizer.sort_Y_firstly([r for r in self.tb_cpns if re.match(kwd, r["label"])], fzy)
             eles = Recognizer.layouts_cleanup(self.boxes, eles, 5, ption)
             return Recognizer.sort_Y_firstly(eles, 0)
@@ -550,17 +588,18 @@ class RAGFlowPdfParser:
 
     def _ocr_rotated_tables(self, ZM, table_layouts, tsr_results, tbcnt):
         """
-        Re-OCR rotated table images and update self.boxes.
-
-        Args:
-            ZM: Zoom factor
-            table_layouts: List of table layout info
-            tsr_results: TSR recognition results
-            tbcnt: Cumulative table count per page
+        做什么：对旋转过的表格重新做 OCR，并把结果写回文本框列表。
+        关键参数：重点关注 `ZM`、`table_layouts`、`tsr_results`、`tbcnt`。
+        返回：处理结果；具体类型取决于调用上下文。
         """
         tbcnt = np.cumsum(tbcnt)
 
         def _table_region(layout, page_index):
+            """
+            做什么：执行 `_table_region` 对应的内部处理逻辑。
+            关键参数：重点关注 `layout`、`page_index`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             table_x0 = layout["x0"]
             table_top = layout["top"]
             table_x1 = layout["x1"]
@@ -570,6 +609,11 @@ class RAGFlowPdfParser:
             return table_x0, table_top, table_x1, table_bottom, table_top_cum, table_bottom_cum
 
         def _collect_table_boxes(page_index, table_x0, table_x1, table_top_cum, table_bottom_cum):
+            """
+            做什么：执行 `_collect_table_boxes` 对应的内部处理逻辑。
+            关键参数：重点关注 `page_index`、`table_x0`、`table_x1`、`table_top_cum` 等。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             indices = [
                 i
                 for i, b in enumerate(self.boxes)
@@ -589,6 +633,11 @@ class RAGFlowPdfParser:
             return original_boxes, insert_at
 
         def _restore_boxes(original_boxes, insert_at):
+            """
+            做什么：执行 `_restore_boxes` 对应的内部处理逻辑。
+            关键参数：重点关注 `original_boxes`、`insert_at`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             for b in original_boxes:
                 self.boxes.insert(insert_at, b)
                 insert_at += 1
@@ -596,6 +645,11 @@ class RAGFlowPdfParser:
 
         def _map_rotated_point(x, y, angle, width, height):
             # Map a point from rotated image coords back to original image coords.
+            """
+            做什么：执行 `_map_rotated_point` 对应的内部处理逻辑。
+            关键参数：重点关注 `x`、`y`、`angle`、`width` 等。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             if angle == 0:
                 return x, y
             if angle == 90:
@@ -611,6 +665,11 @@ class RAGFlowPdfParser:
             return x, y
 
         def _insert_ocr_boxes(ocr_results, page_index, table_x0, table_top, insert_at, table_index, best_angle, table_w_px, table_h_px):
+            """
+            做什么：执行 `_insert_ocr_boxes` 对应的内部处理逻辑。
+            关键参数：重点关注 `ocr_results`、`page_index`、`table_x0`、`table_top` 等。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             added = 0
             for bbox, (text, conf) in ocr_results:
                 if conf < 0.5:
@@ -697,6 +756,11 @@ class RAGFlowPdfParser:
 
     def __ocr(self, pagenum, img, chars, ZM=3, device_id: int | None = None):
         # start = timer()
+        """
+        做什么：对单页图像执行检测、识别，并与原始字符信息对齐。
+        关键参数：重点关注 `pagenum`、`img`、`chars`、`ZM` 等。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         bxs = self.ocr.detect(np.array(img), device_id)
         # logging.info(f"__ocr detecting boxes of an image cost ({timer() - start}s)")
 
@@ -796,6 +860,11 @@ class RAGFlowPdfParser:
         self.boxes.append(bxs)
 
     def _layouts_rec(self, ZM, drop=True):
+        """
+        做什么：执行版面分析，并把框坐标转换到整篇累计坐标系。
+        关键参数：重点关注 `ZM`、`drop`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         assert len(self.page_images) == len(self.boxes)
         self.boxes, self.page_layout = self.layouter(self.page_images, self.boxes, ZM, drop=drop)
         # cumlative Y
@@ -804,6 +873,11 @@ class RAGFlowPdfParser:
             self.boxes[i]["bottom"] += self.page_cum_height[self.boxes[i]["page_number"] - 1]
 
     def _assign_column(self, boxes, zoomin=3):
+        """
+        做什么：为页面文本框估算列号。
+        关键参数：重点关注 `boxes`、`zoomin`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         if not boxes:
             return boxes
         if all("col_id" in b for b in boxes):
@@ -889,14 +963,29 @@ class RAGFlowPdfParser:
 
     def _text_merge(self, zoomin=3):
         # merge adjusted boxes
+        """
+        做什么：对同一行或同一区域的相邻文本框做初步合并。
+        关键参数：重点关注 `zoomin`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         bxs = self._assign_column(self.boxes, zoomin)
 
         def end_with(b, txt):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `b`、`txt`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             txt = txt.strip()
             tt = b.get("text", "").strip()
             return tt and tt.find(txt) == len(tt) - len(txt)
 
         def start_with(b, txts):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `b`、`txts`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             tt = b.get("text", "").strip()
             return tt and any([tt.find(t.strip()) == 0 for t in txts])
 
@@ -927,6 +1016,11 @@ class RAGFlowPdfParser:
 
     def _naive_vertical_merge(self, zoomin=3):
         # bxs = self._assign_column(self.boxes, zoomin)
+        """
+        做什么：按简单规则把纵向相邻文本框继续合并。
+        关键参数：重点关注 `zoomin`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         bxs = self.boxes
 
         grouped = defaultdict(list)
@@ -1007,6 +1101,11 @@ class RAGFlowPdfParser:
         self.boxes = merged_boxes
 
     def _final_reading_order_merge(self, zoomin=3):
+        """
+        做什么：按页码和列号恢复最终阅读顺序。
+        关键参数：重点关注 `zoomin`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         if not self.boxes:
             return
 
@@ -1030,6 +1129,11 @@ class RAGFlowPdfParser:
         self.boxes = new_boxes
 
     def _concat_downward(self, concat_between_pages=True):
+        """
+        做什么：尝试把上下行文本框拼成更完整的段落。
+        关键参数：重点关注 `concat_between_pages`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         self.boxes = Recognizer.sort_Y_firstly(self.boxes, 0)
         return
 
@@ -1056,6 +1160,11 @@ class RAGFlowPdfParser:
             chunks = []
 
             def dfs(up, dp):
+                """
+                做什么：沿着向下可拼接的候选框递归扩展当前文本块。
+                关键参数：重点关注 `up`、`dp`。
+                返回：无，结果直接写入外层 `chunks` 并同步修改 `boxes`。
+                """
                 chunks.append(up)
                 i = dp
                 while i < min(dp + 12, len(boxes)):
@@ -1134,6 +1243,11 @@ class RAGFlowPdfParser:
         self.boxes = Recognizer.sort_Y_firstly(boxes, 0)
 
     def _filter_forpages(self):
+        """
+        做什么：过滤目录页或噪声页中的文本框。
+        关键参数：无明显业务参数。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         if not self.boxes:
             return
         findit = False
@@ -1180,6 +1294,11 @@ class RAGFlowPdfParser:
             i += 1
 
     def _merge_with_same_bullet(self):
+        """
+        做什么：把拥有相同项目符号前缀的相邻文本框合并。
+        关键参数：无明显业务参数。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         i = 0
         while i + 1 < len(self.boxes):
             b = self.boxes[i]
@@ -1206,6 +1325,11 @@ class RAGFlowPdfParser:
             self.boxes.pop(i)
 
     def _extract_table_figure(self, need_image, ZM, return_html, need_position, separate_tables_figures=False):
+        """
+        做什么：从总文本框中分离出表格与图片区域，并裁出对应图像。
+        关键参数：重点关注 `need_image`、`ZM`、`return_html`、`need_position` 等。
+        返回：提取、转换或整理后的结果。
+        """
         tables = {}
         figures = {}
         # extract figure and table boxes
@@ -1263,6 +1387,11 @@ class RAGFlowPdfParser:
             del tables[k]
 
         def x_overlapped(a, b):
+            """
+            做什么：执行 `x_overlapped` 对应的内部处理逻辑。
+            关键参数：重点关注 `a`、`b`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             return not any([a["x1"] < b["x0"], a["x0"] > b["x1"]])
 
         # find captions and pop out
@@ -1274,8 +1403,13 @@ class RAGFlowPdfParser:
                 i += 1
                 continue
 
-            # find the nearest layouts
+            # 找到距离当前图注或表注最近的版面区域。
             def nearest(tbls):
+                """
+                做什么：为当前图注或表注候选找到距离最近的表格或图片区域。
+                关键参数：重点关注 `tbls`。
+                返回：最近目标的键和值得分。
+                """
                 nonlocal c
                 mink = ""
                 minv = 1000000000
@@ -1305,10 +1439,20 @@ class RAGFlowPdfParser:
             self.boxes.pop(i)
 
         def cropout(bxs, ltype, poss):
+            """
+            做什么：根据输入数据执行 `cropout` 对应的提取、清理或裁剪工作。
+            关键参数：重点关注 `bxs`、`ltype`、`poss`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             nonlocal ZM
             max_page_index = len(self.page_images) - 1
 
             def local_page_index(page_number):
+                """
+                做什么：执行 `local_page_index` 对应的内部处理逻辑。
+                关键参数：重点关注 `page_number`。
+                返回：处理结果；具体类型取决于调用上下文。
+                """
                 idx = page_number - 1 if page_number > 0 else 0
                 if idx > max_page_index and self.page_from:
                     idx = page_number - 1 - self.page_from
@@ -1417,6 +1561,11 @@ class RAGFlowPdfParser:
                 return res
 
     def proj_match(self, line):
+        """
+        做什么：根据文本模式识别投影式标题或列表编号。
+        关键参数：重点关注 `line`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         if len(line) <= 2:
             return
         if re.match(r"[0-9 ().,%%+/-]+$", line):
@@ -1441,6 +1590,11 @@ class RAGFlowPdfParser:
         return
 
     def _line_tag(self, bx, ZM):
+        """
+        做什么：为文本框生成可回溯位置标签。
+        关键参数：重点关注 `bx`、`ZM`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         pn = [bx["page_number"]]
         top = bx["top"] - self.page_cum_height[pn[0] - 1]
         bott = bx["bottom"] - self.page_cum_height[pn[0] - 1]
@@ -1456,13 +1610,33 @@ class RAGFlowPdfParser:
         return "@@{}\t{:.1f}\t{:.1f}\t{:.1f}\t{:.1f}##".format("-".join([str(p) for p in pn]), bx["x0"], bx["x1"], top, bott)
 
     def __filterout_scraps(self, boxes, ZM):
+        """
+        做什么：过滤零碎噪声框，并输出带位置标签的正文文本。
+        关键参数：重点关注 `boxes`、`ZM`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         def width(b):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `b`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             return b["x1"] - b["x0"]
 
         def height(b):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `b`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             return b["bottom"] - b["top"]
 
         def usefull(b):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `b`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             if b.get("layout_type"):
                 return True
             if width(b) > self.page_images[b["page_number"] - 1].size[0] / ZM / 3:
@@ -1480,6 +1654,11 @@ class RAGFlowPdfParser:
             mj = self.proj_match(boxes[0]["text"]) or boxes[0].get("layout_type", "") == "title"
 
             def dfs(line, st):
+                """
+                做什么：递归收集同一投影链或同一行系中的连续文本框。
+                关键参数：重点关注 `line`、`st`。
+                返回：无，结果直接写入外层 `lines`、`widths` 并修改 `boxes`。
+                """
                 nonlocal mh, pw, lines, widths
                 lines.append(line)
                 widths.append(width(line))
@@ -1493,8 +1672,8 @@ class RAGFlowPdfParser:
                     if not usefull(boxes[i]):
                         continue
                     if mmj or (self._x_dis(boxes[i], line) < pw / 10):
-                        # and abs(width(boxes[i])-width_mean)/max(width(boxes[i]),width_mean)<0.5):
-                        # concat following
+                        # 历史上这里还考虑过宽度差比例条件。
+                        # 继续向后拼接同一条投影链上的内容。
                         dfs(boxes[i], i)
                         boxes.pop(i)
                         break
@@ -1517,6 +1696,11 @@ class RAGFlowPdfParser:
 
     @staticmethod
     def total_page_number(fnm, binary=None):
+        """
+        做什么：统计 PDF 的总页数。
+        关键参数：重点关注 `fnm`、`binary`。
+        返回：数量或计数结果。
+        """
         try:
             with sys.modules[LOCK_KEY_pdfplumber]:
                 pdf = pdfplumber.open(fnm) if not binary else pdfplumber.open(BytesIO(binary))
@@ -1527,6 +1711,11 @@ class RAGFlowPdfParser:
             logging.exception("total_page_number")
 
     def __images__(self, fnm, zoomin=3, page_from=0, page_to=MAXIMUM_PAGE_NUMBER, callback=None):
+        """
+        做什么：加载 PDF 页图像、字符信息，并为后续 OCR 做准备。
+        关键参数：重点关注 `fnm`、`zoomin`、`page_from`、`page_to` 等。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         self.lefted_chars = []
         self.mean_height = []
         self.mean_width = []
@@ -1592,6 +1781,11 @@ class RAGFlowPdfParser:
             self.is_english = False
 
         async def __img_ocr(i, id, img, chars, limiter):
+            """
+            做什么：执行 `__img_ocr` 对应的内部处理逻辑。
+            关键参数：重点关注 `i`、`id`、`img`、`chars` 等。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             j = 0
             while j + 1 < len(chars):
                 if (
@@ -1613,7 +1807,17 @@ class RAGFlowPdfParser:
                 callback((i + 1) * 0.6 / len(self.page_images))
 
         async def __img_ocr_launcher():
+            """
+            做什么：执行 `__img_ocr_launcher` 对应的内部处理逻辑。
+            关键参数：无明显业务参数。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             def __ocr_preprocess():
+                """
+                做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+                关键参数：无明显业务参数。
+                返回：处理结果；具体类型取决于调用上下文。
+                """
                 chars = self.page_chars[i] if not self.is_english else []
                 self.mean_height.append(np.median(sorted([c["height"] for c in chars])) if chars else 0)
                 self.mean_width.append(np.median(sorted([c["width"] for c in chars])) if chars else 8)
@@ -1629,6 +1833,11 @@ class RAGFlowPdfParser:
                     semaphore = self.parallel_limiter[i % settings.PARALLEL_DEVICES]
 
                     async def wrapper(i=i, img=img, chars=chars, semaphore=semaphore):
+                        """
+                        做什么：把单页 OCR 任务包装成可并发调度的异步协程。
+                        关键参数：重点关注 `i`、`img`、`chars`、`semaphore`。
+                        返回：无，结果通过等待 `__img_ocr` 落到实例状态中。
+                        """
                         await __img_ocr(
                             i,
                             i % settings.PARALLEL_DEVICES,
@@ -1673,17 +1882,9 @@ class RAGFlowPdfParser:
 
     def __call__(self, fnm, need_image=True, zoomin=3, return_html=False, auto_rotate_tables=None):
         """
-        Parse a PDF file.
-
-        Args:
-            fnm: PDF file path or binary content
-            need_image: Whether to extract images
-            zoomin: Zoom factor
-            return_html: Whether to return tables in HTML format
-            auto_rotate_tables: Whether to enable auto orientation correction for tables.
-                               None: Use TABLE_AUTO_ROTATE env var setting (default: True)
-                               True: Enable auto orientation correction
-                               False: Disable auto orientation correction
+        做什么：执行完整 PDF 解析流程，返回正文与表格/图片结果。
+        关键参数：重点关注 `fnm`、`need_image`、`zoomin`、`return_html` 等。
+        返回：解析或处理后的结果对象。
         """
         if auto_rotate_tables is None:
             auto_rotate_tables = os.getenv("TABLE_AUTO_ROTATE", "true").lower() in ("true", "1", "yes")
@@ -1699,6 +1900,11 @@ class RAGFlowPdfParser:
         return self.__filterout_scraps(deepcopy(self.boxes), zoomin), tbls
 
     def parse_into_bboxes(self, fnm, callback=None, zoomin=3, from_page=0, to_page=MAXIMUM_PAGE_NUMBER):
+        """
+        做什么：把 PDF 解析成带结构与位置的文本框列表。
+        关键参数：重点关注 `fnm`、`callback`、`zoomin`、`from_page` 等。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         self.outlines = extract_pdf_outlines(fnm)
         batch_size = max(1, int(os.getenv("PDF_PARSER_PAGE_BATCH_SIZE", "50")))
         if isinstance(fnm, str):
@@ -1739,6 +1945,11 @@ class RAGFlowPdfParser:
         return all_boxes
 
     def _parse_loaded_window_into_bboxes(self, zoomin=3, callback=None):
+        """
+        做什么：把当前已加载页面窗口整理成结构化文本框。
+        关键参数：重点关注 `zoomin`、`callback`。
+        返回：提取、转换或整理后的结果。
+        """
         start = timer()
         self._layouts_rec(zoomin)
         if callback:
@@ -1762,7 +1973,17 @@ class RAGFlowPdfParser:
         tbls, figs = self._extract_table_figure(True, zoomin, True, True, True)
 
         def insert_table_figures(tbls_or_figs, layout_type):
+            """
+            做什么：执行 `insert_table_figures` 对应的内部处理逻辑。
+            关键参数：重点关注 `tbls_or_figs`、`layout_type`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             def min_rectangle_distance(rect1, rect2):
+                """
+                做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+                关键参数：重点关注 `rect1`、`rect2`。
+                返回：处理结果；具体类型取决于调用上下文。
+                """
                 pn1, left1, right1, top1, bottom1 = rect1
                 pn2, left2, right2, top2, bottom2 = rect2
                 if right1 >= left2 and right2 >= left1 and bottom1 >= top2 and bottom2 >= top1:
@@ -1839,16 +2060,31 @@ class RAGFlowPdfParser:
 
     @staticmethod
     def _offset_position_tag(text, page_offset):
+        """
+        做什么：按页偏移量整体平移位置标签中的页码。
+        关键参数：重点关注 `text`、`page_offset`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         if not text or page_offset <= 0:
             return text
 
         def _replace(match):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `match`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             pages = [str(int(p) + page_offset) for p in match.group(1).split("-")]
             return f"@@{'-'.join(pages)}\t"
 
         return re.sub(r"@@([0-9-]+)\t", _replace, text)
 
     def _to_global_boxes(self, boxes):
+        """
+        做什么：把分页窗口内的局部文本框转换成全局页码结果。
+        关键参数：重点关注 `boxes`。
+        返回：提取、转换或整理后的结果。
+        """
         if self.page_from <= 0:
             return boxes
 
@@ -1862,10 +2098,20 @@ class RAGFlowPdfParser:
 
     @staticmethod
     def remove_tag(txt):
+        """
+        做什么：移除文本中的位置标签。
+        关键参数：重点关注 `txt`。
+        返回：提取、转换或整理后的结果。
+        """
         return re.sub(r"@@[\t0-9.-]+?##", "", txt)
 
     @staticmethod
     def extract_positions(txt):
+        """
+        做什么：从带标签文本中解析位置列表。
+        关键参数：重点关注 `txt`。
+        返回：提取、转换或整理后的结果。
+        """
         poss = []
         for tag in re.findall(r"@@[0-9-]+\t[0-9.\t]+##", txt):
             pn, left, right, top, bottom = tag.strip("#").strip("@").split("\t")
@@ -1874,6 +2120,11 @@ class RAGFlowPdfParser:
         return poss
 
     def crop(self, text, ZM=3, need_position=False):
+        """
+        做什么：按照位置标签从页面图像中裁出对应区域。
+        关键参数：重点关注 `text`、`ZM`、`need_position`。
+        返回：解析或处理后的结果对象。
+        """
         imgs = []
         poss = self.extract_positions(text)
         if not poss:
@@ -1985,6 +2236,11 @@ class RAGFlowPdfParser:
         return pic
 
     def get_position(self, bx, ZM):
+        """
+        做什么：把文本框转换成可序列化的位置列表。
+        关键参数：重点关注 `bx`、`ZM`。
+        返回：提取、转换或整理后的结果。
+        """
         poss = []
         pn = bx["page_number"]
         top = bx["top"] - self.page_cum_height[pn - 1]
@@ -1999,7 +2255,17 @@ class RAGFlowPdfParser:
 
 
 class PlainParser:
+    """
+    做什么：简化版 PDF 纯文本解析器。
+    关键参数：无。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     def __call__(self, filename, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, **kwargs):
+        """
+        做什么：直接用 `pypdf` 抽取纯文本行。
+        关键参数：重点关注 `filename`、`from_page`、`to_page`、`**kwargs`。
+        返回：解析或处理后的结果对象。
+        """
         lines = []
         try:
             self.pdf = pdf2_read(filename if isinstance(filename, str) else BytesIO(filename))
@@ -2012,20 +2278,45 @@ class PlainParser:
         return [(line, "") for line in lines], []
 
     def crop(self, ck, need_position):
+        """
+        做什么：占位接口，声明纯文本解析器不支持裁图。
+        关键参数：重点关注 `ck`、`need_position`。
+        返回：解析或处理后的结果对象。
+        """
         raise NotImplementedError
 
     @staticmethod
     def remove_tag(txt):
+        """
+        做什么：占位接口，声明纯文本解析器不处理位置标签。
+        关键参数：重点关注 `txt`。
+        返回：提取、转换或整理后的结果。
+        """
         raise NotImplementedError
 
 
 class VisionParser(RAGFlowPdfParser):
+    """
+    做什么：基于视觉模型的 PDF 解析器。
+    关键参数：无。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     def __init__(self, vision_model, *args, **kwargs):
+        """
+        做什么：初始化视觉版 PDF 解析器。
+        关键参数：重点关注 `vision_model`、`*args`、`**kwargs`。
+        返回：无，主要初始化实例状态。
+        """
         super().__init__(*args, **kwargs)
         self.vision_model = vision_model
         self.outlines = []
 
     def __images__(self, fnm, zoomin=3, page_from=0, page_to=MAXIMUM_PAGE_NUMBER, callback=None):
+        """
+        做什么：只加载 PDF 页面图像，不执行常规 OCR 文本解析。
+        关键参数：重点关注 `fnm`、`zoomin`、`page_from`、`page_to` 等。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         try:
             with sys.modules[LOCK_KEY_pdfplumber]:
                 self.pdf = pdfplumber.open(fnm) if isinstance(fnm, str) else pdfplumber.open(BytesIO(fnm))
@@ -2037,6 +2328,11 @@ class VisionParser(RAGFlowPdfParser):
             logging.exception("VisionParser __images__")
 
     def __call__(self, filename, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, **kwargs):
+        """
+        做什么：逐页调用视觉模型，把整页内容转成描述文本。
+        关键参数：重点关注 `filename`、`from_page`、`to_page`、`**kwargs`。
+        返回：解析或处理后的结果对象。
+        """
         callback = kwargs.get("callback", lambda prog, msg: None)
         zoomin = kwargs.get("zoomin", 3)
         self.__images__(fnm=filename, zoomin=zoomin, page_from=from_page, page_to=to_page, callback=callback)

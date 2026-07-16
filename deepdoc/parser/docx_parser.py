@@ -1,18 +1,37 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+#  Copyright 2025 The InfiniFlow Authors. 保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  本文件遵循 Apache License 2.0（以下简称“许可证”）。
+#  除非遵守该许可证，否则你不得使用本文件。
+#  你可以在下列地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，否则本软件
+#  按“原样”基础分发，不附带任何保证，
+#  无论明示还是默示，均不提供任何形式的担保或条件。
+#  关于权限与限制的具体条款，请参见许可证正文。
+#  本文件受该许可证约束。
 #
+
+"""
+【这个文件是干什么的？】
+这个文件实现 Word 文档解析器，负责读取 DOCX 的段落、分页、表格和图片信息，
+并把它们整理成适合 RAG 消费的文本段与表格内容。
+=====
+【在项目中的角色】
+它是 DeepDOC 在 Office 文档场景中的 Word 解析入口。
+相比 PDF 解析器，这里更多依赖 DOCX 的结构化对象，而不是 OCR 与版面识别。
+=====
+【几个初学者需要知道的概念】
+1. paragraph/run：DOCX 中段落及其内部文本片段。
+2. page break：分页符，用于估算文本所属页码。
+3. table normalization：把 Word 表格展开成更适合检索和阅读的文本表达。
+4. LazyImage：延迟图片容器，便于后续按需处理文档中的图片数据。
+=====
+【谁调用它？】
+文档上传解析链路、RAG 入库流程以及需要处理 Word 文件的上层服务会调用这里。
+"""
 
 from docx import Document
 import re
@@ -31,7 +50,17 @@ from rag.utils.lazy_image import LazyImage
 
 
 class RAGFlowDocxParser:
+    """
+    做什么：Word 文档主解析器。
+    关键参数：无。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     def get_picture(self, document, paragraph):
+        """
+        做什么：提取段落中关联的图片数据，并包装为惰性图片对象。
+        关键参数：重点关注 `document`、`paragraph`。
+        返回：提取、转换或整理后的结果。
+        """
         imgs = paragraph._element.xpath(".//pic:pic")
         if not imgs:
             return None
@@ -71,6 +100,11 @@ class RAGFlowDocxParser:
         return LazyImage(image_blobs)
 
     def __extract_table_content(self, tb):
+        """
+        做什么：把单个 Word 表格抽取为中间二维表结构。
+        关键参数：重点关注 `tb`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         df = []
         for row in tb.rows:
             df.append([c.text for c in row.cells])
@@ -78,7 +112,17 @@ class RAGFlowDocxParser:
 
     def __compose_table_content(self, df):
 
+        """
+        做什么：根据单元格类型特征，把 DataFrame 组织成更易检索的表格文本。
+        关键参数：重点关注 `df`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         def blockType(b):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `b`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             pattern = [
                 ("^(20|19)[0-9]{2}[年/-][0-9]{1,2}[月/-][0-9]{1,2}日*$", "Dt"),
                 (r"^(20|19)[0-9]{2}年$", "Dt"),
@@ -158,6 +202,11 @@ class RAGFlowDocxParser:
         return ["\n".join(lines)]
 
     def __call__(self, fnm, from_page=0, to_page=MAXIMUM_PAGE_NUMBER):
+        """
+        做什么：解析 DOCX 文件，返回段落与表格结果。
+        关键参数：重点关注 `fnm`、`from_page`、`to_page`。
+        返回：解析或处理后的结果对象。
+        """
         self.doc = Document(fnm) if isinstance(fnm, str) else Document(BytesIO(fnm))
         pn = 0  # parsed page
         secs = []  # parsed contents

@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+OCR 本地调试脚本模块
+================================================================================
+
+【这个文件是干什么的？】
+  这是一个本地 OCR 试跑脚本，用来批量读取图片或 PDF，调用 DeepDoc OCR，并把识别结果与可视化图保存到磁盘。
+
+【在项目中的角色】
+  - 位于 DeepDoc 视觉调试层，主要服务于开发阶段的手动验证。
+  - 负责读取输入、安排多卡并发、执行 OCR 并输出图片和文本文件。
+
+【几个初学者需要知道的概念】
+  - 这里的并发控制依赖 `asyncio` 和信号量，用于避免多卡任务互相抢占。
+  - 输出目录中既会生成可视化图片，也会生成识别文本，便于肉眼核对。
+
+【谁调用它？】
+  - 开发者会从命令行直接执行本脚本验证 OCR 效果。
+  - 脚本内部会调用 `deepdoc.vision` 入口导出的 `OCR` 与 `init_in_out()`。
+================================================================================
+"""
+
 import asyncio
 import logging
 import os
@@ -29,12 +51,13 @@ from deepdoc.vision import OCR, init_in_out
 import argparse
 import numpy as np
 
-# os.environ['CUDA_VISIBLE_DEVICES'] = '0,2' #2 gpus, uncontinuous
-os.environ["CUDA_VISIBLE_DEVICES"] = "0"  # 1 gpu
-# os.environ['CUDA_VISIBLE_DEVICES'] = '' #cpu
+# os.environ['CUDA_VISIBLE_DEVICES'] = '0,2'  # 2 张 GPU，编号可以不连续
+os.environ["CUDA_VISIBLE_DEVICES"] = "0"  # 使用 1 张 GPU
+# os.environ['CUDA_VISIBLE_DEVICES'] = ''  # 使用 CPU
 
 
 def main(args):
+    """执行 OCR 调试脚本，批量处理输入图像并输出可视化与文本文件。"""
     import torch.cuda
 
     cuda_devices = torch.cuda.device_count()
@@ -43,6 +66,7 @@ def main(args):
     images, outputs = init_in_out(args)
 
     def __ocr(i, id, img):
+        """在指定设备上执行单张图像 OCR，并写出图片与文本结果。"""
         print("Task {} start".format(i))
         bxs = ocr(np.array(img), id)
         bxs = [(line[0], line[1][0]) for line in bxs]
@@ -55,6 +79,7 @@ def main(args):
         print("Task {} done".format(i))
 
     async def __ocr_thread(i, id, img, limiter=None):
+        """在线程池中包装单张 OCR 任务，并按设备信号量限制并发。"""
         if limiter:
             async with limiter:
                 print(f"Task {i} use device {id}")
@@ -63,6 +88,7 @@ def main(args):
             await thread_pool_exec(__ocr, i, id, img)
 
     async def __ocr_launcher():
+        """为全部输入图像创建异步 OCR 任务并等待完成。"""
         tasks = []
         for i, img in enumerate(images):
             dev_id = i % cuda_devices if cuda_devices > 1 else 0

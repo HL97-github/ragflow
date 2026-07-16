@@ -12,6 +12,30 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  基于 token 的文本切块逻辑。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import random
 import re
 from copy import deepcopy
@@ -30,7 +54,13 @@ from rag.nlp import naive_merge
 
 
 class TokenChunkerParam(ProcessParamBase):
+    """
+    定义 TokenChunkerParam 的参数集合与校验约束。
+    """
     def __init__(self):
+        """
+        初始化TokenChunkerParam并准备运行所需状态。
+        """
         super().__init__()
         self.delimiter_mode = "token_size"
         self.chunk_token_size = 512
@@ -41,6 +71,9 @@ class TokenChunkerParam(ProcessParamBase):
         self.image_context_size = 0
 
     def check(self):
+        """
+        校验当前参数配置是否合法。
+        """
         self.check_valid_value(self.delimiter_mode, "Delimiter mode abnormal.", ["token_size", "delimiter", "one"])
         if self.delimiters is None:
             self.delimiters = []
@@ -64,11 +97,17 @@ class TokenChunkerParam(ProcessParamBase):
         self.check_nonnegative_number(self.image_context_size, "Image context size.")
 
     def get_input_form(self) -> dict[str, dict]:
+        """
+        返回当前组件的输入表单定义。
+        """
         return {}
 
 
 def _compile_delimiter_pattern(delimiters):
-    # Build the primary delimiter regex from active delimiters wrapped by backticks.
+    # 根据启用的反引号分隔符构建主分隔正则。
+    """
+    编译delimiterpattern。
+    """
     raw_delimiters = "".join(delimiter for delimiter in (delimiters or []) if delimiter)
     custom_delimiters = [m.group(1) for m in re.finditer(r"`([^`]+)`", raw_delimiters)]
     if not custom_delimiters:
@@ -77,7 +116,10 @@ def _compile_delimiter_pattern(delimiters):
 
 
 def _split_text_by_pattern(text, pattern):
-    # Split text by the compiled delimiter pattern and keep delimiter text in each chunk.
+    # 用编译后的分隔模式切分文本，并在每个 chunk 中保留分隔符文本。
+    """
+    处理拆分文本bypattern。
+    """
     if not pattern:
         return [text or ""]
 
@@ -95,7 +137,10 @@ def _split_text_by_pattern(text, pattern):
 
 
 def _build_json_chunks(json_result, delimiter_pattern):
-    # Convert upstream JSON items into internal working chunks.
+    # 将上游 JSON 条目转换为内部处理中间 chunk。
+    """
+    构建JSON分块集。
+    """
     chunks = []
     for item in json_result:
         doc_type = str(item.get("doc_type_kwd") or "").strip().lower()
@@ -112,9 +157,9 @@ def _build_json_chunks(json_result, delimiter_pattern):
         if not isinstance(text, str):
             text = ""
 
-        # Keep PDF coordinates as an internal preview field until the final
-        # output is assembled. This avoids leaking two public coordinate
-        # formats downstream.
+        # 在最终输出前，先把 PDF 坐标保存在内部预览字段中，
+        # 这样可以避免对外暴露两套坐标格式，
+        # 并减少下游处理歧义。
         preview_positions = extract_pdf_positions(item)
         img_id = item.get("img_id")
 
@@ -151,7 +196,10 @@ def _build_json_chunks(json_result, delimiter_pattern):
 
 
 def _take_sentences(text, need_tokens, from_end=False):
-    # Take text from one side until the target token budget is reached.
+    # 从单侧按需截取文本，直到满足目标 token 预算。
+    """
+    处理截取sentences。
+    """
     split_pat = r"([。!?？；！\n]|\. )"
     texts = re.split(split_pat, text or "", flags=re.DOTALL)
     sentences = []
@@ -167,7 +215,10 @@ def _take_sentences(text, need_tokens, from_end=False):
 
 
 def _attach_context_to_media_chunks(chunks, table_context_size, image_context_size):
-    # Add surrounding text to table/image chunks when context windows are enabled.
+    # 启用上下文窗口时，为表格或图片 chunk 补充周围文本。
+    """
+    处理附加contextto媒体分块集。
+    """
     for i, chunk in enumerate(chunks):
         if chunk["ck_type"] not in {"table", "image"}:
             continue
@@ -210,7 +261,10 @@ def _attach_context_to_media_chunks(chunks, table_context_size, image_context_si
 
 
 def _merge_text_chunks_by_token_size(chunks, chunk_token_size, overlapped_percent):
-    # Merge adjacent text chunks when delimiter-based splitting is not active.
+    # 当未启用基于分隔符的切分时，合并相邻文本 chunk。
+    """
+    合并文本分块集byTokensize。
+    """
     merged = []
     prev_text_idx = -1
     threshold = chunk_token_size * (100 - overlapped_percent) / 100.0
@@ -244,15 +298,18 @@ def _merge_text_chunks_by_token_size(chunks, chunk_token_size, overlapped_percen
 
 
 def _finalize_json_chunks(chunks):
-    # Convert internal chunks into the final token chunker output format.
+    # 把内部 chunk 结构转换成最终 token chunker 输出格式。
+    """
+    处理finalizeJSON分块集。
+    """
     docs = []
     for chunk in chunks:
         text = (chunk.get("context_above") or "") + (chunk.get("text") or "") + (chunk.get("context_below") or "")
         if not text.strip():
             continue
 
-        # The internal preview coordinates are converted exactly once into the
-        # indexed fields consumed downstream.
+        # 内部预览坐标只会在这里被统一转换一次，
+        # 转换后写入下游消费的索引字段。
         doc = {
             "text": text,
             "doc_type_kwd": chunk.get("doc_type_kwd", "text"),
@@ -269,7 +326,10 @@ def _finalize_json_chunks(chunks):
 
 
 def _split_chunk_docs_by_children(chunks, pattern):
-    # Apply the secondary children_delimiters split to text chunks only.
+    # 仅对文本 chunk 应用 children_delimiters 的二次切分。
+    """
+    处理拆分分块docsbychildren。
+    """
     if not pattern:
         return chunks
 
@@ -294,17 +354,23 @@ def _split_chunk_docs_by_children(chunks, pattern):
 
 
 class TokenChunker(ProcessBase):
+    """
+    封装 TokenChunker 相关的处理逻辑。
+    """
     component_name = "TokenChunker"
 
     async def _invoke(self, **kwargs):
+        """
+        执行当前组件的内部处理流程。
+        """
         try:
             from_upstream = TokenChunkerFromUpstream.model_validate(kwargs)
         except Exception as e:
             self.set_output("_ERROR", f"Input error: {str(e)}")
             return
 
-        # Build the primary delimiter regex. If no active custom delimiter exists,
-        # the token chunker falls back to token-size based merging.
+        # 构建主分隔正则；如果没有启用的自定义分隔符，
+        # token chunker 会退化到基于 token 大小的合并策略。
         delimiter_pattern = _compile_delimiter_pattern(self._param.delimiters)
         custom_pattern = "|".join(re.escape(t) for t in sorted(set(self._param.children_delimiters), key=len, reverse=True))
 
@@ -343,7 +409,7 @@ class TokenChunker(ProcessBase):
             self.callback(1, "Done.")
             return
 
-        # json
+        # JSON 分支
         json_result = (from_upstream.chunks if from_upstream.output_format == "chunks" else from_upstream.json_result) or []
         if self._param.delimiter_mode == "one":
             sections = []
@@ -357,8 +423,8 @@ class TokenChunker(ProcessBase):
             self.set_output("chunks", [{"text": merged_text}] if merged_text.strip() else [])
             self.callback(1, "Done.")
             return
-        # Structured JSON input is normalized first, then optionally enriched with
-        # media context, and finally merged only when delimiter splitting is inactive.
+        # 结构化 JSON 输入会先做归一化，然后按需补充
+        # 媒体上下文；只有在未启用分隔符切分时才会继续合并。
         chunks = _build_json_chunks(json_result, delimiter_pattern)
         _attach_context_to_media_chunks(chunks, self._param.table_context_size, self._param.image_context_size)
         if not delimiter_pattern:

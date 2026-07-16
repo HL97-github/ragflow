@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   File 与 Document 多对多关联及存储地址解析。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  上传解析、document_service
-
-【阅读建议】
+【几个初学者需要知道的概念】
   File2DocumentService
+
+【谁调用它？】
+  上传解析、document_service
 ================================================================================
 """
 
@@ -51,24 +51,28 @@ class File2DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_file_id(cls, file_id):
+        """获取by文件id。"""
         objs = cls.model.select().where(cls.model.file_id == file_id)
         return list(objs)
 
     @classmethod
     @DB.connection_context()
     def get_by_document_id(cls, document_id):
+        """获取by文档id。"""
         objs = cls.model.select().where(cls.model.document_id == document_id)
         return list(objs)
 
     @classmethod
     @DB.connection_context()
     def get_by_document_ids(cls, document_ids):
+        """获取by文档ids。"""
         objs = cls.model.select().where(cls.model.document_id.in_(document_ids))
         return list(objs.dicts())
 
     @classmethod
     @DB.connection_context()
     def insert(cls, obj):
+        """处理insert。"""
         if not cls.save(**obj):
             raise RuntimeError("Database error (File)!")
         return File2Document(**obj)
@@ -76,11 +80,14 @@ class File2DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_file_id(cls, file_id):
+
+        """删除by文件id。"""
         return cls.model.delete().where(cls.model.file_id == file_id).execute()
 
     @classmethod
     @DB.connection_context()
     def delete_by_document_ids_or_file_ids(cls, document_ids, file_ids):
+        """删除by文档idsor文件ids。"""
         if not document_ids:
             return cls.model.delete().where(cls.model.file_id.in_(file_ids)).execute()
         elif not file_ids:
@@ -90,11 +97,14 @@ class File2DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_document_id(cls, doc_id):
+
+        """删除by文档id。"""
         return cls.model.delete().where(cls.model.document_id == doc_id).execute()
 
     @classmethod
     @DB.connection_context()
     def update_by_file_id(cls, file_id, obj):
+        """更新by文件id。"""
         obj["update_time"] = current_timestamp()
         obj["update_date"] = datetime_format(datetime.now())
         cls.model.update(obj).where(cls.model.id == file_id).execute()
@@ -103,6 +113,7 @@ class File2DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_storage_address(cls, doc_id=None, file_id=None):
+        """获取storageaddress。"""
         if doc_id:
             f2d = cls.get_by_document_id(doc_id)
         else:

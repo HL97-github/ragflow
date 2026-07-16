@@ -14,7 +14,17 @@
 #  limitations under the License.
 
 """
-Unit tests for ChunkBuilder module.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/test_chunk_builder.py` 的单元测试，围绕 `分块 builder` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import pytest
@@ -28,7 +38,7 @@ from test.unit_test.rag.svr.task_executor_refactor.conftest import make_task_con
 
 
 class TestGetParser:
-    """Tests for get_parser function."""
+    """归类 `TestGetParser` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.parametrize(
         "parser_id",
@@ -51,12 +61,12 @@ class TestGetParser:
         ],
     )
     def test_get_parser_returns_non_none(self, parser_id):
-        """Test that get_parser returns non-None for all parser types."""
+        """验证 `测试 get parser 返回 non none` 场景的行为与断言结果保持一致。"""
         parser = get_parser(parser_id)
         assert parser is not None
 
     def test_get_parser_kg(self):
-        """Test getting kg parser (maps to naive)."""
+        """验证 `测试 get parser kg` 场景的行为与断言结果保持一致。"""
         from common.constants import ParserType
 
         parser = get_parser(ParserType.KG.value)
@@ -64,11 +74,11 @@ class TestGetParser:
 
 
 class TestRunChunking:
-    """Tests for run_chunking function."""
+    """归类 `TestRunChunking` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.asyncio
     async def test_run_chunking_success(self):
-        """Test successful chunking."""
+        """验证 `测试 运行 chunking success` 场景的行为与断言结果保持一致。"""
         ctx = make_task_context()
 
         mock_chunker = MagicMock()
@@ -82,7 +92,7 @@ class TestRunChunking:
 
     @pytest.mark.asyncio
     async def test_run_chunking_with_parser_config(self):
-        """Test chunking merges table parser config."""
+        """验证 `测试 运行 chunking with parser config` 场景的行为与断言结果保持一致。"""
         ctx = make_task_context()
         ctx.raw_task = {"parser_config": {"chunk_token_num": 128}}
 
@@ -100,7 +110,7 @@ class TestRunChunking:
 
     @pytest.mark.asyncio
     async def test_run_chunking_exception(self):
-        """Test chunking handles exception."""
+        """验证 `测试 运行 chunking exception` 场景的行为与断言结果保持一致。"""
         ctx = make_task_context()
 
         mock_chunker = MagicMock()
@@ -114,17 +124,18 @@ class TestRunChunking:
 
 
 class TestExtractOutline:
-    """Tests for extract_outline function."""
+    """归类 `TestExtractOutline` 相关的测试场景，便于集中阅读断言意图。"""
 
     @staticmethod
     def _ctx(recording_ctx=None, **overrides):
+        """执行 `ctx` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         ctx = make_task_context(**overrides)
         ctx.recording_context = recording_ctx or MagicMock()
         return ctx
 
     @pytest.mark.asyncio
     async def test_extract_outline_with_data(self):
-        """Test outline extraction when outline data is present."""
+        """验证 `测试 extract outline with 数据` 场景的行为与断言结果保持一致。"""
         ctx = self._ctx()
 
         outline_data = [{"title": "Chapter 1", "page": 1}]
@@ -140,7 +151,7 @@ class TestExtractOutline:
 
     @pytest.mark.asyncio
     async def test_extract_outline_without_data(self):
-        """Test outline extraction when no outline data."""
+        """验证 `测试 extract outline 不依赖 数据` 场景的行为与断言结果保持一致。"""
         ctx = self._ctx()
         cks = [{"content_with_weight": "test"}]
         await extract_outline(cks, ctx)
@@ -148,14 +159,14 @@ class TestExtractOutline:
 
     @pytest.mark.asyncio
     async def test_extract_outline_empty_chunks(self):
-        """Test outline extraction with empty chunks list."""
+        """验证 `测试 extract outline empty 分块` 场景的行为与断言结果保持一致。"""
         ctx = self._ctx()
         await extract_outline([], ctx)
         ctx.recording_context.record.assert_called_with("outline_data", None)
 
     @pytest.mark.asyncio
     async def test_extract_outline_with_write_interceptor(self):
-        """Test outline extraction with write interceptor."""
+        """验证 `测试 extract outline with write interceptor` 场景的行为与断言结果保持一致。"""
         ctx = self._ctx(write_interceptor=MagicMock())
 
         outline_data = [{"title": "Chapter 1", "page": 1}]
@@ -165,7 +176,7 @@ class TestExtractOutline:
 
     @pytest.mark.asyncio
     async def test_extract_outline_persistence_exception(self):
-        """Test outline extraction handles persistence exception."""
+        """验证 `测试 extract outline persistence exception` 场景的行为与断言结果保持一致。"""
         ctx = self._ctx()
 
         outline_data = [{"title": "Chapter 1", "page": 1}]

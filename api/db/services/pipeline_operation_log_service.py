@@ -21,14 +21,14 @@ Pipeline 操作日志（api/db/services/pipeline_operation_log_service.py）
 【这个文件是干什么的？】
   记录管道运行/解析等操作日志供前端展示。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  pipeline / document 进度相关 API
-
-【阅读建议】
+【几个初学者需要知道的概念】
   PipelineOperationLogService
+
+【谁调用它？】
+  pipeline / document 进度相关 API
 ================================================================================
 """
 
@@ -59,6 +59,7 @@ class PipelineOperationLogService(CommonService):
 
     @classmethod
     def get_file_logs_fields(cls):
+        """获取文件logsfields。"""
         return [
             cls.model.id,
             cls.model.document_id,
@@ -88,6 +89,7 @@ class PipelineOperationLogService(CommonService):
 
     @classmethod
     def get_dataset_logs_fields(cls):
+        """获取数据集logsfields。"""
         return [
             cls.model.id,
             cls.model.tenant_id,
@@ -108,15 +110,14 @@ class PipelineOperationLogService(CommonService):
 
     @classmethod
     def save(cls, **kwargs):
-        """
-        wrap this function in a transaction
-        """
+        """保存相关数据。"""
         sample_obj = cls.model(**kwargs).save(force_insert=True)
         return sample_obj
 
     @classmethod
     @DB.connection_context()
     def create(cls, document_id, pipeline_id, task_type, task_id=None, referred_document_id=None, dsl: str = "{}"):
+        """创建相关数据。"""
         if document_id != GRAPH_RAPTOR_FAKE_DOC_ID:
             referred_document_id = document_id
 
@@ -243,11 +244,14 @@ class PipelineOperationLogService(CommonService):
     @classmethod
     @DB.connection_context()
     def record_pipeline_operation(cls, document_id, pipeline_id, task_type, task_id=None, referred_document_id=None):
+
+        """处理recordpipelineoperation。"""
         return cls.create(document_id=document_id, pipeline_id=pipeline_id, task_type=task_type, task_id=task_id, referred_document_id=referred_document_id)
 
     @classmethod
     @DB.connection_context()
     def get_file_logs_by_kb_id(cls, kb_id, page_number, items_per_page, orderby, desc, keywords, operation_status, types, suffix, create_date_from=None, create_date_to=None):
+        """获取文件logsbykbid。"""
         fields = cls.get_file_logs_fields()
         if keywords:
             logs = cls.model.select(*fields).where((cls.model.kb_id == kb_id), (fn.LOWER(cls.model.document_name).contains(keywords.lower())))
@@ -281,12 +285,14 @@ class PipelineOperationLogService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_documents_info(cls, id):
+        """获取文档列表info。"""
         fields = [Document.id, Document.name, Document.progress, Document.kb_id]
         return cls.model.select(*fields).join(Document, on=(cls.model.document_id == Document.id)).where(cls.model.id == id).dicts()
 
     @classmethod
     @DB.connection_context()
     def get_dataset_logs_by_kb_id(cls, kb_id, page_number, items_per_page, orderby, desc, operation_status, create_date_from=None, create_date_to=None, keywords=None):
+        """获取数据集logsbykbid。"""
         fields = cls.get_dataset_logs_fields()
         if keywords:
             logs = cls.model.select(*fields).where((cls.model.kb_id == kb_id), (cls.model.document_id == GRAPH_RAPTOR_FAKE_DOC_ID), (fn.LOWER(cls.model.document_name).contains(keywords.lower())))

@@ -75,6 +75,7 @@ def _resolve_my_llm_is_tools(o_dict: dict) -> bool:
 @manager.route("/factories", methods=["GET"])  # noqa: F821
 @login_required
 def factories():
+    """列出工厂列表。"""
     try:
         fac = get_allowed_llm_factories()
         fac = [f.to_dict() for f in fac if f.name not in ["Youdao", "FastEmbed", "BAAI", "Builtin", "siliconflow_intl"]]
@@ -104,6 +105,7 @@ def factories():
 @login_required
 @validate_request("llm_factory", "api_key")
 async def set_api_key():
+    """设置API密钥。"""
     req = await get_request_json()
     from rag.llm import ChatModel, EmbeddingModel, RerankModel
 
@@ -142,6 +144,7 @@ async def set_api_key():
             try:
 
                 async def check_streamly():
+                    """检查流式状态。"""
                     async for chunk in mdl.async_chat_streamly(
                         None,
                         [{"role": "user", "content": "Hi"}],
@@ -210,6 +213,7 @@ async def set_api_key():
 @login_required
 @validate_request("llm_factory")
 async def add_llm():
+    """新增LLM。"""
     req = await get_request_json()
     from rag.llm import ChatModel, CvModel, EmbeddingModel, OcrModel, RerankModel, Seq2txtModel, TTSModel
 
@@ -272,6 +276,7 @@ async def add_llm():
     api_key = req.get("api_key", "x")
 
     def apikey_json(keys):
+        """获取JSON。"""
         nonlocal req
         return json.dumps({k: req.get(k, "") for k in keys})
 
@@ -374,6 +379,7 @@ async def add_llm():
             try:
 
                 async def check_streamly():
+                    """检查流式状态。"""
                     async for chunk in mdl.async_chat_streamly(
                         None,
                         [{"role": "user", "content": "Hi"}],
@@ -427,6 +433,7 @@ async def add_llm():
             try:
 
                 def drain_tts():
+                    """消费语音合成。"""
                     for _ in mdl.tts("Hello~ RAGFlower!"):
                         pass
 
@@ -478,6 +485,7 @@ async def add_llm():
 @login_required
 @validate_request("llm_factory", "llm_name")
 async def delete_llm():
+    """删除LLM。"""
     req = await get_request_json()
     TenantLLMService.filter_delete([TenantLLM.tenant_id == current_user.id, TenantLLM.llm_factory == req["llm_factory"], TenantLLM.llm_name == req["llm_name"]])
     return get_json_result(data=True)
@@ -488,6 +496,7 @@ async def delete_llm():
 @login_required
 @validate_request("llm_factory", "llm_name")
 async def enable_llm():
+    """启用LLM。"""
     req = await get_request_json()
     TenantLLMService.filter_update(
         [TenantLLM.tenant_id == current_user.id, TenantLLM.llm_factory == req["llm_factory"], TenantLLM.llm_name == req["llm_name"]], {"status": str(req.get("status", "1"))}
@@ -500,6 +509,7 @@ async def enable_llm():
 @login_required
 @validate_request("llm_factory")
 async def delete_factory():
+    """删除工厂。"""
     req = await get_request_json()
     TenantLLMService.filter_delete([TenantLLM.tenant_id == current_user.id, TenantLLM.llm_factory == req["llm_factory"]])
     return get_json_result(data=True)
@@ -509,6 +519,7 @@ async def delete_factory():
 @manager.route("/my_llms", methods=["GET"])  # noqa: F821
 @login_required
 def my_llms():
+    """处理myllms。"""
     try:
         TenantLLMService.ensure_mineru_from_env(current_user.id)
         TenantLLMService.ensure_opendataloader_from_env(current_user.id)
@@ -558,6 +569,7 @@ def my_llms():
 @manager.route("/list", methods=["GET"])  # noqa: F821
 @login_required
 async def list_app():
+    """列出应用。"""
     self_deployed = ["FastEmbed", "Ollama", "Xinference", "LocalAI", "LM-Studio", "GPUStack"]
     weighted = []
     model_type = request.args.get("model_type")

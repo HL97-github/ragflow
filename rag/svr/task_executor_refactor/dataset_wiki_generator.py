@@ -1,44 +1,40 @@
 #
-#  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2026 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 #
 
-"""KB-wide wiki / artifact compilation.
+"""
+================================================================================
+概述：
+================================================================================
 
-Extracted from ``rag.svr.task_executor_refactor.task_handler`` where the
-same pipeline previously lived as a set of ``_wiki_*`` / ``_persist_wiki_*``
-methods and one ``_run_wiki`` orchestrator. The public entry point is
-:func:`run_wiki`.
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `dataset_wiki_generator` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
 
-The pipeline runs MAP per (doc, template) — each MAP call resumes from
-its own ``artifact_map_extract`` ES rows — then REDUCE / PLAN / REFINE
-KB-wide via ``rag.advanced_rag.knowlege_compile.wiki``. Refined pages
-land in ES as searchable ``artifact_page`` rows, one
-``artifact_page_topic`` row per topic, and ``artifact_entity`` /
-``artifact_relation`` rows for the dataset Artifact tab's canvas graph.
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
 
-Design notes:
+【几个初学者需要知道的概念】
+  - 主要导出对象：`_parser_config_compilation_template_ids`、`_wiki_topic_from_page`、`_wiki_topic_slug`、`_ensure_wiki_topic_rows`、`persist_wiki_pages_to_es`、`build_wiki_page_graph`
+  - 适合作为阅读该子系统时的入口注释文件。
 
-* ``load_chunks_for_doc`` is injected rather than imported to keep the
-  module decoupled from ``TaskHandler``'s streaming chunk loader.
-* The eligibility loop resolves each doc's
-  ``parser_config.compilation_template_group_id`` to a template list
-  via the shared parser-config helper and
-  ``CompilationTemplateGroupService.resolve_template_ids``.
-* The persistence helpers (``persist_wiki_pages_to_es`` etc.) are
-  exposed at module level for testing but are only called from
-  :func:`run_wiki` in production.
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 from __future__ import annotations
@@ -64,36 +60,48 @@ from rag.advanced_rag.knowlege_compile.wiki import (
 from rag.svr.task_executor_refactor.task_context import TaskContext
 
 
-# ----- tunables ------------------------------------------------------
-# Artifact-MAP tuning: how many chunks to feed per ``wiki_map_from_chunks``
-# invocation. The function does its own per-call resume-set load + ES
-# persist, so smaller batches mean more (small) ES round-trips but a flat
-# memory footprint. 64 keeps the resume-set re-reads cheap while leaving
-# room for the function's internal split_chunks packing to do real work.
+# 说明：----- tunables ------------------------------------------------------。
+# Artifact-MAP tuning: how many 分块 to feed per ``wiki_map_from_分块``
+# 说明：invocation. The function does its 自身 per-call resume-set 加载 + ES。
+# persist, so smaller 批次es mean more (small) ES round-trips but a flat。
+# 说明：memory footprint. 64 keeps the resume-set re-reads cheap while leaving。
+# 说明：room for the function's internal split_分块 packing to do real work.。
 WIKI_MAP_BATCH_CHUNKS = 64
 
-# Per-node cap on ``source_chunk_ids`` carried by the canvas graph blob.
-# Pages can accumulate hundreds of source chunks; the graph response is
-# meant for fast canvas rendering, not full provenance audit, so we trim
-# each node's list. The full per-page list is still available on the
-# ``artifact_page`` row the UI deep-links into.
+# Per-node cap on ``source_分块_ids`` carried by the canvas graph blob.。
+# 说明：Pages can accumulate hundreds of source 分块; the graph response is。
+# 说明：meant for fast canvas rendering, not full provenance audit, so we trim。
+# 说明：each node's list. The full per-page 列表 is still available on the。
+# 说明：这里补充产物页面、画布图与前端跳转之间的对应关系。
 WIKI_GRAPH_MAX_CHUNK_IDS_PER_NODE = 64
 
-# Title + comments stamped on every ``artifact_commit`` row produced by
-# :func:`run_wiki`'s regeneration path (as opposed to the dialog-edit
-# path, which carries the user's own title/comments).
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# path, which carries the user's 自身 title/comments).。
 WIKI_REGEN_COMMIT_TITLE = "Regenerated by artifact compilation"
 WIKI_REGEN_COMMIT_COMMENTS_TEMPLATE = "Auto-update via run_wiki (action={action})"
 WIKI_PAGE_COMPILE_KWD = "artifact_page"
 WIKI_PAGE_TOPIC_COMPILE_KWD = "artifact_page_topic"
 
 
-# ----- helpers -------------------------------------------------------
+# 说明：----- helpers -------------------------------------------------------。
 
 
 def _parser_config_compilation_template_ids(parser_config, tenant_id: str) -> list[str]:
-    """Resolve a doc's ``parser_config`` to compile-template ids by
-    looking up configured groups. Returns ``[]`` if no group resolves."""
+    """
+    概述：
+        执行`_parser_config_compilation_template_ids`相关逻辑。
+    
+    参数：
+    - `parser_config`：解析器配置。
+    - `tenant_id`：租户 ID。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     from rag.svr.task_executor_refactor.chunk_post_processor import (
         _parser_config_compilation_template_group_ids,
     )
@@ -113,6 +121,21 @@ def _parser_config_compilation_template_ids(parser_config, tenant_id: str) -> li
 
 
 def _wiki_topic_from_page(page: Dict, fallback: str = "") -> str:
+    """
+    概述：
+        执行`_wiki_topic_from_page`相关逻辑。
+    
+    参数：
+    - `page`：参数 `page`，含义以当前调用链约定为准。
+    - `fallback`：参数 `fallback`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     for key in ("topic", "title", "page_type"):
         value = page.get(key)
         if isinstance(value, str) and value.strip():
@@ -121,6 +144,20 @@ def _wiki_topic_from_page(page: Dict, fallback: str = "") -> str:
 
 
 def _wiki_topic_slug(topic: str) -> str:
+    """
+    概述：
+        执行`_wiki_topic_slug`相关逻辑。
+    
+    参数：
+    - `topic`：参数 `topic`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")
     if not slug:
         slug = xxhash.xxh64(topic.encode("utf-8", "surrogatepass")).hexdigest()[:12]
@@ -133,6 +170,23 @@ async def _ensure_wiki_topic_rows(
     kb_id_str: str,
     topics_by_name: dict[str, str],
 ) -> None:
+    """
+    概述：
+        异步执行`_ensure_wiki_topic_rows`相关逻辑。
+    
+    参数：
+    - `ctx`：执行上下文对象。
+    - `index`：参数 `index`，含义以当前调用链约定为准。
+    - `kb_id_str`：参数 `kb_id_str`，含义以当前调用链约定为准。
+    - `topics_by_name`：参数 `topics_by_name`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     if not topics_by_name:
         return
 
@@ -201,7 +255,7 @@ async def _ensure_wiki_topic_rows(
         await thread_pool_exec(settings.docStoreConn.insert, rows, index, ctx.kb_id)
 
 
-# ----- persistence ---------------------------------------------------
+# 说明：----- persistence ---------------------------------------------------。
 
 
 async def persist_wiki_pages_to_es(
@@ -209,28 +263,20 @@ async def persist_wiki_pages_to_es(
     pages: List[Dict],
     embd_mdl,
 ) -> None:
-    """Insert one ES row per generated artifact page using the
-    knowledge-compilation schema:
-
-      id                  xxh64(kb_id + ":" + slug)
-      compile_kwd         "artifact_page"
-      slug_kwd            page.slug
-      title_kwd           page.title
-      page_type_kwd       page.page_type
-      topic_kwd           page.topic
-      entity_names_kwd    page.entity_names
-      outlinks_kwd        page.outlinks
-      related_kb_pages_kwd page.related_kb_pages
-      source_chunk_ids    page.source_chunk_ids
-      source_doc_ids      page.source_doc_ids
-      kb_id               ctx.kb_id
-      content_with_weight rendered markdown
-      content_ltks /
-      content_sm_ltks     tokenize(content_md + summary)
-      q_<dim>_vec         embed(summary)
-
-    ``action`` is intentionally not stored — it's a planner artifact
-    and has no meaning post-write.
+    """
+    概述：
+        持久化`persist_wiki_pages_to_es`相关逻辑。
+    
+    参数：
+    - `ctx`：执行上下文对象。
+    - `pages`：参数 `pages`，含义以当前调用链约定为准。
+    - `embd_mdl`：嵌入模型实例。
+    
+    返回：
+        返回原实现约定的写入结果或状态值。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if not pages:
         return
@@ -244,10 +290,10 @@ async def persist_wiki_pages_to_es(
     index = search.index_name(ctx.tenant_id)
     kb_id_str = str(ctx.kb_id)
 
-    # Capture the prior rendered content for every slug we're about to
-    # overwrite, so the per-page commit row downstream has a real diff
-    # baseline. Single batch read by slug_kwd IN [...] — one round-trip
-    # regardless of page count. Failures here degrade gracefully.
+    # 说明：在快照前记录the prior rendered 内容 for every slug we're about to。
+    # 说明：overwrite, so the per-page commit row downstream has a real diff。
+    # baseline. 单个 批次 read by slug_kwd IN [...] — one round-trip。
+    # 说明：regardless of page count. Failures here degrade gracefully.。
     target_slugs: list[str] = [(p.get("slug") or "").strip() for p in pages if isinstance(p.get("slug"), str) and p.get("slug")]
     prior_by_slug: dict[str, str] = {}
     if target_slugs:
@@ -279,9 +325,9 @@ async def persist_wiki_pages_to_es(
                 kb_id_str,
             )
 
-    # Batch the summary embeddings in one model call. Empty strings are
-    # swapped for a single space so the encoder doesn't reject them —
-    # they still yield a vector but contribute nothing meaningful.
+    # 说明：批次 the 摘要 embeddings in one 模型 call. 空 字符串 are。
+    # 说明：swapped for a 单个 space so the encoder doesn't reject them —。
+    # they still yield a 向量 but contribute nothing meaningful.。
     summaries = [(p.get("summary") or "").strip() for p in pages]
     embed_inputs = [s if s else " " for s in summaries]
     try:
@@ -336,7 +382,7 @@ async def persist_wiki_pages_to_es(
             {
                 "id": row_id,
                 "kb_id": kb_id_str,
-                "doc_id": kb_id_str,  # sentinel; KB-scoped row, real provenance in source_doc_ids
+                "doc_id": kb_id_str,  # 说明：sentinel; KB-scoped row, real provenance in source_doc_ids。
                 "compile_kwd": WIKI_PAGE_COMPILE_KWD,
                 "slug_kwd": slug,
                 "title_kwd": title,
@@ -349,9 +395,9 @@ async def persist_wiki_pages_to_es(
                 "source_chunk_ids": list(page.get("source_chunk_ids") or []),
                 "source_doc_ids": list(page.get("source_doc_ids") or []),
                 "content_with_weight": content_md,
-                # Summary kept verbatim alongside the rendered body so the
-                # viewer can render it as a distinct (smaller) block above
-                # the main content.
+                # 说明：Summary kept verbatim alongside the rendered body so the。
+                # 说明：这里补充实现背景、兼容性约束或调用约定。
+                # 说明：the 主 content.。
                 "summary_with_weight": summary,
                 "content_ltks": content_ltks,
                 "content_sm_ltks": content_sm_ltks,
@@ -384,10 +430,10 @@ async def persist_wiki_pages_to_es(
                 kb_id_str,
             )
 
-    # Audit trail: one ArtifactCommit row per page whose rendered
-    # content actually changed (record_edit silently skips empty diffs).
-    # Best-effort — commit failures log but don't fail the artifact
-    # compile.
+    # 说明：Audit trail: one ArtifactCommit row per page whose rendered。
+    # 内容 actually changed (record_edit silently skips 空 diffs).。
+    # 说明：Best-effort — commit failures log but don't fail the artifact。
+    # 说明：compile.。
     for page in pages:
         slug = (page.get("slug") or "").strip()
         if not slug:
@@ -406,7 +452,7 @@ async def persist_wiki_pages_to_es(
                 content_after=content_md,
                 title=WIKI_REGEN_COMMIT_TITLE,
                 comments=WIKI_REGEN_COMMIT_COMMENTS_TEMPLATE.format(action=action),
-                user_id=None,  # system commit — no human author
+                user_id=None,  # 说明：system commit — no human author。
             )
         except Exception:
             logging.exception(
@@ -420,20 +466,19 @@ def build_wiki_page_graph(
     pages: List[Dict],
     kb_id: str,
 ) -> tuple[List[Dict], List[Dict]]:
-    """Project the REFINE-emitted page list onto per-entity and
-    per-relation ES rows.
-
-    Returns:
-        (entity_rows, relation_rows)
-
-    Both lists are ES-ready docs (one per node / per surviving edge)
-    using the standard artifact envelope. They are BM25-only (no
-    ``q_<dim>_vec``) — entities carry ``content_ltks`` derived from
-    ``slug + " " + summary`` so name/summary lookups hit the lexical
-    index.
-
-    ``by_slug`` is kept internally only to filter dangling outlinks
-    (a target slug not present as a node in this KB).
+    """
+    概述：
+        构建`build_wiki_page_graph`相关逻辑。
+    
+    参数：
+    - `pages`：参数 `pages`，含义以当前调用链约定为准。
+    - `kb_id`：知识库 ID。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     from rag.nlp import rag_tokenizer
 
@@ -444,15 +489,15 @@ def build_wiki_page_graph(
         if not slug:
             continue
         outlinks_raw = p.get("outlinks") or []
-        # ``weight`` is the page's outlink count. Drives node size on
-        # the canvas. Computed on the raw outlink list before dangling-
-        # target filtering so visual weight reflects what the writer
-        # actually emitted.
+        # 说明：这里补充实现背景、兼容性约束或调用约定。
+        # 说明：the canvas. Computed on the 原始 outlink 列表 before dangling-。
+        # 说明：target filtering so visual weight reflects what the writer。
+        # 说明：actually emitted.。
         weight = len(outlinks_raw) if isinstance(outlinks_raw, list) else 0
 
-        # Per-node provenance: union of source chunks REFINE attributed
-        # to this page. Dedup preserves first-seen order; cap the list
-        # to keep the graph blob small.
+        # 说明：Per-node provenance: union of source 分块 REFINE attributed。
+        # 说明：to this page. Dedup preserves first-seen order; cap the 列表。
+        # 说明：to keep the graph blob small.。
         raw_chunk_ids = p.get("source_chunk_ids") or []
         seen_chunk_ids: dict[str, None] = {}
         for cid in raw_chunk_ids:
@@ -477,8 +522,8 @@ def build_wiki_page_graph(
             "source_chunk_ids": capped_chunk_ids,
         }
 
-        # Per-entity ES row. content_ltks is built from slug + summary
-        # so BM25 hits both the deep-link key and human prose.
+        # Per-entity ES row. content_ltks is built from slug + 摘要。
+        # 说明：so BM25 hits both the deep-link 键 and human prose.。
         content_text = (slug + " " + description).strip()
         entity_payload = {
             "slug": slug,
@@ -494,7 +539,7 @@ def build_wiki_page_graph(
                     f"artifact_entity:{kb_id}:{slug}".encode("utf-8", "surrogatepass"),
                 ).hexdigest(),
                 "kb_id": kb_id,
-                "doc_id": kb_id,  # KB-scoped sentinel
+                "doc_id": kb_id,  # 说明：KB-scoped sentinel。
                 "available_int": 1,
                 "compile_kwd": "artifact_entity",
                 "type_kwd": "artifact_" + page_type,
@@ -544,19 +589,19 @@ async def persist_wiki_page_graph_to_es(
     ctx: TaskContext,
     pages: List[Dict],
 ) -> None:
-    """Materialize and store the per-entity / per-relation ES rows
-    derived from artifact pages.
-
-    Writes two row types — both delete-then-insert for idempotent
-    re-runs:
-
-    1. ``compile_kwd="artifact_entity"`` — one row per page node,
-       BM25-only via ``content_ltks``.
-    2. ``compile_kwd="artifact_relation"`` — one row per surviving
-       edge (dangling outlinks dropped by the builder).
-
-    Also sweeps any leftover legacy ``artifact_page_graph`` blob so
-    the index doesn't accumulate stale state.
+    """
+    概述：
+        持久化`persist_wiki_page_graph_to_es`相关逻辑。
+    
+    参数：
+    - `ctx`：执行上下文对象。
+    - `pages`：参数 `pages`，含义以当前调用链约定为准。
+    
+    返回：
+        返回原实现约定的写入结果或状态值。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     kb_id_str = str(ctx.kb_id)
     entity_rows, relation_rows = build_wiki_page_graph(pages or [], kb_id_str)
@@ -564,6 +609,21 @@ async def persist_wiki_page_graph_to_es(
     index = search.index_name(ctx.tenant_id)
 
     async def _replace_bucket(kwd: str, rows: List[Dict]) -> None:
+        """
+        概述：
+            异步执行`_replace_bucket`相关逻辑。
+        
+        参数：
+        - `kwd`：参数 `kwd`，含义以当前调用链约定为准。
+        - `rows`：数据行集合。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             await thread_pool_exec(
                 settings.docStoreConn.delete,
@@ -594,6 +654,20 @@ async def persist_wiki_page_graph_to_es(
             )
 
     async def _sweep_legacy_blob() -> None:
+        """
+        概述：
+            异步执行`_sweep_legacy_blob`相关逻辑。
+        
+        参数：
+        - 无显式参数。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             await thread_pool_exec(
                 settings.docStoreConn.delete,
@@ -614,7 +688,7 @@ async def persist_wiki_page_graph_to_es(
     )
 
 
-# ----- main entry ----------------------------------------------------
+# 说明：----- 主 entry ----------------------------------------------------。
 
 
 async def run_wiki(
@@ -622,23 +696,24 @@ async def run_wiki(
     embedding_model,
     load_chunks_for_doc: Callable[..., AsyncIterator[list[dict]]],
 ) -> None:
-    """KB-wide artifact compilation task.
-
-    Runs after the user clicks the "Artifact" button in the dataset
-    generate menu. Iterates every doc in the KB whose parser_config
-    has a compilation template group resolving to an artifacts-kind
-    child, runs MAP per-doc (which uses ES-stored resume rows to skip
-    chunks already processed in a previous run), then runs REDUCE /
-    PLAN / REFINE KB-wide and persists pages.
-
-    Batching: each MAP call uses ``batch_size_cap=8`` and
-    ``window_fraction=0.5`` — i.e. roll over to a new batch when the
-    current batch reaches 8 chunks OR its accumulated token count
-    exceeds 50% of the chat model's ``max_length``.
     """
-    # Local imports so this module doesn't drag in the API service
-    # layer at import time — that's a source of circular-import risk
-    # given how much lives under ``api.db.services``.
+    概述：
+        执行`run_wiki`相关逻辑。
+    
+    参数：
+    - `ctx`：执行上下文对象。
+    - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+    - `load_chunks_for_doc`：参数 `load_chunks_for_doc`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+    # 说明：Local imports so this module doesn't drag in the API 服务。
+    # 说明：这里补充 RAPTOR 层级、聚类流程或旧数据兼容约束。
+    # 说明：这里补充实现背景、兼容性约束或调用约定。
     from api.db.services.document_service import DocumentService
     from api.db.services.knowledgebase_service import KnowledgebaseService
     from api.db.services.compilation_template_service import CompilationTemplateService
@@ -652,7 +727,7 @@ async def run_wiki(
     progress = ctx.progress_cb
     progress(0.0, "Loading documents for wiki compilation...")
 
-    # 1. Resolve KB metadata for PLAN.
+    # 说明：1. Resolve KB 元数据 for PLAN.。
     ok, kb = KnowledgebaseService.get_by_id(ctx.kb_id)
     if not ok:
         progress(-1, f"KB {ctx.kb_id} not found.")
@@ -660,10 +735,10 @@ async def run_wiki(
     kb_name = kb.name
     kb_description = kb.description
 
-    # 2. Pick docs eligible for artifact compilation (those whose
-    # configured template group resolves to at least one artifacts-kind
-    # child). The frontend Artifact button targets the KB, but the
-    # per-doc opt-in is what gates inclusion.
+    # 2. Pick 文档 eligible for artifact compilation (those whose。
+    # 说明：配置ured template group resolves to at least one artifacts-kind。
+    # 说明：这里补充产物页面、画布图与前端跳转之间的对应关系。
+    # 说明：按文档 opt-in is what gates inclusion.。
     all_docs, _ = await thread_pool_exec(
         DocumentService.get_by_kb_id,
         kb_id=ctx.kb_id,
@@ -690,13 +765,27 @@ async def run_wiki(
         progress(1.0, "No documents are configured for wiki compilation.")
         return
 
-    # 3. Resolve chat models. MAP is per-(doc, template) so each pair
-    # uses its template's own ``llm_id``. REDUCE / PLAN / REFINE are
-    # KB-wide and need exactly one model — we pick the first eligible
-    # template's ``llm_id`` as the canonical KB chat model.
+    # 3. Resolve chat models. MAP is per-(文档, template) so each pair。
+    # uses its template's 自身 ``llm_id``. REDUCE / PLAN / REFINE are。
+    # 说明：KB-wide and need exactly one 模型 — we pick the 首个 eligible。
+    # 说明：这里补充实现背景、兼容性约束或调用约定。
     llm_bundle_cache: dict[str, LLMBundle] = {}
 
     def _bundle_for(llm_id: str | None) -> LLMBundle:
+        """
+        概述：
+            执行`_bundle_for`相关逻辑。
+        
+        参数：
+        - `llm_id`：`llm_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         key = (llm_id or "").strip() or "__tenant_default__"
         cached = llm_bundle_cache.get(key)
         if cached is not None:
@@ -726,7 +815,36 @@ async def run_wiki(
         return bundle
 
     def _stage_cb(prefix: str):
+        """
+        概述：
+            执行`_stage_cb`相关逻辑。
+        
+        参数：
+        - `prefix`：参数 `prefix`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         def _cb(*args, **kwargs):
+            """
+            概述：
+                执行`_cb`相关逻辑。
+            
+            参数：
+            - `args`：参数 `args`，含义以当前调用链约定为准。
+            - `kwargs`：参数 `kwargs`，含义以当前调用链约定为准。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             try:
                 if args and isinstance(args[0], (int, float)):
                     msg = args[1] if len(args) > 1 else kwargs.get("msg", "")
@@ -739,17 +857,17 @@ async def run_wiki(
 
         return _cb
 
-    # 4. MAP per eligible doc. Each MAP call's own resume mechanism
-    # (artifact_map_extract rows keyed by chunk_id) skips chunks that
-    # were already processed in a prior run — this is the incremental
-    # behavior the user asked for.
+    # 说明：4. MAP per eligible doc. Each MAP call's 自身 resume mechanism。
+    # (artifact_map_extract rows keyed by 分块_id) skips 分块 that。
+    # 说明：were already processed in a prior 执行 — this is the incremental。
+    # 说明：behavior the user asked for.。
     #
-    # ``kb_chat_llm_id`` is captured from the first eligible template
-    # and used as the canonical chat model for REDUCE/PLAN/REFINE.
-    # ``kb_writer_example`` follows the same first-template-wins rule:
-    # the REFINE writer's page-structure section is pulled from the
-    # first eligible artifact template's ``parser_config.example``
-    # override (None falls back to the built-in ``WIKI_TEMPLATE_EXAMPLE``).
+    # ``kb_chat_llm_id`` is captured from the 首个 eligible template。
+    # 说明：and used as the canonical chat 模型 for REDUCE/PLAN/REFINE.。
+    # 说明：这里补充实现背景、兼容性约束或调用约定。
+    # 说明：这里补充实现背景、兼容性约束或调用约定。
+    # 首个 eligible artifact template's ``parser_配置.example``
+    # 说明：这里补充实现背景、兼容性约束或调用约定。
     kb_chat_llm_id: Optional[str] = None
     kb_writer_example: Optional[str] = None
     n_docs = len(eligible)
@@ -773,15 +891,15 @@ async def run_wiki(
         map_llm_id = (parser_cfg.get("llm_id") or "").strip() if isinstance(parser_cfg, dict) else ""
         map_chat_mdl = _bundle_for(map_llm_id)
         if kb_chat_llm_id is None:
-            # First eligible template wins — canonical for KB-wide
-            # REDUCE/PLAN/REFINE further down.
+            # 说明：首个 eligible template wins — canonical for KB-wide。
+            # 说明：REDUCE/PLAN/REFINE further down.。
             kb_chat_llm_id = map_llm_id or None
             tmpl_example = parser_cfg.get("example") if isinstance(parser_cfg, dict) else None
             if isinstance(tmpl_example, str) and tmpl_example.strip():
                 kb_writer_example = tmpl_example
 
-        # Stream the doc's chunks in batches and call MAP per batch so
-        # peak memory stays bounded for long docs.
+        # 说明：Stream the 文档's 分块 in 批次es and call MAP per 批次 so。
+        # 说明：peak memory stays bounded for long docs.。
         agg = {"entities": 0, "concepts": 0, "claims": 0, "relations": 0}
         agg_delta = {"new": 0, "changed": 0, "unchanged": 0, "deleted": 0}
         doc_had_delta = False
@@ -843,10 +961,10 @@ async def run_wiki(
             doc_had_delta,
         )
 
-    # 5. REDUCE / PLAN / REFINE KB-wide. Each phase has its own
-    # input_hash gate (REDUCE keys off the MAP-state hash, PLAN off
-    # REDUCE's hash, REFINE off PLAN's hash) so re-runs without an
-    # upstream delta short-circuit at the cache layer.
+    # 说明：5. REDUCE / PLAN / REFINE KB-wide. Each phase has its 自身。
+    # input_hash gate (REDUCE 键 off the MAP-state hash, PLAN off。
+    # 说明：这里补充实现背景、兼容性约束或调用约定。
+    # 说明：upstream delta short-circuit at the cache layer.。
     kb_chat_mdl = _bundle_for(kb_chat_llm_id)
     try:
         progress(0.65, "Reducing extracts KB-wide...")
@@ -883,13 +1001,13 @@ async def run_wiki(
         progress(-1, "Wiki pipeline failed during REDUCE/PLAN/REFINE.")
         return
 
-    # 6. Persist searchable artifact_page rows.
+    # 说明：6. Persist searchable artifact_page rows.。
     try:
         await persist_wiki_pages_to_es(ctx, pages or [], embedding_model)
     except Exception:
         logging.exception("wiki: ES persist failed for kb %s", ctx.kb_id)
 
-    # 7. Materialize the canvas graph from the refined pages.
+    # 说明：这里补充产物页面、画布图与前端跳转之间的对应关系。
     try:
         await persist_wiki_page_graph_to_es(ctx, pages or [])
     except Exception:

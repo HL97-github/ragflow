@@ -59,6 +59,7 @@ class DingTalkChannel(Channel):
     channel_id = "dingtalk"
 
     def __init__(self, account: DingTalkAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
@@ -70,6 +71,7 @@ class DingTalkChannel(Channel):
         self._inflight_message_ids: Dict[str, float] = {}
 
     async def start(self) -> None:
+        """处理start。"""
         self._stop_requested = False
         if self._stream_task and not self._stream_task.done():
             return
@@ -84,6 +86,7 @@ class DingTalkChannel(Channel):
         )
 
     async def stop(self) -> None:
+        """处理stop。"""
         self._stop_requested = True
         if self._ws is not None and not self._ws.closed:
             try:
@@ -103,6 +106,7 @@ class DingTalkChannel(Channel):
         self._inflight_message_ids.clear()
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         session_webhook = self._session_webhooks.get(message.chat_id)
         if not session_webhook:
             LOGGER.warning(
@@ -141,6 +145,7 @@ class DingTalkChannel(Channel):
             LOGGER.error("[dingtalk:%s] send failed", self.account_id, exc_info=True)
 
     async def _run_stream(self) -> None:
+        """运行流式响应。"""
         backoff = 3
         while not self._stop_requested:
             try:
@@ -198,6 +203,7 @@ class DingTalkChannel(Channel):
         endpoint: str,
         ticket: str,
     ) -> aiohttp.ClientWebSocketResponse:
+        """连接websocket。"""
         candidates = [
             ("query", self._build_ws_url(endpoint, ticket), {}),
             ("header", endpoint, {"ticket": ticket}),
@@ -226,6 +232,7 @@ class DingTalkChannel(Channel):
         raise RuntimeError("websocket connect failed")
 
     async def _open_connection(self) -> tuple[str, str]:
+        """打开connection。"""
         payload = {
             "clientId": self.account.client_id,
             "clientSecret": self.account.client_secret,
@@ -265,9 +272,12 @@ class DingTalkChannel(Channel):
     async def _subscribe(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         # 钉钉 Stream 依赖 `connections/open` 返回的 ticket 为 WebSocket 鉴权。
         # 这里保留一个订阅钩子，便于将来补充协议特有帧；当前最小接入实现无需额外发送内容。
+
+        """处理subscribe。"""
         _ = ws
 
     async def _handle_ws_payload(self, payload: str) -> None:
+        """处理handlewspayload。"""
         if not payload:
             return
         try:
@@ -348,6 +358,7 @@ class DingTalkChannel(Channel):
                 self._processed_message_ids[dedup_key] = time.time()
 
     async def _ack_callback(self, message_id: str, data: Dict[str, Any]) -> None:
+        """处理ackcallback。"""
         if not message_id or self._ws is None or self._ws.closed:
             return
         payload = {
@@ -372,6 +383,7 @@ class DingTalkChannel(Channel):
 
     @staticmethod
     def _extract_text(data: Dict[str, Any]) -> str:
+        """处理extracttext。"""
         text = data.get("text")
         if isinstance(text, dict):
             content = text.get("content")
@@ -391,12 +403,14 @@ class DingTalkChannel(Channel):
 
     @staticmethod
     def _build_ws_url(endpoint: str, ticket: str) -> str:
+        """构建wsURL。"""
         parts = urlsplit(endpoint)
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
         query.setdefault("ticket", ticket)
         return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
     def _build_dedup_key(self, data: Dict[str, Any], obj: Dict[str, Any]) -> str:
+        """构建dedup密钥。"""
         message_id = str(data.get("msgId") or obj.get("msgId") or "").strip()
         if message_id:
             return f"msg:{message_id}"
@@ -416,6 +430,7 @@ class DingTalkChannel(Channel):
         return ""
 
     def _prune_message_cache(self) -> None:
+        """处理prune消息cache。"""
         now = time.time()
         cutoff = now - DINGTALK_MESSAGE_TTL_SECS
         for cache in (self._processed_message_ids, self._inflight_message_ids):
@@ -425,12 +440,14 @@ class DingTalkChannel(Channel):
 
     @staticmethod
     def _mask(value: str) -> str:
+        """处理mask。"""
         if len(value) <= 8:
             return "***"
         return f"{value[:4]}...{value[-4:]}"
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     credential = cfg.get("credential") or cfg
     client_id = credential.get("client_id") or credential.get("clientId")
     client_secret = credential.get("client_secret") or credential.get("clientSecret")

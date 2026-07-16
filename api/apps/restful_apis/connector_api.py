@@ -164,7 +164,7 @@ def get_connector(connector_id):
 @manager.route("/connectors/<connector_id>/logs", methods=["GET"])  # noqa: F821
 @login_required
 def list_logs(connector_id):
-    """List sync logs for a connector the current user can access."""
+    """列出logs。"""
     if not ConnectorService.accessible(connector_id, current_user.id):
         return _connector_auth_error(connector_id, current_user.id)
 
@@ -181,7 +181,7 @@ def list_logs(connector_id):
 @manager.route("/connectors/<connector_id>/rebuild", methods=["POST"])  # noqa: F821
 @login_required
 async def rebuild(connector_id):
-    """Schedule a rebuild for an accessible connector and knowledge base."""
+    """处理rebuild。"""
     if not ConnectorService.accessible(connector_id, current_user.id):
         return _connector_auth_error(connector_id, current_user.id)
 
@@ -199,7 +199,7 @@ async def rebuild(connector_id):
 @manager.route("/connectors/<connector_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 def rm_connector(connector_id):
-    """Delete an accessible connector after canceling its sync tasks."""
+    """处理rm连接器。"""
     if not ConnectorService.accessible(connector_id, current_user.id):
         return _connector_auth_error(connector_id, current_user.id)
 
@@ -212,14 +212,7 @@ def rm_connector(connector_id):
 @manager.route("/connectors/<connector_id>/test", methods=["POST"])  # noqa: F821
 @login_required
 async def test_connector(connector_id):
-    """Validate connector configuration without persisting changes or triggering sync.
-
-    For the REST API connector, this uses `RestAPIConnector.validate_config`
-    against the existing saved configuration. For BigQuery, it runs `SELECT 1`
-    plus a free dry-run of the configured base query under `maximum_bytes_billed`
-    so bad credentials, wrong location, or runaway scans surface before scheduled
-    syncs run (and incur cost).
-    """
+    """测试连接器。"""
     if not ConnectorService.accessible(connector_id, current_user.id):
         return _connector_auth_error(connector_id, current_user.id)
 
@@ -261,6 +254,7 @@ async def test_connector(connector_id):
         from common.data_source.bigquery_connector import BigQueryConnector
 
         def _validate_bigquery():
+            """校验bigquery。"""
             connector_kwargs = {
                 "project_id": config.get("project_id", ""),
                 "dataset_id": config.get("dataset_id") or None,
@@ -313,26 +307,19 @@ WEB_FLOW_TTL_SECS = 15 * 60
 
 
 def _web_state_cache_key(flow_id: str, source_type: str | None = None) -> str:
-    """Return Redis key for web OAuth state.
-
-    The default prefix keeps backward compatibility for Google Drive.
-    When source_type == "gmail", a different prefix is used so that
-    Drive/Gmail flows don't clash in Redis.
-    """
+    """处理webstatecache密钥。"""
     prefix = f"{source_type}_web_flow_state"
     return f"{prefix}:{flow_id}"
 
 
 def _web_result_cache_key(flow_id: str, source_type: str | None = None) -> str:
-    """Return Redis key for web OAuth result.
-
-    Mirrors _web_state_cache_key logic for result storage.
-    """
+    """处理webresultcache密钥。"""
     prefix = f"{source_type}_web_flow_result"
     return f"{prefix}:{flow_id}"
 
 
 def _load_credentials(payload: str | dict[str, Any]) -> dict[str, Any]:
+    """加载credentials。"""
     if isinstance(payload, dict):
         return payload
     try:
@@ -342,6 +329,7 @@ def _load_credentials(payload: str | dict[str, Any]) -> dict[str, Any]:
 
 
 def _get_web_client_config(credentials: dict[str, Any]) -> dict[str, Any]:
+    """获取webclient配置。"""
     web_section = credentials.get("web")
     if not isinstance(web_section, dict):
         raise ValueError("Google OAuth JSON must include a 'web' client configuration to use browser-based authorization.")
@@ -355,6 +343,7 @@ def _exchange_google_web_oauth_code(
     code: str,
     code_verifier: str | None,
 ) -> Flow:
+    """处理exchangegooglewebOAuthcode。"""
     flow = Flow.from_client_config(client_config, scopes=scopes)
     flow.redirect_uri = redirect_uri
     fetch_token_kwargs: dict[str, Any] = {"code": code}
@@ -365,6 +354,7 @@ def _exchange_google_web_oauth_code(
 
 
 async def _render_web_oauth_popup(flow_id: str, success: bool, message: str, source="drive"):
+    """渲染webOAuthpopup。"""
     status = "success" if success else "error"
     auto_close = "window.close();" if success else ""
     escaped_message = escape(message)
@@ -397,6 +387,7 @@ async def _render_web_oauth_popup(flow_id: str, success: bool, message: str, sou
 @login_required
 @validate_request("credentials")
 async def start_google_web_oauth():
+    """处理startgooglewebOAuth。"""
     source = request.args.get("type", "google-drive")
     if source not in ("google-drive", "gmail"):
         return get_json_result(code=RetCode.ARGUMENT_ERROR, message="Invalid Google OAuth type.")
@@ -477,6 +468,7 @@ async def start_google_web_oauth():
 # GET /api/v1/connectors/gmail/oauth/web/callback - Gmail OAuth 回调
 @manager.route("/connectors/gmail/oauth/web/callback", methods=["GET"])  # noqa: F821
 async def google_gmail_web_oauth_callback():
+    """处理googlegmailwebOAuthcallback。"""
     state_id = request.args.get("state")
     error = request.args.get("error")
     source = "gmail"
@@ -533,6 +525,7 @@ async def google_gmail_web_oauth_callback():
 # GET /api/v1/connectors/google-drive/oauth/web/callback - Google Drive OAuth 回调
 @manager.route("/connectors/google-drive/oauth/web/callback", methods=["GET"])  # noqa: F821
 async def google_drive_web_oauth_callback():
+    """处理googledrivewebOAuthcallback。"""
     state_id = request.args.get("state")
     error = request.args.get("error")
     source = "google-drive"
@@ -591,6 +584,7 @@ async def google_drive_web_oauth_callback():
 @login_required
 @validate_request("flow_id")
 async def poll_google_web_result():
+    """处理pollgooglewebresult。"""
     req = await request.json or {}
     source = request.args.get("type")
     if source not in ("google-drive", "gmail"):
@@ -612,6 +606,7 @@ async def poll_google_web_result():
 @manager.route("/connectors/box/oauth/web/start", methods=["POST"])  # noqa: F821
 @login_required
 async def start_box_web_oauth():
+    """处理startboxwebOAuth。"""
     req = await get_request_json()
 
     client_id = req.get("client_id")
@@ -657,6 +652,7 @@ async def start_box_web_oauth():
 # GET /api/v1/connectors/box/oauth/web/callback - Box OAuth 回调
 @manager.route("/connectors/box/oauth/web/callback", methods=["GET"])  # noqa: F821
 async def box_web_oauth_callback():
+    """处理boxwebOAuthcallback。"""
     flow_id = request.args.get("state")
     if not flow_id:
         return await _render_web_oauth_popup("", False, "Missing OAuth parameters.", "box")
@@ -703,6 +699,7 @@ async def box_web_oauth_callback():
 @login_required
 @validate_request("flow_id")
 async def poll_box_web_result():
+    """处理pollboxwebresult。"""
     req = await get_request_json()
     flow_id = req.get("flow_id")
 

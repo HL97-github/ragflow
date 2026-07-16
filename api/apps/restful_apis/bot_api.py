@@ -99,6 +99,7 @@ async def chatbot_completions(dialog_id, tenant_id=None):
         req["quote"] = False
 
     def _validate_iframe_access():
+        """校验iframe访问权限。"""
         if req.get("session_id"):
             exists, conv = API4ConversationService.get_by_id(req.get("session_id"))
             if not exists:
@@ -195,6 +196,7 @@ async def agent_bot_completions(agent_id, tenant_id=None):
     if req.get("stream", True):
 
         async def stream():
+            """流式返回相关数据。"""
             try:
                 async for answer in agent_completion(tenant_id, agent_id, **req):
                     yield answer
@@ -338,6 +340,7 @@ async def ask_about_embedded(tenant_id=None):
         chat_llm_name = tenant_info.llm_id
 
     async def stream():
+        """流式返回相关数据。"""
         nonlocal req, uid
         try:
             async for ans in async_ask(req["question"], req["kb_ids"], uid, chat_llm_name=chat_llm_name, search_config=search_config):
@@ -383,6 +386,7 @@ async def retrieval_test_embedded(tenant_id=None):
     search_config = {}
 
     async def _retrieval():
+        """处理检索。"""
         nonlocal similarity_threshold, vector_similarity_weight, top, rerank_id
         local_doc_ids = list(doc_ids) if doc_ids else []
         tenant_ids = []

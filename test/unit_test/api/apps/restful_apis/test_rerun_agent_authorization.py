@@ -13,7 +13,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for pipeline rerun authorization in agent_api.rerun_agent."""
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/restful_apis/test_rerun_agent_authorization.py` 的单元测试，围绕 `rerun agent authorization` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
 
 import asyncio
 import importlib.util
@@ -29,11 +41,14 @@ _AGENT_API_PATH = _REPO_ROOT / "api" / "apps" / "restful_apis" / "agent_api.py"
 
 
 class _PassthroughManager:
+    """定义 `PassthroughManager` 相关的测试辅助类型，服务当前单元测试。"""
     def route(self, *_args, **_kwargs):
+        """执行 `route` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return lambda func: func
 
 
 def _stub(monkeypatch, name, **attrs):
+    """执行 `桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
@@ -42,6 +57,7 @@ def _stub(monkeypatch, name, **attrs):
 
 
 def _load_agent_api_for_rerun(monkeypatch, *, documents_info, accessible):
+    """执行 `加载 agent API 用于 rerun` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     monkeypatch.delitem(sys.modules, _MODULE_NAME, raising=False)
 
     destructive_calls = {"clear": 0, "update": 0, "delete_tasks": 0, "queue": 0, "index_delete": 0}
@@ -96,6 +112,7 @@ def _load_agent_api_for_rerun(monkeypatch, *, documents_info, accessible):
     _stub(monkeypatch, "api.db.services.knowledgebase_service", KnowledgebaseService=SimpleNamespace())
 
     def _update_log(*_a, **_k):
+        """执行 `update log` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         destructive_calls["update_log"] = True
 
     _stub(
@@ -108,8 +125,10 @@ def _load_agent_api_for_rerun(monkeypatch, *, documents_info, accessible):
     )
 
     class _TaskService:
+        """定义 `TaskService` 相关的测试辅助类型，服务当前单元测试。"""
         @staticmethod
         def filter_delete(*_a, **_k):
+            """执行 `filter delete` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             destructive_calls["delete_tasks"] += 1
 
     _stub(
@@ -174,7 +193,9 @@ def _load_agent_api_for_rerun(monkeypatch, *, documents_info, accessible):
 
 
 def _awaitable(value):
+    """执行 `awaitable` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     async def _co():
+        """异步执行 `co` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return value
 
     return _co()
@@ -182,7 +203,9 @@ def _awaitable(value):
 
 @pytest.mark.p1
 class TestRerunAgentAuthorization:
+    """归类 `TestRerunAgentAuthorization` 相关的测试场景，便于集中阅读断言意图。"""
     def test_cross_tenant_log_id_is_rejected(self, monkeypatch):
+        """验证 `测试 cross tenant log id 是 rejected` 场景的行为与断言结果保持一致。"""
         victim_doc = {
             "id": "doc-victim",
             "name": "secret.pdf",
@@ -203,6 +226,7 @@ class TestRerunAgentAuthorization:
         assert module._destructive_calls["index_delete"] == 0
 
     def test_missing_log_returns_same_message(self, monkeypatch):
+        """验证 `测试 missing log 返回 相同 message` 场景的行为与断言结果保持一致。"""
         module = _load_agent_api_for_rerun(
             monkeypatch,
             documents_info=[],
@@ -221,6 +245,7 @@ class TestRerunAgentAuthorization:
         assert missing["message"] == unauthorized["message"] == "Document not found."
 
     def test_authorized_rerun_proceeds(self, monkeypatch):
+        """验证 `测试 authorized rerun proceeds` 场景的行为与断言结果保持一致。"""
         victim_doc = {
             "id": "doc-owner",
             "name": "mine.pdf",

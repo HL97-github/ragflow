@@ -1,3 +1,17 @@
+"""
+模块说明：
+    封装聊天基准测试所需的会话创建、查询与流式调用逻辑。
+
+核心对象：
+    包含聊天异常、会话管理、模型解析和流式响应采样。
+
+阅读提示：
+    建议结合 `test/benchmark/cli.py` 或对应调用方一起阅读完整链路。
+
+注意事项：
+    这里只补充学习性中文注释，不改变任何基准测试行为或输出格式。
+"""
+
 import json
 import time
 from typing import Any, Dict, List, Optional
@@ -7,10 +21,12 @@ from .metrics import ChatSample
 
 
 class ChatError(RuntimeError):
+    """表示聊天基准流程中的错误。"""
     pass
 
 
 def delete_chat(client: HttpClient, chat_id: str) -> None:
+    """删除基准测试过程中创建的对话助手。"""
     payload = {"ids": [chat_id]}
     res = client.request_json("DELETE", "/chats", json_body=payload)
     if res.get("code") != 0:
@@ -23,6 +39,7 @@ def create_chat(
     dataset_ids: Optional[List[str]] = None,
     payload: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    """创建聊天基准要使用的对话助手。"""
     body = dict(payload or {})
     if "name" not in body:
         body["name"] = name
@@ -35,6 +52,7 @@ def create_chat(
 
 
 def get_chat(client: HttpClient, chat_id: str) -> Dict[str, Any]:
+    """查询指定对话助手的完整配置。"""
     res = client.request_json("GET", f"/chats/{chat_id}")
     if res.get("code") != 0:
         raise ChatError(f"Get chat failed: {res.get('message')}")
@@ -45,6 +63,7 @@ def get_chat(client: HttpClient, chat_id: str) -> Dict[str, Any]:
 
 
 def resolve_model(model: Optional[str], chat_data: Optional[Dict[str, Any]]) -> str:
+    """优先使用传入参数，否则从对话配置中解析模型标识。"""
     if model:
         return model
     if chat_data:
@@ -55,6 +74,7 @@ def resolve_model(model: Optional[str], chat_data: Optional[Dict[str, Any]]) -> 
 
 
 def _parse_stream_error(response) -> Optional[str]:
+    """在流式响应启动前检查接口是否已经返回错误载荷。"""
     content_type = response.headers.get("Content-Type", "")
     if "text/event-stream" in content_type:
         return None
@@ -74,6 +94,7 @@ def stream_chat_completion(
     messages: List[Dict[str, Any]],
     extra_body: Optional[Dict[str, Any]] = None,
 ) -> ChatSample:
+    """调用流式聊天接口并记录首包与总耗时。"""
     payload: Dict[str, Any] = {"model": model, "messages": messages, "stream": True}
     if extra_body:
         payload["extra_body"] = extra_body

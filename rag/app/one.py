@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  整文单块输出策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 from io import BytesIO
 import re
@@ -29,7 +53,13 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Pdf(PdfParser):
+    """
+    封装 one 模块中的 Pdf 解析与切分行为。
+    """
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None):
+        """
+        执行Pdf的核心处理流程。
+        """
         from timeit import default_timer as timer
 
         start = timer()
@@ -58,8 +88,7 @@ class Pdf(PdfParser):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Supported file formats are docx, pdf, excel, txt.
-    One file forms a chunk which maintains original text order.
+    按当前策略解析输入并产出分块结果。
     """
     parser_config = kwargs.get("parser_config", {"chunk_token_num": 512, "delimiter": "\n!?。；！？", "layout_recognize": "DeepDOC"})
     eng = lang.lower() == "english"  # is_english(cks)
@@ -171,6 +200,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], from_page=0, to_page=10, callback=dummy)

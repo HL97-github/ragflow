@@ -1,4 +1,24 @@
-"""High/Ultra: two-level loop — orchestrator assigns claims, agent researches, sufficiency checks."""
+"""
+================================================================================
+功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用与证据组织流程。
+  核心流程：主要流程围绕工作流计划、执行策略、工具注册与上下文汇总展开。
+  关键对象：关键对象通常包括 `agentic` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
 
 import asyncio
 import logging
@@ -22,19 +42,20 @@ CLAIM_RESEARCH_TIMEOUT_SECONDS = 180
 
 
 def _snip(text: str, limit: int = 160) -> str:
+    """截断``相关内容，服务当前模块的内部流程。"""
     text = (text or "").replace("\n", " ").strip()
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 async def agentic_research(state: dict, tools) -> dict:
-    """Two-level loop for high/ultra modes."""
+    """处理 `agentic_research` 的内部逻辑，围绕 agentic、research 完成当前步骤需要的转换或编排。"""
     question = state.get("question", "")
     claims_raw = state.get("claims", [])
     route = state.get("route", {})
     mode_label = route.thinking_mode if route else "high"
     mode = get_mode(mode_label)
 
-    # Resolve compilation map
+    # 说明：Resolve compilation map
     compilation_map = await _get_compilation_map(tools)
 
     claims = [ClaimTarget(**c) if isinstance(c, dict) else c for c in claims_raw]
@@ -45,11 +66,11 @@ async def agentic_research(state: dict, tools) -> dict:
         ctx.iteration = cycle
         _LOG.info("[agentic] cycle %d/%d, claims: %d unverified", cycle + 1, mode.max_orchestrator_cycles, sum(1 for c in ctx.claims if not c.is_verified))
 
-        # ── Step A: Research unverified claims (parallel if mode allows) ──
+        # 说明：── Step A: Research unverified claims (parallel if mode allows) ──
         unverified = [c for c in ctx.claims if not c.is_verified]
 
         if unverified:
-            # Process in batches of max_parallel_agents
+            # 说明：Process in batches of max_parallel_agents
             batch_size = mode.max_parallel_agents
             for i in range(0, len(unverified), batch_size):
                 batch = unverified[i : i + batch_size]
@@ -83,7 +104,7 @@ async def agentic_research(state: dict, tools) -> dict:
                         discovered_claims=result.get("discovered_claims", []),
                     )
 
-                    # Ultra: dynamic claim expansion
+                    # 说明：Ultra: dynamic claim expansion
                     if mode.allows_dynamic_claims and result.get("discovered_claims"):
                         for dc in result["discovered_claims"]:
                             if dc and dc not in [cc.description for cc in ctx.claims]:
@@ -95,7 +116,7 @@ async def agentic_research(state: dict, tools) -> dict:
                                 )
                                 _LOG.info("[agentic] discovered new claim: %s", dc)
 
-        # ── Step B: Sufficiency Check ──
+        # 说明：── Step B: Sufficiency Check ──
         all_chunks = {i: c for i, c in enumerate(tools.kbinfos.get("chunks", []))}
         agent_results_list = [c.agent_result for c in ctx.claims if c.agent_result]
         cross_results = [cross_check_claim(r, all_chunks) for r in agent_results_list]
@@ -120,7 +141,7 @@ async def agentic_research(state: dict, tools) -> dict:
             tools.kbinfos["chunks"] = []
             return {"verdict": verdict.__dict__, "abstain": True}
         if action == "REPLAN":
-            # Ultra: re-plan on low score
+            # 说明：Ultra: re-plan on low score
             from rag.advanced_rag.harness.planner import planner_node
 
             state["feedback"] = verdict.feedback
@@ -130,7 +151,7 @@ async def agentic_research(state: dict, tools) -> dict:
         if action == "FALLBACK_LLM":
             return _finalize(ctx, tools, partial=True, fallback=True)
 
-    # Max cycles reached
+    # 说明：Max cycles reached
     return _finalize(ctx, tools, partial=True)
 
 
@@ -142,6 +163,7 @@ async def _run_claim_research(
     mode,
     compilation_map: dict,
 ) -> dict:
+    """处理 `_run_claim_research` 的内部逻辑，围绕 run、声明、research 完成当前步骤需要的转换或编排。"""
     _LOG.info("[agentic] claim start id=%s desc=%s", claim.claim_id, _snip(claim.description))
     try:
         result = await asyncio.wait_for(
@@ -188,7 +210,7 @@ async def _run_claim_research(
 
 
 def _finalize(ctx: OrchestratorContext, tools, partial: bool = False, fallback: bool = False) -> dict:
-    """Merge agent results into kbinfos and return."""
+    """处理 `_finalize` 的内部逻辑，围绕 finalize 完成当前步骤需要的转换或编排。"""
     _merge_agent_results(ctx, tools)
     return {
         "verdict": ctx.verdict.__dict__ if ctx.verdict else None,
@@ -198,7 +220,7 @@ def _finalize(ctx: OrchestratorContext, tools, partial: bool = False, fallback: 
 
 
 def _merge_agent_results(ctx: OrchestratorContext, tools):
-    """Merge agent result reports into kbinfos as a pre_summary."""
+    """合并agent、results相关内容，服务当前模块的内部流程。"""
     combined = []
     seen_evidence = set()
 
@@ -210,7 +232,7 @@ def _merge_agent_results(ctx: OrchestratorContext, tools):
     if combined:
         tools.kbinfos["pre_summary"] = "\n\n".join(combined)
 
-    # Collect evidence chunks from agent results
+    # 说明：Collect evidence chunks from agent results
     for c in ctx.claims:
         if c.agent_result and c.agent_result.evidence_ids:
             for eid in c.agent_result.evidence_ids:
@@ -219,7 +241,7 @@ def _merge_agent_results(ctx: OrchestratorContext, tools):
 
 
 async def _get_compilation_map(tools) -> dict[str, set[str]]:
-    """Build compilation map from RAGTools - check which KBs have compilation artifacts."""
+    """获取compilation、映射相关信息，供当前流程继续使用。"""
     result = {}
     if not tools.kbs:
         return result

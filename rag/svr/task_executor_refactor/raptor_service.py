@@ -1,23 +1,39 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 
 """
-Raptor Service Module.
+================================================================================
+概述：
+================================================================================
 
-Provides [`RaptorService`](rag/svr/task_executor_refactor/raptor_service.py:48) for RAPTOR
-(Recursive Abstractive Processing for Tree-Organized Retrieval) summary generation.
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `raptor_service` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`_sum_tree_text_tokens`、`RaptorService`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 import copy
@@ -51,12 +67,18 @@ from rag.svr.task_executor_refactor.task_context import TaskContext
 
 
 def _sum_tree_text_tokens(tree) -> int:
-    """Count tokens across every ``title`` string in the RAPTOR tree.
-
-    Mirrors the legacy ``tk_count`` semantic (sum over summary texts)
-    so the orchestrator's downstream logging / billing keeps working
-    when the tree path replaces the per-summary rows. Walks the dict
-    iteratively to avoid recursion-limit issues on deep trees.
+    """
+    概述：
+        执行`_sum_tree_text_tokens`相关逻辑。
+    
+    参数：
+    - `tree`：参数 `tree`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if not isinstance(tree, dict):
         return 0
@@ -76,23 +98,38 @@ def _sum_tree_text_tokens(tree) -> int:
 
 
 class RaptorService:
-    """Service for RAPTOR summary generation.
-
-    This service handles:
-    - RAPTOR chunk method detection (checkpoint)
-    - RAPTOR summary generation per document or dataset-level
-    - Stale RAPTOR chunk cleanup
-    - Auto-disable rules for certain file types
+    """
+    概述：
+        封装类 `RaptorService` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     def __init__(
         self,
         ctx: TaskContext,
     ):
-        """Initialize RaptorService.
-
-        Args:
-            ctx: TaskContext containing task configuration and execution resources.
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        - `ctx`：执行上下文对象。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         self._task_context = ctx
 
@@ -105,17 +142,23 @@ class RaptorService:
         vector_size: int,
         doc_ids: List[str],
     ) -> Tuple[List[Dict], int, List[Tuple[str, Optional[str]]]]:
-        """Generate RAPTOR summaries for selected documents.
-
-        Args:
-            kb_parser_config: Knowledge base parser configuration.
-            chat_mdl: Chat model bundle for RAPTOR.
-            embd_mdl: Embedding model bundle for RAPTOR.
-            vector_size: Vector dimension size.
-            doc_ids: List of document IDs to process.
-
-        Returns:
-            Tuple of (chunks, token_count, cleanup_raptor_chunks).
+        """
+        概述：
+            执行`RaptorService.run_raptor_for_kb`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `kb_parser_config`：知识库级解析配置。
+        - `chat_mdl`：对话模型实例。
+        - `embd_mdl`：嵌入模型实例。
+        - `vector_size`：向量维度。
+        - `doc_ids`：`doc_ids` 对应的标识符列表。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         raptor_config = kb_parser_config.get("raptor", {})
         tree_builder = get_raptor_tree_builder(raptor_config)
@@ -127,10 +170,10 @@ class RaptorService:
         cleanup_raptor_chunks = []
         max_errors = int(os.environ.get("RAPTOR_MAX_ERRORS", 3))
 
-        # Collect document info
+        # 说明：收集文档 info。
         doc_info_by_id = self._collect_doc_info(doc_ids)
 
-        # Determine scope
+        # 说明：确定scope。
         if raptor_config.get("scope", "file") == "file":
             res, tk_count = await self._run_file_level_raptor(
                 raptor_config, tree_builder, clustering_method, chat_mdl, embd_mdl, vctr_nm, doc_ids, doc_info_by_id, max_errors, res, tk_count, cleanup_raptor_chunks
@@ -144,7 +187,20 @@ class RaptorService:
 
     @classmethod
     def _collect_doc_info(cls, doc_ids: List[str]) -> Dict[str, Dict]:
-        """Collect document info for all doc_ids."""
+        """
+        概述：
+            执行`RaptorService._collect_doc_info`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `doc_ids`：`doc_ids` 对应的标识符列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         doc_info_by_id = {}
         for doc_id in set(doc_ids):
             ok, source_doc = DocumentService.get_by_id(doc_id)
@@ -159,10 +215,34 @@ class RaptorService:
         return doc_info_by_id
 
     async def _run_file_level_raptor(self, raptor_config, tree_builder, clustering_method, chat_mdl, embd_mdl, vctr_nm, doc_ids, doc_info_by_id, max_errors, res, tk_count, cleanup_raptor_chunks):
-        """Run RAPTOR at file level (per document)."""
+        """
+        概述：
+            异步执行`RaptorService._run_file_level_raptor`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `raptor_config`：`raptor_config` 对应的配置对象。
+        - `tree_builder`：参数 `tree_builder`，含义以当前调用链约定为准。
+        - `clustering_method`：参数 `clustering_method`，含义以当前调用链约定为准。
+        - `chat_mdl`：对话模型实例。
+        - `embd_mdl`：嵌入模型实例。
+        - `vctr_nm`：参数 `vctr_nm`，含义以当前调用链约定为准。
+        - `doc_ids`：`doc_ids` 对应的标识符列表。
+        - `doc_info_by_id`：`doc_info_by_id` 对应的标识符。
+        - `max_errors`：参数 `max_errors`，含义以当前调用链约定为准。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `tk_count`：参数 `tk_count`，含义以当前调用链约定为准。
+        - `cleanup_raptor_chunks`：参数 `cleanup_raptor_chunks`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         fake_doc_id = GRAPH_RAPTOR_FAKE_DOC_ID
-        if self._task_context.write_interceptor:  # dry run mode
+        if self._task_context.write_interceptor:  # dry-run 模式。
             dataset_methods = set()
         else:
             dataset_methods = await self._get_raptor_chunk_methods(fake_doc_id, ctx.tenant_id, ctx.kb_id)
@@ -216,7 +296,31 @@ class RaptorService:
         return res, tk_count
 
     async def _run_dataset_level_raptor(self, raptor_config, tree_builder, clustering_method, chat_mdl, embd_mdl, vctr_nm, doc_ids, doc_info_by_id, max_errors, res, tk_count, cleanup_raptor_chunks):
-        """Run RAPTOR at dataset level (all documents combined)."""
+        """
+        概述：
+            异步执行`RaptorService._run_dataset_level_raptor`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `raptor_config`：`raptor_config` 对应的配置对象。
+        - `tree_builder`：参数 `tree_builder`，含义以当前调用链约定为准。
+        - `clustering_method`：参数 `clustering_method`，含义以当前调用链约定为准。
+        - `chat_mdl`：对话模型实例。
+        - `embd_mdl`：嵌入模型实例。
+        - `vctr_nm`：参数 `vctr_nm`，含义以当前调用链约定为准。
+        - `doc_ids`：`doc_ids` 对应的标识符列表。
+        - `doc_info_by_id`：`doc_info_by_id` 对应的标识符。
+        - `max_errors`：参数 `max_errors`，含义以当前调用链约定为准。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `tk_count`：参数 `tk_count`，含义以当前调用链约定为准。
+        - `cleanup_raptor_chunks`：参数 `cleanup_raptor_chunks`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         fake_doc_id = GRAPH_RAPTOR_FAKE_DOC_ID
         migrated_file_docs = 0
@@ -277,7 +381,22 @@ class RaptorService:
         return res, tk_count
 
     def _should_skip_raptor(self, doc_id: str, doc_info_by_id: Dict, raptor_config: Dict) -> bool:
-        """Check if RAPTOR should be skipped for a document."""
+        """
+        概述：
+            执行`RaptorService._should_skip_raptor`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `doc_id`：文档 ID。
+        - `doc_info_by_id`：`doc_info_by_id` 对应的标识符。
+        - `raptor_config`：`raptor_config` 对应的配置对象。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         doc_info = doc_info_by_id.get(doc_id, {})
         file_type = doc_info.get("type") or ctx.raw_task.get("type", "")
@@ -293,20 +412,28 @@ class RaptorService:
         return False
 
     def _load_doc_chunks(self, doc_id: str, vctr_nm: str) -> List[Tuple[str, np.ndarray, str]]:
-        """Load chunks for a single document.
-
-        Returns ``(content, vector, chunk_id)`` triples so downstream
-        RAPTOR can attach ``source_chunk_ids`` provenance onto every
-        summary it produces. ``chunk_id`` may be an empty string if the
-        retriever didn't surface one — defensive against legacy rows.
+        """
+        概述：
+            执行`RaptorService._load_doc_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `doc_id`：文档 ID。
+        - `vctr_nm`：参数 `vctr_nm`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
         chunks: List[Tuple[str, np.ndarray, str]] = []
         skipped_chunks = 0
 
-        # ``id`` is included so the source-chunk provenance survives
-        # through summarization; the retriever otherwise drops it when
-        # ``fields`` is provided.
+        # ``id`` is included so the source-分块 provenance survives。
+        # 说明：through summarization; the retriever otherwise drops it when。
+        # ``字段`` is provided.。
         fields = ["id", "content_with_weight", vctr_nm]
         for d in settings.retriever.chunk_list(doc_id, ctx.tenant_id, [str(ctx.kb_id)], fields=fields, sort_by_position=True):
             if vctr_nm not in d or d[vctr_nm] is None:
@@ -324,9 +451,22 @@ class RaptorService:
         return chunks
 
     def _load_all_doc_chunks(self, doc_ids: List[str], vctr_nm: str, skipped_doc_ids: Set[str]) -> List[Tuple[str, np.ndarray, str]]:
-        """Load chunks for all documents — returns provenance-carrying
-        ``(content, vector, chunk_id)`` triples. See ``_load_doc_chunks``
-        for the per-doc variant."""
+        """
+        概述：
+            执行`RaptorService._load_all_doc_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `doc_ids`：`doc_ids` 对应的标识符列表。
+        - `vctr_nm`：参数 `vctr_nm`，含义以当前调用链约定为准。
+        - `skipped_doc_ids`：`skipped_doc_ids` 对应的标识符列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         chunks: List[Tuple[str, np.ndarray, str]] = []
         skipped_chunks = 0
@@ -360,14 +500,28 @@ class RaptorService:
         doc_info_by_id: Dict,
         is_tree: bool = False,
     ) -> Tuple[List[Dict], int]:
-        """Run RAPTOR and generate summary chunks.
-
-        ``chunks`` is the provenance-carrying triple shape produced by
-        ``_load_doc_chunks`` / ``_load_all_doc_chunks``:
-        ``(content, vector, chunk_id)``. Each leaf is wrapped into the
-        ``(text, vec, [chunk_id])`` shape RAPTOR expects so every
-        summary it produces carries the order-preserving deduped union
-        of the leaf ids underneath it.
+        """
+        概述：
+            异步执行`RaptorService._generate_raptor`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunks`：分块列表。
+        - `doc_id`：文档 ID。
+        - `raptor_config`：`raptor_config` 对应的配置对象。
+        - `chat_mdl`：对话模型实例。
+        - `embd_mdl`：嵌入模型实例。
+        - `tree_builder`：参数 `tree_builder`，含义以当前调用链约定为准。
+        - `clustering_method`：参数 `clustering_method`，含义以当前调用链约定为准。
+        - `max_errors`：参数 `max_errors`，含义以当前调用链约定为准。
+        - `doc_info_by_id`：`doc_info_by_id` 对应的标识符。
+        - `is_tree`：布尔开关 `is_tree`。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
         from rag.advanced_rag.knowlege_compile.raptor import RecursiveAbstractiveProcessing4TreeOrganizedRetrieval as Raptor
@@ -390,20 +544,20 @@ class RaptorService:
             psi_bucket_size=raptor_ext_config.get("psi_bucket_size", 1024),
         )
 
-        # Seed each leaf with its own id as the start of its
-        # ``source_chunk_ids`` provenance trail. The id may be empty
-        # for malformed retriever rows; ``Raptor.__call__`` filters
-        # those out of the union on the inbound normalize step.
+        # 说明：以种子方式初始化each leaf with its 自身 id as the start of its。
+        # ``source_分块_ids`` provenance trail. The id may be 空。
+        # for malformed retriever rows; ``Raptor.__call__`` 过滤器。
+        # 说明：those out of the union on the inbound normalize step.。
         raptor_input = [(content, vctr, [chunk_id] if chunk_id else []) for content, vctr, chunk_id in chunks]
 
         effective_doc_name = ctx.name if doc_id == GRAPH_RAPTOR_FAKE_DOC_ID else doc_info_by_id.get(doc_id, {}).get("name") or ctx.name
 
-        # Default path: ask RAPTOR for a single hierarchical tree dict
-        # and persist it as ONE non-searchable ES row. PSI's
-        # hyperedge-driven summarization can't form a strict
-        # parent-of relation, so __call__(is_tree=True) raises
-        # NotImplementedError there — catch and fall through to the
-        # legacy per-summary materialization below for that case.
+        # 说明：默认 path: ask RAPTOR for a 单个 hierarchical tree 字典。
+        # 说明：and persist it as ONE non-searchable ES row. PSI's。
+        # 说明：hyperedge-driven summarization can't form a strict。
+        # 说明：这里补充实现背景、兼容性约束或调用约定。
+        # 说明：NotImplementedError there — catch and fall through to the。
+        # 说明：legacy per-摘要 materialization below for that case.。
         original_length = len(chunks)
         try:
             processed_chunks, layers = await raptor(
@@ -440,7 +594,7 @@ class RaptorService:
             doc[PAGERANK_FLD] = int(ctx.pagerank)
 
         if not is_tree:
-            # Build index→layer mapping
+            # 说明：构建索引→layer mapping。
             chunk_layer = {}
             for layer_idx, (layer_start, layer_end) in enumerate(layers):
                 if layer_idx == 0:
@@ -486,12 +640,25 @@ class RaptorService:
         clustering_method: str,
         max_errors: int,
     ) -> Optional[Dict]:
-        """Build a RAPTOR tree dict for one document — no ES IO.
-
-        Used by the ``tree``-kind compilation template, which wraps the
-        returned tree into a per-template structure-graph row. Returns
-        None when the input has no chunks, the PSI builder is selected
-        (which can't form a strict tree), or RAPTOR itself fails.
+        """
+        概述：
+            构建`RaptorService.build_doc_tree`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunks`：分块列表。
+        - `raptor_config`：`raptor_config` 对应的配置对象。
+        - `chat_mdl`：对话模型实例。
+        - `embd_mdl`：嵌入模型实例。
+        - `tree_builder`：参数 `tree_builder`，含义以当前调用链约定为准。
+        - `clustering_method`：参数 `clustering_method`，含义以当前调用链约定为准。
+        - `max_errors`：参数 `max_errors`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         if not chunks:
             return None
@@ -522,8 +689,8 @@ class RaptorService:
                 is_tree=True,
             )
         except NotImplementedError:
-            # PSI builder — not supported in tree mode; surface as None
-            # so the compilation-template path can skip the doc cleanly.
+            # 说明：PSI builder — not supported in tree mode; surface as None。
+            # 说明：so the compilation-template path can 跳过 the 文档 cleanly.。
             logging.warning(
                 "build_doc_tree: PSI builder doesn't support is_tree; skipping",
             )
@@ -540,13 +707,25 @@ class RaptorService:
         tree_builder,
         vctr_nm,
     ) -> Tuple[List[Dict], int]:
-        """Legacy per-summary materialization, kept only for PSI builds.
-
-        PSI's hyperedge summaries don't map to a strict tree, so the
-        ``is_tree=True`` default in ``_generate_raptor`` raises and
-        falls through here. Same shape this function produced before
-        the tree migration — one ES row per appended summary, marked
-        ``raptor_kwd="raptor"``.
+        """
+        概述：
+            异步执行`RaptorService._generate_raptor_legacy_rows`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `raptor`：参数 `raptor`，含义以当前调用链约定为准。
+        - `raptor_input`：参数 `raptor_input`，含义以当前调用链约定为准。
+        - `raptor_config`：`raptor_config` 对应的配置对象。
+        - `doc_id`：文档 ID。
+        - `effective_doc_name`：参数 `effective_doc_name`，含义以当前调用链约定为准。
+        - `tree_builder`：参数 `tree_builder`，含义以当前调用链约定为准。
+        - `vctr_nm`：参数 `vctr_nm`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
         original_length = len(raptor_input)
@@ -601,25 +780,71 @@ class RaptorService:
 
     @classmethod
     def _schedule_raptor_cleanup(cls, doc_id: str, keep_method: Optional[str], cleanup_list: List):
-        """Queue stale RAPTOR summaries for deletion."""
+        """
+        概述：
+            执行`RaptorService._schedule_raptor_cleanup`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `doc_id`：文档 ID。
+        - `keep_method`：参数 `keep_method`，含义以当前调用链约定为准。
+        - `cleanup_list`：参数 `cleanup_list`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         cleanup_plan = (doc_id, keep_method)
         if cleanup_plan not in cleanup_list:
             cleanup_list.append(cleanup_plan)
 
     @classmethod
     async def _get_raptor_chunk_methods(cls, doc_id: str, tenant_id: str, kb_id: str) -> Set[str]:
-        """Get RAPTOR chunk methods for a document."""
+        """
+        概述：
+            异步执行`RaptorService._get_raptor_chunk_methods`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `doc_id`：文档 ID。
+        - `tenant_id`：租户 ID。
+        - `kb_id`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         from common.doc_store.doc_store_base import OrderByExpr
 
         async def search_fields(fields: list, condition: dict, order_by=None):
+            """
+            概述：
+                检索`RaptorService.search_fields`相关逻辑。
+            
+            参数：
+            - `fields`：参数 `fields`，含义以当前调用链约定为准。
+            - `condition`：查询或筛选条件。
+            - `order_by`：排序表达式。
+            
+            返回：
+                返回与原实现一致的处理结果。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             res = await thread_pool_exec(settings.docStoreConn.search, fields, [], condition, [], order_by or OrderByExpr(), 0, 10000, search.index_name(tenant_id), [kb_id])
             return settings.docStoreConn.get_fields(res, fields)
 
         try:
-            # Accept both ``raptor`` (legacy per-summary rows, PSI
-            # builder still produces these) and ``raptor_tree`` (new
-            # single-row tree blob) so existing-method detection stays
-            # accurate across the migration.
+            # 同时接受``raptor`` (legacy per-摘要 rows, PSI。
+            # 说明：这里补充 RAPTOR 层级、聚类流程或旧数据兼容约束。
+            # 说明：这里补充实现背景、兼容性约束或调用约定。
+            # 说明：accurate across the migration.。
             primary = await search_fields(
                 ["raptor_kwd", "extra"],
                 {"doc_id": doc_id, "raptor_kwd": ["raptor", "raptor_tree"]},
@@ -640,28 +865,23 @@ class RaptorService:
 
     @staticmethod
     def _build_raptor_graph(rows: List[Dict]) -> Dict:
-        """Project loaded RAPTOR summary rows onto the canvas graph shape.
-
-        Each row contributes one entity::
-
-            {
-              "id":          xxh128(content)           # 32-char hex
-              "name":        first 16 whitespace tokens
-              "description": content_with_weight
-              "source_chunk_ids": row.source_chunk_ids
-            }
-
-        Relations: full bipartite layer-by-layer fan-out — every node at
-        layer K gets an edge to every node at layer K-1 (because we only
-        loaded ``content_with_weight`` + ``raptor_layer_int`` we don't
-        have the specific parent linkage). Self-edges and dangling
-        targets are dropped (the latter only matters if the layer-int
-        values are non-contiguous).
         """
-        # Build entities. Dedup by id so two identical-content summaries
-        # collapse to one node — the canvas can't render multiple nodes
-        # at the same id anyway, and identical content is a defensible
-        # collapse.
+        概述：
+            执行`RaptorService._build_raptor_graph`相关逻辑。
+        
+        参数：
+        - `rows`：数据行集合。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+        # 说明：构建entities. Dedup by id so two identical-content 摘要。
+        # 说明：collapse to one node — the canvas can't render 多个 nodes。
+        # 说明：at the same id anyway, and identical 内容 is a defensible。
+        # 说明：collapse.。
         by_id: Dict[str, Dict] = {}
         by_layer: Dict[int, List[str]] = {}
 
@@ -674,15 +894,15 @@ class RaptorService:
             except (TypeError, ValueError):
                 layer = 0
             if layer <= 0:
-                # Layer 0 would be the original leaf chunks; RAPTOR
-                # summaries start at layer 1. Anything claiming layer 0
-                # here is malformed; skip.
+                # 说明：Layer 0 would be the original leaf 分块; RAPTOR。
+                # 说明：摘要 start at layer 1. Anything claiming layer 0。
+                # 说明：here is malformed; skip.。
                 continue
 
             name = " ".join(content.split()[:16])
             nid = xxhash.xxh128(
                 content.encode("utf-8", "surrogatepass"),
-            ).hexdigest()  # 32-char hex
+            ).hexdigest()  # 说明：32-char hex。
             if nid in by_id:
                 continue
             source_chunk_ids = row.get("source_chunk_ids") or []
@@ -696,7 +916,7 @@ class RaptorService:
             }
             by_layer.setdefault(layer, []).append(nid)
 
-        # Layered fan-out from parent (higher layer) → child (lower layer).
+        # 说明：这里补充 RAPTOR 层级、聚类流程或旧数据兼容约束。
         relations: List[Dict] = []
         layers_sorted = sorted(by_layer.keys())
         for layer in layers_sorted:
@@ -712,23 +932,19 @@ class RaptorService:
         return {"entities": list(by_id.values()), "relations": relations}
 
     async def _persist_raptor_graph_to_es(self, doc_id: str) -> None:
-        """Load the just-inserted RAPTOR summaries for ``doc_id`` and
-        persist a single graph row that the dataset structure-graph
-        endpoint can surface as a tree.
-
-        Loads only ``content_with_weight`` + ``raptor_layer_int`` +
-        ``source_chunk_ids`` (per
-        the smallest-payload contract) and writes one row with::
-
-            compile_kwd:                  "raptor_graph"
-            compilation_template_kind_kwd:"raptor"
-            doc_id:                       <doc_id>
-
-        The row id is deterministic per ``(kb_id, doc_id)`` so re-runs
-        delete-and-replace cleanly through the same primary key.
-        ``knowledge_graph_kwd`` is intentionally NOT set — that field
-        belongs to the KG feature; this row is identified via
-        ``compile_kwd`` so the two paths stay semantically distinct.
+        """
+        概述：
+            异步执行`RaptorService._persist_raptor_graph_to_es`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `doc_id`：文档 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         from common.doc_store.doc_store_base import OrderByExpr
 

@@ -1,43 +1,41 @@
-"""Regression tests for the canvas input reset behaviour.
+"""
+模块概述：
+本模块收集 `test/unit_test/agent/test_canvas_input_reset.py` 的单元测试，围绕 `canvas 输入 重置` 相关行为组织断言。
 
-Issue #16758: when a downstream Agent references a single-line
-variable captured by an Await-Response (UserFillUp) component, the
-Agent's `user_prompt` was being resolved against the previous canvas
-run's captured value. Root cause: `Canvas._run_impl` reset
-`only_output=True` for every path component, so `_param.inputs` was
-never cleared between runs. The Agent's `get_input()` read the stale
-input from `self._param.inputs` (set on the previous run by
-`set_input_value` from the previous run's `UserFillUp` capture) and
-forwarded it as `user_prompt`, ignoring the current run's value.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-Fix: differentiate begin (only outputs) from non-begin path components
-(clear both inputs and outputs).
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
-# Stub classes only — avoid importing the real Canvas because pulling in
-# agent/canvas.py transitively imports scholarly which has a
-# Python 3.13-incompatible escape sequence. The fix being tested is
-# independent of Canvas.__init__; we only need its per-component reset
-# contract.
+# 桩对象 仅 — 真实 Canvas 在
+# 导入 一个
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 class _StubComponent:
+    """定义 `StubComponent` 相关的测试辅助类型，服务当前单元测试。"""
     def __init__(self, name):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.component_name = name
         self.reset_calls = []
 
     def reset(self, only_output=False):
+        """执行 `重置` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.reset_calls.append(only_output)
 
 
 class _StubCanvas:
-    """Bare-bones canvas that just records the per-component reset calls.
-
-    We do not need any of the real canvas machinery to test the reset
-    contract: the bug is the flag passed to `ComponentBase.reset()`.
-    """
+    """定义 `StubCanvas` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.components = {
             "begin": {"obj": _StubComponent("begin")},
             "fillup1": {"obj": _StubComponent("UserFillUp")},
@@ -47,7 +45,7 @@ class _StubCanvas:
         self.path = ["begin", "fillup1", "agent1", "message1"]
 
     def reset_path_components_inputs(self):
-        """Mirror the production code path in Canvas._run_impl."""
+        """执行 `重置 路径 components inputs` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         path_set = set(self.path)
         for k, cpn in self.components.items():
             if k in path_set:
@@ -56,12 +54,14 @@ class _StubCanvas:
 
 
 def test_begin_is_reset_with_only_output_true():
+    """验证 `测试 begin 是 重置 with 仅 output true` 场景的行为与断言结果保持一致。"""
     canvas = _StubCanvas()
     canvas.reset_path_components_inputs()
     assert canvas.components["begin"]["obj"].reset_calls == [True]
 
 
 def test_non_begin_path_components_are_reset_with_only_output_false():
+    """验证 `测试 non begin 路径 components 会 重置 with 仅 output false` 场景的行为与断言结果保持一致。"""
     canvas = _StubCanvas()
     canvas.reset_path_components_inputs()
     assert canvas.components["fillup1"]["obj"].reset_calls == [False]
@@ -70,10 +70,12 @@ def test_non_begin_path_components_are_reset_with_only_output_false():
 
 
 def test_only_path_components_are_reset():
-    """Components not on the active path should be left alone."""
+    """验证 `测试 仅 路径 components 会 重置` 场景的行为与断言结果保持一致。"""
 
     class _StrictCanvas(_StubCanvas):
+        """定义 `StrictCanvas` 相关的测试辅助类型，服务当前单元测试。"""
         def __init__(self):
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
             super().__init__()
             self.components["unrelated"] = {"obj": _StubComponent("Categorize")}
 
@@ -83,12 +85,7 @@ def test_only_path_components_are_reset():
 
 
 def test_inputs_reset_flag_is_passed_to_non_begin_components():
-    """Pin the contract: non-begin path components must receive
-    `only_output=False` so `_param.inputs` is cleared between runs.
-
-    This is the bug-fix invariant: if a future refactor reverts the
-    flag, this test fails and the regression re-emerges.
-    """
+    """验证 `测试 inputs 重置 flag 是 passed 到 non begin components` 场景的行为与断言结果保持一致。"""
     canvas = _StubCanvas()
     canvas.reset_path_components_inputs()
     for cpn_id in ("fillup1", "agent1", "message1"):

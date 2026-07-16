@@ -23,18 +23,18 @@ Peewee ORM 数据模型与数据库连接（api/db/db_models.py）
   定义 RAGFlow 所有 MySQL/PostgreSQL 表结构（User、Document、Dialog 等）、
   自定义字段类型、连接池、建表与 schema 迁移逻辑。是整个后端的「数据字典」。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/ 核心；所有 Service 通过 model 类读写数据库。
 
-【主要被谁调用？】
-  - api/db/services/*.py（业务 CRUD）
-  - api/ragflow_server.py（init_database_tables）
-  - rag/svr/task_executor.py（任务处理读写字段）
-
-【阅读建议】
+【几个初学者需要知道的概念】
   1. 先看 DataBaseModel、DB 全局连接
   2. 按需查具体表，如 Document、Knowledgebase
   3. 文件末尾 migrate_db 是版本升级时的 ALTER TABLE
+
+【谁调用它？】
+  - api/db/services/*.py（业务 CRUD）
+  - api/ragflow_server.py（init_database_tables）
+  - rag/svr/task_executor.py（任务处理读写字段）
 ================================================================================
 """
 # ----- 标准库与第三方 ORM（Peewee）导入 -----
@@ -102,16 +102,19 @@ class JSONField(LongTextField):
     default_value = {}
 
     def __init__(self, object_hook=None, object_pairs_hook=None, **kwargs):
+        """初始化实例。"""
         self._object_hook = object_hook
         self._object_pairs_hook = object_pairs_hook
         super().__init__(**kwargs)
 
     def db_value(self, value):
+        """处理数据库value。"""
         if value is None:
             value = self.default_value
         return json_dumps(value)
 
     def python_value(self, value):
+        """处理pythonvalue。"""
         if not value:
             return self.default_value
         return json_loads(value, object_hook=self._object_hook, object_pairs_hook=self._object_pairs_hook)
@@ -123,12 +126,14 @@ class ListField(JSONField):
 
 class SerializedField(LongTextField):
     def __init__(self, serialized_type=SerializedType.PICKLE, object_hook=None, object_pairs_hook=None, **kwargs):
+        """初始化实例。"""
         self._serialized_type = serialized_type
         self._object_hook = object_hook
         self._object_pairs_hook = object_pairs_hook
         super().__init__(**kwargs)
 
     def db_value(self, value):
+        """处理数据库value。"""
         if self._serialized_type == SerializedType.PICKLE:
             return serialize_b64(value, to_str=True)
         elif self._serialized_type == SerializedType.JSON:
@@ -139,6 +144,7 @@ class SerializedField(LongTextField):
             raise ValueError(f"the serialized type {self._serialized_type} is not supported")
 
     def python_value(self, value):
+        """处理pythonvalue。"""
         if self._serialized_type == SerializedType.PICKLE:
             return deserialize_b64(value)
         elif self._serialized_type == SerializedType.JSON:
@@ -150,6 +156,7 @@ class SerializedField(LongTextField):
 
 
 def is_continuous_field(cls: typing.Type) -> bool:
+    """判断是否满足continuousfield。"""
     if cls in CONTINUOUS_FIELD_TYPE:
         return True
     for p in cls.__bases__:
@@ -163,14 +170,20 @@ def is_continuous_field(cls: typing.Type) -> bool:
 
 
 def auto_date_timestamp_field():
+
+    """处理autodatetimestampfield。"""
     return {f"{f}_time" for f in AUTO_DATE_TIMESTAMP_FIELD_PREFIX}
 
 
 def auto_date_timestamp_db_field():
+
+    """处理autodatetimestamp数据库field。"""
     return {f"f_{f}_time" for f in AUTO_DATE_TIMESTAMP_FIELD_PREFIX}
 
 
 def remove_field_name_prefix(field_name):
+
+    """移除field名称prefix。"""
     return field_name[2:] if field_name.startswith("f_") else field_name
 
 
@@ -183,12 +196,17 @@ class BaseModel(Model):
 
     def to_json(self):
         # 该函数已废弃
+
+        """转换为JSON。"""
         return self.to_dict()
 
     def to_dict(self):
+
+        """转换为dict。"""
         return self.__dict__["__data__"]
 
     def to_human_model_dict(self, only_primary_with: list = None):
+        """转换为human模型dict。"""
         model_dict = self.__dict__["__data__"]
 
         if not only_primary_with:
@@ -203,18 +221,25 @@ class BaseModel(Model):
 
     @property
     def meta(self) -> Metadata:
+
+        """处理meta。"""
         return self._meta
 
     @classmethod
     def get_primary_keys_name(cls):
+
+        """获取primary密钥列表名称。"""
         return cls._meta.primary_key.field_names if isinstance(cls._meta.primary_key, CompositeKey) else [cls._meta.primary_key.name]
 
     @classmethod
     def getter_by(cls, attr):
+
+        """处理getterby。"""
         return operator.attrgetter(attr)(cls)
 
     @classmethod
     def query(cls, reverse=None, order_by=None, **kwargs):
+        """查询相关数据。"""
         filters = []
         for f_n, f_v in kwargs.items():
             attr_name = "%s" % f_n
@@ -255,6 +280,7 @@ class BaseModel(Model):
 
     @classmethod
     def insert(cls, __data=None, **insert):
+        """处理insert。"""
         if isinstance(__data, dict) and __data:
             __data[cls._meta.combined["create_time"]] = current_timestamp()
         if insert:
@@ -265,6 +291,7 @@ class BaseModel(Model):
     # update 和 insert 都会调用该方法
     @classmethod
     def _normalize_data(cls, data, kwargs):
+        """规范化data。"""
         normalized = super()._normalize_data(data, kwargs)
         if not normalized:
             return {}
@@ -280,16 +307,20 @@ class BaseModel(Model):
 
 class JsonSerializedField(SerializedField):
     def __init__(self, object_hook=utils.from_dict_hook, object_pairs_hook=None, **kwargs):
+
+        """初始化实例。"""
         super(JsonSerializedField, self).__init__(serialized_type=SerializedType.JSON, object_hook=object_hook, object_pairs_hook=object_pairs_hook, **kwargs)
 
 
 class RetryingPooledMySQLDatabase(PooledMySQLDatabase):
     def __init__(self, *args, **kwargs):
+        """初始化实例。"""
         self.max_retries = kwargs.pop("max_retries", 5)
         self.retry_delay = kwargs.pop("retry_delay", 1)
         super().__init__(*args, **kwargs)
 
     def execute_sql(self, sql, params=None, commit=True):
+        """处理executesql。"""
         for attempt in range(self.max_retries + 1):
             try:
                 return super().execute_sql(sql, params, commit)
@@ -310,6 +341,7 @@ class RetryingPooledMySQLDatabase(PooledMySQLDatabase):
     def _handle_connection_loss(self):
         # self.close_all()
         # self.connect()
+        """处理handleconnectionloss。"""
         try:
             self.close()
         except Exception:
@@ -326,6 +358,7 @@ class RetryingPooledMySQLDatabase(PooledMySQLDatabase):
                 raise
 
     def begin(self):
+        """处理begin。"""
         for attempt in range(self.max_retries + 1):
             try:
                 return super().begin()
@@ -346,11 +379,13 @@ class RetryingPooledMySQLDatabase(PooledMySQLDatabase):
 
 class RetryingPooledPostgresqlDatabase(PooledPostgresqlDatabase):
     def __init__(self, *args, **kwargs):
+        """初始化实例。"""
         self.max_retries = kwargs.pop("max_retries", 5)
         self.retry_delay = kwargs.pop("retry_delay", 1)
         super().__init__(*args, **kwargs)
 
     def execute_sql(self, sql, params=None, commit=True):
+        """处理executesql。"""
         for attempt in range(self.max_retries + 1):
             try:
                 return super().execute_sql(sql, params, commit)
@@ -376,6 +411,7 @@ class RetryingPooledPostgresqlDatabase(PooledPostgresqlDatabase):
         return None
 
     def _handle_connection_loss(self):
+        """处理handleconnectionloss。"""
         try:
             self.close()
         except Exception:
@@ -392,6 +428,7 @@ class RetryingPooledPostgresqlDatabase(PooledPostgresqlDatabase):
                 raise
 
     def begin(self):
+        """处理begin。"""
         for attempt in range(self.max_retries + 1):
             try:
                 return super().begin()
@@ -417,11 +454,13 @@ class RetryingPooledOceanBaseDatabase(PooledMySQLDatabase):
     """
 
     def __init__(self, *args, **kwargs):
+        """初始化实例。"""
         self.max_retries = kwargs.pop("max_retries", 5)
         self.retry_delay = kwargs.pop("retry_delay", 1)
         super().__init__(*args, **kwargs)
 
     def execute_sql(self, sql, params=None, commit=True):
+        """处理executesql。"""
         for attempt in range(self.max_retries + 1):
             try:
                 return super().execute_sql(sql, params, commit)
@@ -448,6 +487,7 @@ class RetryingPooledOceanBaseDatabase(PooledMySQLDatabase):
         return None
 
     def _handle_connection_loss(self):
+        """处理handleconnectionloss。"""
         try:
             self.close()
         except Exception:
@@ -464,6 +504,7 @@ class RetryingPooledOceanBaseDatabase(PooledMySQLDatabase):
                 raise
 
     def begin(self):
+        """处理begin。"""
         for attempt in range(self.max_retries + 1):
             try:
                 return super().begin()
@@ -497,6 +538,7 @@ class DatabaseMigrator(Enum):
 @singleton
 class BaseDataBase:
     def __init__(self):
+        """初始化实例。"""
         database_config = settings.DATABASE.copy()
         db_name = database_config.pop("name")
 
@@ -511,19 +553,13 @@ class BaseDataBase:
 
 
 def with_retry(max_retries=3, retry_delay=1.0):
-    """Decorator: Add retry mechanism to database operations
-
-    Args:
-        max_retries (int): maximum number of retries
-        retry_delay (float): initial retry delay (seconds), will increase exponentially
-
-    Returns:
-        decorated function
-    """
+    """处理withretry。"""
 
     def decorator(func):
+        """构造装饰器函数。"""
         @wraps(func)
         def wrapper(*args, **kwargs):
+            """执行包装后的函数调用。"""
             last_exception = None
             for retry in range(max_retries):
                 try:
@@ -553,6 +589,7 @@ def with_retry(max_retries=3, retry_delay=1.0):
 
 class PostgresDatabaseLock:
     def __init__(self, lock_name, timeout=10, db=None):
+        """初始化实例。"""
         self.lock_name = lock_name
         self.lock_id = int(hashlib.md5(lock_name.encode()).hexdigest(), 16) % (2**31 - 1)
         self.timeout = int(timeout)
@@ -560,6 +597,7 @@ class PostgresDatabaseLock:
 
     @with_retry(max_retries=3, retry_delay=1.0)
     def lock(self):
+        """处理lock。"""
         cursor = self.db.execute_sql("SELECT pg_try_advisory_lock(%s)", (self.lock_id,))
         ret = cursor.fetchone()
         if ret[0] == 0:
@@ -571,6 +609,7 @@ class PostgresDatabaseLock:
 
     @with_retry(max_retries=3, retry_delay=1.0)
     def unlock(self):
+        """处理unlock。"""
         cursor = self.db.execute_sql("SELECT pg_advisory_unlock(%s)", (self.lock_id,))
         ret = cursor.fetchone()
         if ret[0] == 0:
@@ -581,17 +620,21 @@ class PostgresDatabaseLock:
             raise Exception(f"postgres lock {self.lock_name} does not exist")
 
     def __enter__(self):
+        """进入上下文并返回资源。"""
         if isinstance(self.db, PooledPostgresqlDatabase):
             self.lock()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        """退出上下文并清理资源。"""
         if isinstance(self.db, PooledPostgresqlDatabase):
             self.unlock()
 
     def __call__(self, func):
+        """执行对象的调用逻辑。"""
         @wraps(func)
         def magic(*args, **kwargs):
+            """处理magic。"""
             with self:
                 return func(*args, **kwargs)
 
@@ -600,6 +643,7 @@ class PostgresDatabaseLock:
 
 class MysqlDatabaseLock:
     def __init__(self, lock_name, timeout=10, db=None):
+        """初始化实例。"""
         self.lock_name = lock_name
         self.timeout = int(timeout)
         self.db = db if db else DB
@@ -607,6 +651,7 @@ class MysqlDatabaseLock:
     @with_retry(max_retries=3, retry_delay=1.0)
     def lock(self):
         # SQL 参数只支持 `%s` 形式的占位符
+        """处理lock。"""
         cursor = self.db.execute_sql("SELECT GET_LOCK(%s, %s)", (self.lock_name, self.timeout))
         ret = cursor.fetchone()
         if ret[0] == 0:
@@ -618,6 +663,7 @@ class MysqlDatabaseLock:
 
     @with_retry(max_retries=3, retry_delay=1.0)
     def unlock(self):
+        """处理unlock。"""
         cursor = self.db.execute_sql("SELECT RELEASE_LOCK(%s)", (self.lock_name,))
         ret = cursor.fetchone()
         if ret[0] == 0:
@@ -628,17 +674,21 @@ class MysqlDatabaseLock:
             raise Exception(f"mysql lock {self.lock_name} does not exist")
 
     def __enter__(self):
+        """进入上下文并返回资源。"""
         if isinstance(self.db, PooledMySQLDatabase):
             self.lock()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        """退出上下文并清理资源。"""
         if isinstance(self.db, PooledMySQLDatabase):
             self.unlock()
 
     def __call__(self, func):
+        """执行对象的调用逻辑。"""
         @wraps(func)
         def magic(*args, **kwargs):
+            """处理magic。"""
             with self:
                 return func(*args, **kwargs)
 
@@ -657,6 +707,7 @@ DB.lock = DatabaseLock[settings.DATABASE_TYPE.upper()].value
 
 
 def close_connection():
+    """关闭connection。"""
     try:
         if DB:
             DB.close_stale(age=30)
@@ -699,6 +750,7 @@ def init_database_tables(alter_fields=[]):
 
 
 def fill_db_model_object(model_object, human_model_dict):
+    """处理fill数据库模型object。"""
     for k, v in human_model_dict.items():
         attr_name = "%s" % k
         if hasattr(model_object.__class__, attr_name):
@@ -728,18 +780,17 @@ class User(DataBaseModel, AuthUser):
     is_superuser = BooleanField(null=True, help_text="is root", default=False, index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.email
 
     def get_id(self):
+        """获取id。"""
         jwt = Serializer(secret_key=settings.get_secret_key())
         return jwt.dumps(str(self.access_token))
 
     def to_safe_dict(self, *, for_self: bool = False):
-        """Return a dict with sensitive fields stripped for API responses.
-
-        Email is treated as sensitive in generic serialization. Pass for_self=True
-        when returning the authenticated user's own record (login, profile, etc.).
-        """
+        """转换为safedict。"""
         result = {k: v for k, v in self.to_dict().items() if k not in self.SENSITIVE_FIELDS}
         if for_self:
             result["email"] = self.email
@@ -809,6 +860,8 @@ class LLMFactories(DataBaseModel):
     status = CharField(max_length=1, null=True, help_text="is it validate(0: wasted, 1: validate)", default="1", index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.name
 
     class Meta:
@@ -827,6 +880,8 @@ class LLM(DataBaseModel):
     status = CharField(max_length=1, null=True, help_text="is it validate(0: wasted, 1: validate)", default="1", index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.llm_name
 
     class Meta:
@@ -846,6 +901,8 @@ class TenantLLM(DataBaseModel):
     status = CharField(max_length=1, null=False, help_text="is it validate(0: wasted, 1: validate)", default="1", index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.llm_name
 
     class Meta:
@@ -860,6 +917,8 @@ class TenantLangfuse(DataBaseModel):
     host = CharField(max_length=128, null=False, help_text="HOST")
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return "Langfuse host" + self.host
 
     class Meta:
@@ -902,6 +961,8 @@ class Knowledgebase(DataBaseModel):
     status = CharField(max_length=1, null=True, help_text="is it validate(0: wasted, 1: validate)", default="1", index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.name
 
     class Meta:
@@ -1243,6 +1304,8 @@ class Search(DataBaseModel):
     status = CharField(max_length=1, null=True, help_text="is it validate(0: wasted, 1: validate)", default="1", index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.name
 
     class Meta:
@@ -1289,6 +1352,8 @@ class Connector(DataBaseModel):
     status = CharField(max_length=16, null=True, help_text="schedule", default="schedule", index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.name
 
     class Meta:
@@ -1315,6 +1380,8 @@ class ChatChannel(DataBaseModel):
     status = IntegerField(default=1, index=True)
 
     def __str__(self):
+
+        """返回对象的字符串表示。"""
         return self.name
 
     class Meta:
@@ -1325,6 +1392,7 @@ class DateTimeTzField(CharField):
     field_type = "VARCHAR"
 
     def db_value(self, value: datetime | None) -> str | None:
+        """处理数据库value。"""
         if value is not None:
             if value.tzinfo is not None:
                 return value.isoformat()
@@ -1333,6 +1401,7 @@ class DateTimeTzField(CharField):
         return value
 
     def python_value(self, value: str | None) -> datetime | None:
+        """处理pythonvalue。"""
         if value is not None:
             dt = datetime.fromisoformat(value)
             if dt.tzinfo is None:
@@ -1456,6 +1525,7 @@ class TenantModelGroupMapping(DataBaseModel):
 
 
 def alter_db_add_column(migrator, table_name, column_name, column_type):
+    """处理alter数据库addcolumn。"""
     try:
         migrate(migrator.add_column(table_name, column_name, column_type))
     except OperationalError as ex:
@@ -1473,6 +1543,7 @@ def alter_db_add_column(migrator, table_name, column_name, column_type):
 
 
 def alter_db_column_type(migrator, table_name, column_name, new_column_type):
+    """处理alter数据库columntype。"""
     try:
         migrate(migrator.alter_column_type(table_name, column_name, new_column_type))
     except Exception as ex:
@@ -1481,6 +1552,7 @@ def alter_db_column_type(migrator, table_name, column_name, new_column_type):
 
 
 def alter_db_rename_column(migrator, table_name, old_column_name, new_column_name):
+    """处理alter数据库renamecolumn。"""
     try:
         migrate(migrator.rename_column(table_name, old_column_name, new_column_name))
     except Exception:
@@ -1490,7 +1562,7 @@ def alter_db_rename_column(migrator, table_name, old_column_name, new_column_nam
 
 
 def ensure_model_indexes(migrator):
-    """Create indexes declared by the Peewee models when they are missing."""
+    """确保模型indexes。"""
     members = inspect.getmembers(sys.modules[__name__], inspect.isclass)
     for name, model in members:
         if model == DataBaseModel or not issubclass(model, DataBaseModel):
@@ -1527,7 +1599,7 @@ def ensure_model_indexes(migrator):
 
 
 def migrate_add_unique_email(migrator):
-    """Deduplicates user emails and add UNIQUE constraint to email column (idempotent)"""
+    """处理migrateadduniqueemail。"""
     # 第 0 步：检查 user.email 上现有索引状态，并为唯一约束做准备
     try:
         if settings.DATABASE_TYPE.upper() == "POSTGRES":
@@ -1594,7 +1666,7 @@ def migrate_add_unique_email(migrator):
 
 
 def update_tenant_llm_to_id_primary_key():
-    """Add ID and set to primary key step by step."""
+    """更新租户LLMtoidprimary密钥。"""
     if settings.DATABASE_TYPE.upper() == "POSTGRES":
         _update_tenant_llm_to_id_primary_key_postgres()
     else:
@@ -1602,7 +1674,7 @@ def update_tenant_llm_to_id_primary_key():
 
 
 def _update_tenant_llm_to_id_primary_key_mysql():
-    """MySQL implementation: Add ID column and set as AUTO_INCREMENT primary key."""
+    """更新租户LLMtoidprimary密钥mysql。"""
     try:
         with DB.atomic():
             # 0. Check if 'id' column already exists
@@ -1657,7 +1729,7 @@ def _update_tenant_llm_to_id_primary_key_mysql():
 
 
 def _update_tenant_llm_to_id_primary_key_postgres():
-    """PostgreSQL implementation: Add SERIAL primary key column to tenant_llm."""
+    """更新租户LLMtoidprimary密钥postgres。"""
     try:
         with DB.atomic():
             # 0. Check if 'id' column already exists
@@ -1840,13 +1912,7 @@ def migrate_db():
 
 
 def migrate_model_type_names():
-    """Rename legacy model_type string values to the canonical asr/vision names.
-
-    Previously the code used speech2text / image2text. LLMType now emits asr /
-    vision, and the backend compares model_type strings directly. This idempotent
-    data migration updates persisted rows in llm and tenant_llm before the new
-    enum values are used at runtime.
-    """
+    """处理migrate模型type名称列表。"""
     RENAME_MAP = {
         "speech2text": "asr",
         "image2text": "vision",

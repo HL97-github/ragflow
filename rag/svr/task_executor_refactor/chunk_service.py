@@ -1,27 +1,39 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 
 """
-Chunk Service Module.
+================================================================================
+概述：
+================================================================================
 
-Provides [`ChunkService`](rag/svr/task_executor_refactor/chunk_service.py:50) for document chunking,
-post-processing (keywords, questions, metadata, tags), MinIO upload, and chunk insertion into document store.
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `chunk_service` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
 
-This module orchestrates the chunk building pipeline by delegating to:
-- [`chunk_builder`](rag/svr/task_executor_refactor/chunk_builder.py): Parser selection and document chunking
-- [`chunk_post_processor`](rag/svr/task_executor_refactor/chunk_post_processor.py): Post-processing functions
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`ChunkService`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 import asyncio
@@ -45,7 +57,7 @@ from rag.utils.base64_image import image2id
 from api.db.services.task_service import TaskService
 from rag.svr.task_executor_refactor.constants import GRAPH_RAPTOR_FAKE_DOC_ID
 
-# Re-export for backward compatibility
+# 为兼容旧调用路径而重新导出。
 from rag.svr.task_executor_refactor.chunk_builder import (
     get_parser,
     run_chunking,
@@ -61,29 +73,38 @@ from rag.svr.task_executor_refactor.chunk_post_processor import (
 
 
 class ChunkService:
-    """Service for document chunking and post-processing.
-
-    This service handles:
-    - Document chunking via parser modules (delegated to chunk_builder)
-    - MinIO upload of chunk images
-    - Keyword extraction (delegated to chunk_post_processor)
-    - Question generation (delegated to chunk_post_processor)
-    - Metadata generation (delegated to chunk_post_processor)
-    - Content tagging (delegated to chunk_post_processor)
-    - Table of contents generation
-    - Chunk insertion into document store
-
-    All intermediate results are recorded via RecordingContext for comparison.
+    """
+    概述：
+        封装类 `ChunkService` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     def __init__(
         self,
         ctx: TaskContext,
     ):
-        """Initialize ChunkService.
-
-        Args:
-            ctx: TaskContext containing task configuration and execution resources.
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        - `ctx`：执行上下文对象。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         self._task_context = ctx
 
@@ -92,23 +113,22 @@ class ChunkService:
         self,
         storage_binary: bytes,
     ) -> List[Dict[str, Any]]:
-        """Build chunks from document binary.
-
-        This is the main entry point for chunk building. It orchestrates:
-        1. File size validation
-        2. Parser selection and chunking (delegated to chunk_builder)
-        3. Outline extraction (delegated to chunk_builder)
-        4. MinIO upload
-        5. Post-processing (delegated to chunk_post_processor)
-
-        Args:
-            storage_binary: Binary content of the document.
-
-        Returns:
-            List of chunk dictionaries ready for embedding.
+        """
+        概述：
+            构建`ChunkService.build_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `storage_binary`：参数 `storage_binary`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
-        # Validate file size
+        # 校验文件大小。
         if ctx.size > settings.DOC_MAXIMUM_SIZE:
             self._progress(prog=-1, msg="File size exceeds( <= %dMb )" % (int(settings.DOC_MAXIMUM_SIZE / 1024 / 1024)))
             self._task_context.recording_context.record("file_size_exceeded", True)
@@ -116,10 +136,10 @@ class ChunkService:
         ctx.recording_context.record("file_size_exceeded", False)
         ctx.recording_context.record("parser_id", ctx.parser_id)
 
-        # Get parser
+        # 获取对应解析器。
         chunker = get_parser(ctx.parser_id)
 
-        # record config for compare
+        # 记录配置，供结果对比使用。
         chunk_config = {
             "parser_id": ctx.parser_id,
             "chunk_token_num": ctx.parser_config.get("chunk_token_num", 128),
@@ -132,22 +152,22 @@ class ChunkService:
         }
         ctx.recording_context.record("chunk_config", chunk_config)
 
-        # Run chunking (delegated)
+        # 执行切块流程（委托给下层实现）。
         cks = await run_chunking(chunker, storage_binary, ctx)
 
-        # Record raw chunks
+        # 记录原始分块。
         self._task_context.recording_context.record("raw_chunks", cks)
 
-        # Extract outline (delegated)
+        # 提取大纲（委托给下层实现）。
         await extract_outline(cks, ctx)
 
-        # Prepare docs and upload to MinIO
+        # 准备文档分块并上传到 MinIO。
         docs = await self._prepare_docs_and_upload(cks)
 
-        # Record docs after prep
+        # 说明：记录文档 after prep。
         self._task_context.recording_context.record("docs_after_prep", docs)
 
-        # Post-processing (delegated to chunk_post_processor)
+        # 执行后处理（委托给 chunk_post_processor）。
         if ctx.parser_config.get("auto_keywords", 0):
             await extract_keywords(docs, ctx)
         keywords = [d for d in docs if d.get("important_kwd")]
@@ -169,7 +189,7 @@ class ChunkService:
         tags_applied = [d for d in docs if d.get(TAG_FLD)]
         self._task_context.recording_context.record("tags_applied", tags_applied)
 
-        # Record final chunks
+        # 记录最终分块。
         self._task_context.recording_context.record("final_chunks", docs)
         final_chunk_ids = [c.get("id") for c in docs if isinstance(c, dict) and "id" in c]
         self._task_context.recording_context.record("final_chunk_ids_count", len(final_chunk_ids))
@@ -177,7 +197,20 @@ class ChunkService:
         return docs
 
     async def _prepare_docs_and_upload(self, cks: List[Dict]) -> List[Dict]:
-        """Prepare docs and upload images to MinIO."""
+        """
+        概述：
+            异步执行`ChunkService._prepare_docs_and_upload`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `cks`：参数 `cks`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         docs = []
         doc = {"doc_id": ctx.doc_id, "kb_id": str(ctx.kb_id)}
@@ -188,6 +221,21 @@ class ChunkService:
 
         @timeout(60)
         async def upload_to_minio(document, chunk):
+            """
+            概述：
+                异步执行`ChunkService.upload_to_minio`相关逻辑。
+            
+            参数：
+            - `document`：参数 `document`，含义以当前调用链约定为准。
+            - `chunk`：单个分块对象。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             try:
                 d = copy.deepcopy(document)
                 d.update(chunk)
@@ -228,12 +276,26 @@ class ChunkService:
         return docs
 
     def _progress(self, prog=None, msg=None):
-        """Progress callback helper."""
+        """
+        概述：
+            执行`ChunkService._progress`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `prog`：参数 `prog`，含义以当前调用链约定为准。
+        - `msg`：参数 `msg`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if prog is not None or msg is not None:
             self._task_context.progress_cb(prog=prog, msg=msg)
 
     # =========================================================================
-    # Insert Service Methods (merged from insert_service.py)
+    # 插入服务相关方法（由 insert_service.py 合并而来）。
     # =========================================================================
 
     async def insert_chunks(
@@ -244,35 +306,51 @@ class ChunkService:
         chunks: List[Dict[str, Any]],
         doc_bulk_size: int = None,
     ) -> bool:
-        """Insert chunks into document store.
-
-        Args:
-            task_id: Task identifier.
-            task_tenant_id: Tenant ID.
-            task_dataset_id: Dataset/knowledge base ID.
-            chunks: List of chunk dictionaries to insert.
-            doc_bulk_size: Batch size for document store inserts.
-
-        Returns:
-            True if all chunks were inserted successfully, False otherwise.
+        """
+        概述：
+            插入`ChunkService.insert_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_id`：任务 ID。
+        - `task_tenant_id`：`task_tenant_id` 对应的标识符。
+        - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+        - `chunks`：分块列表。
+        - `doc_bulk_size`：参数 `doc_bulk_size`，含义以当前调用链约定为准。
+        
+        返回：
+            返回原实现约定的写入结果或状态值。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         doc_bulk_size = doc_bulk_size or settings.DOC_BULK_SIZE
 
-        # Create mother chunks (summary chunks)
+        # 创建母分块（摘要分块）。
         mothers = self._create_mother_chunks(chunks)
 
-        # Insert mother chunks
+        # 插入母分块。
         if not await self._insert_mother_chunks(task_id, task_tenant_id, task_dataset_id, mothers, doc_bulk_size):
             return False
 
-        # Insert main chunks
+        # 插入主分块。
         return await self._insert_main_chunks(task_id, task_tenant_id, task_dataset_id, chunks, doc_bulk_size)
 
     @classmethod
     def _create_mother_chunks(cls, chunks: List[Dict]) -> List[Dict]:
-        """Create mother chunks from summary fields.
-
-        Mother chunks are summary/abstract chunks that are stored separately.
+        """
+        概述：
+            执行`ChunkService._create_mother_chunks`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `chunks`：分块列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         mothers = []
         mother_ids = set()
@@ -294,7 +372,7 @@ class ChunkService:
             mom_ck["content_with_weight"] = mom
             mom_ck["available_int"] = 0
 
-            # Keep only essential fields
+            # 仅保留必要字段。
             allowed_fields = ["id", "content_with_weight", "doc_id", "docnm_kwd", "kb_id", "available_int", "position_int", "create_timestamp_flt", "page_num_int", "top_int"]
             for fld in list(mom_ck.keys()):
                 if fld not in allowed_fields:
@@ -312,7 +390,24 @@ class ChunkService:
         mothers: List[Dict],
         doc_bulk_size: int,
     ) -> bool:
-        """Insert mother chunks in batches."""
+        """
+        概述：
+            异步执行`ChunkService._insert_mother_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_id`：任务 ID。
+        - `task_tenant_id`：`task_tenant_id` 对应的标识符。
+        - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+        - `mothers`：参数 `mothers`，含义以当前调用链约定为准。
+        - `doc_bulk_size`：参数 `doc_bulk_size`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         for b in range(0, len(mothers), doc_bulk_size):
             await self._intercept_doc_store_insert(mothers[b : b + doc_bulk_size], search.index_name(task_tenant_id), task_dataset_id)
 
@@ -323,14 +418,48 @@ class ChunkService:
         return True
 
     async def _intercept_doc_store_delete(self, condition: dict, index_name: str, task_dataset_id: str) -> Any:
+        """
+        概述：
+            异步执行`ChunkService._intercept_doc_store_delete`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `condition`：查询或筛选条件。
+        - `index_name`：索引名称。
+        - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if self._task_context.write_interceptor:
             return self._task_context.write_interceptor.intercept("docStoreConn.delete")
         else:
             return await thread_pool_exec(settings.docStoreConn.delete, condition, index_name, task_dataset_id)
 
     async def _intercept_doc_store_insert(self, chunks: list, index_name: str, task_dataset_id: str) -> Any:
+        """
+        概述：
+            异步执行`ChunkService._intercept_doc_store_insert`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunks`：分块列表。
+        - `index_name`：索引名称。
+        - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if self._task_context.write_interceptor:
-            if self._task_context.doc_id == GRAPH_RAPTOR_FAKE_DOC_ID:  # raptor - non-determinisic
+            if self._task_context.doc_id == GRAPH_RAPTOR_FAKE_DOC_ID:  # RAPTOR 结果存在非确定性。
                 return self._task_context.write_interceptor.intercept("docStoreConn.insert", [])
             return self._task_context.write_interceptor.intercept("docStoreConn.insert")
         else:
@@ -344,12 +473,29 @@ class ChunkService:
         chunks: List[Dict],
         doc_bulk_size: int,
     ) -> bool:
-        """Insert main chunks in batches with cancellation handling."""
+        """
+        概述：
+            异步执行`ChunkService._insert_main_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_id`：任务 ID。
+        - `task_tenant_id`：`task_tenant_id` 对应的标识符。
+        - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+        - `chunks`：分块列表。
+        - `doc_bulk_size`：参数 `doc_bulk_size`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         for b in range(0, len(chunks), doc_bulk_size):
             doc_store_result = await self._intercept_doc_store_insert(chunks[b : b + doc_bulk_size], search.index_name(task_tenant_id), task_dataset_id)
 
             if self._task_context.has_canceled_func(task_id):
-                # Roll back partial RAPTOR summary inserts
+                # 回滚部分写入的 RAPTOR 摘要分块。
                 await self._rollback_raptor_chunks(task_id, task_tenant_id, task_dataset_id, chunks, b, doc_bulk_size)
                 self._task_context.progress_cb(-1, msg="Task has been canceled.")
                 return False
@@ -362,10 +508,10 @@ class ChunkService:
                 self._task_context.progress_cb(-1, msg=error_message)
                 raise Exception(error_message)
 
-            # Update chunk IDs in task
+            # 回写任务中的 chunk ID。
             chunk_ids = [chunk["id"] for chunk in chunks[: b + doc_bulk_size]]
             if not await self._update_task_chunk_ids(task_id, chunk_ids):
-                # Roll back on failure
+                # 失败时执行回滚。
                 await self._rollback_insertion(task_tenant_id, task_dataset_id, chunk_ids)
                 self._task_context.progress_cb(-1, msg=f"Chunk updates failed since task {task_id} is unknown.")
                 return False
@@ -381,7 +527,25 @@ class ChunkService:
         up_to_batch: int,
         doc_bulk_size: int,
     ):
-        """Roll back partial RAPTOR summary inserts after cancellation."""
+        """
+        概述：
+            异步执行`ChunkService._rollback_raptor_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_id`：任务 ID。
+        - `task_tenant_id`：`task_tenant_id` 对应的标识符。
+        - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+        - `chunks`：分块列表。
+        - `up_to_batch`：参数 `up_to_batch`，含义以当前调用链约定为准。
+        - `doc_bulk_size`：参数 `doc_bulk_size`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         raptor_ids = [c["id"] for c in chunks[: up_to_batch + doc_bulk_size] if c.get("raptor_kwd") == "raptor"]
 
         if raptor_ids:
@@ -399,7 +563,21 @@ class ChunkService:
                 )
 
     async def _update_task_chunk_ids(self, task_id: str, chunk_ids: List[str]) -> bool:
-        """Update chunk IDs in the task record."""
+        """
+        概述：
+            异步执行`ChunkService._update_task_chunk_ids`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_id`：任务 ID。
+        - `chunk_ids`：`chunk_ids` 对应的标识符列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         from peewee import DoesNotExist
 
         try:
@@ -421,10 +599,25 @@ class ChunkService:
         task_dataset_id: str,
         chunk_ids: List[str],
     ):
-        """Roll back an insertion by deleting chunks and images."""
+        """
+        概述：
+            异步执行`ChunkService._rollback_insertion`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_tenant_id`：`task_tenant_id` 对应的标识符。
+        - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+        - `chunk_ids`：`chunk_ids` 对应的标识符列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         await self._intercept_doc_store_delete({"id": chunk_ids}, search.index_name(task_tenant_id), task_dataset_id)
 
-        # Delete associated images
+        # 删除关联图片。
         tasks = []
         for chunk_id in chunk_ids:
             tasks.append(asyncio.create_task(self._delete_image(task_dataset_id, chunk_id)))
@@ -439,7 +632,21 @@ class ChunkService:
             raise
 
     async def _delete_image(self, kb_id: str, chunk_id: str):
-        """Delete a chunk's image from storage."""
+        """
+        概述：
+            异步执行`ChunkService._delete_image`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `kb_id`：知识库 ID。
+        - `chunk_id`：`chunk_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         try:
             async with self._task_context.minio_limiter:
                 settings.STORAGE_IMPL.delete(kb_id, chunk_id)

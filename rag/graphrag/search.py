@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+功能概述：负责 GraphRAG 相关的通用能力，实现图谱抽取、检索、消歧或持…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责 GraphRAG 相关的通用能力，实现图谱抽取、检索、消歧或持久化环节的一部分。
+  核心流程：主要流程围绕图数据组织、检索增强与阶段状态管理展开。
+  关键对象：关键对象通常包括 `search` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 import asyncio
 import json
 import logging
@@ -33,7 +55,9 @@ from common.doc_store.doc_store_base import OrderByExpr
 
 
 class KGSearch(Dealer):
+    """封装 kgsearch 相关能力，作为当前模块的核心对象之一。"""
     async def _chat(self, llm_bdl, system, history, gen_conf):
+        """处理 `_chat` 的内部逻辑，围绕 对话 完成当前步骤需要的转换或编排。"""
         response = get_llm_cache(llm_bdl.llm_name, system, history, gen_conf)
         if response:
             return response
@@ -44,6 +68,7 @@ class KGSearch(Dealer):
         return response
 
     async def query_rewrite(self, llm, question, idxnms, kb_ids):
+        """处理 `query_rewrite` 的内部逻辑，围绕 查询、rewrite 完成当前步骤需要的转换或编排。"""
         ty2ents = await get_entity_type2samples(idxnms, kb_ids)
         hint_prompt = PROMPTS["minirag_query2kwd"].format(query=question, TYPE_POOL=json.dumps(ty2ents, ensure_ascii=False, indent=2))
         result = await self._chat(llm, hint_prompt, [{"role": "user", "content": "Output:"}], {})
@@ -60,12 +85,13 @@ class KGSearch(Dealer):
                 type_keywords = keywords_data.get("answer_type_keywords", [])
                 entities_from_query = keywords_data.get("entities_from_query", [])[:5]
                 return type_keywords, entities_from_query
-            # Handle parsing error
+            # 处理解析错误
             except Exception as e:
                 logging.exception(f"JSON parsing error: {result} -> {e}")
                 raise e
 
     def _ent_info_from_(self, es_res, sim_thr=0.3):
+        """处理 `_ent_info_from_` 的内部逻辑，围绕 ent、info、from 完成当前步骤需要的转换或编排。"""
         res = {}
         flds = ["content_with_weight", "_score", "entity_kwd", "rank_flt", "n_hop_with_weight"]
         es_res = self.dataStore.get_fields(es_res, flds)
@@ -77,8 +103,8 @@ class KGSearch(Dealer):
                 continue
             if isinstance(ent["entity_kwd"], list):
                 ent["entity_kwd"] = ent["entity_kwd"][0]
-            # n_hop_with_weight may be absent (older chunks) or an empty string
-            # (the Infinity column default), neither of which json.loads handles.
+            # `n_hop_with_weight` 可能不存在 (older chunks) or an empty string
+            # 说明：(the Infinity column default), neither of which json.loads handles.
             n_hop_raw = ent.get("n_hop_with_weight") or "[]"
             try:
                 n_hop_ents = json.loads(n_hop_raw)
@@ -94,6 +120,7 @@ class KGSearch(Dealer):
         return res
 
     def _relation_info_from_(self, es_res, sim_thr=0.3):
+        """处理 `_relation_info_from_` 的内部逻辑，围绕 关系、info、from 完成当前步骤需要的转换或编排。"""
         res = {}
         es_res = self.dataStore.get_fields(es_res, ["content_with_weight", "_score", "from_entity_kwd", "to_entity_kwd", "weight_int"])
         for _, ent in es_res.items():
@@ -108,6 +135,7 @@ class KGSearch(Dealer):
         return res
 
     def get_relevant_ents_by_keywords(self, keywords, filters, idxnms, kb_ids, emb_mdl, sim_thr=0.3, N=56):
+        """获取relevant、ents、by、keywords相关信息，供当前流程继续使用。"""
         if not keywords:
             return {}
         filters = deepcopy(filters)
@@ -117,6 +145,7 @@ class KGSearch(Dealer):
         return self._ent_info_from_(es_res, sim_thr)
 
     def get_relevant_relations_by_txt(self, txt, filters, idxnms, kb_ids, emb_mdl, sim_thr=0.3, N=56):
+        """获取relevant、关系、by、txt相关信息，供当前流程继续使用。"""
         if not txt:
             return {}
         filters = deepcopy(filters)
@@ -126,6 +155,7 @@ class KGSearch(Dealer):
         return self._relation_info_from_(es_res, sim_thr)
 
     def get_relevant_ents_by_types(self, types, filters, idxnms, kb_ids, N=56):
+        """获取relevant、ents、by、类型相关信息，供当前流程继续使用。"""
         if not types:
             return {}
         filters = deepcopy(filters)
@@ -151,6 +181,7 @@ class KGSearch(Dealer):
         rel_sim_threshold: float = 0.3,
         **kwargs,
     ):
+        """处理 `retrieval` 的内部逻辑，围绕 retrieval 完成当前步骤需要的转换或编排。"""
         qst = question
         filters = self.get_filters({"kb_ids": kb_ids})
         if isinstance(tenant_ids, str):
@@ -190,7 +221,7 @@ class KGSearch(Dealer):
         logging.info("Retrieved entities from types({}): {}".format(ty_kwds, list(ents_from_types.keys())))
         logging.info("Retrieved N-hops: {}".format(list(nhop_pathes.keys())))
 
-        # P(E|Q) => P(E) * P(Q|E) => pagerank * sim
+        # 说明：P(E|Q) => P(E) * P(Q|E) => pagerank * sim
         for ent in ents_from_types.keys():
             if ent not in ents_from_query:
                 continue
@@ -208,7 +239,7 @@ class KGSearch(Dealer):
                 s += 1
             rels_from_txt[(f, t)]["sim"] *= s + 1
 
-        # This is for the relations from n-hop but not by query search
+        # 这里用于补充来自 n-hop 而不是直接由查询命中的关系
         for f, t in nhop_pathes.keys():
             s = 0
             if f in ents_from_types:
@@ -275,7 +306,8 @@ class KGSearch(Dealer):
         }
 
     def _community_retrieval_(self, entities, condition, kb_ids, idxnms, topn, max_token):
-        ## Community retrieval
+        # # 社区检索
+        """处理 `_community_retrieval_` 的内部逻辑，围绕 社区、retrieval 完成当前步骤需要的转换或编排。"""
         fields = ["docnm_kwd", "content_with_weight"]
         odr = OrderByExpr()
         odr.desc("weight_flt")

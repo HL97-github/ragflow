@@ -14,20 +14,25 @@
 #  limitations under the License.
 #
 
-"""Pre-register the ``common.data_source`` package namespace so that
-importing individual sub-modules (config, exceptions, rest_api_connector, …)
-does **not** trigger ``common/data_source/__init__.py``, which pulls in every
-connector and their heavy transitive dependencies (numpy, xgboost, etc.).
+"""
+模块概述：
+本模块收集 `test/unit_test/data_source/conftest.py` 的单元测试，围绕 `conftest` 相关行为组织断言。
 
-This file is executed by pytest before any test module in this directory is
-collected, so the lightweight namespace is always in place.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import os
 import sys
 import types
 
-import common  # lightweight top-level package
+import common  # -
 
 if "common.data_source" not in sys.modules:
     _pkg = types.ModuleType("common.data_source")

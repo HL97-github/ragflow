@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+简历预处理第一步模块
+================================================================================
+
+【这个文件是干什么的？】
+  对原始简历字典做字段裁剪、结构归一和基础字段补齐，为后续特征抽取准备统一输入。
+
+【在项目中的角色】
+  - 位于简历解析第一阶段，负责把来源不一致的原始字段清洗成稳定结构。
+  - 同时处理无关字段删除、列表转字典、基础信息映射以及教育和工作摘要回填。
+
+【几个初学者需要知道的概念】
+  - 这里会直接修改传入对象，因此阅读时要把它视为原地清洗步骤。
+  - 很多后续字段名来自这里的归一化结果，名称与默认值不能随意改。
+
+【谁调用它？】
+  - 简历解析流水线会先调用本模块的 `refactor()` 再进入特征抽取阶段。
+  - `step_two.py` 会消费本模块整理后的字段结构。
+================================================================================
+"""
+
 import json
 from deepdoc.parser.resume.entities import degrees, regions, industries
 
@@ -73,7 +95,9 @@ FIELDS = [
 
 
 def refactor(df):
+    """清洗并重组简历基础字段结构。"""
     def deal_obj(obj, k, kk):
+        """执行 `deal_obj` 相关处理。"""
         if not isinstance(obj, type({})):
             return ""
         obj = obj.get(k, {})
@@ -82,6 +106,7 @@ def refactor(df):
         return obj.get(kk, "")
 
     def loadjson(line):
+        """执行 `loadjson` 相关处理。"""
         try:
             return json.loads(line)
         except Exception:
@@ -94,6 +119,7 @@ def refactor(df):
     clms = ["tob_resume_id", "updated_at"]
 
     def extract(nms, cc=None):
+        """执行 `extract` 相关处理。"""
         nonlocal clms
         clms.extend(nms)
         for c in nms:
@@ -157,6 +183,7 @@ def refactor(df):
     clms.append("industry_names")
 
     def arr2str(a):
+        """执行 `arr2str` 相关处理。"""
         if not a:
             return ""
         if isinstance(a, list):

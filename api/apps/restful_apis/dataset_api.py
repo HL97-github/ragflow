@@ -63,6 +63,7 @@ from api.apps.services import dataset_api_service
 @login_required
 @add_tenant_id_to_kwargs
 def aggregate_tags(tenant_id):
+    """处理aggregatetags。"""
     dataset_ids = request.args.get("dataset_ids", "").split(",")
     dataset_ids = [d for d in dataset_ids if d]
     if not dataset_ids:
@@ -86,6 +87,7 @@ def aggregate_tags(tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 def get_flattened_metadata(tenant_id):
+    """获取flattened元数据。"""
     dataset_ids = request.args.get("dataset_ids", "").split(",")
     dataset_ids = [d for d in dataset_ids if d]
     if not dataset_ids:
@@ -417,6 +419,7 @@ def list_datasets(tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 def get_dataset(tenant_id, dataset_id):
+    """获取数据集。"""
     try:
         success, result = dataset_api_service.get_dataset(dataset_id, tenant_id)
         if success:
@@ -435,6 +438,7 @@ def get_dataset(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 def get_ingestion_summary(tenant_id, dataset_id):
+    """获取ingestionsummary。"""
     try:
         success, result = dataset_api_service.get_ingestion_summary(dataset_id, tenant_id)
         if success:
@@ -453,6 +457,7 @@ def get_ingestion_summary(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 def list_tags(tenant_id, dataset_id):
+    """列出tags。"""
     try:
         success, result = dataset_api_service.list_tags(dataset_id, tenant_id)
         if success:
@@ -471,6 +476,7 @@ def list_tags(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def delete_tags(tenant_id, dataset_id):
+    """删除tags。"""
     req = await request.get_json()
     if not req or "tags" not in req:
         return get_error_data_result(message="Lack of tags in request body")
@@ -495,6 +501,7 @@ async def delete_tags(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def rename_tag(tenant_id, dataset_id):
+    """处理renametag。"""
     req = await request.get_json()
     if not req or "from_tag" not in req or "to_tag" not in req:
         return get_error_data_result(message="Lack of from_tag or to_tag in request body")
@@ -886,6 +893,7 @@ async def update_wiki_page(tenant_id, dataset_id, page_type, slug):
 @login_required
 @add_tenant_id_to_kwargs
 async def run_index(tenant_id, dataset_id):
+    """运行index。"""
     index_type = request.args.get("type", "")
     index_type = index_type.lower()
     try:
@@ -906,6 +914,7 @@ async def run_index(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 def trace_index(tenant_id, dataset_id):
+    """追踪index。"""
     index_type = request.args.get("type", "")
     index_type = index_type.lower()
     try:
@@ -928,6 +937,7 @@ def trace_index(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 def delete_index(tenant_id, dataset_id, index_type=None):
+    """删除index。"""
     index_type = (index_type or request.args.get("type", "")).lower()
     if index_type not in dataset_api_service._VALID_INDEX_TYPES:
         return get_error_argument_result(f"Invalid index type '{index_type}'")
@@ -955,6 +965,7 @@ def delete_index(tenant_id, dataset_id, index_type=None):
 @login_required
 @add_tenant_id_to_kwargs
 async def check_embedding(tenant_id, dataset_id):
+    """检查embedding。"""
     try:
         req = await request.get_json()
         if not req or not req.get("embd_id"):
@@ -977,6 +988,7 @@ async def check_embedding(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 def list_ingestion_logs(tenant_id, dataset_id):
+    """列出ingestionlogs。"""
     try:
         page = int(request.args.get("page", 0))
         page_size = validate_rest_api_page_size(int(request.args.get("page_size", 0)))
@@ -1004,6 +1016,7 @@ def list_ingestion_logs(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 def get_ingestion_log(tenant_id, dataset_id, log_id):
+    """获取ingestionlog。"""
     try:
         success, result = dataset_api_service.get_ingestion_log(dataset_id, tenant_id, log_id)
         if success:

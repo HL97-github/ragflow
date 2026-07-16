@@ -1,3 +1,17 @@
+"""
+模块说明：
+    集中定义 Playwright 测试夹具、前置准备与失败诊断逻辑。
+
+核心对象：
+    包含环境变量解析、账号预置、浏览器夹具、诊断产物写出与前置资源准备。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import sys
 from pathlib import Path
 
@@ -50,10 +64,12 @@ _DATASET_READY_CACHE: dict[str, dict] = {}
 
 
 class _RegisterDisabled(RuntimeError):
+    """表示当前环境未启用注册功能的异常。"""
     pass
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
+    """读取布尔环境变量，不存在时返回默认值。"""
     value = os.getenv(name)
     if value is None:
         return default
@@ -61,6 +77,7 @@ def _env_bool(name: str, default: bool = False) -> bool:
 
 
 def _env_int(name: str, default: int) -> int:
+    """读取整数环境变量，不合法时返回默认值。"""
     value = os.getenv(name)
     if not value:
         return default
@@ -71,6 +88,7 @@ def _env_int(name: str, default: int) -> int:
 
 
 def _env_int_with_fallback(primary: str, fallback: str | None, default: int) -> int:
+    """读取整数环境变量，并支持主键与回退键。"""
     value = os.getenv(primary)
     if not value and fallback:
         value = os.getenv(fallback)
@@ -83,6 +101,7 @@ def _env_int_with_fallback(primary: str, fallback: str | None, default: int) -> 
 
 
 def _sync_seeded_credentials_from_admin_env() -> None:
+    """把管理端账号环境变量同步为预置测试账号变量。"""
     admin_email = os.getenv("E2E_ADMIN_EMAIL")
     admin_password = os.getenv("E2E_ADMIN_PASSWORD")
     if admin_email and not os.getenv("SEEDED_USER_EMAIL"):
@@ -92,17 +111,20 @@ def _sync_seeded_credentials_from_admin_env() -> None:
 
 
 def _sanitize_timeout_ms(value: int | None, fallback: int | None) -> int | None:
+    """规范化毫秒级超时值，必要时回退到默认值。"""
     if value is None or value <= 0:
         return fallback
     return value
 
 
 def _playwright_action_timeout_ms() -> int | None:
+    """计算 Playwright 默认操作超时时间。"""
     raw = _env_int_with_fallback("PLAYWRIGHT_ACTION_TIMEOUT_MS", "PW_TIMEOUT_MS", DEFAULT_TIMEOUT_MS)
     return _sanitize_timeout_ms(raw, DEFAULT_TIMEOUT_MS)
 
 
 def _playwright_auth_ready_timeout_ms() -> int | None:
+    """计算认证界面准备完成的等待超时时间。"""
     raw = _env_int_with_fallback(
         "PLAYWRIGHT_AUTH_READY_TIMEOUT_MS",
         "AUTH_READY_TIMEOUT_MS",
@@ -112,11 +134,13 @@ def _playwright_auth_ready_timeout_ms() -> int | None:
 
 
 def _playwright_hang_timeout_s() -> int:
+    """计算卡住诊断 watchdog 的秒级超时时间。"""
     raw = _env_int_with_fallback("PLAYWRIGHT_HANG_TIMEOUT_S", "HANG_TIMEOUT_S", DEFAULT_HANG_TIMEOUT_S)
     return raw if raw > 0 else 0
 
 
 def _failure_text(req) -> str:
+    """尽量从失败请求对象中提取可读错误文本。"""
     failure = getattr(req, "failure", None)
     if callable(failure):
         try:
@@ -157,6 +181,7 @@ def _failure_text(req) -> str:
 
 
 def _build_url(base_url: str, path: str) -> str:
+    """把基础地址与路径拼接为完整 URL。"""
     if not base_url:
         return path
     base = base_url.rstrip("/") + "/"
@@ -164,10 +189,12 @@ def _build_url(base_url: str, path: str) -> str:
 
 
 def _sanitize_filename(value: str) -> str:
+    """把任意字符串清洗为安全文件名。"""
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("_")
 
 
 def _request_test_file(request) -> Path | None:
+    """从 pytest 请求对象中解析当前测试文件路径。"""
     node = getattr(request, "node", None)
     if node is None:
         return None
@@ -188,6 +215,7 @@ def _request_test_file(request) -> Path | None:
 
 
 def _request_artifacts_dir(request) -> Path:
+    """为当前测试计算诊断产物输出目录。"""
     test_file = _request_test_file(request)
     if test_file is None:
         base_dir = ARTIFACTS_DIR / "unknown"
@@ -205,6 +233,7 @@ def _request_artifacts_dir(request) -> Path:
 
 
 def _request_artifact_prefix(request) -> str:
+    """为当前测试计算诊断产物文件名前缀。"""
     node = getattr(request, "node", None)
     node_name = getattr(node, "name", "") if node is not None else ""
     safe_name = _sanitize_filename(node_name)
@@ -216,6 +245,7 @@ def _request_artifact_prefix(request) -> str:
 
 
 def _split_email_base(value: str) -> tuple[str, str]:
+    """拆分邮箱基础值并返回本地部分与域名。"""
     if value.count("@") != 1:
         raise ValueError("REG_EMAIL_BASE must be a single email address")
     local, domain = value.split("@", 1)
@@ -225,6 +255,7 @@ def _split_email_base(value: str) -> tuple[str, str]:
 
 
 def _unique_email(base: str, suffix: str) -> str:
+    """基于基础邮箱与后缀生成唯一邮箱地址。"""
     local, domain = _split_email_base(base)
     if "+" in local:
         local = local.split("+", 1)[0]
@@ -232,6 +263,7 @@ def _unique_email(base: str, suffix: str) -> str:
 
 
 def _assert_reg_email(email: str) -> None:
+    """断言注册邮箱满足前后端约束。"""
     if "+" in email:
         raise AssertionError(f"Registration email contains '+': {email}")
     try:
@@ -245,6 +277,7 @@ def _assert_reg_email(email: str) -> None:
 
 
 def _api_post_json(url: str, payload: dict, timeout_s: int = 10) -> tuple[int, dict | None]:
+    """以 JSON 形式发起 POST 请求并解析响应。"""
     data = json.dumps(payload).encode("utf-8")
     req = Request(
         url,
@@ -281,6 +314,7 @@ def _api_request_json(
     headers: dict | None = None,
     timeout_s: int = 10,
 ) -> tuple[int, dict | None]:
+    """以 JSON 形式发起通用 HTTP 请求并解析响应。"""
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
@@ -311,6 +345,7 @@ def _api_request_json(
 
 
 def _response_data(payload: dict | None) -> dict:
+    """提取标准 API 响应中的 `data` 字段。"""
     if not isinstance(payload, dict):
         return {}
     if payload.get("code") not in (0, None):
@@ -320,6 +355,7 @@ def _response_data(payload: dict | None) -> dict:
 
 
 def _is_malformed_tenant_model_value(value: str | None) -> bool:
+    """判断租户模型值是否包含格式异常。"""
     text = str(value or "").strip()
     if not text:
         return False
@@ -335,6 +371,7 @@ def _is_malformed_tenant_model_value(value: str | None) -> bool:
 
 
 def _normalize_tenant_model_value(value: str | None) -> str:
+    """把租户模型值规范化为可提交格式。"""
     text = str(value or "").strip()
     if not text:
         return ""
@@ -352,6 +389,7 @@ def _normalize_tenant_model_value(value: str | None) -> str:
 
 
 def _provider_has_model(my_llms_data: dict, provider: str, model_name: str) -> bool:
+    """判断供应商列表中是否包含指定模型。"""
     if not isinstance(my_llms_data, dict):
         return False
     provider_data = my_llms_data.get(provider)
@@ -367,6 +405,7 @@ def _provider_has_model(my_llms_data: dict, provider: str, model_name: str) -> b
 
 
 def _extract_auth_header_from_page(page) -> str:
+    """从页面本地存储中提取认证请求头。"""
     token = page.evaluate(
         """
         () => {
@@ -384,6 +423,7 @@ def _extract_auth_header_from_page(page) -> str:
 
 
 def _rsa_encrypt_password(password: str) -> str:
+    """使用前端同款 RSA 逻辑加密密码。"""
     global _PUBLIC_KEY_CACHE
     global _RSA_CIPHER_CACHE
     try:
@@ -405,11 +445,13 @@ def _rsa_encrypt_password(password: str) -> str:
 
 
 def _is_register_disabled_message(message: str) -> bool:
+    """判断错误消息是否表示注册功能已关闭。"""
     lowered = (message or "").lower()
     return "registration is disabled" in lowered or "register disabled" in lowered
 
 
 def _api_register_user(base_url: str, email: str, password: str, nickname: str) -> None:
+    """通过后端接口注册预置测试用户。"""
     url = _build_url(base_url, "/api/v1/users")
     encrypted_password = _rsa_encrypt_password(password)
     status, payload = _api_post_json(
@@ -427,6 +469,7 @@ def _api_register_user(base_url: str, email: str, password: str, nickname: str) 
 
 
 def _api_login_user(base_url: str, email: str, password: str) -> None:
+    """通过后端接口校验预置用户可以成功登录。"""
     url = _build_url(base_url, "/api/v1/auth/login")
     encrypted_password = _rsa_encrypt_password(password)
     status, payload = _api_post_json(
@@ -441,6 +484,7 @@ def _api_login_user(base_url: str, email: str, password: str) -> None:
 
 
 def _generate_seeded_email(base_email: str) -> str:
+    """生成一次性预置测试邮箱地址。"""
     local, domain = _split_email_base(base_email)
     if "+" in local:
         local = local.split("+", 1)[0]
@@ -449,6 +493,7 @@ def _generate_seeded_email(base_email: str) -> str:
 
 
 def _auth_form_locator(card, require_nickname: bool = False):
+    """根据是否需要昵称字段筛选当前认证表单。"""
     form = card.locator("form[data-testid='auth-form']")
     form = form.filter(has=card.locator("[data-testid='auth-email']"))
     form = form.filter(has=card.locator("[data-testid='auth-submit']"))
@@ -458,6 +503,7 @@ def _auth_form_locator(card, require_nickname: bool = False):
 
 
 def _describe_auth_ui(page, card, register_toggle) -> str:
+    """汇总认证界面的关键计数与就绪信息。"""
     lines = []
     if card is None:
         lines.append("auth_card_count=unavailable")
@@ -490,6 +536,7 @@ def _describe_auth_ui(page, card, register_toggle) -> str:
 
 
 def _wait_for_auth_success(page, card, form) -> None:
+    """等待注册完成后的认证成功标记出现。"""
     timeout_ms = _playwright_auth_ready_timeout_ms()
     status_marker = page.locator("[data-testid='auth-status']")
     if status_marker.count() > 0:
@@ -519,6 +566,7 @@ def _ui_register_user(
     password: str,
     nickname: str,
 ) -> None:
+    """通过真实界面完成一次测试用户注册。"""
     context_instance = browser.new_context(ignore_https_errors=True)
     page = _configure_page(context_instance.new_page())
     card = None
@@ -563,6 +611,7 @@ def _ui_register_user(
 
 
 def _make_reg_email(base: str, unique: bool) -> str:
+    """根据配置生成本次注册要使用的邮箱。"""
     if not unique:
         email = base
     else:
@@ -574,6 +623,7 @@ def _make_reg_email(base: str, unique: bool) -> str:
 
 @contextmanager
 def _step(label: str, enabled: bool) -> None:
+    """在启用步骤日志时包裹一次具名操作。"""
     start = time.perf_counter()
     if enabled:
         print(f"[STEP] {label}", flush=True)
@@ -587,12 +637,14 @@ def _step(label: str, enabled: bool) -> None:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
+    """记录测试不同阶段的执行报告，供失败产物写出使用。"""
     outcome = yield
     report = outcome.get_result()
     setattr(item, f"_rep_{report.when}", report)
 
 
 def pytest_sessionstart(session):
+    """在测试会话启动时初始化诊断目录与卡住监控。"""
     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     faulthandler.enable()
     global _HANG_WATCHDOG_INSTALLED
@@ -617,6 +669,7 @@ def pytest_sessionstart(session):
 
 
 def pytest_sessionfinish(session, exitstatus):
+    """在测试会话结束时关闭卡住监控。"""
     try:
         faulthandler.cancel_dump_traceback_later()
     except Exception:
@@ -624,6 +677,7 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def pytest_collection_modifyitems(session, config, items):
+    """按预设顺序重排 Playwright 测试用例。"""
     ordered_paths = [
         "test/playwright/auth/test_smoke_auth_page.py",
         "test/playwright/auth/test_toggle_login_register.py",
@@ -640,6 +694,7 @@ def pytest_collection_modifyitems(session, config, items):
     order_map = {path: idx for idx, path in enumerate(ordered_paths)}
 
     def _rel_path(item) -> str:
+        """把测试项转换为相对仓库根目录的路径字符串。"""
         try:
             return Path(str(item.fspath)).resolve().relative_to(ROOT_DIR).as_posix()
         except Exception:
@@ -648,6 +703,7 @@ def pytest_collection_modifyitems(session, config, items):
     indexed = list(enumerate(items))
 
     def _sort_key(entry):
+        """为测试项计算排序键。"""
         orig_idx, item = entry
         rel_path = _rel_path(item)
         order_idx = order_map.get(rel_path)
@@ -660,6 +716,7 @@ def pytest_collection_modifyitems(session, config, items):
 
 @pytest.fixture(scope="session")
 def base_url() -> str:
+    """返回测试运行使用的基础地址。"""
     value = os.getenv("RAGFLOW_BASE_URL") or os.getenv("BASE_URL")
     if not value:
         value = BASE_URL_DEFAULT
@@ -668,6 +725,7 @@ def base_url() -> str:
 
 @pytest.fixture(scope="session")
 def login_path() -> str:
+    """返回登录页面路径。"""
     value = os.getenv("LOGIN_PATH")
     if not value:
         value = LOGIN_PATH_DEFAULT
@@ -678,16 +736,19 @@ def login_path() -> str:
 
 @pytest.fixture(scope="session")
 def login_url(base_url: str, login_path: str) -> str:
+    """返回完整登录页面地址。"""
     return _build_url(base_url, login_path)
 
 
 @pytest.fixture(scope="session")
 def smoke_login_url(login_url: str) -> str:
+    """返回冒烟测试使用的登录地址。"""
     return login_url
 
 
 @pytest.fixture(scope="session")
 def browser():
+    """提供 Playwright 浏览器实例。"""
     browser_name = os.getenv("PW_BROWSER", "chromium")
     headless = _env_bool("PW_HEADLESS", True)
     slow_mo = _env_int("PW_SLOWMO_MS", 0)
@@ -704,6 +765,7 @@ def browser():
 
 @pytest.fixture
 def context(browser):
+    """提供浏览器上下文，并按配置启停 trace。"""
     context_instance = browser.new_context(ignore_https_errors=True)
     trace_enabled = _env_bool("PW_TRACE", False)
     if trace_enabled:
@@ -722,6 +784,7 @@ def context(browser):
 
 
 def _configure_page(page_instance):
+    """为页面挂载默认超时与诊断事件监听。"""
     timeout_ms = _playwright_action_timeout_ms()
     if timeout_ms is not None:
         page_instance.set_default_timeout(timeout_ms)
@@ -735,6 +798,7 @@ def _configure_page(page_instance):
     net_log = _env_bool("PW_NET_LOG", False)
 
     def on_console(msg):
+        """记录页面产生的控制台错误。"""
         if msg.type != "error":
             return
         entry = f"console[{msg.type}]: {msg.text}"
@@ -743,12 +807,14 @@ def _configure_page(page_instance):
             print(entry, flush=True)
 
     def on_page_error(err):
+        """记录页面抛出的运行时错误。"""
         entry = f"pageerror: {err}"
         page_instance._diag["page_errors"].append(entry)
         if net_log:
             print(entry, flush=True)
 
     def on_request_failed(req):
+        """记录网络请求失败信息。"""
         try:
             failure_text = _failure_text(req)
             entry = f"requestfailed: {req.method} {req.url} -> {failure_text}"
@@ -768,6 +834,7 @@ def _configure_page(page_instance):
 
 @pytest.fixture
 def page(context, request):
+    """提供带失败产物回收逻辑的页面实例。"""
     page_instance = _configure_page(context.new_page())
 
     try:
@@ -779,6 +846,7 @@ def page(context, request):
 
 @pytest.fixture(scope="module")
 def flow_context(browser, request):
+    """提供模块级共享浏览器上下文。"""
     try:
         browser_context_args = request.getfixturevalue("browser_context_args")
     except Exception:
@@ -794,6 +862,7 @@ def flow_context(browser, request):
 
 @pytest.fixture(scope="module")
 def flow_page(flow_context):
+    """提供模块级共享页面实例。"""
     page_instance = _configure_page(flow_context.new_page())
     yield page_instance
     page_instance.close()
@@ -801,11 +870,13 @@ def flow_page(flow_context):
 
 @pytest.fixture(scope="module")
 def flow_state():
+    """提供分步流程共享的可变状态字典。"""
     return {}
 
 
 @pytest.fixture(autouse=True)
 def _flow_artifacts(request):
+    """在分步流程用例失败时补写诊断产物。"""
     if "flow_page" not in request.fixturenames:
         yield
         return
@@ -820,9 +891,11 @@ def _flow_artifacts(request):
 
 @pytest.fixture
 def step():
+    """提供按环境变量控制的步骤日志上下文工厂。"""
     enabled = _env_bool("PW_STEP_LOG", False)
 
     def _stepper(label: str):
+        """返回带日志开关的步骤上下文管理器。"""
         return _step(label, enabled)
 
     return _stepper
@@ -830,17 +903,21 @@ def step():
 
 @pytest.fixture
 def reg_email_base() -> str:
+    """返回注册邮箱的基础模板。"""
     return os.getenv("REG_EMAIL_BASE", REG_EMAIL_BASE_DEFAULT)
 
 
 @pytest.fixture
 def reg_email_unique() -> bool:
+    """返回当前是否要求为注册邮箱追加唯一后缀。"""
     return _env_bool("REG_EMAIL_UNIQUE", False)
 
 
 @pytest.fixture
 def reg_email_generator(reg_email_base: str, reg_email_unique: bool):
+    """提供按需生成注册邮箱的函数。"""
     def _generate(force_unique: bool = False) -> str:
+        """按需生成一次注册邮箱地址。"""
         unique = reg_email_unique or force_unique
         return _make_reg_email(reg_email_base, unique)
 
@@ -849,16 +926,19 @@ def reg_email_generator(reg_email_base: str, reg_email_unique: bool):
 
 @pytest.fixture
 def reg_email(reg_email_generator) -> str:
+    """返回本次测试默认使用的注册邮箱。"""
     return reg_email_generator()
 
 
 @pytest.fixture
 def reg_password() -> str:
+    """返回测试注册与登录使用的默认密码。"""
     return REG_PASSWORD_DEFAULT
 
 
 @pytest.fixture(scope="session")
 def seeded_user_credentials(base_url: str, login_url: str, browser) -> tuple[str, str]:
+    """准备一组可用于登录的测试账号与密码。"""
     _sync_seeded_credentials_from_admin_env()
     env_email = os.getenv("SEEDED_USER_EMAIL")
     env_password = os.getenv("SEEDED_USER_PASSWORD")
@@ -927,11 +1007,13 @@ def seeded_user_credentials(base_url: str, login_url: str, browser) -> tuple[str
 
 @pytest.fixture
 def reg_nickname() -> str:
+    """返回测试注册使用的默认昵称。"""
     return REG_NICKNAME_DEFAULT
 
 
 @pytest.fixture(scope="session")
 def run_id() -> str:
+    """返回当前测试运行批次的唯一标识。"""
     value = os.getenv("RUN_ID")
     if not value:
         value = f"{int(time.time())}_{secrets.token_hex(2)}"
@@ -946,6 +1028,7 @@ def ensure_auth_context(
     login_url: str,
     seeded_user_credentials,
 ):
+    """确保共享页面已经完成登录并可继续后续步骤。"""
     from test.playwright.helpers.auth_waits import wait_for_login_complete
 
     page_instance = flow_page
@@ -986,6 +1069,7 @@ def ensure_auth_context(
 
 
 def _ensure_model_provider_ready_via_api(base_url: str, auth_header: str) -> dict:
+    """通过 API 确保租户已具备模型供应商与默认模型配置。"""
     headers = {"Authorization": auth_header}
 
     _, my_llms_payload = _api_request_json(_build_url(base_url, "/v1/llm/my_llms"), headers=headers)
@@ -1100,6 +1184,7 @@ def ensure_model_provider_configured(
     base_url: str,
     seeded_user_credentials,
 ):
+    """准备并缓存模型供应商可用状态。"""
     page_instance = ensure_auth_context
     auth_header = _extract_auth_header_from_page(page_instance)
     email = seeded_user_credentials[0] if seeded_user_credentials else "unknown"
@@ -1128,6 +1213,7 @@ def ensure_model_provider_configured(
 
 
 def _find_dataset_by_name(kbs_payload: dict | None, dataset_name: str) -> dict | None:
+    """在知识库列表响应中按名称查找知识库。"""
     data = _response_data(kbs_payload)
     kbs = data.get("kbs")
     if not isinstance(kbs, list):
@@ -1139,6 +1225,7 @@ def _find_dataset_by_name(kbs_payload: dict | None, dataset_name: str) -> dict |
 
 
 def _ensure_dataset_ready_via_api(base_url: str, auth_header: str, dataset_name: str) -> dict:
+    """通过 API 创建或复用本次运行要使用的知识库。"""
     headers = {"Authorization": auth_header}
     list_url = _build_url(base_url, "/api/v1/datasets?page=1&page_size=100")
 
@@ -1179,6 +1266,7 @@ def ensure_dataset_ready(
     base_url: str,
     run_id: str,
 ):
+    """准备并缓存后续用例要使用的知识库状态。"""
     provider_state = ensure_model_provider_configured
     dataset_name = f"e2e-dataset-{run_id}"
     cache_key = f"{base_url}|{provider_state.get('email', 'unknown')}|{dataset_name}"
@@ -1206,11 +1294,13 @@ def ensure_dataset_ready(
 
 @pytest.fixture(scope="module")
 def ensure_chat_ready(ensure_dataset_ready):
+    """复用知识库就绪状态，作为对话前置条件。"""
     return ensure_dataset_ready
 
 
 @pytest.fixture
 def snap(page, request):
+    """提供自动编号的页面截图辅助函数。"""
     if "flow_page" in request.fixturenames:
         page = request.getfixturevalue("flow_page")
     base_dir = _request_artifacts_dir(request)
@@ -1218,6 +1308,7 @@ def snap(page, request):
     counter = {"value": 0}
 
     def _snap(label: str):
+        """截取当前页面并返回截图路径。"""
         counter["value"] += 1
         safe_label = _sanitize_filename(label) or "step"
         filename = f"{node_prefix}__{counter['value']:02d}_{safe_label}.png"
@@ -1232,6 +1323,7 @@ def snap(page, request):
 
 
 def _debug_dump_auth_state(page, label: str, submit_locator=None) -> None:
+    """在调试模式下打印认证界面的细节状态。"""
     if not _env_bool("PW_DEBUG_DUMP", False):
         return
     print(f"[auth-debug] label={label}", flush=True)
@@ -1333,16 +1425,19 @@ def _debug_dump_auth_state(page, label: str, submit_locator=None) -> None:
 
 @pytest.fixture
 def auth_debug_dump(page, request):
+    """提供认证界面状态转储辅助函数。"""
     if "flow_page" in request.fixturenames:
         page = request.getfixturevalue("flow_page")
 
     def _dump(label: str, submit_locator=None) -> None:
+        """输出当前认证界面的调试状态。"""
         _debug_dump_auth_state(page, label, submit_locator)
 
     return _dump
 
 
 def _write_artifacts_if_failed(page, context, request) -> None:
+    """在测试失败时写出截图、HTML、日志与 trace。"""
     report = getattr(request.node, "_rep_call", None)
     if not report or not report.failed:
         return
@@ -1387,6 +1482,7 @@ def _write_artifacts_if_failed(page, context, request) -> None:
 
 
 def _auth_ready_summary(page) -> dict:
+    """从页面中提取认证表单可见性摘要。"""
     return page.evaluate(
         """
         () => {
@@ -1419,6 +1515,7 @@ def _auth_ready_summary(page) -> dict:
 
 
 def _format_auth_ready_summary(summary: dict) -> str:
+    """把认证表单摘要格式化为可读文本。"""
     lines = [
         f"form_count: {summary.get('formCount')}",
         f"visible_form_count: {summary.get('visibleFormCount')}",
@@ -1438,6 +1535,7 @@ def _format_auth_ready_summary(summary: dict) -> str:
 
 
 def _write_auth_ready_diagnostics(page, request, reason: str) -> None:
+    """在认证界面未就绪时写出专项诊断产物。"""
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     base_dir = _request_artifacts_dir(request)
     safe_name = _request_artifact_prefix(request)
@@ -1465,6 +1563,7 @@ def _write_auth_ready_diagnostics(page, request, reason: str) -> None:
 
 
 def _wait_for_auth_ui_ready(page, request) -> None:
+    """等待认证界面收敛到可交互状态。"""
     timeout_ms = _playwright_auth_ready_timeout_ms()
     email_selector = AUTH_EMAIL_INPUT_SELECTOR
     password_selector = AUTH_PASSWORD_INPUT_SELECTOR
@@ -1484,6 +1583,7 @@ def _wait_for_auth_ui_ready(page, request) -> None:
 
 
 def _wait_for_active_form_clickable(page, request, form) -> None:
+    """等待当前激活认证表单的提交按钮可点击。"""
     timeout_ms = _playwright_auth_ready_timeout_ms()
     active_forms = page.locator(AUTH_ACTIVE_FORM_SELECTOR)
     submit_buttons = form.locator(AUTH_SUBMIT_SELECTOR)
@@ -1547,6 +1647,7 @@ def _wait_for_active_form_clickable(page, request, form) -> None:
 
 
 def _locator_is_topmost(locator) -> bool:
+    """判断定位到的元素是否位于点击命中层顶部。"""
     try:
         return bool(
             locator.evaluate(
@@ -1567,7 +1668,9 @@ def _locator_is_topmost(locator) -> bool:
 
 @pytest.fixture
 def auth_click():
+    """提供带重试与强制点击回退的认证点击函数。"""
     def _click(locator, label: str = "click") -> None:
+        """尝试点击认证相关控件，并在必要时回退为强制点击。"""
         timeout_ms = _playwright_auth_ready_timeout_ms()
         attempts = 3
         for idx in range(attempts):
@@ -1599,10 +1702,12 @@ def auth_click():
 
 @pytest.fixture
 def active_auth_context(page, request):
+    """返回当前激活认证表单及其卡片容器。"""
     if "flow_page" in request.fixturenames:
         page = request.getfixturevalue("flow_page")
 
     def _mark_active_form() -> None:
+        """等待翻转动画稳定后标记当前正面认证表单。"""
         timeout_ms = _playwright_auth_ready_timeout_ms()
         try:
             page.wait_for_function(
@@ -1715,6 +1820,7 @@ def active_auth_context(page, request):
             raise AssertionError(f"Active auth form not ready within {timeout_ms}ms. The flip animation may not have settled.") from exc
 
     def _get():
+        """返回当前可交互的认证表单与卡片。"""
         _wait_for_auth_ui_ready(page, request)
         card = page.locator("[data-testid='auth-card-active']")
         form = page.locator(AUTH_ACTIVE_FORM_SELECTOR)

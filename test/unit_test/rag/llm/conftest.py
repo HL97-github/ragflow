@@ -15,13 +15,17 @@
 #
 
 """
-Prevent rag.llm.__init__ from running its heavy auto-discovery loop.
+模块概述：
+本模块收集 `test/unit_test/rag/llm/conftest.py` 的单元测试，围绕 `conftest` 相关行为组织断言。
 
-The __init__.py dynamically imports ALL model modules (chat_model,
-cv_model, ocr_model, etc.), which pull in deepdoc, xgboost, torch,
-and other heavy native deps. We pre-install a lightweight stub for
-the rag.llm package so that `from rag.llm.embedding_model import X`
-works without triggering the full init.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import os
@@ -29,26 +33,21 @@ import sys
 import types
 from enum import StrEnum
 
-# Resolve the real path to rag/llm/ so sub-module imports can find files
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 _RAGFLOW_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 _RAG_LLM_DIR = os.path.join(_RAGFLOW_ROOT, "rag", "llm")
 
 
 def _install_rag_llm_stub():
-    """Replace rag.llm with a minimal package stub if not yet loaded.
-
-    The stub has __path__ pointing to the real rag/llm/ directory so that
-    `from rag.llm.embedding_model import X` resolves to the actual file,
-    but the __init__.py auto-discovery loop is skipped.
-    """
+    """执行 `install rag llm 桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     if "rag.llm" in sys.modules:
         return
 
-    # Create a stub rag.llm package that does NOT run the real __init__
+    # 创建 一个 桩对象 该 会 不 运行 真实
     llm_pkg = types.ModuleType("rag.llm")
     llm_pkg.__path__ = [_RAG_LLM_DIR]
     llm_pkg.__package__ = "rag.llm"
-    # Provide empty dicts for the mappings the real __init__ would build
+    # 提供 用于 真实 构造
     llm_pkg.EmbeddingModel = {}
     llm_pkg.ChatModel = {}
     llm_pkg.CvModel = {}
@@ -58,6 +57,7 @@ def _install_rag_llm_stub():
     llm_pkg.OcrModel = {}
 
     class SupportedLiteLLMProvider(StrEnum):
+        """定义 `SupportedLiteLLMProvider` 相关的测试辅助类型，服务当前单元测试。"""
         Tongyi_Qianwen = "Tongyi-Qianwen"
         Dashscope = "Dashscope"
         Moonshot = "Moonshot"

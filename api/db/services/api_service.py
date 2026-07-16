@@ -21,14 +21,14 @@ API Token / API 会话（api/db/services/api_service.py）
 【这个文件是干什么的？】
   管理 OpenAI 兼容 API Token 与 API4Conversation 会话记录。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  openai_api、对外开放聊天接口
-
-【阅读建议】
+【几个初学者需要知道的概念】
   APITokenService、API4ConversationService
+
+【谁调用它？】
+  openai_api、对外开放聊天接口
 ================================================================================
 """
 
@@ -51,6 +51,7 @@ class APITokenService(CommonService):
     @classmethod
     @DB.connection_context()
     def used(cls, token):
+        """处理used。"""
         return cls.model.update(
             {
                 "update_time": current_timestamp(),
@@ -61,6 +62,8 @@ class APITokenService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_tenant_id(cls, tenant_id):
+
+        """删除by租户id。"""
         return cls.model.delete().where(cls.model.tenant_id == tenant_id).execute()
 
 
@@ -71,6 +74,7 @@ class API4ConversationService(CommonService):
 
     @staticmethod
     def _normalize_query_date(value, is_end=False):
+        """规范化查询date。"""
         if "T" in value:
             value = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
         elif len(value) == 10:
@@ -80,6 +84,7 @@ class API4ConversationService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_list(cls, dialog_id, tenant_id, page_number, items_per_page, orderby, desc, id=None, user_id=None, include_dsl=True, keywords="", from_date=None, to_date=None, exp_user_id=None):
+        """获取list。"""
         if include_dsl:
             sessions = cls.model.select().where(cls.model.dialog_id == dialog_id)
         else:
@@ -116,6 +121,7 @@ class API4ConversationService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_names(cls, dialog_id, exp_user_id):
+        """获取名称列表。"""
         fields = [
             cls.model.id,
             cls.model.name,
@@ -127,12 +133,14 @@ class API4ConversationService(CommonService):
     @classmethod
     @DB.connection_context()
     def append_message(cls, id, conversation):
+        """追加消息。"""
         cls.update_by_id(id, conversation)
         return cls.model.update(round=cls.model.round + 1).where(cls.model.id == id).execute()
 
     @classmethod
     @DB.connection_context()
     def stats(cls, tenant_id, from_date, to_date, source=None):
+        """处理统计。"""
         if len(to_date) == 10:
             to_date += " 23:59:59"
         return (
@@ -154,4 +162,6 @@ class API4ConversationService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_dialog_ids(cls, dialog_ids):
+
+        """删除by对话配置ids。"""
         return cls.model.delete().where(cls.model.dialog_id.in_(dialog_ids)).execute()

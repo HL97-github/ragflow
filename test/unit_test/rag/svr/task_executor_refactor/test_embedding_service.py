@@ -14,11 +14,17 @@
 #  limitations under the License.
 
 """
-Unit tests for EmbeddingService module.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/test_embedding_service.py` 的单元测试，围绕 `Embedding 服务` 相关行为组织断言。
 
-All tests validate behavior through the public API (embed_chunks) rather than
-reaching into private orchestration methods.  The new async implementation uses
-thread_pool_exec for model.encode calls; tests mock that boundary.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import numpy as np
@@ -29,11 +35,11 @@ from rag.svr.task_executor_refactor.embedding_service import EmbeddingService
 
 
 class TestEmbeddingServiceInit:
-    """Tests for EmbeddingService initialization."""
+    """归类 `TestEmbeddingServiceInit` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("rag.svr.task_executor_refactor.embedding_service.settings")
     def test_init_with_default_batch_size(self, mock_settings):
-        """Test initialization with default batch size."""
+        """验证 `测试 init with 默认 批量 size` 场景的行为与断言结果保持一致。"""
         mock_settings.EMBEDDING_BATCH_SIZE = 32
         ctx = MagicMock()
         service = EmbeddingService(ctx=ctx)
@@ -41,29 +47,25 @@ class TestEmbeddingServiceInit:
 
     @patch("rag.svr.task_executor_refactor.embedding_service.settings")
     def test_init_with_custom_batch_size(self, mock_settings):
-        """Test initialization with custom batch size."""
+        """验证 `测试 init with custom 批量 size` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         service = EmbeddingService(ctx=ctx, embedding_batch_size=64)
         assert service._embedding_batch_size == 64
 
     def test_init_stores_task_context(self):
-        """Test that task context is stored."""
+        """验证 `测试 init stores task 上下文` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         service = EmbeddingService(ctx=ctx)
         assert service._task_context is ctx
 
 
 class TestEmbeddingServiceEmbedChunks:
-    """Tests for the public embed_chunks method.
-
-    The async implementation uses thread_pool_exec for model.encode calls.
-    Tests mock thread_pool_exec at the module level to control returned vectors.
-    """
+    """归类 `TestEmbeddingServiceEmbedChunks` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_basic(self, mock_thread_pool):
-        """Test basic chunk embedding."""
+        """验证 `测试 embed 分块 basic` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.return_value = (np.array([[1.0, 2.0]]), 10)
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -84,7 +86,7 @@ class TestEmbeddingServiceEmbedChunks:
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_uses_embedding_utils(self, mock_thread_pool):
-        """Test that embed_chunks uses thread_pool_exec for encoding."""
+        """验证 `测试 embed 分块 使用 Embedding utils` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.return_value = (np.array([[1.0, 2.0]]), 10)
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -98,13 +100,13 @@ class TestEmbeddingServiceEmbedChunks:
         ]
         await service.embed_chunks(docs, model)
 
-        # thread_pool_exec should be called at least once for encoding
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         mock_thread_pool.assert_called()
 
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_with_title_content_combination(self, mock_thread_pool):
-        """Test that title and content vectors are combined."""
+        """验证 `测试 embed 分块 with title content combination` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.return_value = (np.array([[1.0, 2.0]]), 10)
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -123,12 +125,7 @@ class TestEmbeddingServiceEmbedChunks:
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_handles_long_text(self, mock_thread_pool):
-        """Test that long texts are handled by embedding pipeline.
-
-        Even with content exceeding model.max_length, embed_chunks produces
-        valid vectors, meaning truncation (via EmbeddingUtils) is wired
-        correctly in the encode path.
-        """
+        """验证 `测试 embed 分块 handles long 文本` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.return_value = (np.array([[1.0, 2.0]]), 10)
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -142,7 +139,7 @@ class TestEmbeddingServiceEmbedChunks:
         ]
         tk_count, vector_size = await service.embed_chunks(docs, model)
 
-        # Public contract: embed_chunks returns valid token counts and vectors
+        # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
         assert tk_count > 0
         assert vector_size == 2
         assert "q_2_vec" in docs[0]
@@ -150,7 +147,7 @@ class TestEmbeddingServiceEmbedChunks:
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_empty_docs(self, mock_thread_pool):
-        """Test embedding with empty docs list returns zero results."""
+        """验证 `测试 embed 分块 empty docs` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.progress_cb = None
         ctx.embed_limiter = AsyncMockLimiter()
@@ -166,7 +163,7 @@ class TestEmbeddingServiceEmbedChunks:
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_no_title(self, mock_thread_pool):
-        """Test embedding when chunks have no title — content vectors used directly."""
+        """验证 `测试 embed 分块 没有 title` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.return_value = (np.array([[3.0, 4.0]]), 5)
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -178,14 +175,14 @@ class TestEmbeddingServiceEmbedChunks:
         docs = [{"content_with_weight": "Content only, no title"}]
         tk_count, vector_size = await service.embed_chunks(docs, model)
 
-        # With no title, only content is encoded (1 call); vector_size comes from content vec
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert vector_size == 2
         assert "q_2_vec" in docs[0]
 
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_title_weight_zero(self, mock_thread_pool):
-        """Test embedding with filename_embd_weight=0.0 — no title contribution."""
+        """验证 `测试 embed 分块 title weight zero` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.return_value = (np.array([[1.0, 2.0]]), 5)
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -202,7 +199,7 @@ class TestEmbeddingServiceEmbedChunks:
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_title_weight_one(self, mock_thread_pool):
-        """Test embedding with filename_embd_weight=1.0 — full title contribution."""
+        """验证 `测试 embed 分块 title weight 一次` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.return_value = (np.array([[1.0, 2.0]]), 5)
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -219,7 +216,7 @@ class TestEmbeddingServiceEmbedChunks:
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_encode_failure_propagates(self, mock_thread_pool):
-        """Test that model.encode exceptions are propagated to caller."""
+        """验证 `测试 embed 分块 encode failure propagates` 场景的行为与断言结果保持一致。"""
         mock_thread_pool.side_effect = RuntimeError("embedding service unavailable")
         ctx = MagicMock()
         ctx.progress_cb = None
@@ -235,10 +232,11 @@ class TestEmbeddingServiceEmbedChunks:
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.embedding_service.thread_pool_exec", new_callable=AsyncMock)
     async def test_embed_chunks_multiple_batches(self, mock_thread_pool):
-        """Test embedding with more chunks than batch size — multiple encode calls."""
+        """验证 `测试 embed 分块 multiple 分批` 场景的行为与断言结果保持一致。"""
 
-        # Each call returns vectors matching input count
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         def side_effect(func, texts, *args, **kw):
+            """执行 `side effect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             n = len(texts) if isinstance(texts, list) else 1
             return np.random.rand(n, 2).astype(np.float32), 10 * n
 
@@ -246,7 +244,7 @@ class TestEmbeddingServiceEmbedChunks:
         ctx = MagicMock()
         ctx.progress_cb = MagicMock()
         ctx.embed_limiter = AsyncMockLimiter()
-        # batch_size=2, 5 chunks with titles → 1 title + ceil(5/2)=3 content = 4 calls
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         service = EmbeddingService(ctx=ctx, embedding_batch_size=2)
         model = MagicMock()
         model.max_length = 100
@@ -258,5 +256,5 @@ class TestEmbeddingServiceEmbedChunks:
         assert vector_size > 0
 
 
-# Reuse from conftest
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 from test.unit_test.rag.svr.task_executor_refactor.conftest import AsyncMockLimiter

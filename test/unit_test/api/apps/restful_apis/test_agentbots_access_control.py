@@ -13,14 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for cross-tenant access control on the SDK agent-bot routes
-(`api/apps/restful_apis/bot_api.py`).
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/restful_apis/test_agentbots_access_control.py` 的单元测试，围绕 `agentbots access control` 相关行为组织断言。
 
-`POST /agentbots/<agent_id>/completions` and `GET /agentbots/<agent_id>/inputs`
-authenticate with a beta API token (which only yields the caller's tenant_id)
-and then load/run the agent named in the URL. They must reject an `agent_id`
-the caller's tenant cannot access (`UserCanvasService.accessible`) instead of
-loading or executing another tenant's agent.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import asyncio
@@ -33,11 +37,14 @@ import pytest
 
 
 class _PassthroughManager:
+    """定义 `PassthroughManager` 相关的测试辅助类型，服务当前单元测试。"""
     def route(self, *_args, **_kwargs):
+        """执行 `route` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return lambda func: func
 
 
 def _stub(monkeypatch, name, **attrs):
+    """执行 `桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
@@ -46,15 +53,12 @@ def _stub(monkeypatch, name, **attrs):
 
 
 async def _passthrough_thread_pool_exec(fn, *args, **kwargs):
+    """异步执行 `passthrough thread pool exec` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return fn(*args, **kwargs)
 
 
 def _load_bot_api(monkeypatch, *, accessible, calls):
-    """Load bot_api.py with the minimum stubs required.
-
-    `accessible` is what the stubbed `UserCanvasService.accessible` returns.
-    `calls` is a dict used to record whether the agent-loading paths were hit.
-    """
+    """执行 `加载 bot API` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     user_canvas_service = SimpleNamespace(
         accessible=lambda *_a, **_k: accessible,
         get_by_id=lambda agent_id: (calls.__setitem__("get_by_id", agent_id), (True, SimpleNamespace(dsl="{}", id=agent_id, title="t", avatar="a")))[1],
@@ -62,9 +66,11 @@ def _load_bot_api(monkeypatch, *, accessible, calls):
     )
 
     def _completion(*_a, **_k):
+        """执行 `completion` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         calls["completion"] = True
 
         async def _gen():
+            """异步执行 `gen` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             yield 'data: {"event":"message","data":{"content":"ok"}}\n\n'
             yield 'data: {"event":"message_end","data":{"content":"ok"}}\n\n'
 
@@ -130,37 +136,41 @@ def _load_bot_api(monkeypatch, *, accessible, calls):
 
 
 async def _async_empty_json():
+    """异步执行 `异步 empty json` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return {"stream": False}
 
 
 @pytest.mark.p1
 class TestAgentBotAccessControl:
-    """Regression: agentbots completions/inputs must enforce tenant ownership."""
+    """归类 `TestAgentBotAccessControl` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.p1
     def test_begin_inputs_denied_for_inaccessible_agent(self, monkeypatch):
+        """验证 `测试 begin inputs denied 用于 inaccessible agent` 场景的行为与断言结果保持一致。"""
         calls = {}
         module = _load_bot_api(monkeypatch, accessible=False, calls=calls)
 
         result = asyncio.run(module.begin_inputs(agent_id="victim-agent"))
 
         assert result == {"code": 102, "message": "Can't find agent by ID: victim-agent", "data": None}
-        # Must short-circuit before ever loading the foreign agent.
+        # 必须 短 之前
         assert "get_by_id" not in calls
 
     @pytest.mark.p1
     def test_completions_denied_for_inaccessible_agent(self, monkeypatch):
+        """验证 `测试 completions denied 用于 inaccessible agent` 场景的行为与断言结果保持一致。"""
         calls = {}
         module = _load_bot_api(monkeypatch, accessible=False, calls=calls)
 
         result = asyncio.run(module.agent_bot_completions(agent_id="victim-agent"))
 
         assert result == {"code": 102, "message": "Can't find agent by ID: victim-agent", "data": None}
-        # Must short-circuit before ever running the foreign agent.
+        # 必须 短 之前
         assert "completion" not in calls
 
     @pytest.mark.p1
     def test_begin_inputs_allowed_for_accessible_agent(self, monkeypatch):
+        """验证 `测试 begin inputs allowed 用于 accessible agent` 场景的行为与断言结果保持一致。"""
         calls = {}
         module = _load_bot_api(monkeypatch, accessible=True, calls=calls)
 
@@ -171,6 +181,7 @@ class TestAgentBotAccessControl:
 
     @pytest.mark.p1
     def test_completions_allowed_for_accessible_agent(self, monkeypatch):
+        """验证 `测试 completions allowed 用于 accessible agent` 场景的行为与断言结果保持一致。"""
         calls = {}
         module = _load_bot_api(monkeypatch, accessible=True, calls=calls)
 

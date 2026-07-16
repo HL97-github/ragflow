@@ -1,26 +1,39 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 说明：版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 说明：本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件。
+# 均按“原样”分发，不附带任何明示或暗示担保，。
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 
 """
-Chunk Post-Processor Module.
+================================================================================
+概述：
+================================================================================
 
-Provides post-processing functions for chunks:
-- Keyword extraction
-- Question generation
-- Metadata generation
-- Content tagging
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `chunk_post_processor` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`extract_keywords`、`generate_questions`、`build_metadata_config`、`generate_metadata`、`apply_built_in_metadata`、`apply_tags`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 import asyncio
@@ -46,11 +59,19 @@ from rag.graphrag.utils import get_llm_cache, set_llm_cache, get_tags_from_cache
 
 
 async def extract_keywords(docs: List[Dict], ctx: TaskContext) -> None:
-    """Extract keywords for chunks.
-
-    Args:
-        docs: List of chunk dictionaries to process.
-        ctx: TaskContext containing task configuration.
+    """
+    概述：
+        提取`extract_keywords`相关逻辑。
+    
+    参数：
+    - `docs`：文档或文档分块集合。
+    - `ctx`：执行上下文对象。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     chat_limiter = ctx.chat_limiter
 
@@ -60,6 +81,21 @@ async def extract_keywords(docs: List[Dict], ctx: TaskContext) -> None:
     with LLMBundle(ctx.tenant_id, chat_model_config, lang=ctx.language) as chat_model:
 
         async def doc_keyword_extraction(chat_mdl, d, topn):
+            """
+            概述：
+                异步为单个分块提取关键词。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+            - `topn`：关键词生成数量上限。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             cached = get_llm_cache(chat_mdl.llm_name, d["content_with_weight"], "keywords", {"topn": topn})
             if not cached:
                 if ctx.has_canceled_func(ctx.id):
@@ -88,11 +124,19 @@ async def extract_keywords(docs: List[Dict], ctx: TaskContext) -> None:
 
 
 async def generate_questions(docs: List[Dict], ctx: TaskContext) -> None:
-    """Generate questions for chunks.
-
-    Args:
-        docs: List of chunk dictionaries to process.
-        ctx: TaskContext containing task configuration.
+    """
+    概述：
+        异步执行`generate_questions`相关逻辑。
+    
+    参数：
+    - `docs`：文档或文档分块集合。
+    - `ctx`：执行上下文对象。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     chat_limiter = ctx.chat_limiter
 
@@ -102,6 +146,21 @@ async def generate_questions(docs: List[Dict], ctx: TaskContext) -> None:
     with LLMBundle(ctx.tenant_id, chat_model_config, lang=ctx.language) as chat_model:
 
         async def doc_question_proposal(chat_mdl, d, topn):
+            """
+            概述：
+                异步为单个分块生成候选问题。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+            - `topn`：问题生成数量上限。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             cached = get_llm_cache(chat_mdl.llm_name, d["content_with_weight"], "question", {"topn": topn})
             if not cached:
                 if ctx.has_canceled_func(ctx.id):
@@ -129,23 +188,18 @@ async def generate_questions(docs: List[Dict], ctx: TaskContext) -> None:
 
 
 def build_metadata_config(parser_config: dict) -> list:
-    """Build the metadata configuration from parser_config.
-
-    Extracts and normalizes ``metadata`` and ``built_in_metadata`` from the
-    parser configuration into a single list or dict that is passed to the LLM
-    cache and generation functions.
-
-    This should be called once per ``generate_metadata`` invocation — the result
-    is identical for every chunk within the same document parse session so
-    extracting it avoids rebuilding inside the per-chunk async task.
-
-    Args:
-        parser_config: Configuration dict from the parser, expected to contain
-            ``metadata`` (dict or list) and optionally ``built_in_metadata``
-            (list of metadata item dicts).
-
-    Returns:
-        A list or dict representing the merged metadata configuration.
+    """
+    概述：
+        构建`build_metadata_config`相关逻辑。
+    
+    参数：
+    - `parser_config`：解析器配置。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     metadata_conf = parser_config.get("metadata", [])
     built_in_metadata = list(parser_config.get("built_in_metadata") or [])
@@ -168,11 +222,19 @@ def build_metadata_config(parser_config: dict) -> list:
 
 
 async def generate_metadata(docs: List[Dict], ctx: TaskContext) -> None:
-    """Generate metadata for chunks.
-
-    Args:
-        docs: List of chunk dictionaries to process.
-        ctx: TaskContext containing task configuration.
+    """
+    概述：
+        异步执行`generate_metadata`相关逻辑。
+    
+    参数：
+    - `docs`：文档或文档分块集合。
+    - `ctx`：执行上下文对象。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     chat_limiter = ctx.chat_limiter
 
@@ -183,6 +245,20 @@ async def generate_metadata(docs: List[Dict], ctx: TaskContext) -> None:
         metadata_conf = build_metadata_config(ctx.parser_config)
 
         async def gen_metadata_task(chat_mdl, d):
+            """
+            概述：
+                异步为单个分块生成结构化元数据。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             cached = get_llm_cache(chat_mdl.llm_name, d["content_with_weight"], "metadata", metadata_conf)
             if not cached:
                 if ctx.has_canceled_func(ctx.id):
@@ -223,6 +299,20 @@ async def generate_metadata(docs: List[Dict], ctx: TaskContext) -> None:
 
 
 def apply_built_in_metadata(ctx: TaskContext) -> None:
+    """
+    概述：
+        执行`apply_built_in_metadata`相关逻辑。
+    
+    参数：
+    - `ctx`：执行上下文对象。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     built_in_meta_config = ctx.parser_config.get("built_in_metadata", [])
     if not built_in_meta_config:
         return
@@ -245,11 +335,19 @@ def apply_built_in_metadata(ctx: TaskContext) -> None:
 
 
 async def apply_tags(docs: List[Dict], ctx: TaskContext) -> None:
-    """Apply tags to chunks.
-
-    Args:
-        docs: List of chunk dictionaries to process.
-        ctx: TaskContext containing task configuration.
+    """
+    概述：
+        异步执行`apply_tags`相关逻辑。
+    
+    参数：
+    - `docs`：文档或文档分块集合。
+    - `ctx`：执行上下文对象。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     chat_limiter = ctx.chat_limiter
 
@@ -279,6 +377,21 @@ async def apply_tags(docs: List[Dict], ctx: TaskContext) -> None:
                 docs_to_tag.append(doc)
 
         async def doc_content_tagging(chat_mdl, d, topn_tags):
+            """
+            概述：
+                异步为单个分块补充标签结果。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+            - `topn_tags`：标签生成数量上限。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             cached = get_llm_cache(chat_mdl.llm_name, d["content_with_weight"], all_tags, {"topn": topn_tags})
             if not cached:
                 if ctx.has_canceled_func(ctx.id):
@@ -316,36 +429,41 @@ async def apply_tags(docs: List[Dict], ctx: TaskContext) -> None:
 
 
 def count_with_key(docs: List[Dict], key: str) -> int:
-    """Count docs that have a specific key.
-
-    Args:
-        docs: List of chunk dictionaries.
-        key: The key to check for.
-
-    Returns:
-        Count of docs that have the key.
+    """
+    概述：
+        统计`count_with_key`相关逻辑。
+    
+    参数：
+    - `docs`：文档或文档分块集合。
+    - `key`：参数 `key`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     return sum(1 for d in docs if d.get(key))
 
 
 # =====================================================================
-# Document post-chunking pipeline
+# 说明：说明：Document post-分块ing 流水线。
 # ---------------------------------------------------------------------
-# Extracted from ``task_handler`` to keep the handler class small.
-# The public entry point is :func:`run_document_post_chunking_if_last`;
-# everything below is called (transitively) from there:
-#   run_document_post_chunking_if_last
-#     ├─ run_document_structure_compile
-#     │    ├─ run_tree_templates
-#     │    │    ├─ load_chunks_with_vec
-#     │    │    ├─ rechunk_doc_by_tree
-#     │    │    └─ raptor_tree_to_graph
-#     │    └─ (streaming compile via chat models per template)
-#     └─ handler._run_raptor       ← stays on the handler
+# Extracted from ``task_handler`` to keep the 处理器 类 small.。
+# The public entry point is :func:`run_文档_post_分块ing_if_last`;。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：说明：run_文档_post_分块ing_if_last。
+# 说明：说明：├─ run_文档_structure_compile。
+# 说明：说明：│ ├─ run_tree_templates。
+# 说明：说明：│ │ ├─ load_分块_with_vec。
+# 说明：说明：│ │ ├─ re分块_doc_by_tree。
+# 说明：说明：│ │ └─ raptor_tree_to_graph。
+# │ └─ (streaming compile via chat 模型 per template)
+# 说明：说明：└─ handler._run_raptor ← stays on the 处理器。
 #
-# All entries take ``handler`` (``TaskHandler``) as their first arg so
-# they can reach the handler's ``_task_context``, ``_run_raptor``, and
-# ``_load_chunks_for_doc`` without a circular import.
+# 全部 entries take ``处理器`` (``TaskHandler``) as their 首个 arg so。
+# they can reach the 处理器's ``_task_context``, ``_run_raptor``, and。
+# ``_load_分块_for_doc`` without a circular import.。
 # =====================================================================
 
 import numpy as np  # noqa: E402
@@ -366,11 +484,11 @@ from api.db.services.task_service import (  # noqa: E402
 )
 
 
-# ----- tunables ------------------------------------------------------
-# The structure-compile batching / merge-flush / chain-correction tunables
-# and the non-tree compilation core moved to
-# ``rag.advanced_rag.knowlege_compile.runner`` so the ``rag.flow`` Compiler
-# component can share them. Re-exported here for backwards compatibility.
+# 说明：说明：----- tunables ------------------------------------------------------。
+# 说明：说明：The structure-compile 批次ing / merge-flush / chain-correction tunables。
+# 说明：说明：and the non-tree compilation core moved to。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：说明：component can share them. Re-exported here for backwards compatibility.。
 from rag.advanced_rag.knowlege_compile.runner import (  # noqa: E402
     DOC_STRUCTURE_COMPILE_BATCH_CHUNKS,
     DOC_STRUCTURE_MERGE_MAX_DOCS,  # noqa: F401
@@ -380,11 +498,39 @@ from rag.advanced_rag.knowlege_compile.runner import (  # noqa: E402
 )
 
 
-# ----- parser_config helpers -----------------------------------------
+# 说明：说明：----- parser_配置 helpers -----------------------------------------。
 
 
 def _parser_config_compilation_template_group_ids(parser_config) -> list[str]:
+    """
+    概述：
+        执行`_parser_config_compilation_template_group_ids`相关逻辑。
+    
+    参数：
+    - `parser_config`：解析器配置。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     def _normalize(raw) -> list[str]:
+        """
+        概述：
+            执行`_normalize`相关逻辑。
+        
+        参数：
+        - `raw`：参数 `raw`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if isinstance(raw, str):
             raw = [raw]
         if not isinstance(raw, list):
@@ -411,6 +557,21 @@ def _parser_config_compilation_template_group_ids(parser_config) -> list[str]:
 
 
 def _parser_config_compilation_template_ids(parser_config, tenant_id: str) -> list[str]:
+    """
+    概述：
+        执行`_parser_config_compilation_template_ids`相关逻辑。
+    
+    参数：
+    - `parser_config`：解析器配置。
+    - `tenant_id`：租户 ID。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     template_ids: list[str] = []
     seen: set[str] = set()
     for group_id in _parser_config_compilation_template_group_ids(parser_config):
@@ -426,10 +587,19 @@ def _parser_config_compilation_template_ids(parser_config, tenant_id: str) -> li
 
 
 def _resolve_template_chat_llm_id(parser_cfg: dict, ctx) -> str:
-    """Pick the chat model id for a knowledge-compilation template.
-
-    Resolution order: template ``llm_id`` → doc ``parser_config.llm_id``
-    → ``ctx.llm_id`` (the chunking task's default).
+    """
+    概述：
+        执行`_resolve_template_chat_llm_id`相关逻辑。
+    
+    参数：
+    - `parser_cfg`：参数 `parser_cfg`，含义以当前调用链约定为准。
+    - `ctx`：执行上下文对象。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if isinstance(parser_cfg, dict):
         tid = parser_cfg.get("llm_id")
@@ -443,15 +613,40 @@ def _resolve_template_chat_llm_id(parser_cfg: dict, ctx) -> str:
     return ctx.llm_id
 
 
-# ----- progress helper -----------------------------------------------
+# ----- 进度 辅助 -----------------------------------------------。
 
 
 def cap_done_progress(progress_cb: Callable) -> Callable:
-    """Wrap a progress callback so any ``prog >= 1`` gets clamped to
-    ``0.99`` — the final ``1.0`` is reserved for the caller who owns
-    the task's terminal state."""
+    """
+    概述：
+        执行`cap_done_progress`相关逻辑。
+    
+    参数：
+    - `progress_cb`：参数 `progress_cb`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
 
     def capped_progress(*args, **kwargs):
+        """
+        概述：
+            执行`capped_progress`相关逻辑。
+        
+        参数：
+        - `args`：参数 `args`，含义以当前调用链约定为准。
+        - `kwargs`：参数 `kwargs`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         args = list(args)
         if args:
             prog = args[0]
@@ -466,17 +661,42 @@ def cap_done_progress(progress_cb: Callable) -> Callable:
     return capped_progress
 
 
-# ----- tree helpers --------------------------------------------------
+# 说明：说明：----- tree helpers --------------------------------------------------。
 
 
 def raptor_tree_to_graph(tree: Dict) -> Dict:
-    """Project a RAPTOR tree dict (from ``Raptor(is_tree=True)``) onto
-    the ``{entities, relations}`` shape the document-structure graph
-    endpoint already serves for ``page_index``-kind rows."""
+    """
+    概述：
+        执行`raptor_tree_to_graph`相关逻辑。
+    
+    参数：
+    - `tree`：参数 `tree`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     entities: list[dict] = []
     relations: list[dict] = []
 
     def _walk(node: dict, parent_id: Optional[str]) -> None:
+        """
+        概述：
+            执行`_walk`相关逻辑。
+        
+        参数：
+        - `node`：参数 `node`，含义以当前调用链约定为准。
+        - `parent_id`：`parent_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if not isinstance(node, dict):
             return
         title = node.get("title") or ""
@@ -506,10 +726,22 @@ async def load_chunks_with_vec(
     doc_id: str,
     vctr_nm: str,
 ) -> list[tuple[str, "np.ndarray", str]]:
-    """Page through this doc's chunks pulling content + vector +
-    chunk_id, in the shape ``RaptorService.build_doc_tree`` expects.
-    Mirrors the streaming ``_load_chunks_for_doc`` loader but with the
-    vector field pre-selected."""
+    """
+    概述：
+        加载`load_chunks_with_vec`相关逻辑。
+    
+    参数：
+    - `tenant_id`：租户 ID。
+    - `kb_id`：知识库 ID。
+    - `doc_id`：文档 ID。
+    - `vctr_nm`：参数 `vctr_nm`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     from common.doc_store.doc_store_base import OrderByExpr
 
     index_nm = search.index_name(tenant_id)
@@ -576,10 +808,21 @@ async def rechunk_doc_by_tree(
     template_id: str,
     embedding_model,
 ) -> None:
-    """Merge each leaf cluster's source chunks into a single
-    replacement chunk and rewrite the tree's leaf-cluster
-    ``source_chunk_ids`` in-place. Original chunks are soft-deleted
-    via ``available_int=0`` and stamped with ``superseded_by_chunk_id``.
+    """
+    概述：
+        异步执行`rechunk_doc_by_tree`相关逻辑。
+    
+    参数：
+    - `handler`：当前任务处理器实例。
+    - `tree`：参数 `tree`，含义以当前调用链约定为准。
+    - `template_id`：`template_id` 对应的标识符。
+    - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     from datetime import datetime
     from common.misc_utils import get_uuid
@@ -589,9 +832,37 @@ async def rechunk_doc_by_tree(
     cluster_id_map: dict[int, tuple[dict, list[str]]] = {}
 
     def _is_terminal(node: object) -> bool:
+        """
+        概述：
+            执行`_is_terminal`相关逻辑。
+        
+        参数：
+        - `node`：参数 `node`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return isinstance(node, dict) and not (node.get("children") or [])
 
     def _walk(node: object) -> None:
+        """
+        概述：
+            执行`_walk`相关逻辑。
+        
+        参数：
+        - `node`：参数 `node`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if not isinstance(node, dict):
             return
         children = node.get("children") or []
@@ -674,6 +945,19 @@ async def rechunk_doc_by_tree(
             continue
 
         def _sort_key(c: dict) -> tuple:
+            """
+            概述：
+                生成聚类分块排序所需的键值。
+
+            参数：
+            - `c`：当前分块字典。
+
+            返回：
+                返回与原实现一致的处理结果。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             pages = c.get("page_num_int") or [0]
             tops = c.get("top_int") or [0]
             return (
@@ -789,10 +1073,22 @@ async def run_tree_templates(
     chat_mdl_by_tid: dict[str, "LLMBundle"],
     embedding_model,
 ) -> None:
-    """Run the ``tree``-kind compilation templates for the current
-    doc. Each pair runs RAPTOR with ``is_tree=True`` via
-    ``RaptorService.build_doc_tree`` and persists a single graph row
-    via ``_struct_upsert_graph_json``."""
+    """
+    概述：
+        执行`run_tree_templates`相关逻辑。
+    
+    参数：
+    - `handler`：当前任务处理器实例。
+    - `templates`：参数 `templates`，含义以当前调用链约定为准。
+    - `chat_mdl_by_tid`：参数 `chat_mdl_by_tid`，含义以当前调用链约定为准。
+    - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     from rag.svr.task_executor_refactor.raptor_service import RaptorService
     from rag.advanced_rag.knowlege_compile.structure import _struct_upsert_graph_json
 
@@ -915,16 +1211,19 @@ async def run_tree_templates(
 
 
 async def run_document_structure_compile(handler, embedding_model: LLMBundle) -> None:
-    """Run document-scoped knowledge compilation for non-artifact
-    templates. Streams the doc's chunks (via
-    ``handler._load_chunks_for_doc``) and fans each batch out to every
-    configured non-artifact template, flushing accumulators through
-    ``merge_compiled_structures`` at :data:`DOC_STRUCTURE_MERGE_MAX_DOCS`.
-
-    After extract+merge, if any template has ``synthesis.enabled``,
-    runs ``wiki_plan_from_reduction`` + ``wiki_refine_from_plan`` to
-    generate synthesis output (wiki pages, essence paragraphs, etc.).
-    Compile_kwd and REFINE prompt are read from the template config.
+    """
+    概述：
+        执行`run_document_structure_compile`相关逻辑。
+    
+    参数：
+    - `handler`：当前任务处理器实例。
+    - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     from api.apps.restful_apis.chunk_api import _compilation_template_kind
 
@@ -988,6 +1287,20 @@ async def run_document_structure_compile(handler, embedding_model: LLMBundle) ->
         return
 
     async def _stream_doc_batches():
+        """
+        概述：
+            异步执行`_stream_doc_batches`相关逻辑。
+        
+        参数：
+        - 无显式参数。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         async for batch in handler._load_chunks_for_doc(
             ctx.tenant_id,
             ctx.kb_id,
@@ -1019,13 +1332,23 @@ async def run_document_post_chunking_if_last(
     chunks_len: int,
     token_count: int,
 ) -> bool:
-    """Gate: only the last chunking task for a doc runs post-processing.
-    Returns ``True`` if the caller may proceed to its own terminal
-    progress update, ``False`` if the task was cancelled.
-
-    The pass runs :func:`run_document_structure_compile` and
-    ``handler._run_raptor`` concurrently — they read the same chunks
-    but write disjoint ES rows.
+    """
+    概述：
+        执行`run_document_post_chunking_if_last`相关逻辑。
+    
+    参数：
+    - `handler`：当前任务处理器实例。
+    - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+    - `vector_size`：向量维度。
+    - `task_start_ts`：参数 `task_start_ts`，含义以当前调用链约定为准。
+    - `chunks_len`：参数 `chunks_len`，含义以当前调用链约定为准。
+    - `token_count`：参数 `token_count`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     ctx = handler._task_context
     task_id = ctx.id
@@ -1065,6 +1388,20 @@ async def run_document_post_chunking_if_last(
         return True
 
     async def _maybe_run_raptor():
+        """
+        概述：
+            异步执行`_maybe_run_raptor`相关逻辑。
+        
+        参数：
+        - 无显式参数。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raptor_cfg = (ctx.parser_config or {}).get("raptor") or {}
         if not raptor_cfg.get("do_raptor"):
             return

@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+汇总分词、切块、标题识别、上下文拼接等 NLP 基础能力。
+
+=====
+【在项目中的角色】
+它是 RAG 文本预处理的核心工具箱，给解析、入库、检索、提示词构造等环节提供统一文本结构化能力。
+
+=====
+【几个初学者需要知道的概念】
+1. 分词决定检索可命中的粒度。
+2. 切块会影响召回范围、上下文长度和最终回答质量。
+3. 标题层级、表格上下文、图片上下文等信息都会影响 chunk 的语义完整性。
+
+=====
+【谁调用它？】
+`rag.flow`、`rag.prompts`、`rag.benchmark`、解析器与检索链路中的多个模块都会直接调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -141,6 +160,16 @@ all_codecs = [
 
 
 def find_codec(blob):
+    """
+    做什么：
+    - 获取 `find_codec` 相关的数据、配置或中间结果。
+
+    关键参数：
+    - `blob`：原始字节内容。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     detected = chardet.detect(blob[:1024])
     if detected["confidence"] > 0.5:
         if detected["encoding"] == "ascii":
@@ -177,6 +206,21 @@ QUESTION_PATTERN = [
 
 
 def has_qbullet(reg, box, last_box, last_index, last_bull, bull_x0_list):
+    """
+    做什么：
+    - 判断 `has_qbullet` 对应的条件是否成立。
+
+    关键参数：
+    - `reg`：参数 `reg`，供当前函数内部逻辑使用。
+    - `box`：参数 `box`，供当前函数内部逻辑使用。
+    - `last_box`：参数 `last_box`，供当前函数内部逻辑使用。
+    - `last_index`：参数 `last_index`，供当前函数内部逻辑使用。
+    - `last_bull`：参数 `last_bull`，供当前函数内部逻辑使用。
+    - `bull_x0_list`：参数 `bull_x0_list`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回布尔值，用来表示条件是否满足。
+    """
     section, last_section = box["text"], last_box["text"]
     q_reg = r"(\w|\W)*?(?:？|\?|\n|$)+"
     full_reg = reg + q_reg
@@ -220,6 +264,16 @@ def has_qbullet(reg, box, last_box, last_index, last_bull, bull_x0_list):
 
 
 def index_int(index_str):
+    """
+    做什么：
+    - 执行 `index_int` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `index_str`：参数 `index_str`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     res = -1
     try:
         res = int(index_str)
@@ -238,6 +292,16 @@ def index_int(index_str):
 
 
 def qbullets_category(sections):
+    """
+    做什么：
+    - 执行 `qbullets_category` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     global QUESTION_PATTERN
     hits = [0] * len(QUESTION_PATTERN)
     for i, pro in enumerate(QUESTION_PATTERN):
@@ -291,16 +355,47 @@ BULLET_PATTERN = [
 
 
 def random_choices(arr, k):
+    """
+    做什么：
+    - 执行 `random_choices` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `arr`：参数 `arr`，供当前函数内部逻辑使用。
+    - `k`：参数 `k`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     k = min(len(arr), k)
     return random.choices(arr, k=k)
 
 
 def not_bullet(line):
+    """
+    做什么：
+    - 执行 `not_bullet` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `line`：参数 `line`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     patt = [r"0", r"[0-9]+ +[0-9~个只-]", r"[0-9]+\.{2,}", r"[0-9]+(\.[0-9]+){2,}[的中]"]
     return any([re.match(r, line) for r in patt])
 
 
 def bullets_category(sections):
+    """
+    做什么：
+    - 执行 `bullets_category` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     global BULLET_PATTERN
     hits = [0] * len(BULLET_PATTERN)
     for i, pro in enumerate(BULLET_PATTERN):
@@ -321,6 +416,16 @@ def bullets_category(sections):
 
 
 def is_english(texts):
+    """
+    做什么：
+    - 判断 `is_english` 对应的条件是否成立。
+
+    关键参数：
+    - `texts`：待批量处理的文本列表。
+
+    返回：
+    - 返回布尔值，用来表示条件是否满足。
+    """
     if not texts:
         return False
 
@@ -341,6 +446,16 @@ def is_english(texts):
 
 
 def is_chinese(text):
+    """
+    做什么：
+    - 判断 `is_chinese` 对应的条件是否成立。
+
+    关键参数：
+    - `text`：待处理的文本内容。
+
+    返回：
+    - 返回布尔值，用来表示条件是否满足。
+    """
     if not text:
         return False
     chinese = 0
@@ -353,6 +468,19 @@ def is_chinese(text):
 
 
 def tokenize(d, txt, eng, language="English"):
+    """
+    做什么：
+    - 执行 `tokenize` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `d`：参数 `d`，供当前函数内部逻辑使用。
+    - `txt`：待处理的文本内容。
+    - `eng`：参数 `eng`，供当前函数内部逻辑使用。
+    - `language`：当前内容的语言。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from . import rag_tokenizer
 
     rag_tokenizer.tokenizer.set_language(language)
@@ -363,6 +491,20 @@ def tokenize(d, txt, eng, language="English"):
 
 
 def split_with_pattern(d, pattern: str, content: str, eng, language="English") -> list:
+    """
+    做什么：
+    - 对输入数据执行 `split_with_pattern` 对应的整理或转换。
+
+    关键参数：
+    - `d`：参数 `d`，供当前函数内部逻辑使用。
+    - `pattern`：参数 `pattern`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `content`：当前要分析或转换的正文内容。 类型提示为 `str`。
+    - `eng`：参数 `eng`，供当前函数内部逻辑使用。
+    - `language`：当前内容的语言。
+
+    返回：
+    - 返回 `list` 类型结果，具体内容由实现逻辑决定。
+    """
     docs = []
 
     # Validate and compile regex pattern before use
@@ -389,6 +531,21 @@ def split_with_pattern(d, pattern: str, content: str, eng, language="English") -
 
 
 def tokenize_chunks(chunks, doc, eng, pdf_parser=None, child_delimiters_pattern=None, language="English"):
+    """
+    做什么：
+    - 执行 `tokenize_chunks` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `chunks`：文本块或知识块列表。
+    - `doc`：当前文档对象或文档元信息。
+    - `eng`：参数 `eng`，供当前函数内部逻辑使用。
+    - `pdf_parser`：参数 `pdf_parser`，供当前函数内部逻辑使用。
+    - `child_delimiters_pattern`：参数 `child_delimiters_pattern`，供当前函数内部逻辑使用。
+    - `language`：当前内容的语言。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     res = []
     # wrap up as es documents
     for ii, ck in enumerate(chunks):
@@ -417,6 +574,21 @@ def tokenize_chunks(chunks, doc, eng, pdf_parser=None, child_delimiters_pattern=
 
 
 def doc_tokenize_chunks_with_images(chunks, doc, eng, child_delimiters_pattern=None, batch_size=10, language="English"):
+    """
+    做什么：
+    - 执行 `doc_tokenize_chunks_with_images` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `chunks`：文本块或知识块列表。
+    - `doc`：当前文档对象或文档元信息。
+    - `eng`：参数 `eng`，供当前函数内部逻辑使用。
+    - `child_delimiters_pattern`：参数 `child_delimiters_pattern`，供当前函数内部逻辑使用。
+    - `batch_size`：参数 `batch_size`，供当前函数内部逻辑使用。
+    - `language`：当前内容的语言。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     res = []
     for ii, ck in enumerate(chunks):
         text = ck.get("context_above", "") + ck.get("text") + ck.get("context_below", "")
@@ -443,6 +615,21 @@ def doc_tokenize_chunks_with_images(chunks, doc, eng, child_delimiters_pattern=N
 
 
 def tokenize_chunks_with_images(chunks, doc, eng, images, child_delimiters_pattern=None, language="English"):
+    """
+    做什么：
+    - 执行 `tokenize_chunks_with_images` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `chunks`：文本块或知识块列表。
+    - `doc`：当前文档对象或文档元信息。
+    - `eng`：参数 `eng`，供当前函数内部逻辑使用。
+    - `images`：图片列表或多模态输入集合。
+    - `child_delimiters_pattern`：参数 `child_delimiters_pattern`，供当前函数内部逻辑使用。
+    - `language`：当前内容的语言。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     res = []
     # wrap up as es documents
     for ii, (ck, image) in enumerate(zip(chunks, images)):
@@ -462,6 +649,20 @@ def tokenize_chunks_with_images(chunks, doc, eng, images, child_delimiters_patte
 
 
 def tokenize_table(tbls, doc, eng, batch_size=10, language="English"):
+    """
+    做什么：
+    - 执行 `tokenize_table` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `tbls`：参数 `tbls`，供当前函数内部逻辑使用。
+    - `doc`：当前文档对象或文档元信息。
+    - `eng`：参数 `eng`，供当前函数内部逻辑使用。
+    - `batch_size`：参数 `batch_size`，供当前函数内部逻辑使用。
+    - `language`：当前内容的语言。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     res = []
     # add tables
     for (img, rows), poss in tbls:
@@ -498,9 +699,16 @@ def tokenize_table(tbls, doc, eng, batch_size=10, language="English"):
 
 def attach_media_context(chunks, table_context_size=0, image_context_size=0):
     """
-    Attach surrounding text chunk content to media chunks (table/image).
-    Best-effort ordering: if positional info exists on any chunk, use it to
-    order chunks before collecting context; otherwise keep original order.
+    做什么：
+    - 设置或绑定 `attach_media_context` 相关状态。
+
+    关键参数：
+    - `chunks`：文本块或知识块列表。
+    - `table_context_size`：参数 `table_context_size`，供当前函数内部逻辑使用。
+    - `image_context_size`：参数 `image_context_size`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
     """
     from . import rag_tokenizer
 
@@ -508,6 +716,16 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return chunks
 
     def is_image_chunk(ck):
+        """
+        做什么：
+        - 判断 `is_image_chunk` 对应的条件是否成立。
+
+        关键参数：
+        - `ck`：参数 `ck`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回布尔值，用来表示条件是否满足。
+        """
         if ck.get("doc_type_kwd") == "image":
             return True
 
@@ -516,12 +734,42 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return bool(ck.get("image")) and not has_text
 
     def is_table_chunk(ck):
+        """
+        做什么：
+        - 判断 `is_table_chunk` 对应的条件是否成立。
+
+        关键参数：
+        - `ck`：参数 `ck`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回布尔值，用来表示条件是否满足。
+        """
         return ck.get("doc_type_kwd") == "table"
 
     def is_text_chunk(ck):
+        """
+        做什么：
+        - 判断 `is_text_chunk` 对应的条件是否成立。
+
+        关键参数：
+        - `ck`：参数 `ck`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回布尔值，用来表示条件是否满足。
+        """
         return not is_image_chunk(ck) and not is_table_chunk(ck)
 
     def get_text(ck):
+        """
+        做什么：
+        - 获取 `get_text` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `ck`：参数 `ck`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         if isinstance(ck.get("content_with_weight"), str):
             return ck["content_with_weight"]
         if isinstance(ck.get("text"), str):
@@ -529,6 +777,16 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return ""
 
     def split_sentences(text):
+        """
+        做什么：
+        - 对输入数据执行 `split_sentences` 对应的整理或转换。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         pattern = r"([.。！？!?；;：:\n])"
         parts = re.split(pattern, text)
         sentences = []
@@ -547,6 +805,16 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return sentences
 
     def get_bounds_by_page(ck):
+        """
+        做什么：
+        - 获取 `get_bounds_by_page` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `ck`：参数 `ck`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         bounds = {}
         try:
             if ck.get("position_int"):
@@ -592,6 +860,18 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return bounds
 
     def trim_to_tokens(text, token_budget, from_tail=False):
+        """
+        做什么：
+        - 对输入数据执行 `trim_to_tokens` 对应的整理或转换。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `token_budget`：参数 `token_budget`，供当前函数内部逻辑使用。
+        - `from_tail`：参数 `from_tail`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if token_budget <= 0 or not text:
             return ""
         sentences = split_sentences(text)
@@ -616,6 +896,16 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return "".join(collected)
 
     def find_mid_sentence_index(sentences):
+        """
+        做什么：
+        - 获取 `find_mid_sentence_index` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `sentences`：参数 `sentences`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if not sentences:
             return 0
         total = sum(max(0, num_tokens_from_string(s)) for s in sentences)
@@ -634,6 +924,18 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return best_idx
 
     def collect_context_from_sentences(sentences, boundary_idx, token_budget):
+        """
+        做什么：
+        - 执行 `collect_context_from_sentences` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `sentences`：参数 `sentences`，供当前函数内部逻辑使用。
+        - `boundary_idx`：参数 `boundary_idx`，供当前函数内部逻辑使用。
+        - `token_budget`：参数 `token_budget`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         prev_ctx = []
         remaining_prev = token_budget
         for s in reversed(sentences[: boundary_idx + 1]):
@@ -665,6 +967,16 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
         return prev_ctx, next_ctx
 
     def extract_position(ck):
+        """
+        做什么：
+        - 解析或提取 `extract_position` 相关信息。
+
+        关键参数：
+        - `ck`：参数 `ck`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         pn = None
         top = None
         left = None
@@ -794,6 +1106,19 @@ def attach_media_context(chunks, table_context_size=0, image_context_size=0):
 
 
 def append_context2table_image4pdf(sections: list, tabls: list, table_context_size=0, return_context=False):
+    """
+    做什么：
+    - 对输入数据执行 `append_context2table_image4pdf` 对应的整理或转换。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。 类型提示为 `list`。
+    - `tabls`：参数 `tabls`，供当前函数内部逻辑使用。 类型提示为 `list`。
+    - `table_context_size`：参数 `table_context_size`，供当前函数内部逻辑使用。
+    - `return_context`：参数 `return_context`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from deepdoc.parser import PdfParser
 
     if table_context_size <= 0:
@@ -832,6 +1157,17 @@ def append_context2table_image4pdf(sections: list, tabls: list, table_context_si
             page_bucket[page].append(((left, right, top, bottom), txt))
 
     def upper_context(page, i):
+        """
+        做什么：
+        - 执行 `upper_context` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `page`：参数 `page`，供当前函数内部逻辑使用。
+        - `i`：参数 `i`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         txt = ""
         if page not in page_bucket:
             i = -1
@@ -852,6 +1188,17 @@ def append_context2table_image4pdf(sections: list, tabls: list, table_context_si
         return txt
 
     def lower_context(page, i):
+        """
+        做什么：
+        - 执行 `lower_context` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `page`：参数 `page`，供当前函数内部逻辑使用。
+        - `i`：参数 `i`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         txt = ""
         if page not in page_bucket:
             return txt
@@ -920,6 +1267,17 @@ def append_context2table_image4pdf(sections: list, tabls: list, table_context_si
 
 
 def add_positions(d, poss):
+    """
+    做什么：
+    - 对输入数据执行 `add_positions` 对应的整理或转换。
+
+    关键参数：
+    - `d`：参数 `d`，供当前函数内部逻辑使用。
+    - `poss`：参数 `poss`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not poss:
         return
     page_num_int = []
@@ -935,10 +1293,31 @@ def add_positions(d, poss):
 
 
 def remove_contents_table(sections, eng=False):
+    """
+    做什么：
+    - 对输入数据执行 `remove_contents_table` 对应的整理或转换。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。
+    - `eng`：参数 `eng`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     i = 0
     while i < len(sections):
 
         def get(i):
+            """
+            做什么：
+            - 获取 `get` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - `i`：参数 `i`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回获取到的数据或配置结果。
+            """
             nonlocal sections
             return (sections[i] if isinstance(sections[i], type("")) else sections[i][0]).strip()
 
@@ -966,6 +1345,16 @@ def remove_contents_table(sections, eng=False):
 
 
 def make_colon_as_title(sections):
+    """
+    做什么：
+    - 构造 `make_colon_as_title` 对应的结果结构。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not sections:
         return []
     if isinstance(sections[0], type("")):
@@ -988,6 +1377,17 @@ def make_colon_as_title(sections):
 
 
 def title_frequency(bull, sections):
+    """
+    做什么：
+    - 执行 `title_frequency` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `bull`：参数 `bull`，供当前函数内部逻辑使用。
+    - `sections`：文本分段或结构化 section 列表。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     bullets_size = len(BULLET_PATTERN[bull])
     levels = [bullets_size + 1 for _ in range(len(sections))]
     if not sections or bull < 0:
@@ -1010,6 +1410,16 @@ def title_frequency(bull, sections):
 
 
 def not_title(txt):
+    """
+    做什么：
+    - 执行 `not_title` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `txt`：待处理的文本内容。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if re.match(r"第[零一二三四五六七八九十百0-9]+条", txt):
         return False
     if len(txt.split()) > 12 or (txt.find(" ") < 0 and len(txt) >= 32):
@@ -1018,6 +1428,18 @@ def not_title(txt):
 
 
 def tree_merge(bull, sections, depth):
+    """
+    做什么：
+    - 执行 `tree_merge` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `bull`：参数 `bull`，供当前函数内部逻辑使用。
+    - `sections`：文本分段或结构化 section 列表。
+    - `depth`：参数 `depth`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not sections or bull < 0:
         return sections
     if isinstance(sections[0], type("")):
@@ -1027,6 +1449,17 @@ def tree_merge(bull, sections, depth):
     sections = [(t, o) for t, o in sections if t and len(t.split("@")[0].strip()) > 1 and not re.match(r"[0-9]+$", t.split("@")[0].strip())]
 
     def get_level(bull, section):
+        """
+        做什么：
+        - 获取 `get_level` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `bull`：参数 `bull`，供当前函数内部逻辑使用。
+        - `section`：参数 `section`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         text, layout = section
         text = re.sub(r"\u3000", " ", text).strip()
 
@@ -1066,6 +1499,18 @@ def tree_merge(bull, sections, depth):
 
 
 def hierarchical_merge(bull, sections, depth):
+    """
+    做什么：
+    - 执行 `hierarchical_merge` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `bull`：参数 `bull`，供当前函数内部逻辑使用。
+    - `sections`：文本分段或结构化 section 列表。
+    - `depth`：参数 `depth`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not sections or bull < 0:
         return []
     if isinstance(sections[0], type("")):
@@ -1089,6 +1534,17 @@ def hierarchical_merge(bull, sections, depth):
     # for s in sections: print("--", s)
 
     def binary_search(arr, target):
+        """
+        做什么：
+        - 执行 `binary_search` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `arr`：参数 `arr`，供当前函数内部逻辑使用。
+        - `target`：参数 `target`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if not arr:
             return -1
         if target > arr[-1]:
@@ -1155,6 +1611,19 @@ def hierarchical_merge(bull, sections, depth):
 
 
 def naive_merge(sections: str | list, chunk_token_num=128, delimiter="\n。；！？", overlapped_percent=0):
+    """
+    做什么：
+    - 执行 `naive_merge` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。 类型提示为 `str | list`。
+    - `chunk_token_num`：参数 `chunk_token_num`，供当前函数内部逻辑使用。
+    - `delimiter`：参数 `delimiter`，供当前函数内部逻辑使用。
+    - `overlapped_percent`：参数 `overlapped_percent`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from deepdoc.parser.pdf_parser import RAGFlowPdfParser
 
     if not sections:
@@ -1169,6 +1638,17 @@ def naive_merge(sections: str | list, chunk_token_num=128, delimiter="\n。；�
     tk_nums = [0]
 
     def add_chunk(t, pos):
+        """
+        做什么：
+        - 对输入数据执行 `add_chunk` 对应的整理或转换。
+
+        关键参数：
+        - `t`：参数 `t`，供当前函数内部逻辑使用。
+        - `pos`：参数 `pos`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         nonlocal cks, tk_nums, delimiter
         tnum = num_tokens_from_string(t)
         if not pos:
@@ -1229,6 +1709,20 @@ def naive_merge(sections: str | list, chunk_token_num=128, delimiter="\n。；�
 
 
 def naive_merge_with_images(texts, images, chunk_token_num=128, delimiter="\n。；！？", overlapped_percent=0):
+    """
+    做什么：
+    - 执行 `naive_merge_with_images` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `texts`：待批量处理的文本列表。
+    - `images`：图片列表或多模态输入集合。
+    - `chunk_token_num`：参数 `chunk_token_num`，供当前函数内部逻辑使用。
+    - `delimiter`：参数 `delimiter`，供当前函数内部逻辑使用。
+    - `overlapped_percent`：参数 `overlapped_percent`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from deepdoc.parser.pdf_parser import RAGFlowPdfParser
 
     if not texts or len(texts) != len(images):
@@ -1238,6 +1732,18 @@ def naive_merge_with_images(texts, images, chunk_token_num=128, delimiter="\n。
     tk_nums = [0]
 
     def add_chunk(t, image, pos=""):
+        """
+        做什么：
+        - 对输入数据执行 `add_chunk` 对应的整理或转换。
+
+        关键参数：
+        - `t`：参数 `t`，供当前函数内部逻辑使用。
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `pos`：参数 `pos`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         nonlocal cks, result_images, tk_nums, delimiter
         tnum = num_tokens_from_string(t)
         if not pos:
@@ -1316,6 +1822,17 @@ def naive_merge_with_images(texts, images, chunk_token_num=128, delimiter="\n。
 
 
 def docx_question_level(p, bull=-1):
+    """
+    做什么：
+    - 执行 `docx_question_level` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `p`：参数 `p`，供当前函数内部逻辑使用。
+    - `bull`：参数 `bull`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     txt = re.sub(r"\u3000", " ", p.text).strip()
     if hasattr(p.style, "name") and p.style.name and p.style.name.startswith("Heading"):
         # Heading styles are usually "Heading N", but the base "Heading" style,
@@ -1334,6 +1851,17 @@ def docx_question_level(p, bull=-1):
 
 
 def concat_img(img1, img2):
+    """
+    做什么：
+    - 执行 `concat_img` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `img1`：参数 `img1`，供当前函数内部逻辑使用。
+    - `img2`：参数 `img2`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from rag.utils.lazy_image import ensure_pil_image, LazyImage
 
     # Same image must not stack with itself (the LazyImage branch would otherwise
@@ -1381,6 +1909,17 @@ def concat_img(img1, img2):
 
 
 def _build_cks(sections, delimiter):
+    """
+    做什么：
+    - 构造 `_build_cks` 对应的结果结构。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。
+    - `delimiter`：参数 `delimiter`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     cks = []
     tables = []
     images = []
@@ -1496,6 +2035,18 @@ def _build_cks(sections, delimiter):
 
 
 def _add_context(cks, idx, context_size):
+    """
+    做什么：
+    - 对输入数据执行 `_add_context` 对应的整理或转换。
+
+    关键参数：
+    - `cks`：参数 `cks`，供当前函数内部逻辑使用。
+    - `idx`：参数 `idx`，供当前函数内部逻辑使用。
+    - `context_size`：参数 `context_size`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if cks[idx]["ck_type"] not in ("image", "table"):
         return
 
@@ -1513,6 +2064,17 @@ def _add_context(cks, idx, context_size):
     picked_below = []
 
     def take_sentences_from_end(cnt, need_tokens):
+        """
+        做什么：
+        - 执行 `take_sentences_from_end` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `cnt`：参数 `cnt`，供当前函数内部逻辑使用。
+        - `need_tokens`：参数 `need_tokens`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         txts = re.split(split_pat, cnt, flags=re.DOTALL)
         sents = []
         for j in range(0, len(txts), 2):
@@ -1525,6 +2087,17 @@ def _add_context(cks, idx, context_size):
         return acc
 
     def take_sentences_from_start(cnt, need_tokens):
+        """
+        做什么：
+        - 执行 `take_sentences_from_start` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `cnt`：参数 `cnt`，供当前函数内部逻辑使用。
+        - `need_tokens`：参数 `need_tokens`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         txts = re.split(split_pat, cnt, flags=re.DOTALL)
         acc = ""
         for j in range(0, len(txts), 2):
@@ -1572,6 +2145,18 @@ def _add_context(cks, idx, context_size):
 
 
 def _merge_cks(cks, chunk_token_num, has_custom):
+    """
+    做什么：
+    - 对输入数据执行 `_merge_cks` 对应的整理或转换。
+
+    关键参数：
+    - `cks`：参数 `cks`，供当前函数内部逻辑使用。
+    - `chunk_token_num`：参数 `chunk_token_num`，供当前函数内部逻辑使用。
+    - `has_custom`：参数 `has_custom`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     merged = []
     image_idxs = []
     prev_text_ck = -1
@@ -1604,6 +2189,20 @@ def naive_merge_docx(
     image_context_size=0,
 ):
 
+    """
+    做什么：
+    - 执行 `naive_merge_docx` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `sections`：文本分段或结构化 section 列表。
+    - `chunk_token_num`：参数 `chunk_token_num`，供当前函数内部逻辑使用。
+    - `delimiter`：参数 `delimiter`，供当前函数内部逻辑使用。
+    - `table_context_size`：参数 `table_context_size`，供当前函数内部逻辑使用。
+    - `image_context_size`：参数 `image_context_size`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not sections:
         return [], []
 
@@ -1623,11 +2222,33 @@ def naive_merge_docx(
 
 
 def extract_between(text: str, start_tag: str, end_tag: str) -> list[str]:
+    """
+    做什么：
+    - 解析或提取 `extract_between` 相关信息。
+
+    关键参数：
+    - `text`：待处理的文本内容。 类型提示为 `str`。
+    - `start_tag`：参数 `start_tag`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `end_tag`：参数 `end_tag`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+    返回：
+    - 返回 `list[str]` 类型结果，具体内容由实现逻辑决定。
+    """
     pattern = re.escape(start_tag) + r"(.*?)" + re.escape(end_tag)
     return re.findall(pattern, text, flags=re.DOTALL)
 
 
 def get_delimiters(delimiters: str):
+    """
+    做什么：
+    - 获取 `get_delimiters` 相关的数据、配置或中间结果。
+
+    关键参数：
+    - `delimiters`：参数 `delimiters`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+    返回：
+    - 返回获取到的数据或配置结果。
+    """
     dels = []
     s = 0
     for m in re.finditer(r"`([^`]+)`", delimiters, re.I):
@@ -1647,37 +2268,150 @@ def get_delimiters(delimiters: str):
 
 
 class Node:
+    """
+    做什么：
+    - 封装 `Node` 相关职责，并向外提供可复用的方法集合。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, level, depth=-1, texts=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `level`：参数 `level`，供当前函数内部逻辑使用。
+        - `depth`：参数 `depth`，供当前函数内部逻辑使用。
+        - `texts`：待批量处理的文本列表。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.level = level
         self.depth = depth
         self.texts = texts or []
         self.children = []
 
     def add_child(self, child_node):
+        """
+        做什么：
+        - 对输入数据执行 `add_child` 对应的整理或转换。
+
+        关键参数：
+        - `child_node`：参数 `child_node`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         self.children.append(child_node)
 
     def get_children(self):
+        """
+        做什么：
+        - 获取 `get_children` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.children
 
     def get_level(self):
+        """
+        做什么：
+        - 获取 `get_level` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.level
 
     def get_texts(self):
+        """
+        做什么：
+        - 获取 `get_texts` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.texts
 
     def set_texts(self, texts):
+        """
+        做什么：
+        - 设置或绑定 `set_texts` 相关状态。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         self.texts = texts
 
     def add_text(self, text):
+        """
+        做什么：
+        - 对输入数据执行 `add_text` 对应的整理或转换。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         self.texts.append(text)
 
     def clear_text(self):
+        """
+        做什么：
+        - 执行 `clear_text` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         self.texts = []
 
     def __repr__(self):
+        """
+        做什么：
+        - 执行 `__repr__` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return f"Node(level={self.level}, texts={self.texts}, children={len(self.children)})"
 
     def build_tree(self, lines):
+        """
+        做什么：
+        - 构造 `build_tree` 对应的结果结构。
+
+        关键参数：
+        - `lines`：参数 `lines`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         stack = [self]
         for level, text in lines:
             if self.depth != -1 and level > self.depth:
@@ -1697,11 +2431,33 @@ class Node:
         return self
 
     def get_tree(self):
+        """
+        做什么：
+        - 获取 `get_tree` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         tree_list = []
         self._dfs(self, tree_list, [])
         return tree_list
 
     def _dfs(self, node, tree_list, titles):
+        """
+        做什么：
+        - 执行 `_dfs` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `node`：参数 `node`，供当前函数内部逻辑使用。
+        - `tree_list`：参数 `tree_list`，供当前函数内部逻辑使用。
+        - `titles`：参数 `titles`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         level = node.get_level()
         texts = node.get_texts()
         child = node.get_children()

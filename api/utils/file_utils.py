@@ -240,6 +240,7 @@ def read_potential_broken_pdf(blob):
         return blob
 
     def try_open(data):
+        """处理tryopen。"""
         try:
             with pdfplumber.open(BytesIO(data)) as pdf:
                 if pdf.pages:

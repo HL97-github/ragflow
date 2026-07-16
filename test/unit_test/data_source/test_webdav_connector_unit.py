@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+模块概述：
+本模块收集 `test/unit_test/data_source/test_webdav_connector_unit.py` 的单元测试，围绕 `webdav connector unit` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import importlib.util
 import logging
 import sys
@@ -27,6 +41,7 @@ import pytest
 
 @dataclass
 class _Document:
+    """定义 `Document` 相关的测试辅助类型，服务当前单元测试。"""
     id: str
     blob: bytes
     source: str
@@ -38,32 +53,39 @@ class _Document:
 
 @dataclass
 class _SlimDocument:
+    """定义 `SlimDocument` 相关的测试辅助类型，服务当前单元测试。"""
     id: str
 
 
 class _DocumentSource:
+    """定义 `DocumentSource` 相关的测试辅助类型，服务当前单元测试。"""
     WEBDAV = "webdav"
 
 
 class _OnyxExtensionType(IntFlag):
+    """定义 `OnyxExtensionType` 相关的测试辅助类型，服务当前单元测试。"""
     Plain = auto()
     Document = auto()
     Multimedia = auto()
 
 
 class _LoadConnector:
+    """定义 `LoadConnector` 相关的测试辅助类型，服务当前单元测试。"""
     pass
 
 
 class _PollConnector:
+    """定义 `PollConnector` 相关的测试辅助类型，服务当前单元测试。"""
     pass
 
 
 class _SlimConnectorWithPermSync:
+    """定义 `SlimConnectorWithPermSync` 相关的测试辅助类型，服务当前单元测试。"""
     pass
 
 
 def _install_dependency_stubs():
+    """执行 `install 依赖 stubs` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     config_module = ModuleType("common.data_source.config")
     config_module.DocumentSource = _DocumentSource
     config_module.INDEX_BATCH_SIZE = 10
@@ -112,7 +134,7 @@ def _install_dependency_stubs():
 
 
 def _load_webdav_connector_module():
-    """Load webdav_connector.py in isolation (avoid the package __init__)."""
+    """执行 `加载 webdav connector 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     repo_root = Path(__file__).resolve().parents[3]
     package_name = "common.data_source"
     saved_modules = {name: module for name, module in sys.modules.items() if name == package_name or name.startswith(f"{package_name}.")}
@@ -150,16 +172,21 @@ WebDAVConnector = webdav_connector.WebDAVConnector
 
 
 class _FakeClient:
+    """提供 `FakeClient` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.downloaded_paths = []
 
     def download_fileobj(self, path, buffer):
+        """执行 `download fileobj` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.downloaded_paths.append(path)
         buffer.write(b"hello webdav")
 
 
 def _stub_files(files):
+    """执行 `桩对象 files` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     def _list_files_recursive(*args, **kwargs):
+        """执行 `列表 files recursive` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return files
 
     return _list_files_recursive
@@ -167,6 +194,7 @@ def _stub_files(files):
 
 @pytest.mark.p2
 def test_get_size_bytes_accepts_integer_strings():
+    """验证 `测试 get size bytes accepts integer strings` 场景的行为与断言结果保持一致。"""
     assert WebDAVConnector._get_size_bytes({"size": 128}) == 128
     assert WebDAVConnector._get_size_bytes({"size": "128"}) == 128
     assert WebDAVConnector._get_size_bytes({"size": " 128 "}) == 128
@@ -175,6 +203,7 @@ def test_get_size_bytes_accepts_integer_strings():
 
 @pytest.mark.p2
 def test_get_size_bytes_ignores_unknown_values():
+    """验证 `测试 get size bytes ignores unknown values` 场景的行为与断言结果保持一致。"""
     assert WebDAVConnector._get_size_bytes({}) is None
     assert WebDAVConnector._get_size_bytes({"size": ""}) is None
     assert WebDAVConnector._get_size_bytes({"size": "unknown"}) is None
@@ -186,7 +215,8 @@ def test_get_size_bytes_ignores_unknown_values():
 
 @pytest.mark.p2
 def test_get_size_bytes_reads_webdav4_content_length():
-    # webdav4's Client.ls(detail=True) exposes size as "content_length", not "size".
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 get size bytes reads webdav4 content length` 场景的行为与断言结果保持一致。"""
     assert WebDAVConnector._get_size_bytes({"content_length": 128}) == 128
     assert WebDAVConnector._get_size_bytes({"content_length": "128"}) == 128
     assert WebDAVConnector._get_size_bytes({"content_length": 0}) == 0
@@ -195,7 +225,8 @@ def test_get_size_bytes_reads_webdav4_content_length():
 
 @pytest.mark.p2
 def test_get_size_bytes_falls_back_across_keys():
-    # When the preferred key is absent/invalid, fall back to the next valid key.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 get size bytes falls back across keys` 场景的行为与断言结果保持一致。"""
     assert WebDAVConnector._get_size_bytes({"content_length": "256"}) == 256
     assert WebDAVConnector._get_size_bytes({"size": None, "content_length": 256}) == 256
     assert WebDAVConnector._get_size_bytes({"size": "bad", "content_length": 256}) == 256
@@ -204,6 +235,7 @@ def test_get_size_bytes_falls_back_across_keys():
 
 @pytest.mark.p1
 def test_yield_webdav_documents_skips_numeric_string_sizes_over_threshold(caplog):
+    """验证 `测试 yield webdav 文档 skips numeric 字符串 sizes over threshold` 场景的行为与断言结果保持一致。"""
     connector = WebDAVConnector("https://webdav.example", batch_size=10)
     connector.client = _FakeClient()
     connector.size_threshold = 20
@@ -233,6 +265,7 @@ def test_yield_webdav_documents_skips_numeric_string_sizes_over_threshold(caplog
 
 @pytest.mark.p1
 def test_yield_webdav_documents_skips_missing_size_metadata(caplog):
+    """验证 `测试 yield webdav 文档 skips missing size metadata` 场景的行为与断言结果保持一致。"""
     connector = WebDAVConnector("https://webdav.example", batch_size=10)
     connector.client = _FakeClient()
     connector.size_threshold = 20
@@ -261,6 +294,7 @@ def test_yield_webdav_documents_skips_missing_size_metadata(caplog):
 
 @pytest.mark.p1
 def test_retrieve_all_slim_docs_skips_numeric_string_sizes_over_threshold(caplog):
+    """验证 `测试 retrieve 全部 slim docs skips numeric 字符串 sizes over threshold` 场景的行为与断言结果保持一致。"""
     connector = WebDAVConnector("https://webdav.example", batch_size=10)
     connector.client = object()
     connector.size_threshold = 20
@@ -282,6 +316,7 @@ def test_retrieve_all_slim_docs_skips_numeric_string_sizes_over_threshold(caplog
 
 @pytest.mark.p1
 def test_retrieve_all_slim_docs_skips_missing_size_metadata(caplog):
+    """验证 `测试 retrieve 全部 slim docs skips missing size metadata` 场景的行为与断言结果保持一致。"""
     connector = WebDAVConnector("https://webdav.example", batch_size=10)
     connector.client = object()
     connector.size_threshold = 20

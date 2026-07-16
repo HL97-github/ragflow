@@ -13,3 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+【这个文件是干什么的？】
+这个文件用于标记 `core` 目录是一个 Python 包，本身没有额外业务逻辑。
+
+【在项目中的角色】
+`core` 包集中放置 executor_manager 的底层公共能力，例如配置初始化、容器池管理和日志对象；这个 `__init__.py` 负责让这些模块能以包形式被导入。
+
+【几个初学者需要知道的概念】
+1. core 层：通常存放跨模块复用的底层基础设施代码。
+2. `__init__.py`：目录成为包后，模块间导入路径会更稳定。
+3. 包导入：例如 `from core.config import init` 依赖的就是这个包结构。
+
+【谁调用它？】
+不会被直接调用，而是在其他模块导入 `core.config`、`core.container`、`core.logger` 时自动参与加载。
+"""

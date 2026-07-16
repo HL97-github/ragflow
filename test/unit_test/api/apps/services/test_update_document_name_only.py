@@ -13,7 +13,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for update_document_name_only() in document_api_service."""
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/services/test_update_document_name_only.py` 的单元测试，围绕 `update document name 仅` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
 
 import importlib.util
 import sys
@@ -27,6 +39,7 @@ pytestmark = pytest.mark.p2
 
 
 def _stub(monkeypatch, name, **attrs):
+    """执行 `桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
@@ -40,6 +53,7 @@ def _stub(monkeypatch, name, **attrs):
 
 
 def _load_update_document_name_only_module(monkeypatch, *, file_lookup):
+    """执行 `加载 update document name 仅 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     file_update = MagicMock()
     doc_store_update = MagicMock()
     doc = SimpleNamespace(id="doc-1", kb_id="kb-1")
@@ -109,7 +123,7 @@ def _load_update_document_name_only_module(monkeypatch, *, file_lookup):
 
 @pytest.mark.p2
 def test_update_document_name_only_skips_missing_linked_file(monkeypatch):
-    """Orphan File2Document rows must not crash rename with AttributeError."""
+    """验证 `测试 update document name 仅 skips missing linked 文件` 场景的行为与断言结果保持一致。"""
     module, file_update, doc_store_update = _load_update_document_name_only_module(
         monkeypatch,
         file_lookup=lambda file_id: (False, None),
@@ -124,6 +138,7 @@ def test_update_document_name_only_skips_missing_linked_file(monkeypatch):
 
 @pytest.mark.p2
 def test_update_document_name_only_updates_linked_file_when_present(monkeypatch):
+    """验证 `测试 update document name 仅 updates linked 文件 when present` 场景的行为与断言结果保持一致。"""
     linked_file = SimpleNamespace(id="file-1")
     module, file_update, doc_store_update = _load_update_document_name_only_module(
         monkeypatch,

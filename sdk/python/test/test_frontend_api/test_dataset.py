@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+功能概述：
+    提供数据集相关前端接口测试，覆盖创建、列表、重名、非法名称和更新参数校验等场景。
+
+主要内容：
+    通过共用辅助函数调用数据集接口，并使用 pytest 断言返回码来验证服务端行为是否符合预期。
+
+使用方式：
+    在测试环境准备完成后运行本文件中的用例，即可检查数据集基础 API 的主要行为。
+
+注意事项：
+    部分用例会批量创建大量数据集，执行时间与资源占用相对较高，适合在隔离测试环境中运行。
+"""
+
 from common import create_dataset, list_dataset, rm_dataset, update_dataset, DATASET_NAME_LIMIT
 import re
 import random
@@ -21,11 +35,12 @@ import string
 
 
 def test_dataset(get_auth):
-    # create dataset
+    """验证数据集创建、查询与删除的基本流程。"""
+    # 创建数据集。
     res = create_dataset(get_auth, {"name": "test_create_dataset"})
     assert res.get("code") == 0, f"{res.get('message')}"
 
-    # list dataset
+    # 查询全部数据集。
     page_number = 1
     dataset_list = []
     while True:
@@ -41,7 +56,7 @@ def test_dataset(get_auth):
         page_number += 1
 
     print(f"found {len(dataset_list)} datasets")
-    # delete dataset
+    # 删除数据集。
     if dataset_list:
         res = rm_dataset(get_auth, dataset_list)
         assert res.get("code") == 0, f"{res.get('message')}"
@@ -49,12 +64,13 @@ def test_dataset(get_auth):
 
 
 def test_dataset_1k_dataset(get_auth):
-    # create dataset
+    """验证大量数据集创建与分页查询场景。"""
+    # 创建数据集。
     for i in range(1000):
         res = create_dataset(get_auth, {"name": f"test_create_dataset_{i}"})
         assert res.get("code") == 0, f"{res.get('message')}"
 
-    # list dataset
+    # 查询全部数据集。
     page_number = 1
     dataset_list = []
     while True:
@@ -70,7 +86,7 @@ def test_dataset_1k_dataset(get_auth):
         page_number += 1
 
     print(f"found {len(dataset_list)} datasets")
-    # delete dataset
+    # 删除数据集。
     if dataset_list:
         res = rm_dataset(get_auth, dataset_list)
         assert res.get("code") == 0, f"{res.get('message')}"
@@ -78,12 +94,13 @@ def test_dataset_1k_dataset(get_auth):
 
 
 def test_duplicated_name_dataset(get_auth):
-    # create dataset
+    """验证重名数据集的命名行为。"""
+    # 创建数据集。
     for i in range(20):
         res = create_dataset(get_auth, {"name": "test_create_dataset"})
         assert res.get("code") == 0, f"{res.get('message')}"
 
-    # list dataset
+    # 查询数据集列表。
     res = list_dataset(get_auth, {"page": 1})
     data = res.get("data")
     if isinstance(data, dict):
@@ -104,7 +121,8 @@ def test_duplicated_name_dataset(get_auth):
 
 
 def test_invalid_name_dataset(get_auth):
-    # create dataset
+    """验证非法数据集名称会被服务端拒绝。"""
+    # 创建非法名称数据集。
     res = create_dataset(get_auth, {"name": 0})
     assert res["code"] != 0
 
@@ -122,11 +140,12 @@ def test_invalid_name_dataset(get_auth):
 
 
 def test_update_different_params_dataset_success(get_auth):
-    # create dataset
+    """验证合法更新参数能够成功修改数据集。"""
+    # 创建数据集。
     res = create_dataset(get_auth, {"name": "test_create_dataset"})
     assert res.get("code") == 0, f"{res.get('message')}"
 
-    # list dataset
+    # 查询全部数据集。
     page_number = 1
     dataset_list = []
     while True:
@@ -157,20 +176,20 @@ def test_update_different_params_dataset_success(get_auth):
     )
     assert res.get("code") == 0, f"{res.get('message')}"
 
-    # delete dataset
+    # 删除数据集。
     if dataset_list:
         res = rm_dataset(get_auth, dataset_list)
         assert res.get("code") == 0, f"{res.get('message')}"
     print(f"{len(dataset_list)} datasets are deleted")
 
 
-# update dataset with different parameters
 def test_update_different_params_dataset_fail(get_auth):
-    # create dataset
+    """验证非法更新参数会被服务端拒绝。"""
+    # 创建数据集。
     res = create_dataset(get_auth, {"name": "test_create_dataset"})
     assert res.get("code") == 0, f"{res.get('message')}"
 
-    # list dataset
+    # 查询全部数据集。
     page_number = 1
     dataset_list = []
     while True:
@@ -191,7 +210,7 @@ def test_update_different_params_dataset_fail(get_auth):
     res = update_dataset(get_auth, dataset_id, {"id": "xxx"})
     assert res.get("code") == 101
 
-    # delete dataset
+    # 删除数据集。
     if dataset_list:
         res = rm_dataset(get_auth, dataset_list)
         assert res.get("code") == 0, f"{res.get('message')}"

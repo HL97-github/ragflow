@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+功能概述：负责 GraphRAG 的知识库级编排入口，串联单文档子图构建、总图…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责 GraphRAG 的知识库级编排入口，串联单文档子图构建、总图合并、实体消歧与社区抽取。
+  核心流程：流程从读取文档分块开始，依次执行子图抽取、重试与加锁控制、总图持久化，以及后续的解析与社区阶段。
+  关键对象：核心对象包括 GraphRAG 主入口函数、子图生成与合并函数，以及围绕配置、取消检测、重试和锁获取的辅助函数。
+  阅读提示：阅读本文件时建议先看 `run_graphrag_for_kb`，再回看子图、消歧与社区抽取函数如何被主流程调度。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 import asyncio
 import json
 import logging
@@ -75,6 +97,7 @@ DEFAULT_GRAPHRAG_LOCK_ACQUIRE_TIMEOUT_SECONDS = 600
 
 
 def _bounded_int_config(config: dict, key: str, default: int, minimum: int, maximum: int) -> int:
+    """处理 `_bounded_int_config` 的内部逻辑，围绕 bounded、int、配置 完成当前步骤需要的转换或编排。"""
     value = config.get(key, default)
     if value is None:
         return default
@@ -90,6 +113,7 @@ def _bounded_int_config(config: dict, key: str, default: int, minimum: int, maxi
 
 
 def _bounded_float_config(config: dict, key: str, default: float, minimum: float, maximum: float) -> float:
+    """处理 `_bounded_float_config` 的内部逻辑，围绕 bounded、float、配置 完成当前步骤需要的转换或编排。"""
     value = config.get(key, default)
     if value is None:
         return default
@@ -105,10 +129,12 @@ def _bounded_float_config(config: dict, key: str, default: float, minimum: float
 
 
 def _batch_chunk_token_size_config(config: dict, key: str, default: int) -> int:
+    """处理 `_batch_chunk_token_size_config` 的内部逻辑，围绕 批次、分块、token、size 完成当前步骤需要的转换或编排。"""
     return _bounded_int_config(config, key, default, MIN_GRAPHRAG_BATCH_CHUNK_TOKEN_SIZE, MAX_GRAPHRAG_BATCH_CHUNK_TOKEN_SIZE)
 
 
 def _lock_acquire_timeout_config(config: dict) -> int:
+    """处理 `_lock_acquire_timeout_config` 的内部逻辑，围绕 锁、acquire、timeout、配置 完成当前步骤需要的转换或编排。"""
     value = _bounded_int_config(config, "lock_acquire_timeout_seconds", DEFAULT_GRAPHRAG_LOCK_ACQUIRE_TIMEOUT_SECONDS, 0, 86400)
     if value == 0:
         return DEFAULT_GRAPHRAG_LOCK_ACQUIRE_TIMEOUT_SECONDS
@@ -116,20 +142,12 @@ def _lock_acquire_timeout_config(config: dict) -> int:
 
 
 def _select_extractor_type(graphrag_config: dict):
+    """选择extractor、类型相关信息，供当前流程继续使用。"""
     return graphrag_config.get("method", "light")
 
 
 def _select_extractor(graphrag_config: dict):
-    """Return the extractor class matching ``graphrag_config["method"]``.
-
-    Supported values:
-    - ``"general"``  – Microsoft GraphRAG LLM-based extractor (default in
-      earlier versions).
-    - ``"light"``   – LightRAG-style LLM-based extractor (the default when
-      *method* is omitted or unrecognised).
-    - ``"ner"``     – NER-based extractor using spaCy (no LLM
-      needed for entity / relation extraction itself).
-    """
+    """选择extractor相关信息，供当前流程继续使用。"""
     method = graphrag_config.get("method", "light")
     if method == "general":
         return GeneralKGExt
@@ -139,6 +157,7 @@ def _select_extractor(graphrag_config: dict):
 
 
 def _has_cancel_and_exit(task_id: str, message: str, callback=None) -> None:
+    """判断 cancel、and、exit 是否满足当前流程约束，并返回对应结论。"""
     if not task_id or not has_canceled(task_id):
         return
     if callback:
@@ -157,6 +176,7 @@ async def _run_with_retry(
     callback=None,
     task_id: str = "",
 ):
+    """处理 `_run_with_retry` 的内部逻辑，围绕 run、with、重试 完成当前步骤需要的转换或编排。"""
     attempts = max(1, attempts)
     last_error = None
     for attempt in range(1, attempts + 1):
@@ -188,6 +208,7 @@ async def _run_with_retry(
 
 
 async def _acquire_lock(lock: RedisDistributedLock, label: str, timeout_seconds: int, callback, task_id: str):
+    """处理 `_acquire_lock` 的内部逻辑，围绕 acquire、锁 完成当前步骤需要的转换或编排。"""
     if timeout_seconds <= 0:
         timeout_seconds = DEFAULT_GRAPHRAG_LOCK_ACQUIRE_TIMEOUT_SECONDS
     deadline = asyncio.get_running_loop().time() + timeout_seconds
@@ -207,13 +228,7 @@ async def _acquire_lock(lock: RedisDistributedLock, label: str, timeout_seconds:
 
 
 async def load_subgraph_from_store(tenant_id: str, kb_id: str, doc_id: str):
-    """Load a previously saved subgraph from the doc store.
-
-    Filters directly by source_id (== doc_id) and knowledge_graph_kwd in the
-    query so the doc store index does the heavy lifting.  Expects at most one
-    matching chunk per doc_id (as written by generate_subgraph).
-    Returns a networkx Graph on hit, or None on miss.
-    """
+    """加载subgraph、from、store相关信息，供当前流程继续使用。"""
     fields = ["content_with_weight", "source_id"]
     condition = {
         "knowledge_graph_kwd": ["subgraph"],
@@ -266,6 +281,7 @@ async def run_graphrag_for_kb(
     with_community: bool = True,
     max_parallel_docs: int = 4,
 ) -> dict:
+    """按知识库维度编排 GraphRAG 全流程，串联子图构建、总图合并、实体消歧与社区抽取。"""
     tenant_id, kb_id = row["tenant_id"], row["kb_id"]
     task_id = row["id"]
     start = asyncio.get_running_loop().time()
@@ -321,6 +337,7 @@ async def run_graphrag_for_kb(
         callback(msg=f"[GraphRAG] dataset:{kb_id} has {len(doc_ids)} documents to process.")
 
     def load_doc_chunks(doc_id: str) -> list[str]:
+        """加载文档、分块相关信息，供当前流程继续使用。"""
         from common.token_utils import num_tokens_from_string
 
         chunks = []
@@ -331,7 +348,7 @@ async def run_graphrag_for_kb(
         callback(msg=f"[GraphRAG] chunk_list returned {len(raw_chunks)} raw chunks for doc:{doc_id}")
 
         contents = [content for chunk in raw_chunks if (content := chunk.get("content_with_weight", ""))]
-        # For NER-based extractionm, no need to batch extract entity and relation
+        # NER 抽取路径本身已经逐块完成实体与关系识别，这里无需再做批量拼块。
         if _select_extractor_type(graphrag_config) == "ner":
             return contents
 
@@ -354,9 +371,10 @@ async def run_graphrag_for_kb(
     semaphore = asyncio.Semaphore(max_parallel_docs)
 
     subgraphs: dict[str, object] = {}
-    failed_docs: list[tuple[str, str]] = []  # (doc_id, error)
+    failed_docs: list[tuple[str, str]] = []  # 说明：(doc_id, error)
 
     async def build_one(doc_id: str):
+        """构建one相关内容，服务当前模块的内部流程。"""
         nonlocal total_chunks
 
         _has_cancel_and_exit(task_id, f"Task {task_id} cancelled, stopping execution.", callback)
@@ -364,7 +382,7 @@ async def run_graphrag_for_kb(
         kg_extractor = _select_extractor(graphrag_config)
 
         async with semaphore:
-            # CHECKPOINT: bounded by semaphore so doc-store lookups respect max_parallel_docs
+            # 读取检查点也放在信号量内，确保文档存储层查询同样受 `max_parallel_docs` 限制。
             _has_cancel_and_exit(task_id, f"Task {task_id} cancelled before loading checkpoint for doc {doc_id}.", callback)
             existing_sg = await load_subgraph_from_store(tenant_id, kb_id, doc_id)
             if existing_sg:
@@ -391,6 +409,7 @@ async def run_graphrag_for_kb(
                 try:
 
                     async def build_subgraph_attempt():
+                        """构建subgraph、attempt相关内容，服务当前模块的内部流程。"""
                         checkpoint_sg = await load_subgraph_from_store(tenant_id, kb_id, doc_id)
                         if checkpoint_sg:
                             callback(msg=f"[GraphRAG] doc:{doc_id} subgraph found in store during retry, skipping LLM extraction.")
@@ -457,9 +476,10 @@ async def run_graphrag_for_kb(
     ok_docs = [d for d in doc_ids if d in subgraphs]
     final_graph = None
 
-    # Determine whether the resolution/community phases still need to run on
-    # this KB. Markers from a prior task let us skip already-completed phases
-    # even when no new docs are merged this round (the resume path).
+    # 判断当前知识库是否仍需执行消歧或社区阶段
+    # 这里要判断消歧与社区阶段是否仍需执行。
+    # 之前任务留下的阶段标记可以帮助我们在续跑场景下跳过已完成阶段，
+    # 即便本轮没有新的文档子图需要合并也一样。
     resolution_pending = with_resolution and not has_phase_marker(kb_id, PHASE_RESOLUTION)
     community_pending = with_community and not has_phase_marker(kb_id, PHASE_COMMUNITY)
 
@@ -486,6 +506,7 @@ async def run_graphrag_for_kb(
             try:
 
                 async def merge_subgraph_attempt():
+                    """合并subgraph、attempt相关内容，服务当前模块的内部流程。"""
                     current_graph = await get_graph(tenant_id, kb_id)
                     if current_graph and doc_id in current_graph.graph.get("source_id", []):
                         callback(msg=f"[GraphRAG] merge_subgraph doc:{doc_id} already merged, skipping retry.")
@@ -522,9 +543,8 @@ async def run_graphrag_for_kb(
             callback(msg=f"[GraphRAG] dataset:{kb_id} merge finished (no in-memory graph returned).")
         elif ok_docs:
             callback(msg=f"[GraphRAG] dataset:{kb_id} merge finished, graph ready.")
-            # New content was merged into the global graph; any prior
-            # resolution/community results are now stale and must be redone
-            # on this or a future run. Clear phase markers accordingly.
+            # 一旦有新内容并入全局图，旧的消歧与社区结果就可能过期。
+            # 因此这里会清掉阶段标记，要求当前或后续任务重新执行这些阶段。
             clear_phase_markers(kb_id)
             resolution_pending = with_resolution
             community_pending = with_community
@@ -551,8 +571,9 @@ async def run_graphrag_for_kb(
     try:
         _has_cancel_and_exit(task_id, f"Task {task_id} cancelled before resolution/community extraction.", callback)
 
-        # Resume path: no docs were merged this round but pending phases
-        # require the previously-persisted graph. Load it from the doc store.
+        # 这是续跑路径：本轮虽然没有新文档合并，
+        # 但仍有待执行阶段需要依赖之前持久化下来的全局图，
+        # 因此这里会从存储层把旧图重新加载出来。
         if final_graph is None:
             final_graph = await get_graph(tenant_id, kb_id)
             if final_graph is None:
@@ -564,9 +585,9 @@ async def run_graphrag_for_kb(
         subgraph_nodes = set()
         for sg in subgraphs.values():
             subgraph_nodes.update(set(sg.nodes()))
-        # On a pure-resume run (no new docs) the union of "newly added" nodes
-        # is empty, but resolution still needs *some* anchor set. Fall back to
-        # all graph nodes so candidate pairing actually finds something.
+        # 在纯续跑场景下不会有“本轮新增节点”集合，
+        # 但实体消歧仍然需要一个候选锚点集。
+        # 因此这里回退到整张图的全部节点，确保候选配对还能正常运行。
         if not subgraph_nodes:
             subgraph_nodes = set(final_graph.nodes())
 
@@ -574,6 +595,7 @@ async def run_graphrag_for_kb(
             _has_cancel_and_exit(task_id, f"Task {task_id} cancelled before entity resolution.", callback)
 
             async def run_resolution_attempt():
+                """处理 `run_resolution_attempt` 的内部逻辑，围绕 run、resolution、attempt 完成当前步骤需要的转换或编排。"""
                 graph_for_resolution = final_graph.copy()
                 await resolve_entities(
                     graph_for_resolution,
@@ -606,6 +628,7 @@ async def run_graphrag_for_kb(
             _has_cancel_and_exit(task_id, f"Task {task_id} cancelled before community extraction.", callback)
 
             async def run_community_attempt():
+                """处理 `run_community_attempt` 的内部逻辑，围绕 run、社区、attempt 完成当前步骤需要的转换或编排。"""
                 await extract_community(
                     final_graph.copy(),
                     tenant_id,
@@ -637,7 +660,7 @@ async def run_graphrag_for_kb(
     callback(msg=f"[GraphRAG] GraphRAG for KB {kb_id} done in {now - start:.2f} seconds. ok={len(ok_docs)} failed={len(failed_docs)} total_docs={len(doc_ids)} total_chunks={total_chunks}")
     return {
         "ok_docs": ok_docs,
-        "failed_docs": failed_docs,  # [(doc_id, error), ...]
+        "failed_docs": failed_docs,  # 说明：[(doc_id, error), ...]
         "total_docs": len(doc_ids),
         "total_chunks": total_chunks,
         "seconds": now - start,
@@ -674,19 +697,7 @@ _SUBJECT_PATTERN = _re.compile(
 
 
 def _relationship_looks_valid(rel: dict) -> bool:
-    """Returns False if this relationship should be dropped: either the
-    extraction model explicitly judged there to be no relationship, or the
-    description text's subject doesn't plausibly match either endpoint
-    (a sign the fact was misattributed to the wrong entity during batch
-    extraction/gleaning).
-
-    Conservative by design: only drops when we have positive evidence of a
-    problem. When in doubt, keeps the edge.
-
-    Logs a debug-level trace at each drop point (distinguishing the two
-    drop reasons) so individual decisions can be diagnosed in production
-    without changing the filtering behavior itself.
-    """
+    """处理 `_relationship_looks_valid` 的内部逻辑，围绕 relationship、looks、valid 完成当前步骤需要的转换或编排。"""
     desc = rel.get("description", "") or ""
     src_id = rel.get("src_id", "")
     tgt_id = rel.get("tgt_id", "")
@@ -715,6 +726,7 @@ def _relationship_looks_valid(rel: dict) -> bool:
         return True
 
     def matches_endpoint(name: str) -> bool:
+        """处理 `matches_endpoint` 的内部逻辑，围绕 matches、endpoint 完成当前步骤需要的转换或编排。"""
         return name in src_id_u or src_id_u in name or name in tgt_id_u or tgt_id_u in name
 
     mismatches = [s for s in subjects if not matches_endpoint(s)]
@@ -741,6 +753,7 @@ async def generate_subgraph(
     callback,
     task_id: str = "",
 ):
+    """基于单篇文档的分块内容抽取实体与关系，并生成可持久化的文档子图。"""
     _has_cancel_and_exit(task_id, f"Task {task_id} cancelled during subgraph generation for doc {doc_id}.", callback)
 
     contains = await does_graph_contains(tenant_id, kb_id, doc_id)
@@ -826,6 +839,7 @@ async def merge_subgraph(
     embedding_model,
     callback,
 ):
+    """把单文档子图并入知识库总图，同时刷新图统计信息与持久化结果。"""
     start = asyncio.get_running_loop().time()
     change = GraphChange()
     old_graph = await get_graph(tenant_id, kb_id, subgraph.graph["source_id"])
@@ -859,13 +873,15 @@ async def resolve_entities(
     callback,
     task_id: str = "",
 ):
-    # Check if task has been canceled before resolution
+    # 在实体消歧前再次检查任务是否已取消。
+    """对合并后的图执行实体消歧，清理重复节点并回写更新后的图结构。"""
     _has_cancel_and_exit(task_id, f"Task {task_id} cancelled during entity resolution.", callback)
 
     start = asyncio.get_running_loop().time()
     checkpoints = await load_checkpoints(tenant_id, kb_id, RESOLUTION_CHECKPOINT)
 
     async def save_resolution_checkpoint(checkpoint_key: str, payload):
+        """保存resolution、checkpoint相关数据，保持当前流程状态与存储结果一致。"""
         return await save_checkpoint(tenant_id, kb_id, RESOLUTION_CHECKPOINT, checkpoint_key, payload)
 
     er = EntityResolution(
@@ -904,12 +920,14 @@ async def extract_community(
     callback,
     task_id: str = "",
 ):
+    """从知识图谱中抽取社区报告，并把结果整理为可检索的社区索引数据。"""
     _has_cancel_and_exit(task_id, f"Task {task_id} cancelled before community extraction.", callback)
 
     start = asyncio.get_running_loop().time()
     checkpoints = await load_checkpoints(tenant_id, kb_id, COMMUNITY_CHECKPOINT)
 
     async def save_community_checkpoint(checkpoint_key: str, payload):
+        """保存社区、checkpoint相关数据，保持当前流程状态与存储结果一致。"""
         return await save_checkpoint(tenant_id, kb_id, COMMUNITY_CHECKPOINT, checkpoint_key, payload)
 
     ext = CommunityReportsExtractor(
@@ -940,11 +958,10 @@ async def extract_community(
             "report": rep,
             "evidences": "\n".join([f.get("explanation", "") for f in stru["findings"]]),
         }
-        # Deterministic id derived from (kb_id, community title) so reruns of
-        # extract_community produce stable ids.  Combined with insert-then-
-        # prune below, this means a crash mid-insert leaves the prior set of
-        # community reports intact -- never the partial-delete state the old
-        # delete-then-insert order produced.
+        # 这里基于 `(kb_id, community title)` 生成确定性 ID，
+        # 让 `extract_community` 在重跑时稳定命中同一批记录。
+        # 配合下面“先插入、后清理”的顺序，即使中途崩溃，
+        # 也只会保留上一版完整报告，而不会落到旧实现那种“删了一半”的状态。
         chunk_payload_for_id = {
             "content_with_weight": f"community_report::{stru['title']}",
             "kb_id": kb_id,
@@ -968,10 +985,10 @@ async def extract_community(
 
     new_ids: set[str] = {c["id"] for c in chunks}
 
-    # Snapshot existing community_report ids BEFORE inserting so we can
-    # delete exactly the stale set afterwards.  If the search fails we fall
-    # back to the prior delete-everything-then-insert behaviour rather than
-    # leaving an inconsistent mix.
+    # 在插入新报告前，先把现有 `community_report` 的 ID 快照下来。
+    # 这样后面只需要删除确实已经过时的那一批旧记录。
+    # 如果这里查询失败，就回退到旧的“先删后写”策略，
+    # 避免数据库里留下难以判断的新旧混合状态。
     old_ids: list[str] = []
     try:
         existing_res = await thread_pool_exec(
@@ -995,10 +1012,10 @@ async def extract_community(
 
     await insert_chunks_bounded(chunks, tenant_id, kb_id, callback=callback, label="Insert community reports")
 
-    # Now that all new reports are persisted, prune stale rows.  Anything in
-    # old_ids that is not also in new_ids is no longer current (community
-    # composition changed across runs).  A failure here just leaves stale
-    # rows; the new rows are already in place.
+    # 等所有新报告写入完成后，再清理已经过时的旧记录。
+    # 凡是 `old_ids` 中存在、但 `new_ids` 里已经没有的项目，
+    # 都说明社区组成在重跑后发生了变化。
+    # 即便这里清理失败，也只是留下陈旧记录，不会影响新结果已经就位。
     stale_ids = [i for i in old_ids if i not in new_ids]
     if stale_ids:
         try:

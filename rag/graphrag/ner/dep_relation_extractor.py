@@ -14,26 +14,38 @@
 #  limitations under the License.
 #
 """
-Dependency-based relation extractor — full semantica alignment.
+================================================================================
+功能概述：负责 GraphRAG 的 NER 抽取链路，围绕实体识别、依存关系…
+================================================================================
 
-Extracts typed relations using spaCy dependency parse with:
-- Multi-hop inference (A→B→C transitivity)
-- Negation filtering
-- Dynamic confidence scoring
-- Multi-occurrence entity matching
+【这个文件是干什么的？】
+  功能概述：负责 GraphRAG 的 NER 抽取链路，围绕实体识别、依存关系解析与图谱节点构建提供实现。
+  核心流程：主要流程通常包括语言模型或 spaCy 模型准备、实体抽取、关系抽取与结果整理。
+  关键对象：关键对象通常包括 `dep_relation_extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 from typing import Dict, List, Optional
 
 from .types import Entity, Relation
 
-# Language-specific dependency label mappings
-# Keys: pass_subj, subj, agent, dobj, prep_obj — each maps to a dep label
-# or a tuple (dep, child_dep) for compound patterns.
-# None = no standard mapping (language uses different structure)
+# 按语言区分的依存标签映射
+# 说明：Keys: pass_subj, subj, agent, dobj, prep_obj — each maps to a dep label
+# 说明：or a tuple (dep, child_dep) for compound patterns.
+# 说明：None = no standard mapping (language uses different structure)
 _LANG_DEP_RULES: Dict[str, Dict[str, object]] = {
     "en": {"pass_subj": "nsubjpass", "subj": "nsubj", "agent": ("agent", "pobj"), "dobj": "dobj", "prep_obj": ("prep", "pobj")},
-    "de": {"subj": "sb", "agent": ("sbp", "nk"), "prep_obj": ("mo", "nk"), "root_verb_child": "oc"},  # German ROOT is aux, real verb is "oc"
+    "de": {"subj": "sb", "agent": ("sbp", "nk"), "prep_obj": ("mo", "nk"), "root_verb_child": "oc"},  # 说明：German ROOT is aux, real verb is "oc"
     "fr": {"pass_subj": "nsubj:pass", "subj": "nsubj", "agent": "obl:agent", "dobj": "obj", "prep_obj": ("case", "obl")},
     "es": {"subj": "nsubj", "agent": "obj", "prep_obj": ("case", "obl")},
     "pt": {"pass_subj": "nsubj:pass", "subj": "nsubj", "agent": "obl:agent", "dobj": "obj", "prep_obj": ("case", "obl")},
@@ -44,12 +56,12 @@ _LANG_DEP_RULES: Dict[str, Dict[str, object]] = {
     },
     "ja": {
         "subj": "nsubj",
-        "agent": ("obl", None, "によって"),  # "によって" marks agent
+        "agent": ("obl", None, "によって"),  # 说明："によって" marks agent
         "prep_obj": ("case", "obl"),
     },
 }
 
-# Multi-hop inference rules: if A rel1 B and B rel2 C then A rel3 C
+# 多跳推理规则: if A rel1 B and B rel2 C then A rel3 C
 _MULTI_HOP: Dict[str, Dict[str, str]] = {
     "ceo_of": {"is_subsidiary_of": "works_for", "located_in": "works_for"},
     "works_for": {"is_subsidiary_of": "works_for"},
@@ -57,7 +69,7 @@ _MULTI_HOP: Dict[str, Dict[str, str]] = {
 }
 
 _VERB_RELATIONS: Dict[str, str] = {
-    # English
+    # 说明：English
     "found+by": "founded_by",
     "co-found+by": "founded_by",
     "establish+by": "founded_by",
@@ -89,7 +101,7 @@ _VERB_RELATIONS: Dict[str, str] = {
     "bear+on": "born_in",
     "acquire+by": "acquired",
     "buy+by": "acquired",
-    # German (de): spaCy lemmas
+    # 说明：German (de): spaCy lemmas
     "gründen+von": "founded_by",
     "errichten+von": "founded_by",
     "arbeiten+für": "works_for",
@@ -103,7 +115,7 @@ _VERB_RELATIONS: Dict[str, str] = {
     "erwerben+durch": "acquired",
     "kaufen+durch": "acquired",
     "übernehmen+durch": "acquired",
-    # French (fr): spaCy lemmas
+    # 说明：French (fr): spaCy lemmas
     "fonder+par": "founded_by",
     "créer+par": "founded_by",
     "établir+par": "founded_by",
@@ -116,7 +128,7 @@ _VERB_RELATIONS: Dict[str, str] = {
     "naître+à": "born_in",
     "acquérir+par": "acquired",
     "racheter+par": "acquired",
-    # Spanish + Portuguese (shared lemmas, no duplicate keys)
+    # 说明：Spanish + Portuguese (shared lemmas, no duplicate keys)
     "fundar+por": "founded_by",
     "crear+por": "founded_by",
     "criar+por": "founded_by",
@@ -153,7 +165,7 @@ _VERB_RELATIONS: Dict[str, str] = {
     "出生+于": "born_in",
     "收购+由": "acquired",
     "并购+由": "acquired",
-    # Japanese: verb + "によって" (agent marker)
+    # 说明：Japanese: verb + "によって" (agent marker)
     "設立+によって": "founded_by",
     "創立+によって": "founded_by",
     "勤務+で": "works_for",
@@ -181,14 +193,16 @@ _COPULA_TITLE_MAP: Dict[str, List[str]] = {
 
 
 class DepRelationExtractor:
-    """Extract typed relations using dependency parse — semantica-aligned."""
+    """封装 dep、关系、extractor 相关能力，作为当前模块的核心对象之一。"""
 
     def __init__(self, language: str = "en", confidence_threshold: float = 0.3, max_distance: int = 100):
+        """初始化 `DepRelationExtractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self.language = language
         self.confidence_threshold = confidence_threshold
         self.max_distance = max_distance
 
     def extract(self, text: str, entities: List[Entity], doc=None, **options) -> List[Relation]:
+        """处理 `extract` 的内部逻辑，围绕 extract 完成当前步骤需要的转换或编排。"""
         semantica_rels = []
         if doc is not None:
             semantica_rels = self._extract_with_dep(text, doc, entities)
@@ -203,7 +217,7 @@ class DepRelationExtractor:
 
     @staticmethod
     def _infer_multi_hop(relations: List[Relation]) -> List[Relation]:
-        """Infer transitive relations: A→B→C ⇒ A→C."""
+        """推断multi、hop相关内容，服务当前模块的内部流程。"""
         by_subj: Dict[str, List[Relation]] = {}
         for r in relations:
             if r.predicate == "related_to":
@@ -232,19 +246,19 @@ class DepRelationExtractor:
         return relations + inferred
 
     # ------------------------------------------------------------------
-    # Dependency extraction
+    # 依存关系抽取
     # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
-    # Language-aware role mapping
+    # 按语言感知的角色映射
     # ------------------------------------------------------------------
 
     def _roles(self) -> Dict[str, str]:
-        """Get role → dep label mapping for current language."""
+        """处理 `_roles` 的内部逻辑，围绕 roles 完成当前步骤需要的转换或编排。"""
         return _LANG_DEP_RULES.get(self.language, _LANG_DEP_RULES["en"])
 
     def _get_by_role(self, root, role: str, entity_map) -> list:
-        """Get entities for a semantic role (language-aware). Returns [(Entity, prep?)]"""
+        """获取by、role相关信息，供当前流程继续使用。"""
         rule = self._roles().get(role)
         if rule is None:
             return []
@@ -263,7 +277,7 @@ class DepRelationExtractor:
                 case_marker = rule[2] if len(rule) > 2 else None
                 if dep == parent_dep:
                     if case_marker:
-                        # Check if any child has the expected case lemma
+                        # 说明：Check if any child has the expected case lemma
                         has_case = any(gc.lemma_ == case_marker or gc.text == case_marker for gc in c.subtree)
                         if not has_case:
                             continue
@@ -282,20 +296,21 @@ class DepRelationExtractor:
         return results
 
     def _extract_with_dep(self, text, doc, entities) -> List[Relation]:
+        """抽取with、dep相关内容，服务当前模块的内部流程。"""
         relations = []
         entity_map = self._build_entity_map_multi(entities)
         is_de = self.language == "de"
 
         for sent in doc.sents:
             for token in sent:
-                # German: ROOT is aux verb, real verb is "oc" child
+                # 德语场景中，ROOT 可能是助动词，真正的动词在 `oc` 子节点上。
                 if is_de:
                     if token.dep_ != "ROOT":
                         continue
                     for c in token.children:
                         if c.dep_ == "oc":
-                            # German: args attach to aux (ROOT), not main verb (oc)
-                            # Pass both: root aux for args, oc for verb lemma
+                            # 说明：German: args attach to aux (ROOT), not main verb (oc)
+                            # 说明：Pass both: root aux for args, oc for verb lemma
                             relations.extend(self._extract_from_root(text, c, entity_map, aux_root=token))
                     continue
 
@@ -308,21 +323,24 @@ class DepRelationExtractor:
         return relations
 
     def _extract_from_root(self, text, root, entity_map, aux_root=None) -> List[Relation]:
+        """抽取from、root相关内容，服务当前模块的内部流程。"""
         relations = []
-        # Fall back to text when lemma is empty (zh, ja don't have lemmatizers)
+        # 说明：Fall back to text when lemma is empty (zh, ja don't have lemmatizers)
         verb_lemma = (root.lemma_ or root.text).lower()
-        # For languages like German where args attach to aux verb
+        # 说明：For languages like German where args attach to aux verb
         check = root if aux_root is None else aux_root
 
-        # Negation
+        # 否定判断
         if any(c.dep_ in ("neg", "advmod:neg") for c in check.children):
             return relations
 
-        # Extract roles (check both the main verb and optional aux parent)
+        # 抽取语义角色 (check both the main verb and optional aux parent)
         def first(lst):
+            """处理 `first` 的内部逻辑，围绕 first 完成当前步骤需要的转换或编排。"""
             return lst[0][0] if lst else None
 
         def get_roles(token):
+            """获取roles相关信息，供当前流程继续使用。"""
             return (
                 first(self._get_by_role(token, "subj", entity_map)),
                 first(self._get_by_role(token, "pass_subj", entity_map)),
@@ -337,7 +355,7 @@ class DepRelationExtractor:
         if aux_root:
             s2, sp2, d2, a2, p2, h2 = get_roles(aux_root)
 
-        # Merge: prefer found roles from aux if main verb lacks them
+        # 合并时若主谓词缺失角色，则优先采用助动词路径找到的角色。
         nsubj = s1 or s2
         nsubjpass = sp1 or sp2
         dobj = d1 or d2
@@ -346,19 +364,19 @@ class DepRelationExtractor:
         has_aux = h1 or h2 or aux_root is not None
         has_explicit_agent = agent_entity is not None
 
-        # Detect passive:
-        # - explicit pass_subj (en, fr, pt)
-        # - subj + agent + aux (Spanish-style)
-        # - subj + agent for languages with agent marker (zh, ja)
+        # 检测被动语态：
+        # 说明：- explicit pass_subj (en, fr, pt)
+        # 说明：- subj + agent + aux (Spanish-style)
+        # 说明：- subj + agent for languages with agent marker (zh, ja)
         is_passive_candidate = has_explicit_agent and (has_aux or self.language in ("zh", "ja"))
 
         effective_nsubjpass = nsubjpass or (nsubj if is_passive_candidate else None)
         effective_nsubj = nsubj if not is_passive_candidate else None
 
-        # Passive: X was founded/acquired by Y
+        # 被动形式: X was founded/acquired by Y
         if effective_nsubjpass and agent_entity:
             prep = ""
-            # Try language-appropriate prepositions/case markers
+            # 说明：Try language-appropriate prepositions/case markers
             candidates = ("by", "von", "par", "por", "durch", "由", "によって")
             for candidate in candidates:
                 if self._lookup(verb_lemma, candidate):
@@ -372,7 +390,7 @@ class DepRelationExtractor:
                     subj, obj = agent_entity, effective_nsubjpass
                 relations.append(self._make_rel(subj, rel_type, obj, 0.90, "passive", verb_lemma))
 
-        # Active: X VERB Y or X VERB prep Y
+        # 主动形式: X VERB Y or X VERB prep Y
         if effective_nsubj:
             if dobj:
                 rt = self._lookup(verb_lemma, None)
@@ -383,7 +401,7 @@ class DepRelationExtractor:
                 if rt:
                     relations.append(self._make_rel(effective_nsubj, rt, prep_entity, 0.85, "active_prep", verb_lemma, prep=prep_l))
 
-        # Passive with prep ("is based in")
+        # 被动形式 with prep ("is based in")
         if effective_nsubjpass and prep_list and not agent_entity:
             for prep_entity, prep_l in prep_list:
                 rt = self._lookup(verb_lemma, prep_l)
@@ -396,6 +414,7 @@ class DepRelationExtractor:
 
     @staticmethod
     def _make_rel(subj, pred, obj, conf, method, verb, prep=""):
+        """生成rel相关内容，服务当前模块的内部流程。"""
         m = {"method": method, "verb": verb}
         if prep:
             m["prep"] = prep
@@ -403,14 +422,16 @@ class DepRelationExtractor:
 
     @staticmethod
     def _already_has(rels, subj, pred, obj) -> bool:
+        """处理 `_already_has` 的内部逻辑，围绕 already、has 完成当前步骤需要的转换或编排。"""
         for r in rels:
             if r.subject.text == subj.text and r.predicate == pred and r.obj.text == obj.text:
                 return True
         return False
 
     def _extract_copula(self, text, root, entity_map) -> List[Relation]:
+        """抽取copula相关内容，服务当前模块的内部流程。"""
         relations = []
-        # Get subject using language-specific rules
+        # 按语言特定规则获取主语
         subjs = self._get_by_role(root, "subj", entity_map)
         subj = subjs[0][0] if subjs else None
         if not subj:
@@ -418,17 +439,17 @@ class DepRelationExtractor:
 
         title_lemma = None
         prep_obj = None
-        deps_to_check = ["attr", "pred"]  # attr=en, pred=de
+        deps_to_check = ["attr", "pred"]  # 说明：attr=en, pred=de
         for c in root.children:
             if c.dep_ not in deps_to_check:
                 continue
             for cc in c.children:
-                prep_deps = {"prep", "mo", "case"}  # en=prep, de=mo, fr/case
+                prep_deps = {"prep", "mo", "case"}  # 说明：en=prep, de=mo, fr/case
                 if cc.dep_ not in prep_deps:
                     continue
                 for gc in cc.children:
                     pobj_deps = {"pobj", "nk", "obl"}
-                    if gc.dep_ in pobj_deps or True:  # accept any child as object
+                    if gc.dep_ in pobj_deps or True:  # 说明：accept any child as object
                         prep_obj = self._entity_from_subtree(gc, entity_map)
                         if prep_obj:
                             title_lemma = c.lemma_.lower()
@@ -453,12 +474,12 @@ class DepRelationExtractor:
         return relations
 
     # ------------------------------------------------------------------
-    # Better entity map: multi-occurrence aware
+    # 更稳健的实体映射：可感知多次出现。
     # ------------------------------------------------------------------
 
     @staticmethod
     def _build_entity_map_multi(entities: List[Entity]) -> Dict[str, List[Entity]]:
-        """Build entity map that keeps ALL occurrences per name."""
+        """构建实体、映射、multi相关内容，服务当前模块的内部流程。"""
         result: Dict[str, List[Entity]] = {}
         for e in entities:
             key = e.text.lower()
@@ -470,25 +491,25 @@ class DepRelationExtractor:
 
     @staticmethod
     def _find_best_entity(key: str, entity_map: Dict[str, List[Entity]], fallback_text: str = "") -> Optional[Entity]:
-        """Find the best entity match. If multiple, prefer the one whose
-        text is an exact match for fallback_text, or the first one."""
+        """查找best、实体相关信息，供当前流程继续使用。"""
         entries = entity_map.get(key.lower(), [])
         if not entries:
             return None
         if len(entries) == 1:
             return entries[0]
-        # Prefer exact text match
+        # 说明：Prefer exact text match
         for e in entries:
             if e.text.lower() == fallback_text.lower():
                 return e
         return entries[0]
 
     # ------------------------------------------------------------------
-    # Argument extraction helpers
+    # 说明：Argument extraction helpers
     # ------------------------------------------------------------------
 
     @staticmethod
     def _get_child_entity(token, dep, entity_map):
+        """获取child、实体相关信息，供当前流程继续使用。"""
         for c in token.children:
             if c.dep_ == dep:
                 return DepRelationExtractor._entity_from_subtree(c, entity_map)
@@ -496,6 +517,7 @@ class DepRelationExtractor:
 
     @staticmethod
     def _get_agent_pobj(root, entity_map):
+        """获取agent、pobj相关信息，供当前流程继续使用。"""
         for c in root.children:
             if c.dep_ == "agent":
                 for gc in c.children:
@@ -505,6 +527,7 @@ class DepRelationExtractor:
 
     @staticmethod
     def _get_prep_objs(root, entity_map):
+        """获取prep、objs相关信息，供当前流程继续使用。"""
         results = []
         for c in root.children:
             if c.dep_ == "prep":
@@ -518,8 +541,7 @@ class DepRelationExtractor:
 
     @staticmethod
     def _entity_from_subtree(token, entity_map) -> Optional[Entity]:
-        """Match token's subtree against entity map. Uses character positions
-        for conjunction handling."""
+        """处理 `_entity_from_subtree` 的内部逻辑，围绕 实体、from、subtree 完成当前步骤需要的转换或编排。"""
         min_char = token.idx
         max_char = token.idx + len(token.text)
         for t in token.subtree:
@@ -531,7 +553,7 @@ class DepRelationExtractor:
                     max_char = end
         text = token.doc.text[min_char:max_char].strip()
         key = text.lower()
-        # Try multi-map lookup
+        # 说明：Try multi-map lookup
         entries = entity_map.get(key, [])
         if not entries:
             for sep in (" and ", " or ", ", "):
@@ -550,6 +572,7 @@ class DepRelationExtractor:
 
     @staticmethod
     def _lookup(verb: str, prep: Optional[str] = None) -> Optional[str]:
+        """处理 `_lookup` 的内部逻辑，围绕 lookup 完成当前步骤需要的转换或编排。"""
         if prep:
             key = f"{verb}+{prep}"
             return _VERB_RELATIONS.get(key)
@@ -557,6 +580,7 @@ class DepRelationExtractor:
 
     @staticmethod
     def _deduplicate(relations: List[Relation]) -> List[Relation]:
+        """去重licate相关内容，服务当前模块的内部流程。"""
         seen = set()
         result = []
         for r in relations:
@@ -569,10 +593,11 @@ class DepRelationExtractor:
         return result
 
     # ------------------------------------------------------------------
-    # Co-occurrence
+    # 说明：Co-occurrence
     # ------------------------------------------------------------------
 
     def _extract_cooccurrence(self, text, entities) -> List[Relation]:
+        """抽取cooccurrence相关内容，服务当前模块的内部流程。"""
         if len(entities) < 2:
             return []
         import re as _re
@@ -580,6 +605,7 @@ class DepRelationExtractor:
         spans = [(m.start(), m.end()) for m in _re.finditer(r"[^.!?]+(?:[.!?](?=\s|$))+", text)]
 
         def same_sent(c1, c2):
+            """处理 `same_sent` 的内部逻辑，围绕 same、sent 完成当前步骤需要的转换或编排。"""
             return any(ss <= c1 < se and ss <= c2 < se for ss, se in spans)
 
         rels = []

@@ -13,12 +13,34 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Agent DSL 结构迁移工具
+================================================================================
+
+【这个文件是干什么的？】
+  把旧版画布 DSL 中已经改名的节点类型、节点 ID 和变量引用，统一改写成当前运行时
+  能识别的新结构，确保老数据在读取时仍能被 Canvas 正常加载。
+
+【在项目中的角色】
+  - 这是 DSL “读入时迁移”层，不负责业务执行，只负责把历史结构归一化。
+  - `agent.canvas.Graph` 在加载 DSL 时会先调用这里的迁移逻辑，再实例化各个节点。
+
+【几个初学者需要知道的概念】
+  - DSL 是前后端共同使用的工作流描述格式，里面会记录节点、边、路径和表单配置。
+  - 迁移（migration）这里不是数据库迁移，而是“把老格式转成新格式”。
+  - 变量引用如 `{ComponentId@result}`，节点 ID 一旦改名，引用也必须一起改。
+
+【谁调用它？】
+  - `agent.canvas.normalize_chunker_dsl(...)` 的直接使用方是 `Graph.__init__()`。
+================================================================================
+"""
 
 import copy
 import re
 
 
-# Keep all legacy chunker renames in one place so the migration rule stays readable.
+# 把所有 Chunker 旧名称集中放在这里，便于统一维护迁移规则。
 COMPONENT_RENAMES = {
     "Splitter": "TokenChunker",
     "HierarchicalMerger": "TitleChunker",
@@ -34,13 +56,12 @@ VARIABLE_REF_PATTERN = re.compile(r"(\{+\s*)([A-Za-z0-9:_-]+)(@[A-Za-z0-9_.-]+)(
 
 def normalize_chunker_dsl(dsl: dict) -> dict:
     """
-    Rewrite legacy chunker component names and ids into the current DSL schema.
+    把旧版 Chunker 组件名称和节点 ID 改写为当前 DSL 结构。
 
-    This is intentionally a pure migration step:
-    - it does not change business params
-    - it only rewrites structural identifiers used by the canvas/runtime
-    - custom human-authored names are preserved unless they are still the exact
-      built-in legacy operator name
+    这是一个“纯迁移”步骤：
+    - 不修改业务参数含义
+    - 只改写 Canvas/运行时依赖的结构性标识
+    - 用户自定义名称会尽量保留；只有仍然等于内置旧名称时才替换
     """
     if not isinstance(dsl, dict):
         return dsl
@@ -61,16 +82,19 @@ def normalize_chunker_dsl(dsl: dict) -> dict:
         component_id_map[component_id] = new_component_id
 
     def rewrite_variable_refs(text: str) -> str:
+        """处理 `rewrite_variable_refs` 相关逻辑。"""
         if text in component_id_map:
             return component_id_map[text]
 
         def repl(match: re.Match[str]) -> str:
+            """处理 `repl` 相关逻辑。"""
             component_id = match.group(2)
             return match.group(1) + component_id_map.get(component_id, component_id) + match.group(3) + match.group(4)
 
         return VARIABLE_REF_PATTERN.sub(repl, text)
 
     def rewrite_value(value):
+        """处理 `rewrite_value` 相关逻辑。"""
         if isinstance(value, str):
             return rewrite_variable_refs(value)
         if isinstance(value, list):

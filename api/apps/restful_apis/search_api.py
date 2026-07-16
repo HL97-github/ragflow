@@ -57,6 +57,7 @@ from api.utils.pagination_utils import validate_rest_api_page_size
 
 
 def _full_text_weight(vector_similarity_weight):
+    """处理fulltextweight。"""
     if isinstance(vector_similarity_weight, Real):
         return 1 - vector_similarity_weight
     return None
@@ -67,6 +68,7 @@ def _full_text_weight(vector_similarity_weight):
 @login_required
 @validate_request("name")
 async def create():
+    """创建相关数据。"""
     req = await get_request_json()
     search_name = req["name"]
     description = req.get("description", "")
@@ -101,6 +103,7 @@ async def create():
 @manager.route("/searches", methods=["GET"])  # noqa: F821
 @login_required
 def list_searches():
+    """列出searches。"""
     keywords = request.args.get("keywords", "")
     page_number = int(request.args.get("page", 0))
     items_per_page = validate_rest_api_page_size(int(request.args.get("page_size", 0)))
@@ -127,6 +130,7 @@ def list_searches():
 @manager.route("/searches/<search_id>", methods=["GET"])  # noqa: F821
 @login_required
 def detail(search_id):
+    """处理detail。"""
     try:
         tenants = UserTenantService.query(user_id=current_user.id)
         for tenant in tenants:
@@ -148,6 +152,7 @@ def detail(search_id):
 @login_required
 @validate_request("name", "search_config")
 async def update(search_id):
+    """更新相关数据。"""
     req = await get_request_json()
     if not isinstance(req["name"], str):
         return get_data_error_result(message="Search name must be string.")
@@ -207,6 +212,7 @@ async def update(search_id):
 @manager.route("/searches/<search_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 def delete_search(search_id):
+    """删除搜索。"""
     if not SearchService.accessible4deletion(search_id, current_user.id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
 
@@ -225,6 +231,7 @@ def delete_search(search_id):
 @login_required
 @validate_request("question")
 async def completion(search_id):
+    """处理补全。"""
     if not SearchService.accessible4deletion(search_id, current_user.id):
         return get_json_result(
             data=False,
@@ -256,6 +263,7 @@ async def completion(search_id):
             return get_data_error_result(message=f"You don't own the dataset {kb_id}")
 
     async def stream():
+        """流式返回相关数据。"""
         nonlocal req, uid, kb_ids, search_config
         try:
             async for ans in async_ask(req["question"], kb_ids, uid, search_config=search_config, search_id=search_id):

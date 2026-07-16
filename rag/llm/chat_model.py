@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装多家聊天大模型的统一调用接口、错误处理、工具调用与流式输出。
+
+=====
+【在项目中的角色】
+它是 RAGFlow 对话模型层的核心实现，负责把不同厂商 SDK 差异收敛为统一 chat 接口。
+
+=====
+【几个初学者需要知道的概念】
+1. 聊天模型适配层要处理鉴权、重试、流式输出、工具调用和厂商特性差异。
+2. 同一个 `gen_conf` 往往不能直接透传给所有厂商，因此需要清洗和改写。
+3. 统一错误分类可以让上层更容易做重试与提示。
+
+=====
+【谁调用它？】
+问答服务、代理执行、工作流节点、管理后台测试调用以及所有聊天模型消费方都会调用它。
+"""
+
 #
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -42,6 +61,17 @@ from rag.utils.url_utils import ensure_v1
 
 
 class LLMErrorCode(StrEnum):
+    """
+    做什么：
+    - 对接 `LLMErrorCode` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     ERROR_RATE_LIMIT = "RATE_LIMIT_EXCEEDED"
     ERROR_AUTHENTICATION = "AUTH_ERROR"
     ERROR_INVALID_REQUEST = "INVALID_REQUEST"
@@ -57,6 +87,17 @@ class LLMErrorCode(StrEnum):
 
 
 class ReActMode(StrEnum):
+    """
+    做什么：
+    - 对接 `ReActMode` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     FUNCTION_CALL = "function_call"
     REACT = "react"
 
@@ -117,11 +158,35 @@ def _apply_model_family_policies(
     gen_conf: dict | None = None,
     request_kwargs: dict | None = None,
 ):
+    """
+    做什么：
+    - 执行 `_apply_model_family_policies` 对应的核心逻辑，并把结果交给后续流程使用。
+
+    关键参数：
+    - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+    - `backend`：参数 `backend`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `provider`：provider 名称或 provider 枚举值。 类型提示为 `SupportedLiteLLMProvider | str | None`。
+    - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+    - `request_kwargs`：参数 `request_kwargs`，供当前函数内部逻辑使用。 类型提示为 `dict | None`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     model_name_lower = (model_name or "").lower()
     sanitized_gen_conf = deepcopy(gen_conf) if gen_conf else {}
     sanitized_kwargs = dict(request_kwargs) if request_kwargs else {}
 
     def _thinking_type():
+        """
+        做什么：
+        - 执行 `_thinking_type` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         val = sanitized_gen_conf.get("thinking")
         if isinstance(val, dict):
             val = val.get("type")
@@ -135,10 +200,31 @@ def _apply_model_family_policies(
         return None
 
     def _pop_thinking_controls():
+        """
+        做什么：
+        - 执行 `_pop_thinking_controls` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         sanitized_gen_conf.pop("thinking", None)
         sanitized_gen_conf.pop("enable_thinking", None)
 
     def _merge_extra_body(target: dict, extra: dict) -> None:
+        """
+        做什么：
+        - 对输入数据执行 `_merge_extra_body` 对应的整理或转换。
+
+        关键参数：
+        - `target`：参数 `target`，供当前函数内部逻辑使用。 类型提示为 `dict`。
+        - `extra`：参数 `extra`，供当前函数内部逻辑使用。 类型提示为 `dict`。
+
+        返回：
+        - 返回 `None` 类型结果，具体内容由实现逻辑决定。
+        """
         body = target.get("extra_body")
         if not isinstance(body, dict):
             body = {}
@@ -147,7 +233,7 @@ def _apply_model_family_policies(
 
     thinking_type = _thinking_type()
 
-    # Qwen3 keeps RAGFlow's system default of disabling thinking unless explicitly overridden.
+    # Qwen3 默认沿用 RAGFlow “关闭思考模式”的系统设置，除非调用方显式覆盖。
     if "qwen3" in model_name_lower:
         _pop_thinking_controls()
         enable_thinking = thinking_type == "enabled" if thinking_type else False
@@ -196,6 +282,17 @@ def _apply_model_family_policies(
 
 
 def _move_litellm_provider_body_fields(provider: SupportedLiteLLMProvider | str | None, completion_args: dict) -> dict:
+    """
+    做什么：
+    - 对输入数据执行 `_move_litellm_provider_body_fields` 对应的整理或转换。
+
+    关键参数：
+    - `provider`：provider 名称或 provider 枚举值。 类型提示为 `SupportedLiteLLMProvider | str | None`。
+    - `completion_args`：补全请求参数字典。 类型提示为 `dict`。
+
+    返回：
+    - 返回 `dict` 类型结果，具体内容由实现逻辑决定。
+    """
     provider_body_fields = {
         SupportedLiteLLMProvider.Tongyi_Qianwen: {"enable_thinking"},
         SupportedLiteLLMProvider.Dashscope: {"enable_thinking"},
@@ -217,27 +314,71 @@ def _move_litellm_provider_body_fields(provider: SupportedLiteLLMProvider | str 
 
 
 class Base(ABC):
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         timeout = int(os.environ.get("LLM_TIMEOUT_SECONDS", 600))
         self.base_url = ensure_v1(base_url)
         self.client = OpenAI(api_key=key, base_url=self.base_url, timeout=timeout)
         self.async_client = AsyncOpenAI(api_key=key, base_url=self.base_url, timeout=timeout)
         self.model_name = model_name
-        # Configure retry parameters
+        # 配置重试参数。
         self.max_retries = kwargs.get("max_retries", int(os.environ.get("LLM_MAX_RETRIES", 5)))
         self.base_delay = kwargs.get("retry_interval", float(os.environ.get("LLM_BASE_DELAY", 2.0)))
         self.max_rounds = kwargs.get("max_rounds", 5)
         self.is_tools = False
         self.tools = []
         self.toolcall_sessions = {}
-        # Token usage split (prompt/completion/total) of the most recent chat call.
-        # Consumed by LLMBundle for accurate Langfuse reporting and run aggregation.
+        # 记录最近一次对话调用的 token 用量拆分（提示词 / 补全 / 总量）。
+        # 供 `LLMBundle` 做 Langfuse 上报和运行聚合统计时使用。
         self.last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
     def _get_delay(self):
+        """
+        做什么：
+        - 计算一次重试前的等待时长。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.base_delay * random.uniform(10, 150)
 
     def _classify_error(self, error):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_classify_error` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `error`：参数 `error`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         error_str = str(error).lower()
 
         keywords_mapping = [
@@ -259,6 +400,16 @@ class Base(ABC):
         return LLMErrorCode.ERROR_GENERIC
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
 
@@ -266,6 +417,18 @@ class Base(ABC):
         return gen_conf
 
     async def _async_chat_streamly(self, history, gen_conf, **kwargs):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         logging.info("[HISTORY STREAMLY]" + json.dumps(history, ensure_ascii=False, indent=4))
         reasoning_start = False
 
@@ -310,6 +473,19 @@ class Base(ABC):
             yield ans, tol
 
     async def async_chat_streamly(self, system, history, gen_conf: dict | None = None, **kwargs):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         if system and history and history[0].get("role") != "system":
             history.insert(0, {"role": "system", "content": system})
@@ -336,21 +512,62 @@ class Base(ABC):
                     return
 
     def _length_stop(self, ans):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_length_stop` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `ans`：参数 `ans`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if is_chinese([ans]):
             return ans + LENGTH_NOTIFICATION_CN
         return ans + LENGTH_NOTIFICATION_EN
 
     @property
     def _retryable_errors(self) -> set[str]:
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_retryable_errors` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `set[str]` 类型结果，具体内容由实现逻辑决定。
+        """
         return {
             LLMErrorCode.ERROR_RATE_LIMIT,
             LLMErrorCode.ERROR_SERVER,
         }
 
     def _should_retry(self, error_code: str) -> bool:
+        """
+        做什么：
+        - 判断 `_should_retry` 对应的条件是否成立。
+
+        关键参数：
+        - `error_code`：参数 `error_code`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+        返回：
+        - 返回 `bool` 类型结果，具体内容由实现逻辑决定。
+        """
         return error_code in self._retryable_errors
 
     def _exceptions(self, e, attempt) -> str | None:
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_exceptions` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `e`：参数 `e`，供当前函数内部逻辑使用。
+        - `attempt`：参数 `attempt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回 `str | None` 类型结果，具体内容由实现逻辑决定。
+        """
         logging.exception("OpenAI chat_with_tools")
         # Classify the error
         error_code = self._classify_error(e)
@@ -368,6 +585,17 @@ class Base(ABC):
         return msg
 
     async def _exceptions_async(self, e, attempt):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_exceptions_async` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `e`：参数 `e`，供当前函数内部逻辑使用。
+        - `attempt`：参数 `attempt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         logging.exception("OpenAI async completion")
         error_code = self._classify_error(e)
         if attempt == self.max_retries:
@@ -384,9 +612,33 @@ class Base(ABC):
         return msg
 
     def _verbose_tool_use(self, name, args, res):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_verbose_tool_use` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `name`：参数 `name`，供当前函数内部逻辑使用。
+        - `args`：位置参数集合。
+        - `res`：参数 `res`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return "<tool_call>" + json.dumps({"name": name, "args": args, "result": res}, ensure_ascii=False, indent=2) + "</tool_call>"
 
     def _append_history(self, hist, tool_call, tool_res):
+        """
+        做什么：
+        - 对输入数据执行 `_append_history` 对应的整理或转换。
+
+        关键参数：
+        - `hist`：参数 `hist`，供当前函数内部逻辑使用。
+        - `tool_call`：参数 `tool_call`，供当前函数内部逻辑使用。
+        - `tool_res`：参数 `tool_res`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         hist.append(
             {
                 "role": "assistant",
@@ -412,9 +664,15 @@ class Base(ABC):
 
     def _append_history_batch(self, hist, results):
         """
-        Append a batch of tool calls to history following the OpenAI protocol:
-        one assistant message containing all tool_calls, followed by one tool message per call.
-        results: list of (tool_call, name, args, result, error)
+        做什么：
+        - 对输入数据执行 `_append_history_batch` 对应的整理或转换。
+
+        关键参数：
+        - `hist`：参数 `hist`，供当前函数内部逻辑使用。
+        - `results`：参数 `results`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         hist.append(
             {
@@ -441,17 +699,16 @@ class Base(ABC):
         return hist
 
     def bind_tools(self, toolcall_session=None, tools=None):
-        """Register tools the LLM can call.
+        """
+        做什么：
+        - 设置或绑定 `bind_tools` 相关状态。
 
-        Two calling styles are accepted:
+        关键参数：
+        - `toolcall_session`：参数 `toolcall_session`，供当前函数内部逻辑使用。
+        - `tools`：参数 `tools`，供当前函数内部逻辑使用。
 
-        * Legacy: ``bind_tools(toolcall_session, tools_schemas)`` where
-          ``toolcall_session`` implements :class:`ToolCallSession` and
-          ``tools_schemas`` is a pre-built list of OpenAI function-schema
-          dicts (used by the agent/dialog layer).
-        * Decorator: ``bind_tools(tools=[fn1, fn2, ...])`` where each ``fn``
-          is decorated with :func:`rag.llm.tool_decorator.tool`. The session
-          and schemas are derived from the callables automatically.
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         if tools is None and isinstance(toolcall_session, list):
             tools, toolcall_session = toolcall_session, None
@@ -470,6 +727,18 @@ class Base(ABC):
         self.tools = tools
 
     async def async_chat_with_tools(self, system: str, history: list, gen_conf: dict | None = None):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `async_chat_with_tools` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。 类型提示为 `str`。
+        - `history`：历史消息列表。 类型提示为 `list`。
+        - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         gen_conf = self._clean_conf(gen_conf)
         gen_conf, extra_request_kwargs = _apply_model_family_policies(
@@ -487,6 +756,16 @@ class Base(ABC):
         agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         def _add_round_usage(resp):
+            """
+            做什么：
+            - 对输入数据执行 `_add_round_usage` 对应的整理或转换。
+
+            关键参数：
+            - `resp`：HTTP 或 SDK 返回对象。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             nonlocal tk_count
             u = usage_from_response(resp)
             agg_usage["prompt_tokens"] += u["prompt_tokens"]
@@ -518,6 +797,16 @@ class Base(ABC):
                         return ans, tk_count
 
                     async def _exec_tool(tc):
+                        """
+                        做什么：
+                        - 为局部工具调用流程执行 `_exec_tool` 对应的异步分发逻辑。
+
+                        关键参数：
+                        - `tc`：参数 `tc`，供当前函数内部逻辑使用。
+
+                        返回：
+                        - 返回当前工具调用的名称、参数、结果与异常信息。
+                        """
                         name = tc.function.name
                         try:
                             args = json_repair.loads(tc.function.arguments)
@@ -558,6 +847,18 @@ class Base(ABC):
         assert False, "Shouldn't be here."
 
     async def async_chat_streamly_with_tools(self, system: str, history: list, gen_conf: dict | None = None):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `async_chat_streamly_with_tools` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。 类型提示为 `str`。
+        - `history`：历史消息列表。 类型提示为 `list`。
+        - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         gen_conf = self._clean_conf(gen_conf)
         gen_conf, extra_request_kwargs = _apply_model_family_policies(
@@ -578,6 +879,17 @@ class Base(ABC):
         hist = deepcopy(history)
 
         def _commit_round(round_usage, round_estimate):
+            """
+            做什么：
+            - 为 `Base` 适配器执行 `_commit_round` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - `round_usage`：参数 `round_usage`，供当前函数内部逻辑使用。
+            - `round_estimate`：参数 `round_estimate`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             nonlocal total_tokens
             if round_usage and round_usage["total_tokens"]:
                 agg_usage["prompt_tokens"] += round_usage["prompt_tokens"]
@@ -658,6 +970,16 @@ class Base(ABC):
                         return
 
                     async def _exec_tool(tc):
+                        """
+                        做什么：
+                        - 为局部工具调用流程执行 `_exec_tool` 对应的异步分发逻辑。
+
+                        关键参数：
+                        - `tc`：参数 `tc`，供当前函数内部逻辑使用。
+
+                        返回：
+                        - 返回当前工具调用的名称、参数、结果与异常信息。
+                        """
                         name = tc.function.name
                         try:
                             args = json_repair.loads(tc.function.arguments)
@@ -742,6 +1064,18 @@ class Base(ABC):
         assert False, "Shouldn't be here."
 
     async def _async_chat(self, history, gen_conf, **kwargs):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         logging.info("[HISTORY]" + json.dumps(history, ensure_ascii=False, indent=2))
         if self.model_name.lower().find("qwq") >= 0:
             logging.info(f"[INFO] {self.model_name} detected as reasoning model, using async_chat_streamly")
@@ -778,6 +1112,19 @@ class Base(ABC):
         return ans, total_token_count_from_response(response)
 
     async def async_chat(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         if system and history and history[0].get("role") != "system":
             history.insert(0, {"role": "system", "content": system})
@@ -794,54 +1141,182 @@ class Base(ABC):
 
 
 class XinferenceChat(Base):
+    """
+    做什么：
+    - 对接 `XinferenceChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xinference"
 
     def __init__(self, key=None, model_name="", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local llm url cannot be None")
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class HuggingFaceChat(Base):
+    """
+    做什么：
+    - 对接 `HuggingFaceChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "HuggingFace"
 
     def __init__(self, key=None, model_name="", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local llm url cannot be None")
         super().__init__(key, model_name.split("___")[0], base_url, **kwargs)
 
 
 class ModelScopeChat(Base):
+    """
+    做什么：
+    - 对接 `ModelScopeChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "ModelScope"
 
     def __init__(self, key=None, model_name="", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local llm url cannot be None")
         super().__init__(key, model_name.split("___")[0], base_url, **kwargs)
 
 
 class BaiChuanChat(Base):
+    """
+    做什么：
+    - 对接 `BaiChuanChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "BaiChuan"
 
     def __init__(self, key, model_name="Baichuan3-Turbo", base_url="https://api.baichuan-ai.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.baichuan-ai.com/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
     @staticmethod
     def _format_params(params):
+        """
+        做什么：
+        - 为 `BaiChuanChat` 适配器执行 `_format_params` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `params`：参数 `params`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return {
             "temperature": params.get("temperature", 0.3),
             "top_p": params.get("top_p", 0.85),
         }
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `BaiChuanChat` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return {
             "temperature": gen_conf.get("temperature", 0.3),
             "top_p": gen_conf.get("top_p", 0.85),
         }
 
     def _chat(self, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `_chat` 对应的模型调用流程。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         response = self.client.chat.completions.create(
             model=self.model_name,
@@ -860,6 +1335,19 @@ class BaiChuanChat(Base):
         return ans, total_token_count_from_response(response)
 
     def chat_streamly(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `chat_streamly` 对应的模型调用流程。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         if system and history and history[0].get("role") != "system":
             history.insert(0, {"role": "system", "content": system})
@@ -900,9 +1388,33 @@ class BaiChuanChat(Base):
 
 
 class LocalAIChat(Base):
+    """
+    做什么：
+    - 对接 `LocalAIChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LocalAI"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         super().__init__(key, model_name, base_url=base_url, **kwargs)
 
         if not base_url:
@@ -912,13 +1424,49 @@ class LocalAIChat(Base):
 
 
 class LocalLLM(Base):
+    """
+    做什么：
+    - 对接 `LocalLLM` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         super().__init__(key, model_name, base_url=base_url, **kwargs)
         from jina import Client
 
         self.client = Client(port=12345, protocol="grpc", asyncio=True)
 
     def _prepare_prompt(self, system, history, gen_conf):
+        """
+        做什么：
+        - 为 `LocalLLM` 适配器执行 `_prepare_prompt` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         from rag.svr.jina_server import Prompt
 
         if system and history and history[0].get("role") != "system":
@@ -926,6 +1474,17 @@ class LocalLLM(Base):
         return Prompt(message=history, gen_conf=gen_conf)
 
     def _stream_response(self, endpoint, prompt):
+        """
+        做什么：
+        - 为 `LocalLLM` 适配器执行 `_stream_response` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `endpoint`：参数 `endpoint`，供当前函数内部逻辑使用。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         from rag.svr.jina_server import Generation
 
         answer = ""
@@ -945,6 +1504,19 @@ class LocalLLM(Base):
         yield num_tokens_from_string(answer)
 
     def chat(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `chat` 对应的模型调用流程。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
@@ -955,6 +1527,19 @@ class LocalLLM(Base):
         return ans, total_tokens
 
     def chat_streamly(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `chat_streamly` 对应的模型调用流程。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
@@ -963,13 +1548,32 @@ class LocalLLM(Base):
 
 
 class VolcEngineChat(Base):
+    """
+    做什么：
+    - 对接 `VolcEngineChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "VolcEngine"
 
     def __init__(self, key, model_name, base_url="https://ark.cn-beijing.volces.com/api/v3", **kwargs):
         """
-        Since do not want to modify the original database fields, and the VolcEngine authentication method is quite special,
-        Assemble ark_api_key, ep_id into api_key, store it as a dictionary type, and parse it for use
-        model_name is for display only
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
         """
         base_url = base_url if base_url else "https://ark.cn-beijing.volces.com/api/v3"
         try:
@@ -981,9 +1585,33 @@ class VolcEngineChat(Base):
 
 
 class MistralChat(Base):
+    """
+    做什么：
+    - 对接 `MistralChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Mistral"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         super().__init__(key, model_name, base_url=base_url, **kwargs)
 
         from mistralai.client import MistralClient
@@ -992,12 +1620,34 @@ class MistralChat(Base):
         self.model_name = model_name
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `MistralChat` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         for k in list(gen_conf.keys()):
             if k not in ["temperature", "top_p", "max_tokens"]:
                 del gen_conf[k]
         return gen_conf
 
     def _chat(self, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `_chat` 对应的模型调用流程。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         gen_conf = self._clean_conf(gen_conf)
         response = self.client.chat(model=self.model_name, messages=history, **gen_conf)
@@ -1012,6 +1662,19 @@ class MistralChat(Base):
         return ans, total_token_count_from_response(response)
 
     def chat_streamly(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `chat_streamly` 对应的模型调用流程。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         if system and history and history[0].get("role") != "system":
             history.insert(0, {"role": "system", "content": system})
@@ -1039,9 +1702,33 @@ class MistralChat(Base):
 
 
 class LmStudioChat(Base):
+    """
+    做什么：
+    - 对接 `LmStudioChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LM-Studio"
 
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local llm url cannot be None")
         super().__init__(key, model_name, base_url, **kwargs)
@@ -1050,9 +1737,33 @@ class LmStudioChat(Base):
 
 
 class OpenAI_APIChat(Base):
+    """
+    做什么：
+    - 对接 `OpenAI_APIChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = ["VLLM", "OpenAI-API-Compatible"]
 
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         model_name = model_name.split("___")[0]
@@ -1060,27 +1771,99 @@ class OpenAI_APIChat(Base):
 
 
 class Xiaomi(Base):
+    """
+    做什么：
+    - 对接 `Xiaomi` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xiaomi"
 
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.xiaomimimo.com/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class LeptonAIChat(Base):
+    """
+    做什么：
+    - 对接 `LeptonAIChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LeptonAI"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = urljoin("https://" + model_name + ".lepton.run", "api/v1")
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class ReplicateChat(Base):
+    """
+    做什么：
+    - 对接 `ReplicateChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Replicate"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         super().__init__(key, model_name, base_url=base_url, **kwargs)
 
         from replicate.client import Client
@@ -1089,6 +1872,18 @@ class ReplicateChat(Base):
         self.client = Client(api_token=_normalize_replicate_key(key))
 
     def _chat(self, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `_chat` 对应的模型调用流程。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         system = history[0]["content"] if history and history[0]["role"] == "system" else ""
         prompt = "\n".join([item["role"] + ":" + item["content"] for item in history[-5:] if item["role"] != "system"])
@@ -1100,6 +1895,19 @@ class ReplicateChat(Base):
         return ans, num_tokens_from_string(ans)
 
     def chat_streamly(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `chat_streamly` 对应的模型调用流程。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
@@ -1120,11 +1928,34 @@ class ReplicateChat(Base):
         yield num_tokens_from_string(ans)
 
     async def async_chat_streamly(self, system, history, gen_conf: dict | None = None, **kwargs):
+        """
+        做什么：
+        - 为 `ReplicateChat` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
 
         def _do_chat():
+            """
+            做什么：
+            - 为 `ReplicateChat` 适配器执行 `_do_chat` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             msgs = list(history or [])
             if system and msgs and msgs[0].get("role") != "system":
                 msgs.insert(0, {"role": "system", "content": system})
@@ -1156,9 +1987,33 @@ class ReplicateChat(Base):
 
 
 class SparkChat(Base):
+    """
+    做什么：
+    - 对接 `SparkChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "XunFei Spark"
 
     def __init__(self, key, model_name, base_url="https://spark-api-open.xf-yun.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://spark-api-open.xf-yun.com/v1"
         model2version = {
@@ -1179,9 +2034,33 @@ class SparkChat(Base):
 
 
 class BaiduYiyanChat(Base):
+    """
+    做什么：
+    - 对接 `BaiduYiyanChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "BaiduYiyan"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         super().__init__(key, model_name, base_url=base_url, **kwargs)
 
         import qianfan
@@ -1193,18 +2072,52 @@ class BaiduYiyanChat(Base):
         self.model_name = model_name.lower()
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `BaiduYiyanChat` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf["penalty_score"] = ((gen_conf.get("presence_penalty", 0) + gen_conf.get("frequency_penalty", 0)) / 2) + 1
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
         return gen_conf
 
     def _chat(self, history, gen_conf):
+        """
+        做什么：
+        - 执行 `_chat` 对应的模型调用流程。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         system = history[0]["content"] if history and history[0]["role"] == "system" else ""
         response = self.client.do(model=self.model_name, messages=[h for h in history if h["role"] != "system"], system=system, **gen_conf).body
         ans = response["result"]
         return ans, total_token_count_from_response(response)
 
     def chat_streamly(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `chat_streamly` 对应的模型调用流程。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         gen_conf["penalty_score"] = ((gen_conf.get("presence_penalty", 0) + gen_conf.get("frequency_penalty", 0)) / 2) + 1
         if "max_tokens" in gen_conf:
@@ -1227,12 +2140,35 @@ class BaiduYiyanChat(Base):
         yield total_tokens
 
     async def async_chat_streamly(self, system, history, gen_conf: dict | None = None, **kwargs):
+        """
+        做什么：
+        - 为 `BaiduYiyanChat` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         gen_conf["penalty_score"] = ((gen_conf.get("presence_penalty", 0) + gen_conf.get("frequency_penalty", 0)) / 2) + 1
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
 
         def _do_chat():
+            """
+            做什么：
+            - 为 `BaiduYiyanChat` 适配器执行 `_do_chat` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             system_msg = history[0]["content"] if history and history[0].get("role") == "system" else ""
             msgs = [h for h in history if h.get("role") != "system"]
             try:
@@ -1256,10 +2192,31 @@ class BaiduYiyanChat(Base):
 
 
 class GoogleChat(Base):
+    """
+    做什么：
+    - 对接 `GoogleChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Google Cloud"
 
     @staticmethod
     def _vertex_http_options(region: str):
+        """
+        做什么：
+        - 为 `GoogleChat` 适配器执行 `_vertex_http_options` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `region`：参数 `region`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         region_norm = (region or "").strip().lower()
         multipoint_hosts = {
             "eu": "https://aiplatform.eu.rep.googleapis.com/",
@@ -1275,6 +2232,19 @@ class GoogleChat(Base):
         return None
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         super().__init__(key, model_name, base_url=base_url, **kwargs)
 
         import base64
@@ -1321,6 +2291,16 @@ class GoogleChat(Base):
                 self.client = genai.Client(**client_kwargs)
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `GoogleChat` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if "claude" in self.model_name:
             if "max_tokens" in gen_conf:
                 del gen_conf["max_tokens"]
@@ -1334,6 +2314,18 @@ class GoogleChat(Base):
         return gen_conf
 
     def _chat(self, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `_chat` 对应的模型调用流程。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         system = history[0]["content"] if history and history[0]["role"] == "system" else ""
 
@@ -1413,6 +2405,19 @@ class GoogleChat(Base):
         return ans, total_tokens
 
     def chat_streamly(self, system, history, gen_conf=None, **kwargs):
+        """
+        做什么：
+        - 执行 `chat_streamly` 对应的模型调用流程。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         if "claude" in self.model_name:
             if "max_tokens" in gen_conf:
@@ -1500,54 +2505,198 @@ class GoogleChat(Base):
 
 
 class TokenPonyChat(Base):
+    """
+    做什么：
+    - 对接 `TokenPonyChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "TokenPony"
 
     def __init__(self, key, model_name, base_url="https://ragflow.vip-api.tokenpony.cn/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://ragflow.vip-api.tokenpony.cn/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class N1nChat(Base):
+    """
+    做什么：
+    - 对接 `N1nChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "n1n"
 
     def __init__(self, key, model_name, base_url="https://api.n1n.ai/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.n1n.ai/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class AvianChat(Base):
+    """
+    做什么：
+    - 对接 `AvianChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Avian"
 
     def __init__(self, key, model_name, base_url="https://api.avian.io/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.avian.io/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class AstraflowChat(Base):
+    """
+    做什么：
+    - 对接 `AstraflowChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Astraflow"
 
     def __init__(self, key, model_name, base_url="https://api-us-ca.umodelverse.ai/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api-us-ca.umodelverse.ai/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class AstraflowCNChat(Base):
+    """
+    做什么：
+    - 对接 `AstraflowCNChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Astraflow-CN"
 
     def __init__(self, key, model_name, base_url="https://api.modelverse.cn/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.modelverse.cn/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class FuturMixChat(Base):
+    """
+    做什么：
+    - 对接 `FuturMixChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "FuturMix"
 
     def __init__(self, key, model_name, base_url="https://futurmix.ai/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://futurmix.ai/v1"
         super().__init__(key, model_name, base_url, **kwargs)
@@ -1555,6 +2704,17 @@ class FuturMixChat(Base):
 
 
 class LiteLLMBase(ABC):
+    """
+    做什么：
+    - 对接 `LiteLLMBase` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = [
         "Tongyi-Qianwen",
         "Bedrock",
@@ -1592,21 +2752,34 @@ class LiteLLMBase(ABC):
     ]
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.timeout = int(os.environ.get("LLM_TIMEOUT_SECONDS", 600))
         self.provider = kwargs.get("provider", "")
         self.prefix = LITELLM_PROVIDER_PREFIX.get(self.provider, "")
         self.model_name = f"{self.prefix}{model_name}"
         self.api_key = key
         self.base_url = (base_url or FACTORY_DEFAULT_BASE_URL.get(self.provider, "")).rstrip("/")
-        # Configure retry parameters
+        # 配置重试参数。
         self.max_retries = kwargs.get("max_retries", int(os.environ.get("LLM_MAX_RETRIES", 5)))
         self.base_delay = kwargs.get("retry_interval", float(os.environ.get("LLM_BASE_DELAY", 2.0)))
         self.max_rounds = kwargs.get("max_rounds", 5)
         self.is_tools = False
         self.tools = []
         self.toolcall_sessions = {}
-        # Token usage split (prompt/completion/total) of the most recent chat call.
-        # Consumed by LLMBundle for accurate Langfuse reporting and run aggregation.
+        # 记录最近一次对话调用的 token 用量拆分（提示词 / 补全 / 总量）。
+        # 供 `LLMBundle` 做 Langfuse 上报和运行聚合统计时使用。
         self.last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         # Factory specific fields
@@ -1633,9 +2806,29 @@ class LiteLLMBase(ABC):
             self.group_id = ""
 
     def _get_delay(self):
+        """
+        做什么：
+        - 计算一次重试前的等待时长。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.base_delay * random.uniform(10, 150)
 
     def _classify_error(self, error):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_classify_error` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `error`：参数 `error`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         error_str = str(error).lower()
 
         keywords_mapping = [
@@ -1657,6 +2850,16 @@ class LiteLLMBase(ABC):
         return LLMErrorCode.ERROR_GENERIC
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf, _ = _apply_model_family_policies(
             self.model_name,
             backend="litellm",
@@ -1669,9 +2872,32 @@ class LiteLLMBase(ABC):
         return gen_conf
 
     def _need_reasoning_content_back(self) -> bool:
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_need_reasoning_content_back` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `bool` 类型结果，具体内容由实现逻辑决定。
+        """
         return self.provider == SupportedLiteLLMProvider.DeepSeek
 
     async def async_chat(self, system, history, gen_conf, **kwargs):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         hist = list(history) if history else []
         if system:
             if not hist or hist[0].get("role") != "system":
@@ -1714,6 +2940,19 @@ class LiteLLMBase(ABC):
         assert False, "Shouldn't be here."
 
     async def async_chat_streamly(self, system, history, gen_conf, **kwargs):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         if system and history and history[0].get("role") != "system":
             history.insert(0, {"role": "system", "content": system})
         logging.info("[HISTORY STREAMLY]" + json.dumps(history, ensure_ascii=False, indent=4))
@@ -1788,21 +3027,62 @@ class LiteLLMBase(ABC):
                     return
 
     def _length_stop(self, ans):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_length_stop` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `ans`：参数 `ans`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if is_chinese([ans]):
             return ans + LENGTH_NOTIFICATION_CN
         return ans + LENGTH_NOTIFICATION_EN
 
     @property
     def _retryable_errors(self) -> set[str]:
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_retryable_errors` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `set[str]` 类型结果，具体内容由实现逻辑决定。
+        """
         return {
             LLMErrorCode.ERROR_RATE_LIMIT,
             LLMErrorCode.ERROR_SERVER,
         }
 
     def _should_retry(self, error_code: str) -> bool:
+        """
+        做什么：
+        - 判断 `_should_retry` 对应的条件是否成立。
+
+        关键参数：
+        - `error_code`：参数 `error_code`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+        返回：
+        - 返回 `bool` 类型结果，具体内容由实现逻辑决定。
+        """
         return error_code in self._retryable_errors
 
     async def _exceptions_async(self, e, attempt):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_exceptions_async` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `e`：参数 `e`，供当前函数内部逻辑使用。
+        - `attempt`：参数 `attempt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         logging.exception("LiteLLMBase async completion")
         error_code = self._classify_error(e)
         if attempt == self.max_retries:
@@ -1818,6 +3098,18 @@ class LiteLLMBase(ABC):
         return msg
 
     def _verbose_tool_use(self, name, args, res):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_verbose_tool_use` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `name`：参数 `name`，供当前函数内部逻辑使用。
+        - `args`：位置参数集合。
+        - `res`：参数 `res`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return (
             "<tool_call>"
             + json.dumps(
@@ -1829,6 +3121,19 @@ class LiteLLMBase(ABC):
         )
 
     def _append_history(self, hist, tool_call, tool_res, reasoning_content=None):
+        """
+        做什么：
+        - 对输入数据执行 `_append_history` 对应的整理或转换。
+
+        关键参数：
+        - `hist`：参数 `hist`，供当前函数内部逻辑使用。
+        - `tool_call`：参数 `tool_call`，供当前函数内部逻辑使用。
+        - `tool_res`：参数 `tool_res`，供当前函数内部逻辑使用。
+        - `reasoning_content`：参数 `reasoning_content`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         assistant_msg = {
             "role": "assistant",
             "tool_calls": [
@@ -1855,9 +3160,16 @@ class LiteLLMBase(ABC):
 
     def _append_history_batch(self, hist, results, reasoning_content=None):
         """
-        Append a batch of tool calls to history following the OpenAI protocol:
-        one assistant message containing all tool_calls, followed by one tool message per call.
-        results: list of (tool_call, name, args, result, error)
+        做什么：
+        - 对输入数据执行 `_append_history_batch` 对应的整理或转换。
+
+        关键参数：
+        - `hist`：参数 `hist`，供当前函数内部逻辑使用。
+        - `results`：参数 `results`，供当前函数内部逻辑使用。
+        - `reasoning_content`：参数 `reasoning_content`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         assistant_msg = {
             "role": "assistant",
@@ -1885,17 +3197,16 @@ class LiteLLMBase(ABC):
         return hist
 
     def bind_tools(self, toolcall_session=None, tools=None):
-        """Register tools the LLM can call.
+        """
+        做什么：
+        - 设置或绑定 `bind_tools` 相关状态。
 
-        Two calling styles are accepted:
+        关键参数：
+        - `toolcall_session`：参数 `toolcall_session`，供当前函数内部逻辑使用。
+        - `tools`：参数 `tools`，供当前函数内部逻辑使用。
 
-        * Legacy: ``bind_tools(toolcall_session, tools_schemas)`` where
-          ``toolcall_session`` implements :class:`ToolCallSession` and
-          ``tools_schemas`` is a pre-built list of OpenAI function-schema
-          dicts (used by the agent/dialog layer).
-        * Decorator: ``bind_tools(tools=[fn1, fn2, ...])`` where each ``fn``
-          is decorated with :func:`rag.llm.tool_decorator.tool`. The session
-          and schemas are derived from the callables automatically.
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         if tools is None and isinstance(toolcall_session, list):
             tools, toolcall_session = toolcall_session, None
@@ -1914,6 +3225,18 @@ class LiteLLMBase(ABC):
         self.tools = tools
 
     async def async_chat_with_tools(self, system: str, history: list, gen_conf: dict | None = None):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `async_chat_with_tools` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。 类型提示为 `str`。
+        - `history`：历史消息列表。 类型提示为 `list`。
+        - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         gen_conf = self._clean_conf(gen_conf)
         if system and history and history[0].get("role") != "system":
@@ -1926,6 +3249,16 @@ class LiteLLMBase(ABC):
         agg_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         def _add_usage(resp):
+            """
+            做什么：
+            - 对输入数据执行 `_add_usage` 对应的整理或转换。
+
+            关键参数：
+            - `resp`：HTTP 或 SDK 返回对象。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             nonlocal tk_count
             u = usage_from_response(resp)
             agg_usage["prompt_tokens"] += u["prompt_tokens"]
@@ -1967,6 +3300,16 @@ class LiteLLMBase(ABC):
                         return ans, tk_count
 
                     async def _exec_tool(tc):
+                        """
+                        做什么：
+                        - 为局部工具调用流程执行 `_exec_tool` 对应的异步分发逻辑。
+
+                        关键参数：
+                        - `tc`：参数 `tc`，供当前函数内部逻辑使用。
+
+                        返回：
+                        - 返回当前工具调用的名称、参数、结果与异常信息。
+                        """
                         name = tc.function.name
                         try:
                             args = json_repair.loads(tc.function.arguments)
@@ -2013,6 +3356,18 @@ class LiteLLMBase(ABC):
         assert False, "Shouldn't be here."
 
     async def async_chat_streamly_with_tools(self, system: str, history: list, gen_conf: dict | None = None):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `async_chat_streamly_with_tools` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。 类型提示为 `str`。
+        - `history`：历史消息列表。 类型提示为 `list`。
+        - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = dict(gen_conf or {})
         gen_conf = self._clean_conf(gen_conf)
         tools = self.tools
@@ -2027,6 +3382,17 @@ class LiteLLMBase(ABC):
         hist = deepcopy(history)
 
         def _commit_round(round_usage, round_estimate):
+            """
+            做什么：
+            - 为 `LiteLLMBase` 适配器执行 `_commit_round` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - `round_usage`：参数 `round_usage`，供当前函数内部逻辑使用。
+            - `round_estimate`：参数 `round_estimate`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             nonlocal total_tokens
             if round_usage and round_usage["total_tokens"]:
                 agg_usage["prompt_tokens"] += round_usage["prompt_tokens"]
@@ -2115,6 +3481,16 @@ class LiteLLMBase(ABC):
                         return
 
                     async def _exec_tool(tc):
+                        """
+                        做什么：
+                        - 为局部工具调用流程执行 `_exec_tool` 对应的异步分发逻辑。
+
+                        关键参数：
+                        - `tc`：参数 `tc`，供当前函数内部逻辑使用。
+
+                        返回：
+                        - 返回当前工具调用的名称、参数、结果与异常信息。
+                        """
                         name = tc.function.name
                         try:
                             args = json_repair.loads(tc.function.arguments)
@@ -2201,6 +3577,19 @@ class LiteLLMBase(ABC):
         assert False, "Shouldn't be here."
 
     def _construct_completion_args(self, history, stream: bool, tools: bool, **kwargs):
+        """
+        做什么：
+        - 为 `LiteLLMBase` 适配器执行 `_construct_completion_args` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `history`：历史消息列表。
+        - `stream`：参数 `stream`，供当前函数内部逻辑使用。 类型提示为 `bool`。
+        - `tools`：参数 `tools`，供当前函数内部逻辑使用。 类型提示为 `bool`。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         completion_args = {
             "model": self.model_name,
             "messages": history,
@@ -2266,6 +3655,16 @@ class LiteLLMBase(ABC):
             if self.provider_order:
 
                 def _to_order_list(x):
+                    """
+                    做什么：
+                    - 把 provider 顺序配置规范化成列表形式。
+
+                    关键参数：
+                    - `x`：参数 `x`，供当前函数内部逻辑使用。
+
+                    返回：
+                    - 返回规范化后的 provider 顺序列表。
+                    """
                     if x is None:
                         return []
                     if isinstance(x, str):
@@ -2317,15 +3716,33 @@ class LiteLLMBase(ABC):
 
 class RAGconChat(Base):
     """
-    RAGcon Chat Provider - routes through LiteLLM proxy
+    做什么：
+    - 对接 `RAGconChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    All model types are handled through a unified LiteLLM endpoint.
-    Default Base URL: https://connect.ragcon.com/v1
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     _FACTORY_NAME = "RAGcon"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://connect.ragcon.com/v1"
 
@@ -2333,9 +3750,33 @@ class RAGconChat(Base):
 
 
 class NewAPIChat(Base):
+    """
+    做什么：
+    - 对接 `NewAPIChat` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "New API"
 
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         model_name = model_name.split("___")[0]

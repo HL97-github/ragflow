@@ -14,7 +14,17 @@
 #  limitations under the License.
 
 """
-Unit tests for RecordingContext module.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/test_recording_context.py` 的单元测试，围绕 `记录 上下文` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import time
@@ -29,59 +39,59 @@ from rag.svr.task_executor_refactor.recording_context import (
 
 
 class TestRecordingContextInit:
-    """Tests for RecordingContext initialization."""
+    """归类 `TestRecordingContextInit` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_init_creates_empty_data(self):
-        """Test that __init__ creates empty _data dict."""
+        """验证 `测试 init 创建 empty 数据` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx._data == {}
 
     def test_init_creates_empty_records(self):
-        """Test that __init__ creates empty records list."""
+        """验证 `测试 init 创建 empty records` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx.records == []
 
 
 class TestRecordingContextRecord:
-    """Tests for RecordingContext.record method."""
+    """归类 `TestRecordingContextRecord` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_record_single_value(self):
-        """Test recording a single value."""
+        """验证 `测试 record 单个 值` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("chunk_count", 100)
         assert ctx.get("chunk_count") == 100
 
     def test_record_overwrites_existing_value(self):
-        """Test that recording with same key overwrites previous value."""
+        """验证 `测试 record overwrites existing 值` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key", "value1")
         ctx.record("key", "value2")
         assert ctx.get("key") == "value2"
 
     def test_record_none_value(self):
-        """Test recording None value."""
+        """验证 `测试 record none 值` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key", None)
         assert ctx.get("key") is None
 
     def test_record_complex_object(self):
-        """Test recording a complex object like list or dict."""
+        """验证 `测试 record complex 对象` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("chunks", [{"id": 1}, {"id": 2}])
         assert ctx.get("chunks") == [{"id": 1}, {"id": 2}]
 
 
 class TestRecordingContextFuncReturnValues:
-    """Tests for function return value recording."""
+    """归类 `TestRecordingContextFuncReturnValues` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_save_func_return_value_first_call(self):
-        """Test saving first return value for a function."""
+        """验证 `测试 save func 返回 值 first 调用` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.save_func_return_value("test_func", 42)
         assert ctx.get_func_return_values("test_func") == [42]
 
     def test_save_func_return_value_multiple_calls(self):
-        """Test saving multiple return values for same function."""
+        """验证 `测试 save func 返回 值 multiple 调用次数` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.save_func_return_value("test_func", 1)
         ctx.save_func_return_value("test_func", 2)
@@ -89,12 +99,12 @@ class TestRecordingContextFuncReturnValues:
         assert ctx.get_func_return_values("test_func") == [1, 2, 3]
 
     def test_get_func_return_values_nonexistent_function(self):
-        """Test getting return values for nonexistent function returns empty list."""
+        """验证 `测试 get func 返回 values nonexistent function` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx.get_func_return_values("nonexistent") == []
 
     def test_get_func_return_values_multiple_functions(self):
-        """Test getting return values for different functions."""
+        """验证 `测试 get func 返回 values multiple functions` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.save_func_return_value("func_a", "a1")
         ctx.save_func_return_value("func_b", "b1")
@@ -104,40 +114,40 @@ class TestRecordingContextFuncReturnValues:
 
 
 class TestRecordingContextGet:
-    """Tests for RecordingContext.get method."""
+    """归类 `TestRecordingContextGet` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_get_existing_key(self):
-        """Test getting an existing key."""
+        """验证 `测试 get existing key` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key", "value")
         assert ctx.get("key") == "value"
 
     def test_get_nonexistent_key_returns_none(self):
-        """Test getting nonexistent key returns None."""
+        """验证 `测试 get nonexistent key 返回 none` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx.get("missing") is None
 
     def test_get_nonexistent_key_returns_default(self):
-        """Test getting nonexistent key returns provided default."""
+        """验证 `测试 get nonexistent key 返回 默认` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx.get("missing", "default") == "default"
 
     def test_get_with_none_default(self):
-        """Test getting with None as default."""
+        """验证 `测试 get with none 默认` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx.get("missing", None) is None
 
 
 class TestRecordingContextGetAllFuncReturnValues:
-    """Tests for get_all_func_return_values method."""
+    """归类 `TestRecordingContextGetAllFuncReturnValues` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_get_all_func_return_values_empty(self):
-        """Test getting all values when none recorded."""
+        """验证 `测试 get 全部 func 返回 values empty` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx.get_all_func_return_values() == {}
 
     def test_get_all_func_return_values_with_data(self):
-        """Test getting all values with some data."""
+        """验证 `测试 get 全部 func 返回 values with 数据` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.save_func_return_value("func_a", 1)
         ctx.save_func_return_value("func_b", 2)
@@ -145,31 +155,31 @@ class TestRecordingContextGetAllFuncReturnValues:
         assert result == {"func_a": [1], "func_b": [2]}
 
     def test_get_all_func_return_values_returns_copy(self):
-        """Test that returned dict is a copy, not the original."""
+        """验证 `测试 get 全部 func 返回 values 返回 copy` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.save_func_return_value("func", 1)
         result = ctx.get_all_func_return_values()
         result["func"] = []
-        # Original should be unchanged
+        # 原始
         assert ctx.get_func_return_values("func") == [1]
 
 
 class TestRecordingContextHas:
-    """Tests for RecordingContext.has method."""
+    """归类 `TestRecordingContextHas` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_has_existing_key(self):
-        """Test has returns True for existing key."""
+        """验证 `测试 has existing key` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key", "value")
         assert ctx.has("key") is True
 
     def test_has_nonexistent_key(self):
-        """Test has returns False for nonexistent key."""
+        """验证 `测试 has nonexistent key` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert ctx.has("missing") is False
 
     def test_has_after_clear(self):
-        """Test has returns False after clear."""
+        """验证 `测试 has 之后 clear` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key", "value")
         ctx.clear()
@@ -177,10 +187,10 @@ class TestRecordingContextHas:
 
 
 class TestRecordingContextClear:
-    """Tests for RecordingContext.clear method."""
+    """归类 `TestRecordingContextClear` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_clear_removes_all_data(self):
-        """Test that clear removes all recorded data."""
+        """验证 `测试 clear removes 全部 数据` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key1", "value1")
         ctx.record("key2", "value2")
@@ -188,7 +198,7 @@ class TestRecordingContextClear:
         assert ctx._data == {}
 
     def test_clear_removes_all_records(self):
-        """Test that clear removes all timing records."""
+        """验证 `测试 clear removes 全部 records` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         with ctx.measure("op1"):
             pass
@@ -197,10 +207,10 @@ class TestRecordingContextClear:
 
 
 class TestRecordingContextMeasure:
-    """Tests for RecordingContext.measure context manager."""
+    """归类 `TestRecordingContextMeasure` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_measure_records_elapsed_time(self):
-        """Test that measure records elapsed time."""
+        """验证 `测试 measure records elapsed time` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         with ctx.measure("test_op"):
             time.sleep(0.01)
@@ -209,7 +219,7 @@ class TestRecordingContextMeasure:
         assert ctx.records[0][1] >= 0.01
 
     def test_measure_multiple_operations(self):
-        """Test measuring multiple operations."""
+        """验证 `测试 measure multiple operations` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         with ctx.measure("op1"):
             time.sleep(0.01)
@@ -220,7 +230,7 @@ class TestRecordingContextMeasure:
         assert ctx.records[1][0] == "op2"
 
     def test_measure_preserves_context_on_exception(self):
-        """Test that measure still records time on exception."""
+        """验证 `测试 measure preserves 上下文 on exception` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         with pytest.raises(ValueError):
             with ctx.measure("failing_op"):
@@ -230,17 +240,17 @@ class TestRecordingContextMeasure:
 
 
 class TestRecordingContextReset:
-    """Tests for RecordingContext.reset method."""
+    """归类 `TestRecordingContextReset` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_reset_clears_data(self):
-        """Test that reset clears all data."""
+        """验证 `测试 重置 clears 数据` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key", "value")
         ctx.reset()
         assert ctx._data == {}
 
     def test_reset_clears_records(self):
-        """Test that reset clears all records."""
+        """验证 `测试 重置 clears records` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         with ctx.measure("op"):
             pass
@@ -249,15 +259,15 @@ class TestRecordingContextReset:
 
 
 class TestRecordingContextRepr:
-    """Tests for RecordingContext.__repr__ method."""
+    """归类 `TestRecordingContextRepr` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_repr_empty_context(self):
-        """Test repr of empty context."""
+        """验证 `测试 repr empty 上下文` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         assert "RecordingContext" in repr(ctx)
 
     def test_repr_with_data(self):
-        """Test repr with some data."""
+        """验证 `测试 repr with 数据` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         ctx.record("key", "value")
         r = repr(ctx)
@@ -266,29 +276,29 @@ class TestRecordingContextRepr:
 
 
 class TestContextVariableFunctions:
-    """Tests for context variable functions."""
+    """归类 `TestContextVariableFunctions` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_set_and_get_recording_context(self):
-        """Test set and get recording context."""
+        """验证 `测试 set 并且 get 记录 上下文` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         set_recording_context(ctx)
         assert get_recording_context() is ctx
 
     def test_set_recording_context_none_unbinds(self):
-        """Test setting None unbinds the context."""
+        """验证 `测试 set 记录 上下文 none unbinds` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         set_recording_context(ctx)
         set_recording_context(None)
-        # After unbinding, get should raise RuntimeError
+        # 之后， RuntimeError
         with pytest.raises(RuntimeError, match="no context"):
             get_recording_context()
 
 
 class TestRecordingContextManager:
-    """Tests for recording_context_manager context manager."""
+    """归类 `TestRecordingContextManager` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_context_manager_with_provided_context(self):
-        """Test context manager with provided context."""
+        """验证 `测试 上下文 管理器 with provided 上下文` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         with recording_context_manager(ctx) as mgr:
             assert mgr is ctx
@@ -296,14 +306,14 @@ class TestRecordingContextManager:
         assert ctx.get("key") == "value"
 
     def test_context_manager_creates_new_context(self):
-        """Test context manager creates new context when none provided."""
+        """验证 `测试 上下文 管理器 创建 新的 上下文` 场景的行为与断言结果保持一致。"""
         with recording_context_manager() as ctx:
             assert isinstance(ctx, RecordingContext)
             ctx.record("key", "value")
             assert ctx.get("key") == "value"
 
     def test_context_manager_restores_previous_context(self):
-        """Test context manager restores previous context after exit."""
+        """验证 `测试 上下文 管理器 restores previous 上下文` 场景的行为与断言结果保持一致。"""
         outer_ctx = RecordingContext()
         set_recording_context(outer_ctx)
 
@@ -311,20 +321,21 @@ class TestRecordingContextManager:
         with recording_context_manager(inner_ctx):
             assert get_recording_context() is inner_ctx
 
-        # After exiting, should restore outer_ctx
+        # 之后， outer_ctx
         assert get_recording_context() is outer_ctx
 
 
 class TestTimedWithRecordingDecorator:
-    """Tests for timed_with_recording decorator."""
+    """归类 `TestTimedWithRecordingDecorator` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_decorator_without_parentheses(self):
-        """Test decorator used without parentheses."""
+        """验证 `测试 decorator 不依赖 parentheses` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
         set_recording_context(ctx)
 
         @timed_with_recording
         def test_func():
+            """验证 `测试 func` 场景的行为与断言结果保持一致。"""
             time.sleep(0.01)
             return 42
 
@@ -332,11 +343,12 @@ class TestTimedWithRecordingDecorator:
         assert result == 42
 
     def test_decorator_with_parentheses_and_context(self):
-        """Test decorator with explicit context."""
+        """验证 `测试 decorator with parentheses 并且 上下文` 场景的行为与断言结果保持一致。"""
         ctx = RecordingContext()
 
         @timed_with_recording(recording_context=ctx)
         def test_func():
+            """验证 `测试 func` 场景的行为与断言结果保持一致。"""
             time.sleep(0.01)
             return "hello"
 
@@ -344,14 +356,15 @@ class TestTimedWithRecordingDecorator:
         assert result == "hello"
 
     def test_decorator_without_context_raises_error(self):
-        """Test decorator raises RuntimeError when no context is available."""
-        # Ensure no context is set
+        """验证 `测试 decorator 不依赖 上下文 raises 错误` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         set_recording_context(None)
 
         @timed_with_recording
         def test_func():
+            """验证 `测试 func` 场景的行为与断言结果保持一致。"""
             return 123
 
-        # Should raise RuntimeError because no context is available
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         with pytest.raises(RuntimeError, match="no context"):
             test_func()

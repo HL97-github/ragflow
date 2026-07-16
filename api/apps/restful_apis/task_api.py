@@ -62,6 +62,7 @@ async def cancel_task(task_id):
 @login_required
 @validate_request("action")
 async def patch_task(task_id):
+    """部分更新任务。"""
     req = await get_request_json()
     action = req.get("action")
 

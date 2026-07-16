@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/api/db/test_template_utils.py` 的单元测试，围绕 `template utils` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import pytest
 
 from api.db.template_utils import normalize_canvas_template_categories
@@ -21,6 +35,7 @@ from api.db.template_utils import normalize_canvas_template_categories
 
 @pytest.mark.p2
 def test_normalize_canvas_template_categories_legacy_canvas_type():
+    """验证 `测试 normalize canvas template categories legacy canvas 类型` 场景的行为与断言结果保持一致。"""
     payload = {"id": 1, "canvas_type": "Recommended"}
 
     normalized = normalize_canvas_template_categories(payload)
@@ -31,6 +46,7 @@ def test_normalize_canvas_template_categories_legacy_canvas_type():
 
 @pytest.mark.p2
 def test_normalize_canvas_template_categories_with_canvas_types_only():
+    """验证 `测试 normalize canvas template categories with canvas types 仅` 场景的行为与断言结果保持一致。"""
     payload = {
         "id": 1,
         "canvas_types": ["Recommended", "Agent", "Agent", "  ", 1, None],
@@ -44,6 +60,7 @@ def test_normalize_canvas_template_categories_with_canvas_types_only():
 
 @pytest.mark.p2
 def test_normalize_canvas_template_categories_merges_legacy_and_new_field():
+    """验证 `测试 normalize canvas template categories merges legacy 并且 新的 field` 场景的行为与断言结果保持一致。"""
     payload = {
         "id": 1,
         "canvas_type": "Marketing",
@@ -58,6 +75,7 @@ def test_normalize_canvas_template_categories_merges_legacy_and_new_field():
 
 @pytest.mark.p2
 def test_normalize_canvas_template_categories_no_valid_categories():
+    """验证 `测试 normalize canvas template categories 没有 valid categories` 场景的行为与断言结果保持一致。"""
     payload = {"id": 1, "canvas_type": "   ", "canvas_types": [None, 3, "  "]}
 
     normalized = normalize_canvas_template_categories(payload)

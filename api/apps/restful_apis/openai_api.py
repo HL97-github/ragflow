@@ -55,6 +55,7 @@ from rag.prompts.generator import chunks_format
 
 
 def _validate_llm_id(llm_id, tenant_id, llm_setting=None):
+    """校验LLMid。"""
     if not llm_id:
         return None
 
@@ -79,6 +80,7 @@ from api.utils.reference_metadata_utils import enrich_chunks_with_document_metad
 
 
 def _build_reference_chunks(reference, include_metadata=False, metadata_fields=None):
+    """构建引用分块列表。"""
     chunks = chunks_format(reference)
     if not include_metadata:
         logging.debug("Skipping document metadata enrichment (include_metadata=False)")
@@ -109,6 +111,7 @@ def _build_reference_chunks(reference, include_metadata=False, metadata_fields=N
 
 
 def _build_sse_response(body):
+    """构建sse响应。"""
     resp = Response(body, mimetype="text/event-stream")
     resp.headers.add_header("Cache-control", "no-cache")
     resp.headers.add_header("Connection", "keep-alive")
@@ -259,6 +262,7 @@ def _normalize_openai_messages(messages):
 @login_required
 @validate_request("model", "messages")
 async def openai_chat_completions(chat_id):
+    """处理OpenAI对话completions。"""
     req = await get_request_json()
 
     extra_body = req.get("extra_body") or {}

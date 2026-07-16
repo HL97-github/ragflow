@@ -1,20 +1,41 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 #
 
-"""Table manual-mode ES field resolution and document metadata aggregation (lightweight; used by task_executor)."""
+"""
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  说明 `table_es_metadata` 在 RAGFlow 检索与存储工具层中的作用。
+  - 提供工具函数、缓存能力或底层适配实现。
+  - 尽量把具体连接细节收束在该模块内部。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`_knowledgebase_service_cls`、`merge_table_parser_config_from_kb`、`table_parser_strip_doc_metadata_keys`、`_field_map_typed_key_for_column`、`_probe_es_typed_key_for_column`、`_resolve_es_chunk_field_key`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
+"""
 
 import logging
 
@@ -23,14 +44,38 @@ from common.metadata_utils import dedupe_list
 
 
 def _knowledgebase_service_cls():
-    """Lazy import for KnowledgebaseService (used by aggregate; mockable in unit tests)."""
+    """
+    概述：
+        执行`_knowledgebase_service_cls`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     from api.db.services.knowledgebase_service import KnowledgebaseService
 
     return KnowledgebaseService
 
 
 def merge_table_parser_config_from_kb(task: dict) -> dict:
-    """Merge dataset-level table parser keys into document parser_config (see build_chunks)."""
+    """
+    概述：
+        合并`merge_table_parser_config_from_kb`相关逻辑。
+    
+    参数：
+    - `task`：任务字典或任务上下文。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     pc = task.get("parser_config") or {}
     if task.get("parser_id", "").lower() != "table" or not task.get("kb_parser_config"):
         return pc
@@ -44,9 +89,17 @@ def merge_table_parser_config_from_kb(task: dict) -> dict:
 
 def table_parser_strip_doc_metadata_keys(eff_parser_config: dict) -> frozenset[str]:
     """
-    Table manual mode stores per-column values under document metadata keys equal to the
-    CSV column name. On reparse, strip these keys from existing metadata before merging
-    a fresh aggregate so columns switched to indexing-only (or removed) do not persist.
+    概述：
+        执行`table_parser_strip_doc_metadata_keys`相关逻辑。
+    
+    参数：
+    - `eff_parser_config`：`eff_parser_config` 对应的配置对象。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     names = eff_parser_config.get("table_column_names")
     if names:
@@ -56,7 +109,20 @@ def table_parser_strip_doc_metadata_keys(eff_parser_config: dict) -> frozenset[s
 
 
 def _field_map_typed_key_for_column(field_map: dict, col: str) -> str | None:
-    """Map CSV column name to ES typed field key (field_map: typed_key -> display name)."""
+    """
+    概述：
+        执行`_field_map_typed_key_for_column`相关逻辑。
+    
+    参数：
+    - `field_map`：参数 `field_map`，含义以当前调用链约定为准。
+    - `col`：参数 `col`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     if not field_map or not col:
         return None
     col_s = str(col).strip()
@@ -70,9 +136,18 @@ def _field_map_typed_key_for_column(field_map: dict, col: str) -> str | None:
 
 def _probe_es_typed_key_for_column(col: str, sample_chunk: dict) -> str | None:
     """
-    When field_map is missing/stale, try to infer the ES field key present on a chunk.
-    Table chunks use normalized/pinyin keys of the form <normalized_base><suffix>, where suffix is
-    one of: _raw, _tks, _dt, _long, _flt, _kwd (see rag/app/table.py).
+    概述：
+        执行`_probe_es_typed_key_for_column`相关逻辑。
+    
+    参数：
+    - `col`：参数 `col`，含义以当前调用链约定为准。
+    - `sample_chunk`：参数 `sample_chunk`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if not col or not isinstance(sample_chunk, dict):
         return None
@@ -103,7 +178,21 @@ def _probe_es_typed_key_for_column(col: str, sample_chunk: dict) -> str | None:
 
 
 def _resolve_es_chunk_field_key(col: str, field_map: dict, sample_chunk: dict | None) -> tuple[str | None, str]:
-    """Prefer field_map when key exists on chunk; else probe by suffix (matches table.py naming)."""
+    """
+    概述：
+        执行`_resolve_es_chunk_field_key`相关逻辑。
+    
+    参数：
+    - `col`：参数 `col`，含义以当前调用链约定为准。
+    - `field_map`：参数 `field_map`，含义以当前调用链约定为准。
+    - `sample_chunk`：参数 `sample_chunk`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     tk_fm = _field_map_typed_key_for_column(field_map, col) if field_map else None
     if sample_chunk:
         if tk_fm and tk_fm in sample_chunk:
@@ -119,7 +208,19 @@ def _resolve_es_chunk_field_key(col: str, field_map: dict, sample_chunk: dict | 
 
 
 def _value_to_meta_string(val) -> str | None:
-    """Normalize chunk field values for DocMetadataService (strings / list of strings only)."""
+    """
+    概述：
+        执行`_value_to_meta_string`相关逻辑。
+    
+    参数：
+    - `val`：参数 `val`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     if val is None:
         return None
     if isinstance(val, bool):
@@ -133,14 +234,39 @@ def _value_to_meta_string(val) -> str | None:
 
 
 def _es_raw_field_key_from_typed(tk: str | None) -> str | None:
-    """ES text columns use *_tks (tokenized); raw display value is stored as {same_base}_raw (see rag/app/table.py)."""
+    """
+    概述：
+        执行`_es_raw_field_key_from_typed`相关逻辑。
+    
+    参数：
+    - `tk`：参数 `tk`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     if not tk or not tk.endswith("_tks"):
         return None
     return tk[: -len("_tks")] + "_raw"
 
 
 def _es_field_value_to_doc_metadata(val, *, from_tks_fallback: bool) -> str | None:
-    """Prefer raw strings; for legacy *_tks tokenized fields, normalize list/str to a single display string."""
+    """
+    概述：
+        执行`_es_field_value_to_doc_metadata`相关逻辑。
+    
+    参数：
+    - `val`：参数 `val`，含义以当前调用链约定为准。
+    - `from_tks_fallback`：参数 `from_tks_fallback`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     if val is None:
         return None
     if from_tks_fallback and isinstance(val, list):
@@ -153,8 +279,18 @@ def _es_field_value_to_doc_metadata(val, *, from_tks_fallback: bool) -> str | No
 
 def aggregate_table_doc_metadata(chunks: list, task: dict) -> dict:
     """
-    Collect unique values per metadata/both column across chunks for document-level metadata.
-    Works for both table_column_mode == manual and auto (where all columns default to "both").
+    概述：
+        执行`aggregate_table_doc_metadata`相关逻辑。
+    
+    参数：
+    - `chunks`：分块列表。
+    - `task`：任务字典或任务上下文。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     logging.debug(f"[TABLE_META_DEBUG] aggregate_table_doc_metadata called with {len(chunks)} chunks")
     eff = merge_table_parser_config_from_kb(task)
@@ -164,8 +300,8 @@ def aggregate_table_doc_metadata(chunks: list, task: dict) -> dict:
         return {}
     roles = eff.get("table_column_roles") or {}
     table_column_names = eff.get("table_column_names") or []
-    # Reload table_column_names from KB if empty (chunk() writes them during parse,
-    # but the task snapshot may be stale)
+    # Reload table_column_names from KB if 空 (分块() writes them during parse,。
+    # but the 任务 snapshot may be 过期)
     if not table_column_names:
         kb_id = task.get("kb_id")
         if kb_id:

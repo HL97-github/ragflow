@@ -12,6 +12,30 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  PDF chunk 坐标与预览元数据整理工具。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import io
 import logging
 import sys
@@ -37,6 +61,9 @@ PDF_MULTI_COLUMN_ZOOM = 3
 
 
 def _extract_raw_positions(item):
+    """
+    提取raw位置集。
+    """
     positions = item.get(PDF_POSITIONS_KEY)
     if isinstance(positions, list):
         return deepcopy(positions)
@@ -60,8 +87,11 @@ def _extract_raw_positions(item):
 
 
 def extract_pdf_positions(item):
-    # Parser-owned canonical PDF coordinate shape:
+    # 解析器统一使用的 PDF 坐标标准格式：
     # [[page_number, left, right, top, bottom], ...]
+    """
+    提取位置集。
+    """
     if not isinstance(item, dict):
         return []
 
@@ -92,6 +122,9 @@ def extract_pdf_positions(item):
 
 
 def normalize_pdf_item_metadata(item):
+    """
+    归一化item元数据。
+    """
     if not isinstance(item, dict):
         return item
 
@@ -104,6 +137,9 @@ def normalize_pdf_item_metadata(item):
 
 
 def normalize_pdf_items_metadata(items):
+    """
+    归一化items元数据。
+    """
     if not isinstance(items, list):
         return items
     for item in items:
@@ -112,6 +148,9 @@ def normalize_pdf_items_metadata(items):
 
 
 def reorder_multi_column_bboxes(pdf_parser, bboxes, zoom=PDF_MULTI_COLUMN_ZOOM):
+    """
+    重排列bboxes。
+    """
     text_boxes = [box for box in bboxes if box.get("layout_type") == "text" and all(box.get(key) is not None for key in ["x0", "x1", "page_number"])]
     if not text_boxes or not pdf_parser.page_images:
         return bboxes
@@ -125,6 +164,9 @@ def reorder_multi_column_bboxes(pdf_parser, bboxes, zoom=PDF_MULTI_COLUMN_ZOOM):
 
 
 def merge_pdf_positions(sources):
+    """
+    合并位置集。
+    """
     merged = []
     seen = set()
     for source in sources or []:
@@ -149,6 +191,9 @@ def merge_pdf_positions(sources):
 
 
 def build_pdf_position_fields(positions):
+    """
+    构建位置字段集。
+    """
     position_int = []
     page_num_int = []
     top_int = []
@@ -176,6 +221,9 @@ def build_pdf_position_fields(positions):
 
 
 def finalize_pdf_chunk(chunk):
+    """
+    处理finalizePDF分块。
+    """
     if not isinstance(chunk, dict):
         return chunk
 
@@ -187,6 +235,9 @@ def finalize_pdf_chunk(chunk):
 
 
 def _fetch_source_blob(from_upstream, canvas):
+    """
+    处理fetchsourceblob。
+    """
     if canvas._doc_id:
         bucket, name = File2DocumentService.get_storage_address(doc_id=canvas._doc_id)
         return settings.STORAGE_IMPL.get(bucket, name)
@@ -196,12 +247,18 @@ def _fetch_source_blob(from_upstream, canvas):
 
 
 def _load_pdf_page_images(blob, zoom=PDF_PREVIEW_ZOOM):
+    """
+    加载PDF页图片集。
+    """
     with sys.modules[LOCK_KEY_pdfplumber]:
         with pdfplumber.open(io.BytesIO(blob)) as pdf:
             return [page.to_image(resolution=72 * zoom, antialias=True).annotated for page in pdf.pages]
 
 
 def _crop_pdf_preview(page_images, positions, zoom=PDF_PREVIEW_ZOOM):
+    """
+    处理cropPDF预览。
+    """
     if not page_images or not positions:
         return None
 
@@ -227,6 +284,9 @@ def _crop_pdf_preview(page_images, positions, zoom=PDF_PREVIEW_ZOOM):
     last_page, last_left, _, _, last_bottom = normalized_positions[-1]
 
     def page_height(idx):
+        """
+        处理页height。
+        """
         return page_images[idx].size[1] / zoom
 
     crop_positions = [
@@ -271,7 +331,7 @@ def _crop_pdf_preview(page_images, positions, zoom=PDF_PREVIEW_ZOOM):
     height = 0
     for idx, img in enumerate(imgs):
         if idx in {0, len(imgs) - 1}:
-            # Dim the extra context so the highlighted body stays visually distinct.
+            # 弱化额外上下文的显示强度，突出高亮主体区域。
             img = img.convert("RGBA")
             overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
             overlay.putalpha(128)
@@ -284,6 +344,9 @@ def _crop_pdf_preview(page_images, positions, zoom=PDF_PREVIEW_ZOOM):
 
 
 async def restore_pdf_text_previews(chunks, from_upstream, canvas):
+    """
+    恢复文本previews。
+    """
     if not chunks or not str(from_upstream.name).lower().endswith(".pdf"):
         return
 

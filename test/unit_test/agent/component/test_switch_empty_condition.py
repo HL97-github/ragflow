@@ -14,12 +14,18 @@
 #  limitations under the License.
 #
 
-"""Unit tests for ``Switch`` condition evaluation.
+"""
+模块概述：
+本模块收集 `test/unit_test/agent/component/test_switch_empty_condition.py` 的单元测试，围绕 `switch empty condition` 相关行为组织断言。
 
-Regression: an "and" condition whose ``items`` are all skipped (empty
-``cpn_id``) leaves the per-condition result list empty, and ``all([]) is True``,
-so the Switch matched that condition unconditionally and routed to it before
-ever reaching the else/end branch.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from types import SimpleNamespace
@@ -33,17 +39,22 @@ pytestmark = [pytest.mark.p1]
 
 
 class _FakeCanvas:
+    """提供 `FakeCanvas` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, refs=None):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._refs = refs or {}
 
     def get_variable_value(self, token):
+        """执行 `get variable 值` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self._refs.get(token)
 
     def get_component_name(self, cpn_id):
+        """执行 `get component name` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return cpn_id
 
 
 def _make_switch(conditions, end_cpn_ids, refs=None):
+    """构造 `make switch` 所需的测试数据或替身对象，便于复用场景搭建。"""
     sw = Switch.__new__(Switch)
     sw._param = SimpleNamespace(conditions=conditions, end_cpn_ids=end_cpn_ids)
     sw._canvas = _FakeCanvas(refs)
@@ -56,7 +67,8 @@ def _make_switch(conditions, end_cpn_ids, refs=None):
 
 
 def test_empty_condition_falls_through_to_end():
-    # The only item is skipped (blank cpn_id) -> result list is empty.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 empty condition falls 通过 到 end` 场景的行为与断言结果保持一致。"""
     conditions = [
         {
             "logical_operator": "and",
@@ -69,6 +81,7 @@ def test_empty_condition_falls_through_to_end():
 
 
 def test_empty_and_items_fall_through_to_end():
+    """验证 `测试 empty 并且 items fall 通过 到 end` 场景的行为与断言结果保持一致。"""
     conditions = [
         {
             "logical_operator": "and",
@@ -81,8 +94,9 @@ def test_empty_and_items_fall_through_to_end():
 
 
 def test_satisfied_and_condition_still_routes():
-    # A genuinely satisfied "and" condition must still route to its target
-    # (the fix must not break the real all(res) path).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 satisfied 并且 condition 仍然 routes` 场景的行为与断言结果保持一致。"""
     conditions = [
         {
             "logical_operator": "and",

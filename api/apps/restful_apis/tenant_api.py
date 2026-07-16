@@ -64,6 +64,7 @@ _background_tasks: Set[asyncio.Task] = set()
 @manager.route("/tenants/<tenant_id>/users", methods=["GET"])  # noqa: F821
 @login_required
 def user_list(tenant_id):
+    """处理用户list。"""
     if current_user.id != tenant_id:
         return get_json_result(
             data=False,
@@ -85,6 +86,7 @@ def user_list(tenant_id):
 @login_required
 @validate_request("email")
 async def create(tenant_id):
+    """创建相关数据。"""
     if current_user.id != tenant_id:
         return get_json_result(
             data=False,
@@ -124,6 +126,7 @@ async def create(tenant_id):
             user_name = user.nickname
 
         def _on_invite_email_done(done_task: asyncio.Task) -> None:
+            """处理oninviteemaildone。"""
             _background_tasks.discard(done_task)
             try:
                 done_task.result()
@@ -161,6 +164,7 @@ async def create(tenant_id):
 @login_required
 @validate_request("user_id")
 async def rm(tenant_id):
+    """处理rm。"""
     req = await get_request_json()
     user_id = req["user_id"]
     if current_user.id != tenant_id and current_user.id != user_id:
@@ -181,6 +185,7 @@ async def rm(tenant_id):
 @manager.route("/tenants", methods=["GET"])  # noqa: F821
 @login_required
 def tenant_list():
+    """处理租户list。"""
     try:
         users = UserTenantService.get_tenants_by_user_id(current_user.id)
         for user in users:
@@ -194,6 +199,7 @@ def tenant_list():
 @manager.route("/tenants/<tenant_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 def agree(tenant_id):
+    """处理agree。"""
     try:
         UserTenantService.filter_update(
             [UserTenant.tenant_id == tenant_id, UserTenant.user_id == current_user.id],

@@ -13,12 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""SoMark document parser adapter.
+"""
+================================================================================
+SoMark 文档解析适配模块
+================================================================================
 
-Bridges RAGFlow's PDF parsing pipeline to the SoMark async HTTP API.
-Submits a PDF, polls the async task until completion,
-then maps SoMark's structured JSON blocks into the (text, layout_type, line_tag)
-triples that RAGFlow's downstream chunker expects.
+【这个文件是干什么的？】
+  桥接 SoMark 异步 HTTP 接口，并把块级 JSON 结果映射成 RAGFlow 下游分块器可消费的数据结构。
+
+【在项目中的角色】
+  - 位于 DeepDoc 解析层，负责把 SoMark 的 SaaS 或私有化输出转换为统一 PDF 解析结果。
+  - 同时处理额度检查、任务提交与轮询、页面渲染、坐标换算和内容转换。
+
+【几个初学者需要知道的概念】
+  - SoMark 会返回带块类型的结构化 JSON，本模块需要把它映射到 RAGFlow 约定的布局语义。
+  - SaaS 与私有化健康检查路径不同，维护时要理解两种部署模式的分支。
+
+【谁调用它？】
+  - 上层解析流程会实例化 `SoMarkParser` 并调用 `check_installation()`、`parse_pdf()`。
+  - 需要图片裁剪或位置高亮的下游逻辑会继续使用这里产生的位置标签。
+================================================================================
 """
 
 import json
@@ -52,7 +66,7 @@ if LOCK_KEY_pdfplumber not in sys.modules:
 
 
 class SoMarkBlockType(StrEnum):
-    """All block.type values returned by SoMark JSON output."""
+    """定义 SoMark JSON 输出中的块类型枚举。"""
 
     TEXT = "text"
     TITLE = "title"
@@ -77,8 +91,8 @@ class SoMarkBlockType(StrEnum):
     CS_EQUATION = "cs_equation"
 
 
-# Map each SoMark type to RAGFlow's internal layout type.
-# Internal types used downstream: text / table / image / equation / code / discarded.
+# 把每种 SoMark 类型映射到 RAGFlow 内部布局类型。
+# 下游内部类型包括：text / table / image / equation / code / discarded。
 SOMARK_TYPE_TO_RAGFLOW = {
     SoMarkBlockType.TEXT: "text",
     SoMarkBlockType.TITLE: "text",
@@ -96,11 +110,11 @@ SOMARK_TYPE_TO_RAGFLOW = {
     SoMarkBlockType.CS_EQUATION: "text",
     SoMarkBlockType.QRCODE: "image",
     SoMarkBlockType.STAMP: "image",
-    # header/footer resolved at runtime based on keep_header_footer flag.
-    # cate/cate_item/blank are always discarded.
+    # header/footer 会在运行时根据 `keep_header_footer` 开关决定是否保留。
+    # cate、cate_item、blank 始终会被丢弃。
 }
 
-# Block types that are always dropped (TOC noise, empty form fields).
+# 始终丢弃的块类型，通常对应目录噪声或空表单字段。
 ALWAYS_DISCARDED = {
     SoMarkBlockType.CATE,
     SoMarkBlockType.CATE_ITEM,
@@ -109,33 +123,33 @@ ALWAYS_DISCARDED = {
 
 
 class SoMarkAPIError(RuntimeError):
-    """Raised when SoMark API returns a non-zero ``code`` or HTTP failure."""
+    """表示 SoMark API 请求或业务返回异常。"""
 
 
 class SoMarkParser(RAGFlowPdfParser):
-    """Parse a PDF via SoMark's async HTTP API and convert blocks to RAGFlow sections."""
+    """封装 SoMark 异步解析任务与结果转换流程。"""
 
     SUBMIT_PATH = "/parse/async"
     CHECK_PATH = "/parse/async_check"
     USAGE_PATH = "/usage"
 
-    # /usage quota check only works in SaaS; private deployments fall back
-    # to a generic HEAD health check.
+    # `/usage` 配额检查只适用于 SaaS；私有化部署会回退到
+    # 通用的 HEAD 健康检查。
     SAAS_BASE_URL = "https://somark.tech/api/v1"
     USAGE_REQUEST_TIMEOUT = 10  # /usage request timeout
 
-    # SoMark error codes
-    QPS_LIMIT_CODE = 1124  # rate limited; retry with backoff when hit during submission
-    INVALID_API_KEY_CODE = 1107  # returned by /usage check when API key is invalid
+    # SoMark 业务错误码。
+    QPS_LIMIT_CODE = 1124  # 命中限流时使用退避重试。
+    INVALID_API_KEY_CODE = 1107  # `/usage` 检查在 API Key 无效时返回该错误码。
 
-    # Submission phase: retry "concurrency slots full" rejections within a fixed budget
+    # 提交阶段：在固定预算内重试“并发槽位已满”错误。
     SUBMIT_BUDGET_SECONDS = 10 * 60  # total submission retry budget (10 min)
     SUBMIT_BACKOFF_BASE_SECONDS = 1.0  # initial backoff interval
     SUBMIT_BACKOFF_MAX_SECONDS = 10.0  # max single backoff interval
     SUBMIT_BACKOFF_JITTER_SECONDS = 0.5  # jitter to avoid thundering herd from concurrent callers
     SUBMIT_REQUEST_TIMEOUT = 60  # single submit request timeout
 
-    # Polling phase: keep querying task status until success / failure / budget exhausted
+    # 轮询阶段：持续查询任务状态，直到成功、失败或超出预算。
     POLL_BUDGET_SECONDS = 10 * 60  # max time to wait for a single task
     POLL_INTERVAL_BASE_SECONDS = 2.0  # initial polling interval
     POLL_INTERVAL_MAX_SECONDS = 10.0  # max polling interval for long-running tasks
@@ -159,6 +173,7 @@ class SoMarkParser(RAGFlowPdfParser):
         enable_image_understanding: bool = True,
         keep_header_footer: bool = False,
     ):
+        """初始化 SoMark 解析器的地址、鉴权与功能开关。"""
         self.base_url = base_url.strip().rstrip("/")
         # Intentionally NOT stripping: caller may want to pass raw key as-is
         # (e.g. for verification where whitespace would also be reported back).
@@ -182,10 +197,11 @@ class SoMarkParser(RAGFlowPdfParser):
         self.logger = logging.getLogger(self.__class__.__name__)
 
     # ---------------------------------------------------------------------
-    # Reachability check
+    # 可达性检查。
     # ---------------------------------------------------------------------
     @staticmethod
     def _is_http_endpoint_valid(url: str, timeout: int = 5) -> bool:
+        """检查指定 HTTP 端点是否可达。"""
         try:
             response = requests.head(url, timeout=timeout, allow_redirects=True)
             return response.status_code < 500
@@ -193,28 +209,23 @@ class SoMarkParser(RAGFlowPdfParser):
             return False
 
     def check_installation(self) -> tuple[bool, str]:
+        """检查 SoMark 服务地址与鉴权配置是否可用。"""
         if not self.base_url:
             return False, "[SoMark] SOMARK_BASE_URL not configured."
         if not self.base_url.startswith(("http://", "https://")):
             return False, "[SoMark] SOMARK_BASE_URL must start with http:// or https://."
 
-        # SaaS deployment: hit /usage to verify API key validity and remaining quota.
+        # SaaS 部署会调用 `/usage` 校验 API Key 与剩余额度。
         if self.base_url == self.SAAS_BASE_URL:
             return self._check_saas_usage()
 
-        # Private deployment: use a cheap HEAD health check.
+        # 私有化部署使用成本更低的 HEAD 健康检查。
         if not self._is_http_endpoint_valid(self.base_url):
             return False, f"[SoMark] server unreachable: {self.base_url}"
         return True, ""
 
     def _check_saas_usage(self) -> tuple[bool, str]:
-        """Verify api_key and remaining quota against the hosted SoMark service.
-
-        Treats two specific business outcomes as user-facing errors:
-          - ``code == 1107``: invalid API key.
-          - ``code == 0`` but both ``remaining_paid_pages`` and
-            ``remaining_free_pages_this_month`` are 0: out of parse quota.
-        """
+        """校验 SoMark SaaS 的密钥与剩余额度。"""
         url = f"{self.base_url}{self.USAGE_PATH}"
         data = self._auth_field()
         try:
@@ -248,17 +259,14 @@ class SoMarkParser(RAGFlowPdfParser):
         return True, ""
 
     # ---------------------------------------------------------------------
-    # HTTP helpers
+    # HTTP 辅助方法。
     # ---------------------------------------------------------------------
     def _auth_field(self) -> dict:
-        """Return the api_key multipart field if configured; empty dict otherwise.
-
-        SoMark's hosted API requires ``api_key``. Local deployments reject the
-        field outright, so we omit it entirely when blank.
-        """
+        """生成 SoMark 接口所需的鉴权字段。"""
         return {"api_key": self.api_key} if self.api_key else {}
 
     def _submit_task(self, pdf_path: Path, callback: Optional[Callable] = None) -> str:
+        """提交 SoMark 异步解析任务并返回任务编号。"""
         url = f"{self.base_url}{self.SUBMIT_PATH}"
         data = {
             "output_formats": ["json"],
@@ -296,8 +304,8 @@ class SoMarkParser(RAGFlowPdfParser):
             except requests.RequestException as exc:
                 raise SoMarkAPIError(f"[SoMark] submit failed: {exc}") from exc
 
-            # Inline parsing so the QPS-limit code can be distinguished from
-            # other business errors before raising.
+            # 这里直接解析响应体，便于把 QPS 限流错误与
+            # 其他业务错误区分开来再抛出。
             if resp.status_code >= 500:
                 raise SoMarkAPIError(f"[SoMark] submit HTTP {resp.status_code}: {resp.text[:200]}")
             try:
@@ -313,7 +321,7 @@ class SoMarkParser(RAGFlowPdfParser):
                 self.logger.info(f"[SoMark] task submitted, task_id={task_id} attempts={attempt + 1}")
                 return task_id
 
-            # QPS / concurrency rejection: exponential backoff within budget.
+            # QPS 或并发受限时，在预算内执行指数退避重试。
             if code == self.QPS_LIMIT_CODE:
                 backoff = min(
                     self.SUBMIT_BACKOFF_BASE_SECONDS * (2**attempt),
@@ -336,10 +344,11 @@ class SoMarkParser(RAGFlowPdfParser):
                 attempt += 1
                 continue
 
-            # Any other non-zero code: not retryable.
+            # 其他非零业务码都视为不可重试错误。
             raise SoMarkAPIError(f"[SoMark] submit business error code={code} message={body.get('message')}")
 
     def _poll_task(self, task_id: str, callback: Optional[Callable] = None) -> dict:
+        """轮询 SoMark 任务状态直到完成或失败。"""
         url = f"{self.base_url}{self.CHECK_PATH}"
         deadline = time.monotonic() + self.POLL_BUDGET_SECONDS
         interval = self.POLL_INTERVAL_BASE_SECONDS
@@ -347,7 +356,7 @@ class SoMarkParser(RAGFlowPdfParser):
         attempt = 0
 
         while time.monotonic() < deadline:
-            # Sleep first: the task was just submitted, an immediate poll is wasteful.
+            # 先等待再轮询：任务刚提交后立即查询通常没有意义。
             time.sleep(interval)
             attempt += 1
 
@@ -387,6 +396,7 @@ class SoMarkParser(RAGFlowPdfParser):
 
     @staticmethod
     def _parse_json_body(resp: requests.Response, stage: str) -> dict:
+        """解析并校验 SoMark 接口返回的 JSON 结构。"""
         if resp.status_code >= 500:
             raise SoMarkAPIError(f"[SoMark] {stage} HTTP {resp.status_code}: {resp.text[:200]}")
         try:
@@ -400,7 +410,7 @@ class SoMarkParser(RAGFlowPdfParser):
         return body
 
     # ---------------------------------------------------------------------
-    # Page image rendering
+    # 页面图像渲染。
     # ---------------------------------------------------------------------
     def __images__(
         self,
@@ -410,6 +420,7 @@ class SoMarkParser(RAGFlowPdfParser):
         page_to: int = MAXIMUM_PAGE_NUMBER,
         callback=None,
     ):
+        """把 PDF 页面渲染为图片，供坐标映射与裁剪复用。"""
         self.page_from = page_from
         self.page_to = page_to
         try:
@@ -423,14 +434,10 @@ class SoMarkParser(RAGFlowPdfParser):
             self.logger.exception(exc)
 
     # ---------------------------------------------------------------------
-    # Position tagging (compatible with RAGFlow's extract_positions/crop)
+    # 位置标签逻辑，与 RAGFlow 的 `extract_positions()` / `crop()` 保持兼容。
     # ---------------------------------------------------------------------
     def _line_tag(self, bx: dict) -> str:
-        """Build a ``@@page\\tx0\\tx1\\ty0\\ty1##`` tag.
-
-        bx requires keys: ``page_idx`` (0-based), ``bbox`` ([x1,y1,x2,y2] in
-        SoMark's reported pixel coordinates), ``page_size`` ({h,w}).
-        """
+        """把 SoMark 块坐标转换为 RAGFlow 位置标签。"""
         page_idx = bx.get("page_idx", 0)
         pn = [page_idx + 1]
         bbox = bx.get("bbox") or (0, 0, 0, 0)
@@ -457,6 +464,7 @@ class SoMarkParser(RAGFlowPdfParser):
 
     @staticmethod
     def extract_positions(txt: str):
+        """从文本中的位置标签提取坐标列表。"""
         poss = []
         for tag in re.findall(r"@@[0-9-]+\t[0-9.\t]+##", txt):
             pn, left, right, top, bottom = tag.strip("#").strip("@").split("\t")
@@ -470,7 +478,7 @@ class SoMarkParser(RAGFlowPdfParser):
         return poss
 
     def crop(self, text, ZM=1, need_position=False):
-        """Image crop based on tags."""
+        """根据位置标签裁剪 PDF 页面区域。"""
         imgs = []
         poss = self.extract_positions(text)
         if not poss:
@@ -585,14 +593,10 @@ class SoMarkParser(RAGFlowPdfParser):
         return (pic, positions) if need_position else pic
 
     # ---------------------------------------------------------------------
-    # SoMark JSON -> RAGFlow sections
+    # 把 SoMark JSON 转换为 RAGFlow 分段结构。
     # ---------------------------------------------------------------------
     def _resolve_internal_type(self, block_type: str) -> Optional[str]:
-        """Resolve the RAGFlow internal layout type, or ``None`` to discard.
-
-        Header/footer obey ``keep_header_footer``; cate/cate_item/blank always drop.
-        Unknown SoMark types fall back to ``text`` to avoid silent loss.
-        """
+        """把 SoMark 块类型映射为内部布局类型。"""
         if block_type in ALWAYS_DISCARDED:
             return None
         if block_type == SoMarkBlockType.HEADER or block_type == SoMarkBlockType.FOOTER:
@@ -601,12 +605,7 @@ class SoMarkParser(RAGFlowPdfParser):
 
     @staticmethod
     def _block_text(block: dict, internal_type: str) -> str:
-        """Extract the textual payload for a block.
-
-        ``image``-typed blocks contribute no text (image only); everything else
-        falls back to ``content``. For ``title`` blocks with title_level we prepend
-        markdown-style hashes so downstream tokenization preserves hierarchy.
-        """
+        """提取单个块中用于检索的文本内容。"""
         if internal_type == "image":
             return ""
         content = (block.get("content") or "").strip()
@@ -617,11 +616,12 @@ class SoMarkParser(RAGFlowPdfParser):
         return content
 
     def _transfer_to_sections(self, pages: list[dict], parse_method: Optional[str] = None) -> list[tuple]:
-        # MinerU contract: manual/pipeline callers (the rag/flow DAG) want typed
-        # 3-tuples ``(text, layout_type, line_tag)`` so the consumer can set
-        # box["layout_type"] and crop via the separate position field; every other
-        # caller (naive.py standard chunking) wants 2-tuples ``(text, line_tag)``
-        # that naive_merge consumes directly.
+        # 对齐 MinerU 协议：manual/pipeline 调用方（即 rag/flow DAG）需要带类型的
+        # 三元组 `(text, layout_type, line_tag)`，方便消费方设置
+        # `box["layout_type"]`，并通过独立的位置字段进行裁剪；其他调用方
+        # （如 `naive.py` 的标准切块）只需要二元组 `(text, line_tag)`。
+        # 这样 `naive_merge` 就能直接消费。
+        """把 SoMark 页面块转换为分段结果。"""
         typed = parse_method in {"manual", "pipeline"}
         sections: list[tuple] = []
         image_seq = 0
@@ -633,7 +633,7 @@ class SoMarkParser(RAGFlowPdfParser):
                 internal = self._resolve_internal_type(btype)
                 if internal is None:
                     continue
-                # Inject page_idx so _line_tag can compute coords.
+                # 注入 `page_idx`，让 `_line_tag()` 可以计算页面坐标。
                 bbox = block.get("bbox")
                 tag_input = {
                     "page_idx": page_idx,
@@ -641,28 +641,28 @@ class SoMarkParser(RAGFlowPdfParser):
                     "page_size": page_size,
                 }
                 if internal == "image":
-                    # Align with MinerU: the figure is recovered by cropping the
-                    # locally rendered page region via crop(), not from img_url.
+                    # 与 MinerU 保持一致：图片内容通过裁剪本地渲染页面恢复，
+                    # 而不是直接使用 `img_url`。
                     if not bbox or len(bbox) != 4:
-                        continue  # no geometry -> nothing to crop
+                        continue  # 没有几何信息就无法裁剪。
                     line_tag = self._line_tag(tag_input)
                     image_seq += 1
                     caption = (block.get("content") or "").strip()
                     label = caption or f"{btype} {image_seq}"
                     if typed:
-                        # 3-tuple: layout_type + a real (separate) position field;
-                        # keep the caption in text so figure understanding can be
-                        # embedded and retrieved while crop() still uses line_tag.
+                        # 三元组里保留 `layout_type` 与独立位置字段；
+                        # 文字部分保留说明文本，便于图片理解结果继续被
+                        # 写入索引并被召回，同时 `crop()` 仍可依赖 `line_tag`。
                         sections.append((label, internal, line_tag))
                     else:
-                        # 2-tuple (naive.py): the chunk id is hash(content + doc_id),
-                        # so an empty-text image chunk would collide across every
-                        # figure and all but one would be dropped on upsert. Give it a
-                        # non-empty, unique caption (SoMark image-understanding text if
-                        # present, else "<type> <seq>") so each figure gets a distinct
-                        # id. The tag is appended so tokenize_chunks() -> crop() can
-                        # still recover the figure; remove_tag() then strips it, leaving
-                        # the caption as the chunk text.
+                        # 对二元组路径（`naive.py`），块 ID 由 `hash(content + doc_id)` 生成，
+                        # 因此空文本图片块会彼此冲突，
+                        # 最终除一个外都会在 upsert 时被丢弃。这里给图片补一个
+                        # 非空且尽量唯一的说明文本（优先使用 SoMark 的图片理解结果，
+                        # 否则退化为 `<type> <seq>`），以保证每张图都有独立
+                        # 的块 ID。标签仍会拼接到文本后，方便 `tokenize_chunks()` -> `crop()`
+                        # 继续恢复图片区域；随后 `remove_tag()` 会去掉标签，
+                        # 最终保留说明文本作为块内容。
                         sections.append((f"{label}{line_tag}", ""))
                     continue
                 text = self._block_text(block, internal)
@@ -677,11 +677,12 @@ class SoMarkParser(RAGFlowPdfParser):
         return sections
 
     def _transfer_to_tables(self, pages: list[dict]) -> list:
-        # Tables are inlined as HTML in section text; no separate table extraction.
+        # 表格内容会以内联 HTML 的形式放入分段文本，不再单独抽取表格。
+        """返回 SoMark 表格结果占位结构。"""
         return []
 
     # ---------------------------------------------------------------------
-    # Public entry point
+    # 公共入口。
     # ---------------------------------------------------------------------
     def parse_pdf(
         self,
@@ -691,9 +692,10 @@ class SoMarkParser(RAGFlowPdfParser):
         parse_method: Optional[str] = None,
         **kwargs,
     ) -> tuple:
+        """执行 SoMark PDF 解析主流程。"""
         self.outlines = extract_pdf_outlines(binary if binary is not None else filepath)
 
-        # Normalize input to a real PDF file on disk.
+        # 把输入统一整理为磁盘上的真实 PDF 文件。
         temp_pdf: Optional[Path] = None
         if binary:
             tmp_dir = Path(tempfile.mkdtemp(prefix="somark_bin_pdf_"))
@@ -712,7 +714,7 @@ class SoMarkParser(RAGFlowPdfParser):
         if callback:
             callback(0.10, f"[SoMark] using {pdf_path.name}")
 
-        # Render page images locally so _line_tag/crop can map bbox to pixels.
+        # 在本地渲染页面图像，便于 `_line_tag()` 和 `crop()` 把边界框映射到像素坐标。
         self.__images__(pdf_path, zoomin=1)
 
         try:

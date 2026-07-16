@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+根据知识块、历史消息和任务目标动态生成各类提示词。
+
+=====
+【在项目中的角色】
+它位于检索结果与大模型调用之间，负责把上下文压缩成适合模型消费的 prompt。
+
+=====
+【几个初学者需要知道的概念】
+1. Prompt 生成要同时考虑 token 限制与信息完整性。
+2. 不同任务会使用不同模板，例如引用、关键词提取、目录抽取或工具调用。
+3. Jinja 模板和运行时拼装常常会同时出现。
+
+=====
+【谁调用它？】
+聊天模型封装、代理流程、目录抽取流程以及需要构造系统/用户提示词的模块都会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -35,10 +54,32 @@ INPUT_UTILIZATION = 0.5
 
 
 def get_value(d, k1, k2):
+    """
+    做什么：
+    - 获取 `get_value` 相关的数据、配置或中间结果。
+
+    关键参数：
+    - `d`：参数 `d`，供当前函数内部逻辑使用。
+    - `k1`：参数 `k1`，供当前函数内部逻辑使用。
+    - `k2`：参数 `k2`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回获取到的数据或配置结果。
+    """
     return d.get(k1, d.get(k2))
 
 
 def chunks_format(reference):
+    """
+    做什么：
+    - 生成 `chunks_format` 相关的提示词或中间文本。
+
+    关键参数：
+    - `reference`：引用来源或知识块参考数据。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not reference or not isinstance(reference, dict):
         return []
     raw_chunks = reference.get("chunks", [])
@@ -67,11 +108,32 @@ def chunks_format(reference):
 
 
 def message_fit_in(msg, max_length=4000):
+    """
+    做什么：
+    - 生成 `message_fit_in` 相关的提示词或中间文本。
+
+    关键参数：
+    - `msg`：待裁剪或整理的消息结构。
+    - `max_length`：允许保留的最大长度。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if max_length <= 0:
         logging.debug("message_fit_in normalizing non-positive max_length=%s to 8192", max_length)
         max_length = 8192
 
     def count():
+        """
+        做什么：
+        - 生成 `count` 相关的提示词或中间文本。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         nonlocal msg
         tks_cnts = []
         for m in msg:
@@ -82,6 +144,17 @@ def message_fit_in(msg, max_length=4000):
         return total
 
     def trim_content(content, limit):
+        """
+        做什么：
+        - 对输入数据执行 `trim_content` 对应的整理或转换。
+
+        关键参数：
+        - `content`：当前要分析或转换的正文内容。
+        - `limit`：参数 `limit`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         limit = max(0, limit)
         return encoder.decode(encoder.encode(content)[:limit])
 
@@ -137,6 +210,18 @@ def message_fit_in(msg, max_length=4000):
 
 
 def kb_prompt(kbinfos, max_tokens, hash_id=False):
+    """
+    做什么：
+    - 把知识块整理成适合注入提示词的文本列表。
+
+    关键参数：
+    - `kbinfos`：知识库检索结果或知识块信息。
+    - `max_tokens`：允许使用的最大 token 数。
+    - `hash_id`：`hash_id` 对应的标识符。
+
+    返回：
+    - 返回拼装好的提示词文本或提示词片段列表。
+    """
     knowledges = [get_value(ck, "content", "content_with_weight") for ck in kbinfos["chunks"]]
     kwlg_len = len(knowledges)
     used_token_count = 0
@@ -152,6 +237,17 @@ def kb_prompt(kbinfos, max_tokens, hash_id=False):
             break
 
     def draw_node(k, line):
+        """
+        做什么：
+        - 生成 `draw_node` 相关的提示词或中间文本。
+
+        关键参数：
+        - `k`：参数 `k`，供当前函数内部逻辑使用。
+        - `line`：参数 `line`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if line is not None and not isinstance(line, str):
             line = str(line)
         if not line:
@@ -174,6 +270,17 @@ def kb_prompt(kbinfos, max_tokens, hash_id=False):
 
 
 def memory_prompt(message_list, max_tokens):
+    """
+    做什么：
+    - 在 token 预算内整理历史记忆内容。
+
+    关键参数：
+    - `message_list`：历史消息或记忆消息列表。
+    - `max_tokens`：允许使用的最大 token 数。
+
+    返回：
+    - 返回拼装好的提示词文本或提示词片段列表。
+    """
     used_token_count = 0
     content_list = []
     for message in message_list:
@@ -212,16 +319,48 @@ PROMPT_JINJA_ENV = SandboxedEnvironment(autoescape=False, trim_blocks=True, lstr
 
 
 def citation_prompt(user_defined_prompts: dict = {}) -> str:
+    """
+    做什么：
+    - 生成回答引用规范相关提示词。
+
+    关键参数：
+    - `user_defined_prompts`：用户自定义的提示词覆盖项。 类型提示为 `dict`。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     template = PROMPT_JINJA_ENV.from_string(user_defined_prompts.get("citation_guidelines", CITATION_PROMPT_TEMPLATE))
     return template.render() + "\n\nIMPORTANT: The example IDs above (45, 46, 78, etc.) are illustrative only. Use the actual chunk IDs from the provided knowledge blocks."
 
 
 def citation_plus(sources: str) -> str:
+    """
+    做什么：
+    - 生成增强版引用说明文本。
+
+    关键参数：
+    - `sources`：引用来源文本或来源集合。 类型提示为 `str`。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     template = PROMPT_JINJA_ENV.from_string(CITATION_PLUS_TEMPLATE)
     return template.render(example=citation_prompt(), sources=sources)
 
 
 async def keyword_extraction(chat_mdl, content, topn=3):
+    """
+    做什么：
+    - 生成 `keyword_extraction` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `content`：当前要分析或转换的正文内容。
+    - `topn`：返回前 N 个结果。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     template = PROMPT_JINJA_ENV.from_string(KEYWORD_PROMPT_TEMPLATE)
     rendered_prompt = template.render(content=content, topn=topn)
 
@@ -237,6 +376,18 @@ async def keyword_extraction(chat_mdl, content, topn=3):
 
 
 async def question_proposal(chat_mdl, content, topn=3):
+    """
+    做什么：
+    - 生成 `question_proposal` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `content`：当前要分析或转换的正文内容。
+    - `topn`：返回前 N 个结果。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     template = PROMPT_JINJA_ENV.from_string(QUESTION_PROMPT_TEMPLATE)
     rendered_prompt = template.render(content=content, topn=topn)
 
@@ -252,6 +403,20 @@ async def question_proposal(chat_mdl, content, topn=3):
 
 
 async def full_question(tenant_id=None, llm_id=None, messages=[], language=None, chat_mdl=None):
+    """
+    做什么：
+    - 生成 `full_question` 相关的提示词或中间文本。
+
+    关键参数：
+    - `tenant_id`：`tenant_id` 对应的标识符。
+    - `llm_id`：`llm_id` 对应的标识符。
+    - `messages`：消息数组，通常用于对话模型调用。
+    - `language`：当前内容的语言。
+    - `chat_mdl`：聊天模型实例。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from common.constants import LLMType
     from api.db.services.llm_service import LLMBundle
     from api.db.joint_services.tenant_model_service import resolve_model_config, resolve_model_type
@@ -288,6 +453,19 @@ async def full_question(tenant_id=None, llm_id=None, messages=[], language=None,
 
 
 async def cross_languages(tenant_id, llm_id, query, languages=[]):
+    """
+    做什么：
+    - 生成 `cross_languages` 相关的提示词或中间文本。
+
+    关键参数：
+    - `tenant_id`：`tenant_id` 对应的标识符。
+    - `llm_id`：`llm_id` 对应的标识符。
+    - `query`：用户查询或检索问题。
+    - `languages`：待处理的语言集合。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from common.constants import LLMType
     from api.db.services.llm_service import LLMBundle
     from api.db.joint_services.tenant_model_service import resolve_model_config, get_tenant_default_model_by_type, resolve_model_type
@@ -313,6 +491,20 @@ async def cross_languages(tenant_id, llm_id, query, languages=[]):
 
 
 async def content_tagging(chat_mdl, content, all_tags, examples, topn=3):
+    """
+    做什么：
+    - 生成 `content_tagging` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `content`：当前要分析或转换的正文内容。
+    - `all_tags`：参数 `all_tags`，供当前函数内部逻辑使用。
+    - `examples`：参数 `examples`，供当前函数内部逻辑使用。
+    - `topn`：返回前 N 个结果。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     template = PROMPT_JINJA_ENV.from_string(CONTENT_TAGGING_PROMPT_TEMPLATE)
 
     for ex in examples:
@@ -355,22 +547,64 @@ async def content_tagging(chat_mdl, content, all_tags, examples, topn=3):
 
 
 def vision_llm_describe_prompt(page=None) -> str:
+    """
+    做什么：
+    - 生成 `vision_llm_describe_prompt` 相关的提示词或中间文本。
+
+    关键参数：
+    - `page`：参数 `page`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     template = PROMPT_JINJA_ENV.from_string(VISION_LLM_DESCRIBE_PROMPT)
 
     return template.render(page=page)
 
 
 def vision_llm_figure_describe_prompt() -> str:
+    """
+    做什么：
+    - 生成 `vision_llm_figure_describe_prompt` 相关的提示词或中间文本。
+
+    关键参数：
+    - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     template = PROMPT_JINJA_ENV.from_string(VISION_LLM_FIGURE_DESCRIBE_PROMPT)
     return template.render()
 
 
 def vision_llm_figure_describe_prompt_with_context(context_above: str, context_below: str) -> str:
+    """
+    做什么：
+    - 生成 `vision_llm_figure_describe_prompt_with_context` 相关的提示词或中间文本。
+
+    关键参数：
+    - `context_above`：参数 `context_above`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `context_below`：参数 `context_below`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     template = PROMPT_JINJA_ENV.from_string(VISION_LLM_FIGURE_DESCRIBE_PROMPT_WITH_CONTEXT)
     return template.render(context_above=context_above, context_below=context_below)
 
 
 def tool_schema(tools_description: list[dict], complete_task=False):
+    """
+    做什么：
+    - 把工具描述列表整理成模型可消费的 schema 文本。
+
+    关键参数：
+    - `tools_description`：工具描述列表，用于构造 tool schema。 类型提示为 `list[dict]`。
+    - `complete_task`：参数 `complete_task`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not tools_description:
         return ""
     desc = {}
@@ -391,6 +625,17 @@ def tool_schema(tools_description: list[dict], complete_task=False):
 
 
 def form_history(history, limit=-6):
+    """
+    做什么：
+    - 整理历史对话，得到更适合模型调用的消息结构。
+
+    关键参数：
+    - `history`：历史消息列表。
+    - `limit`：参数 `limit`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     context = ""
     for h in history[limit:]:
         if h["role"] == "system":
@@ -403,6 +648,20 @@ def form_history(history, limit=-6):
 
 
 async def analyze_task_async(chat_mdl, prompt, task_name, tools_description: list[dict], user_defined_prompts: dict = {}):
+    """
+    做什么：
+    - 生成 `analyze_task_async` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+    - `task_name`：参数 `task_name`，供当前函数内部逻辑使用。
+    - `tools_description`：工具描述列表，用于构造 tool schema。 类型提示为 `list[dict]`。
+    - `user_defined_prompts`：用户自定义的提示词覆盖项。 类型提示为 `dict`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     tools_desc = tool_schema(tools_description)
     context = ""
 
@@ -421,6 +680,20 @@ async def analyze_task_async(chat_mdl, prompt, task_name, tools_description: lis
 
 
 async def next_step_async(chat_mdl, history: list, tools_description: list[dict], task_desc, user_defined_prompts: dict = {}):
+    """
+    做什么：
+    - 生成 `next_step_async` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `history`：历史消息列表。 类型提示为 `list`。
+    - `tools_description`：工具描述列表，用于构造 tool schema。 类型提示为 `list[dict]`。
+    - `task_desc`：参数 `task_desc`，供当前函数内部逻辑使用。
+    - `user_defined_prompts`：用户自定义的提示词覆盖项。 类型提示为 `dict`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not tools_description:
         return "", 0
     desc = tool_schema(tools_description)
@@ -442,6 +715,19 @@ async def next_step_async(chat_mdl, history: list, tools_description: list[dict]
 
 
 async def reflect_async(chat_mdl, history: list[dict], tool_call_res: list[Tuple], user_defined_prompts: dict = {}):
+    """
+    做什么：
+    - 生成 `reflect_async` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `history`：历史消息列表。 类型提示为 `list[dict]`。
+    - `tool_call_res`：参数 `tool_call_res`，供当前函数内部逻辑使用。 类型提示为 `list[Tuple]`。
+    - `user_defined_prompts`：用户自定义的提示词覆盖项。 类型提示为 `dict`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     tool_calls = [{"name": p[0], "result": p[1]} for p in tool_call_res]
     goal = history[1]["content"]
     template = PROMPT_JINJA_ENV.from_string(user_defined_prompts.get("reflection", REFLECT))
@@ -464,15 +750,50 @@ async def reflect_async(chat_mdl, history: list[dict], tool_call_res: list[Tuple
 
 
 def form_message(system_prompt, user_prompt):
+    """
+    做什么：
+    - 把系统提示词与用户提示词组装成消息数组。
+
+    关键参数：
+    - `system_prompt`：参数 `system_prompt`，供当前函数内部逻辑使用。
+    - `user_prompt`：参数 `user_prompt`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     return [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
 
 
 def structured_output_prompt(schema=None) -> str:
+    """
+    做什么：
+    - 生成 `structured_output_prompt` 相关的提示词或中间文本。
+
+    关键参数：
+    - `schema`：结构化输出或元数据提取使用的 schema。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     template = PROMPT_JINJA_ENV.from_string(STRUCTURED_OUTPUT_PROMPT)
     return template.render(schema=schema)
 
 
 async def tool_call_summary(chat_mdl, name: str, params: dict, result: str, user_defined_prompts: dict = {}) -> str:
+    """
+    做什么：
+    - 生成 `tool_call_summary` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `name`：参数 `name`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `params`：参数 `params`，供当前函数内部逻辑使用。 类型提示为 `dict`。
+    - `result`：参数 `result`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `user_defined_prompts`：用户自定义的提示词覆盖项。 类型提示为 `dict`。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     template = PROMPT_JINJA_ENV.from_string(SUMMARY4MEMORY)
     system_prompt = template.render(name=name, params=json.dumps(params, ensure_ascii=False, indent=2), result=result)
     user_prompt = "→ Summary: "
@@ -482,6 +803,20 @@ async def tool_call_summary(chat_mdl, name: str, params: dict, result: str, user
 
 
 async def rank_memories_async(chat_mdl, goal: str, sub_goal: str, tool_call_summaries: list[str], user_defined_prompts: dict = {}):
+    """
+    做什么：
+    - 生成 `rank_memories_async` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `goal`：当前总目标描述。 类型提示为 `str`。
+    - `sub_goal`：当前子目标描述。 类型提示为 `str`。
+    - `tool_call_summaries`：工具调用摘要列表。 类型提示为 `list[str]`。
+    - `user_defined_prompts`：用户自定义的提示词覆盖项。 类型提示为 `dict`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     template = PROMPT_JINJA_ENV.from_string(RANK_MEMORY)
     system_prompt = template.render(goal=goal, sub_goal=sub_goal, results=[{"i": i, "content": s} for i, s in enumerate(tool_call_summaries)])
     user_prompt = " → rank: "
@@ -491,27 +826,18 @@ async def rank_memories_async(chat_mdl, goal: str, sub_goal: str, tool_call_summ
 
 
 async def gen_meta_filter(chat_mdl, meta_data: dict, query: str, constraints: dict = None) -> dict:
-    """Generate metadata filter conditions from a user query using an LLM.
+    """
+    做什么：
+    - 构造 `gen_meta_filter` 对应的结果结构。
 
-    Args:
-        chat_mdl: LLM bundle for generating filters
-        meta_data: Dict of {key: set of values} - e.g. {"character": {"Caocao", "Liubei"}, "year": {2026}}
-        query: User question (e.g. "Caocao in 2026")
-        constraints: Optional dict of {key: operator} to constrain which op to use for a key
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `meta_data`：可供筛选的元数据定义。 类型提示为 `dict`。
+    - `query`：用户查询或检索问题。 类型提示为 `str`。
+    - `constraints`：额外约束条件。 类型提示为 `dict`。
 
-    Returns:
-        Dict with "logic" ("and"/"or") and "conditions" list.
-        Example return value:
-            {
-                "logic": "and",
-                "conditions": [
-                    {"key": "year", "value": "2026", "op": "="},
-                    {"key": "character", "value": "Caocao", "op": "="}
-                ]
-            }
-
-    The LLM is prompted with the available metadata keys and values, and is asked to
-    generate filter conditions that match the user's query semantics.
+    返回：
+    - 返回 `dict` 类型结果，具体内容由实现逻辑决定。
     """
     meta_data_structure = {}
     for key, values in meta_data.items():
@@ -535,6 +861,20 @@ async def gen_meta_filter(chat_mdl, meta_data: dict, query: str, constraints: di
 
 
 async def gen_json(system_prompt: str, user_prompt: str, chat_mdl, gen_conf={}, max_retry=2):
+    """
+    做什么：
+    - 驱动模型生成 JSON 结构化输出，并做重试处理。
+
+    关键参数：
+    - `system_prompt`：参数 `system_prompt`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `user_prompt`：参数 `user_prompt`，供当前函数内部逻辑使用。 类型提示为 `str`。
+    - `chat_mdl`：聊天模型实例。
+    - `gen_conf`：模型生成参数配置。
+    - `max_retry`：参数 `max_retry`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     from rag.graphrag.utils import get_llm_cache, set_llm_cache
 
     cached = get_llm_cache(chat_mdl.llm_name, system_prompt, user_prompt, gen_conf)
@@ -561,6 +901,17 @@ TOC_DETECTION = load_prompt("toc_detection")
 
 
 async def detect_table_of_contents(page_1024: list[str], chat_mdl):
+    """
+    做什么：
+    - 解析或提取 `detect_table_of_contents` 相关信息。
+
+    关键参数：
+    - `page_1024`：参数 `page_1024`，供当前函数内部逻辑使用。 类型提示为 `list[str]`。
+    - `chat_mdl`：聊天模型实例。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     toc_secs = []
     for i, sec in enumerate(page_1024[:22]):
         ans = await gen_json(PROMPT_JINJA_ENV.from_string(TOC_DETECTION).render(page_txt=sec), "Only JSON please.", chat_mdl)
@@ -575,6 +926,17 @@ TOC_EXTRACTION_CONTINUE = load_prompt("toc_extraction_continue")
 
 
 async def extract_table_of_contents(toc_pages, chat_mdl):
+    """
+    做什么：
+    - 解析或提取 `extract_table_of_contents` 相关信息。
+
+    关键参数：
+    - `toc_pages`：疑似目录页内容集合。
+    - `chat_mdl`：聊天模型实例。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not toc_pages:
         return []
 
@@ -582,6 +944,18 @@ async def extract_table_of_contents(toc_pages, chat_mdl):
 
 
 async def toc_index_extractor(toc: list[dict], content: str, chat_mdl):
+    """
+    做什么：
+    - 生成 `toc_index_extractor` 相关的提示词或中间文本。
+
+    关键参数：
+    - `toc`：目录结构数据。 类型提示为 `list[dict]`。
+    - `content`：当前要分析或转换的正文内容。 类型提示为 `str`。
+    - `chat_mdl`：聊天模型实例。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     tob_extractor_prompt = """
     You are given a table of contents in a json format and several pages of a document, your job is to add the physical_index to the table of contents in the json format.
 
@@ -611,6 +985,18 @@ TOC_INDEX = load_prompt("toc_index")
 
 
 async def table_of_contents_index(toc_arr: list[dict], sections: list[str], chat_mdl):
+    """
+    做什么：
+    - 生成 `table_of_contents_index` 相关的提示词或中间文本。
+
+    关键参数：
+    - `toc_arr`：目录数组。 类型提示为 `list[dict]`。
+    - `sections`：文本分段或结构化 section 列表。 类型提示为 `list[str]`。
+    - `chat_mdl`：聊天模型实例。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not toc_arr or not sections:
         return []
 
@@ -636,6 +1022,17 @@ async def table_of_contents_index(toc_arr: list[dict], sections: list[str], chat
     all_pathes = []
 
     def dfs(start, path):
+        """
+        做什么：
+        - 生成 `dfs` 相关的提示词或中间文本。
+
+        关键参数：
+        - `start`：参数 `start`，供当前函数内部逻辑使用。
+        - `path`：参数 `path`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         nonlocal all_pathes
         if start >= len(toc_arr):
             if path:
@@ -694,6 +1091,18 @@ async def table_of_contents_index(toc_arr: list[dict], sections: list[str], chat
 
 
 async def check_if_toc_transformation_is_complete(content, toc, chat_mdl):
+    """
+    做什么：
+    - 生成 `check_if_toc_transformation_is_complete` 相关的提示词或中间文本。
+
+    关键参数：
+    - `content`：当前要分析或转换的正文内容。
+    - `toc`：目录结构数据。
+    - `chat_mdl`：聊天模型实例。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     prompt = """
     You are given a raw table of contents and a  table of contents.
     Your job is to check if the  table of contents is complete.
@@ -711,6 +1120,17 @@ async def check_if_toc_transformation_is_complete(content, toc, chat_mdl):
 
 
 async def toc_transformer(toc_pages, chat_mdl):
+    """
+    做什么：
+    - 生成 `toc_transformer` 相关的提示词或中间文本。
+
+    关键参数：
+    - `toc_pages`：疑似目录页内容集合。
+    - `chat_mdl`：聊天模型实例。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     init_prompt = """
     You are given a table of contents, You job is to transform the whole table of content into a JSON format included table_of_contents.
 
@@ -732,6 +1152,16 @@ async def toc_transformer(toc_pages, chat_mdl):
     prompt = init_prompt + "\n Given table of contents\n:" + toc_content
 
     def clean_toc(arr):
+        """
+        做什么：
+        - 生成 `clean_toc` 相关的提示词或中间文本。
+
+        关键参数：
+        - `arr`：参数 `arr`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         for a in arr:
             a["title"] = re.sub(r"[.·….]{2,}", "", a["title"])
 
@@ -767,6 +1197,18 @@ TOC_LEVELS = load_prompt("assign_toc_levels")
 
 
 async def assign_toc_levels(toc_secs, chat_mdl, gen_conf={"temperature": 0.2}):
+    """
+    做什么：
+    - 生成 `assign_toc_levels` 相关的提示词或中间文本。
+
+    关键参数：
+    - `toc_secs`：目录片段列表。
+    - `chat_mdl`：聊天模型实例。
+    - `gen_conf`：模型生成参数配置。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not toc_secs:
         return []
     return await gen_json(PROMPT_JINJA_ENV.from_string(TOC_LEVELS).render(), str(toc_secs), chat_mdl, gen_conf)
@@ -778,6 +1220,18 @@ TOC_FROM_TEXT_USER = load_prompt("toc_from_text_user")
 
 # Generate TOC from text chunks with text llms
 async def gen_toc_from_text(txt_info: dict, chat_mdl, callback=None):
+    """
+    做什么：
+    - 构造 `gen_toc_from_text` 对应的结果结构。
+
+    关键参数：
+    - `txt_info`：参数 `txt_info`，供当前函数内部逻辑使用。 类型提示为 `dict`。
+    - `chat_mdl`：聊天模型实例。
+    - `callback`：处理过程中的回调函数。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if callback:
         callback(msg="")
     try:
@@ -794,8 +1248,15 @@ async def gen_toc_from_text(txt_info: dict, chat_mdl, callback=None):
 
 def split_chunks(chunks, max_length: int):
     """
-    Pack chunks into batches according to max_length, returning [{"id": idx, "text": chunk_text}, ...].
-    Do not split a single chunk, even if it exceeds max_length.
+    做什么：
+    - 对输入数据执行 `split_chunks` 对应的整理或转换。
+
+    关键参数：
+    - `chunks`：文本块或知识块列表。
+    - `max_length`：允许保留的最大长度。 类型提示为 `int`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
     """
 
     result = []
@@ -814,6 +1275,18 @@ def split_chunks(chunks, max_length: int):
 
 
 async def run_toc_from_text(chunks, chat_mdl, callback=None):
+    """
+    做什么：
+    - 生成 `run_toc_from_text` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chunks`：文本块或知识块列表。
+    - `chat_mdl`：聊天模型实例。
+    - `callback`：处理过程中的回调函数。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     input_budget = int(chat_mdl.max_length * INPUT_UTILIZATION) - num_tokens_from_string(TOC_FROM_TEXT_USER + TOC_FROM_TEXT_SYSTEM)
 
     input_budget = 1024 if input_budget > 1024 else input_budget
@@ -907,6 +1380,19 @@ TOC_RELEVANCE_USER = load_prompt("toc_relevance_user")
 
 
 async def relevant_chunks_with_toc(query: str, toc: list[dict], chat_mdl, topn: int = 6):
+    """
+    做什么：
+    - 生成 `relevant_chunks_with_toc` 相关的提示词或中间文本。
+
+    关键参数：
+    - `query`：用户查询或检索问题。 类型提示为 `str`。
+    - `toc`：目录结构数据。 类型提示为 `list[dict]`。
+    - `chat_mdl`：聊天模型实例。
+    - `topn`：返回前 N 个结果。 类型提示为 `int`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     import numpy as np
 
     try:
@@ -938,6 +1424,18 @@ META_DATA = load_prompt("meta_data")
 
 
 async def gen_metadata(chat_mdl, schema: dict, content: str):
+    """
+    做什么：
+    - 构造 `gen_metadata` 对应的结果结构。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `schema`：结构化输出或元数据提取使用的 schema。 类型提示为 `dict`。
+    - `content`：当前要分析或转换的正文内容。 类型提示为 `str`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if not schema:
         return ""
     if "properties" not in schema:
@@ -960,6 +1458,18 @@ SUFFICIENCY_CHECK = load_prompt("sufficiency_check")
 
 
 async def sufficiency_check(chat_mdl, question: str, ret_content: str):
+    """
+    做什么：
+    - 生成 `sufficiency_check` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `question`：用户提出的问题文本。 类型提示为 `str`。
+    - `ret_content`：参数 `ret_content`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     try:
         return await gen_json(PROMPT_JINJA_ENV.from_string(SUFFICIENCY_CHECK).render(question=question, retrieved_docs=ret_content), "Output:\n", chat_mdl)
     except Exception as e:
@@ -971,11 +1481,17 @@ SUFFICIENCY_SELECT = load_prompt("sufficiency_select")
 
 
 async def sufficiency_select(chat_mdl, question: str, ret_content: str):
-    """Sufficiency judgement that also returns the IDs of the useful chunks.
+    """
+    做什么：
+    - 生成 `sufficiency_select` 相关的提示词或中间文本。
 
-    ``ret_content`` must label each chunk with an ``ID: n`` marker (as
-    :func:`kb_prompt` does). Returns a dict with ``is_sufficient``,
-    ``reasoning``, ``missing_information`` and ``useful_chunk_ids``.
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `question`：用户提出的问题文本。 类型提示为 `str`。
+    - `ret_content`：参数 `ret_content`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
     """
     try:
         return await gen_json(PROMPT_JINJA_ENV.from_string(SUFFICIENCY_SELECT).render(question=question, retrieved_docs=ret_content), "Output:\n", chat_mdl)
@@ -988,6 +1504,20 @@ MULTI_QUERIES_GEN = load_prompt("multi_queries_gen")
 
 
 async def multi_queries_gen(chat_mdl, question: str, query: str, missing_infos: list[str], ret_content: str):
+    """
+    做什么：
+    - 生成 `multi_queries_gen` 相关的提示词或中间文本。
+
+    关键参数：
+    - `chat_mdl`：聊天模型实例。
+    - `question`：用户提出的问题文本。 类型提示为 `str`。
+    - `query`：用户查询或检索问题。 类型提示为 `str`。
+    - `missing_infos`：参数 `missing_infos`，供当前函数内部逻辑使用。 类型提示为 `list[str]`。
+    - `ret_content`：参数 `ret_content`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     try:
         return await gen_json(
             PROMPT_JINJA_ENV.from_string(MULTI_QUERIES_GEN).render(original_question=question, original_query=query, missing_info="\n - ".join(missing_infos), retrieved_docs=ret_content),

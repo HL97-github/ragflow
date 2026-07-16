@@ -15,15 +15,32 @@
 #
 
 
+"""
+【这个文件是干什么的？】
+这个文件提供一个最小化的 MCP SSE 客户端示例，用来连接本地 RAGFlow MCP 服务、初始化会话、列出工具并调用检索工具。
+=====
+【在项目中的角色】
+它属于示例/调试入口，帮助开发者理解 SSE 传输下的 MCP 客户端调用流程，而不是项目内部被大量复用的核心库模块。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. MCP 会话需要先 `initialize()`；2. `sse_client()` 负责建立 SSE 双向流；3. 在 host 模式下通常要通过请求头携带 API Key 或 Bearer Token。
+=====
+【谁调用它？】
+通常由开发者手工运行，或被阅读这个目录的同学当作接入 RAGFlow MCP 服务的参考代码。
+"""
+
 from mcp.client.session import ClientSession
 from mcp.client.sse import sse_client
 
 
 async def main():
+    """
+    演示如何通过 SSE 方式连接 MCP 服务、列出工具并调用一次检索工具。
+    """
     try:
-        # To access RAGFlow server in `host` mode, you need to attach `api_key` for each request to indicate identification.
+        # 如果要以 `host` 模式访问 RAGFlow 服务，就需要在每个请求里附带 `api_key` 作为身份标识。
         # async with sse_client("http://localhost:9382/sse", headers={"api_key": "ragflow-IyMGI1ZDhjMTA2ZTExZjBiYTMyMGQ4Zm"}) as streams:
-        # Or follow the requirements of OAuth 2.1 Section 5 with Authorization header
+        # 或者按照 OAuth 2.1 第 5 节的要求，使用 Authorization 请求头。
         # async with sse_client("http://localhost:9382/sse", headers={"Authorization": "Bearer ragflow-IyMGI1ZDhjMTA2ZTExZjBiYTMyMGQ4Zm"}) as streams:
 
         async with sse_client("http://localhost:9382/sse") as streams:

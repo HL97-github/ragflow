@@ -1099,12 +1099,14 @@ def check_embedding(dataset_id: str, tenant_id: str, req: dict):
     from common.constants import LLMType
 
     def _guess_vec_field(src: dict):
+        """处理guessvecfield。"""
         for k in src or {}:
             if k.endswith("_vec"):
                 return k
         return None
 
     def _as_float_vec(v):
+        """处理asfloatvec。"""
         if v is None:
             return []
         if isinstance(v, str):
@@ -1114,10 +1116,12 @@ def check_embedding(dataset_id: str, tenant_id: str, req: dict):
         return []
 
     def _to_1d(x):
+        """转换为1d。"""
         a = np.asarray(x, dtype=np.float32)
         return a.reshape(-1)
 
     def _cos_sim(a, b, eps=1e-12):
+        """处理cossim。"""
         a = _to_1d(a)
         b = _to_1d(b)
         na = np.linalg.norm(a)
@@ -1133,6 +1137,7 @@ def check_embedding(dataset_id: str, tenant_id: str, req: dict):
         n: int = 5,
         base_fields=("docnm_kwd", "doc_id", "content_with_weight", "page_num_int", "position_int", "top_int"),
     ):
+        """处理samplerandom分块列表withvectors。"""
         index_nm = search.index_name(tenant_id)
         try:
             res0 = docStoreConn.search(
@@ -1203,6 +1208,7 @@ def check_embedding(dataset_id: str, tenant_id: str, req: dict):
         return out
 
     def _clean(s: str):
+        """处理clean。"""
         return re.sub(r"</?(table|td|caption|tr|th)( [^<>]{0,12})?>", " ", s or "").strip()
 
     if not dataset_id:
@@ -1502,10 +1508,12 @@ def _compiled_index_or_none(tenant_id: str, kb_id: str):
 
 
 def _wiki_index_or_none(tenant_id: str, kb_id: str):
+    """处理wikiindexornone。"""
     return _compiled_index_or_none(tenant_id, kb_id)
 
 
 def _skill_index_or_none(tenant_id: str, kb_id: str):
+    """处理skillindexornone。"""
     return _compiled_index_or_none(tenant_id, kb_id)
 
 
@@ -2291,6 +2299,7 @@ async def get_wiki_graph(
     relation_keys: set[tuple[str, str]] = set()
 
     def _add_entity(payload: dict) -> bool:
+        """新增entity。"""
         slug = payload.get("slug")
         if not isinstance(slug, str) or not slug or slug in entities:
             return False
@@ -2298,6 +2307,7 @@ async def get_wiki_graph(
         return True
 
     def _add_relation(payload: dict) -> None:
+        """新增relation。"""
         key = (payload["from"], payload["to"])
         if key in relation_keys:
             return

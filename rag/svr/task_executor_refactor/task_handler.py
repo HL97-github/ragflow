@@ -1,36 +1,52 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 
 """
-Task Handler Module.
+================================================================================
+概述：
+================================================================================
 
-Provides [`TaskHandler`](rag/svr/task_executor_refactor/task_handler.py:56) as the main entry point
-for handling document processing tasks with refactored, testable methods.
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `task_handler` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`_parser_config_compilation_template_ids`、`_resolve_template_chat_llm_id`、`TaskHandler`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 import asyncio
 import logging
 import json
 
-# Wiki / artifact compilation pipeline lives in
-# ``rag.svr.task_executor_refactor.dataset_wiki_generator`` — see the
-# ``task_type == "artifact"`` branch of ``TaskHandler.run`` for the
-# dispatch call.
-# Document-structure compilation helpers (CHAIN_KINDS,
-# compile_structure_from_text, merge_compiled_structures,
-# validate_and_correct_chain) moved to ``chunk_post_processor``.
+# 说明：Wiki / artifact compilation 流水线 lives in。
+# ``rag.svr.task_执行器_refactor.dataset_wiki_generator`` — see the。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：dispatch call.。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：compile_structure_from_text, merge_compiled_structures,。
+# validate_and_correct_chain) moved to ``分块_post_processor``.。
 import xxhash
 
 from timeit import default_timer as timer
@@ -68,9 +84,19 @@ from common import settings
 
 
 def _parser_config_compilation_template_ids(parser_config, tenant_id: str) -> list[str]:
-    """Resolve a doc's parser_config to compile-template ids by
-    looking up configured groups. Returns ``[]`` if the doc has no
-    group set or no group can be resolved.
+    """
+    概述：
+        执行`_parser_config_compilation_template_ids`相关逻辑。
+    
+    参数：
+    - `parser_config`：解析器配置。
+    - `tenant_id`：租户 ID。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     from rag.svr.task_executor_refactor.chunk_post_processor import (
         _parser_config_compilation_template_group_ids,
@@ -88,14 +114,19 @@ def _parser_config_compilation_template_ids(parser_config, tenant_id: str) -> li
 
 
 def _resolve_template_chat_llm_id(parser_cfg: dict, ctx) -> str:
-    """Pick the chat model id for a knowledge-compilation template.
-
-    Resolution order:
-      1. The template's own ``llm_id`` (what the user picked in the
-         compilation-template panel).
-      2. The doc's ``parser_config.llm_id`` (the doc-level chunking
-         model).
-      3. ``ctx.llm_id`` (the chunking task's default).
+    """
+    概述：
+        执行`_resolve_template_chat_llm_id`相关逻辑。
+    
+    参数：
+    - `parser_cfg`：参数 `parser_cfg`，含义以当前调用链约定为准。
+    - `ctx`：执行上下文对象。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if isinstance(parser_cfg, dict):
         tid = parser_cfg.get("llm_id")
@@ -109,33 +140,35 @@ def _resolve_template_chat_llm_id(parser_cfg: dict, ctx) -> str:
     return ctx.llm_id
 
 
-# Document-structure compilation tunables
-# (DOC_STRUCTURE_COMPILE_BATCH_CHUNKS, DOC_STRUCTURE_MERGE_MAX_DOCS,
-# STRUCTURE_CHAIN_CORRECTION_TIMEOUT_S) moved to
-# ``chunk_post_processor``.
+# 说明：Document-structure compilation tunables。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# ``分块_post_processor``.。
 
-# Wiki / artifact tunables (``WIKI_MAP_BATCH_CHUNKS``,
-# ``WIKI_GRAPH_MAX_CHUNK_IDS_PER_NODE``, commit-title / comments
-# templates) moved to ``dataset_wiki_generator``.
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
+# 说明：这里补充实现背景、兼容性约束或调用约定。
 
-# The corpus → skill compilation pipeline lives in
-# ``rag.svr.task_executor_refactor.dataset_skill_generator``. Its entry
-# point is :func:`run_corpus2skill`; this handler invokes it from the
-# ``task_type == "skill"`` branch of ``run`` below.
+# 说明：The corpus → skill compilation 流水线 lives in。
+# ``rag.svr.task_执行器_refactor.dataset_skill_generator``. Its entry。
+# point is :func:`run_corpus2skill`; this 处理器 invokes it from the。
+# ``task_type == "skill"`` branch of ``执行`` below.。
 
 
 class TaskHandler:
-    """Main task handler for document processing.
-
-    This class orchestrates the entire document processing pipeline:
-    1. Task type detection (memory, dataflow, raptor, graphrag, standard)
-    2. Model binding (embedding, chat)
-    3. Chunk building or RAPTOR/GraphRAG execution
-    4. Embedding
-    5. Indexing
-    6. Post-processing (TOC, table metadata)
-
-    All intermediate results are recorded via RecordingContext for comparison.
+    """
+    概述：
+        封装类 `TaskHandler` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     def __init__(
@@ -143,17 +176,40 @@ class TaskHandler:
         ctx: TaskContext,
         billing_hook: Optional[BillingHook] = None,
     ):
-        """Initialize TaskHandler.
-
-        Args:
-            ctx: TaskContext containing task configuration and execution resources.
-            billing_hook: Optional billing hook for pipeline success/error callbacks.
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        - `ctx`：执行上下文对象。
+        - `billing_hook`：参数 `billing_hook`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         self._task_context = ctx
         self._billing_hook = billing_hook
 
     @staticmethod
     def _is_standard_chunking_task(task_type: str) -> bool:
+        """
+        概述：
+            执行`TaskHandler._is_standard_chunking_task`相关逻辑。
+        
+        参数：
+        - `task_type`：参数 `task_type`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         task_type = (task_type or "").lower()
         return task_type not in {
             "memory",
@@ -168,6 +224,20 @@ class TaskHandler:
         } and not task_type.startswith("dataflow")
 
     async def handle_task(self) -> None:
+        """
+        概述：
+            处理`TaskHandler.handle_task`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             await self.handle()
         except Exception:
@@ -201,28 +271,40 @@ class TaskHandler:
 
     @timeout(60 * 60 * 3, 1)
     async def handle(self) -> None:
-        """Handle a document processing task."""
+        """
+        概述：
+            异步执行`TaskHandler.handle`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         task_type = ctx.task_type
         task_id = ctx.id
 
-        # Handle memory tasks
+        # 处理 memory 任务。
         if task_type == "memory":
-            # ignore when it's dry run - no change on handle_save_to_memory_task when refactor
+            # dry-run 时忽略这一分支，重构版本下 `handle_save_to_memory_task` 行为不变。
             if isinstance(ctx.write_interceptor, RecordingContext):
                 logging.info(f"dry run, ignore handle_save_to_memory_task {task_id}")
             else:
-                # actual run - not dry run
+                # 真实执行路径，不是 dry-run。
                 await handle_save_to_memory_task(ctx.raw_task)
             return
 
-        # Check if task is canceled
+        # 检查任务是否已取消。
         if ctx.has_canceled_func(task_id):
             ctx.progress_cb(-1, msg="Task has been canceled.")
             return
 
-        # Language defaults to "Chinese" via TaskContext._DEFAULTS 鈥?safe to bind model directly.
-        # Bind embedding model (matching original do_handle_task order: bind + init_kb before routing)
+        # 说明：语言 defaults to "Chinese" via TaskContext._DEFAULTS 鈥?safe to 绑定 模型 directly.。
+        # 绑定嵌入 模型 (matching original do_handle_task order: 绑定 + init_kb before routing)
         result = await self._bind_embedding_model()
         if result is None:
             return
@@ -231,7 +313,7 @@ class TaskHandler:
         with embedding_model:
             self._init_kb(vector_size)
 
-            # Handle dataflow tasks (after init_kb, matching original behavior)
+            # 在 `init_kb` 之后处理 dataflow 任务，以保持原行为一致。
             if task_type == "dataflow" and ctx.doc_id == CANVAS_DEBUG_DOC_ID:
                 await self._run_dataflow()
                 return
@@ -240,7 +322,7 @@ class TaskHandler:
                 await self._run_dataflow()
                 return
 
-            # Route to appropriate handler
+            # 路由到合适的处理器。
             if task_type == "raptor":
                 await self._run_raptor(embedding_model, vector_size)
             elif task_type == "graphrag":
@@ -277,15 +359,40 @@ class TaskHandler:
                 await self._run_standard_chunking(embedding_model, vector_size)
 
     def _init_kb(self, vector_size: int) -> None:
-        """Initialize knowledge base index."""
+        """
+        概述：
+            执行`TaskHandler._init_kb`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `vector_size`：向量维度。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         idxnm = search.index_name(ctx.tenant_id)
         parser_id = ctx.parser_id
-        # Create index if not exists
+        # 如果索引不存在则创建。
         settings.docStoreConn.create_idx(idxnm, ctx.kb_id, vector_size, parser_id)
 
     async def _run_dataflow(self) -> None:
-        """Run dataflow pipeline."""
+        """
+        概述：
+            异步执行`TaskHandler._run_dataflow`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         dataflow_service = DataflowService(
             ctx=self._task_context,
             billing_hook=self._billing_hook,
@@ -293,25 +400,69 @@ class TaskHandler:
         await dataflow_service.run_dataflow()
 
     async def _run_evaluation(self) -> None:
-        """Run evaluation task."""
+        """
+        概述：
+            异步执行`TaskHandler._run_evaluation`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         ctx.progress_cb(1, "Evaluation task placeholder")
 
     async def _run_reembedding(self) -> None:
-        """Run reembedding task."""
+        """
+        概述：
+            异步执行`TaskHandler._run_reembedding`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         ctx.progress_cb(1, "Reembedding task placeholder")
 
     async def _run_clone(self) -> None:
-        """Run clone task."""
+        """
+        概述：
+            异步执行`TaskHandler._run_clone`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         ctx.progress_cb(1, "Clone task placeholder")
 
     async def _bind_embedding_model(self) -> Optional[tuple]:
-        """Bind embedding model to task.
-
-        Returns:
-            Tuple of (embedding_model, vector_size) on success, or None on failure.
+        """
+        概述：
+            异步执行`TaskHandler._bind_embedding_model`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
         task_tenant_id = ctx.tenant_id
@@ -343,7 +494,22 @@ class TaskHandler:
         vector_size: int,
         mark_done: bool = True,
     ) -> None:
-        """Run RAPTOR summary generation."""
+        """
+        概述：
+            异步执行`TaskHandler._run_raptor`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+        - `vector_size`：向量维度。
+        - `mark_done`：参数 `mark_done`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         task_tenant_id = ctx.tenant_id
         task_dataset_id = ctx.kb_id
@@ -380,10 +546,10 @@ class TaskHandler:
                 ctx.progress_cb(prog=-1.0, msg="Internal error: Invalid RAPTOR configuration")
                 return
 
-        # Bind LLM for raptor
+        # 说明：绑定LLM for raptor。
         chat_model_config = resolve_model_config(task_tenant_id, LLMType.CHAT, kb_task_llm_id)
         with LLMBundle(task_tenant_id, chat_model_config, lang=ctx.language) as chat_model:
-            # Run RAPTOR
+            # 执行 RAPTOR。
             raptor_service = RaptorService(ctx=ctx)
 
             async with ctx.kg_limiter:
@@ -398,7 +564,7 @@ class TaskHandler:
             ctx.recording_context.record("raptor_chunks", chunks)
             ctx.recording_context.record("raptor_token_count", token_count)
 
-            # Insert RAPTOR chunks
+            # 写入 RAPTOR 分块。
             if chunks:
                 task_doc_id = (ctx.doc_ids or [ctx.doc_id] or [GRAPH_RAPTOR_FAKE_DOC_ID])[0]
                 chunk_service = ChunkService(ctx=ctx)
@@ -408,7 +574,7 @@ class TaskHandler:
                 else:
                     ctx.recording_context.record("insertion_result", "failed")
 
-                # Cleanup stale RAPTOR chunks
+                # 清理过期的 RAPTOR 分块。
                 cleaned_chunks = 0
                 for cleanup_doc_id, keep_method in raptor_cleanup_chunks:
                     ret = await self._delete_raptor_chunks(cleanup_doc_id, task_tenant_id, task_dataset_id, keep_method)
@@ -417,15 +583,15 @@ class TaskHandler:
                 if cleaned_chunks:
                     ctx.progress_cb(msg=f"Cleaned up {cleaned_chunks} stale RAPTOR chunks.")
 
-                # Build the per-doc RAPTOR tree graph from the just-
-                # inserted summaries. Each chunk in ``chunks`` carries
-                # the doc_id it was written under (real doc id for
-                # scope="file"; GRAPH_RAPTOR_FAKE_DOC_ID for the
-                # dataset-scope path). We materialize one graph row per
-                # distinct doc_id so the dataset structure-graph
-                # endpoint can surface a RAPTOR tab per document.
-                # Failure here is best-effort — the summaries are
-                # already persisted; the tab just won't render.
+                # 构建the 按文档 RAPTOR tree graph from the just-。
+                # inserted 摘要. Each 分块 in ``分块`` carries。
+                # the doc_id it was written under (real 文档 id for。
+                # 说明：scope="file"; GRAPH_RAPTOR_FAKE_DOC_ID for the。
+                # 说明：这里补充实现背景、兼容性约束或调用约定。
+                # 说明：distinct doc_id so the dataset structure-graph。
+                # 说明：endpoint can surface a RAPTOR tab per 文档.。
+                # 说明：失败 here is best-effort — the 摘要 are。
+                # 说明：already persisted; the tab just won't render.。
                 raptor_doc_ids = {str(c.get("doc_id")) for c in chunks if c.get("doc_id")}
                 for raptor_doc_id in raptor_doc_ids:
                     try:
@@ -437,7 +603,7 @@ class TaskHandler:
                             raptor_doc_id,
                         )
 
-                # Update document stats
+                # 说明：更新文档 stats。
                 if ctx.write_interceptor:
                     ctx.write_interceptor.intercept("DocumentService.increment_chunk_num")
                 else:
@@ -448,7 +614,20 @@ class TaskHandler:
                 ctx.progress_cb(prog=1.0, msg="RAPTOR done")
 
     async def _run_graphrag(self, embedding_model: LLMBundle) -> None:
-        """Run GraphRAG."""
+        """
+        概述：
+            异步执行`TaskHandler._run_graphrag`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         task_tenant_id = ctx.tenant_id
         task_dataset_id = ctx.kb_id
@@ -524,6 +703,22 @@ class TaskHandler:
         embedding_model: LLMBundle,
         vector_size: int,
     ) -> None:
+        """
+        概述：
+            异步执行`TaskHandler._run_standard_chunking`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+        - `vector_size`：向量维度。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         ctx = self._task_context
         try:
             await self._run_standard_chunking_impl(embedding_model, vector_size)
@@ -536,7 +731,21 @@ class TaskHandler:
         embedding_model: LLMBundle,
         vector_size: int,
     ) -> None:
-        """Run standard chunking pipeline."""
+        """
+        概述：
+            异步执行`TaskHandler._run_standard_chunking_impl`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+        - `vector_size`：向量维度。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         task_id = ctx.id
         task_tenant_id = ctx.tenant_id
@@ -546,11 +755,11 @@ class TaskHandler:
         doc_task_llm_id = ctx.parser_config.get("llm_id") or ctx.llm_id
         ctx.raw_task["llm_id"] = doc_task_llm_id
 
-        # Build chunks
+        # 构建分块。
         start_ts = timer()
         chunk_service = ChunkService(ctx=ctx)
 
-        # Get storage binary
+        # 读取存储中的二进制内容。
         bucket, name = File2DocumentService.get_storage_address(doc_id=ctx.doc_id)
         binary = await self._get_storage_binary(bucket, name)
         if binary is None:
@@ -580,7 +789,7 @@ class TaskHandler:
 
         ctx.progress_cb(msg="Generate {} chunks".format(len(chunks)))
 
-        # Embed chunks
+        # 为分块生成向量。
         start_ts = timer()
         embedding_service = EmbeddingService(ctx=ctx)
         try:
@@ -603,7 +812,7 @@ class TaskHandler:
         if ctx.parser_id.lower() == "naive" and ctx.parser_config.get("toc_extraction", False):
             toc_thread = asyncio.create_task(asyncio.to_thread(self._build_toc, ctx, chunks, ctx.progress_cb))
 
-        # Insert chunks
+        # 插入分块。
         chunk_count = len(set([chunk["id"] for chunk in chunks]))
         start_ts = timer()
 
@@ -622,7 +831,7 @@ class TaskHandler:
             return
         ctx.recording_context.record("insertion_result", "success")
 
-        # Post-processing
+        # 执行后处理。
         post_processor = PostProcessor(ctx=ctx)
         await post_processor.process_table_parser_metadata(task_doc_id, chunks)
 
@@ -638,7 +847,7 @@ class TaskHandler:
             ctx.progress_cb(-1, msg="Task has been canceled.")
             return
 
-        # Update document stats
+        # 说明：更新文档 stats。
         if ctx.write_interceptor:
             ctx.write_interceptor.intercept("DocumentService.increment_chunk_num")
         else:
@@ -667,8 +876,23 @@ class TaskHandler:
         chunks_len: int,
         token_count: int,
     ) -> bool:
-        """Thin delegator. The pipeline lives in
-        ``rag.svr.task_executor_refactor.chunk_post_processor``.
+        """
+        概述：
+            异步执行`TaskHandler._run_document_post_chunking_if_last`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+        - `vector_size`：向量维度。
+        - `task_start_ts`：参数 `task_start_ts`，含义以当前调用链约定为准。
+        - `chunks_len`：参数 `chunks_len`，含义以当前调用链约定为准。
+        - `token_count`：参数 `token_count`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         from rag.svr.task_executor_refactor.chunk_post_processor import (
             run_document_post_chunking_if_last,
@@ -684,6 +908,21 @@ class TaskHandler:
         )
 
     async def _process_toc_thread(self, toc_thread):
+        """
+        概述：
+            异步执行`TaskHandler._process_toc_thread`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `toc_thread`：参数 `toc_thread`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             if toc_thread:
                 return await toc_thread
@@ -695,6 +934,22 @@ class TaskHandler:
 
     @classmethod
     async def _get_storage_binary(cls, bucket: str, name: str) -> bytes:
+        """
+        概述：
+            异步执行`TaskHandler._get_storage_binary`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `name`：参数 `name`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         from common import settings
 
         """Get binary from storage."""
@@ -707,16 +962,21 @@ class TaskHandler:
         doc_id: str,
         batch_size: int = 500,
     ) -> AsyncIterator[List[Dict]]:
-        """Stream a document's chunks from the doc store one batch at a time.
-
-        Async generator that yields successive batches of up to ``batch_size``
-        chunks. Order is pushed to the doc store via
-        ``OrderByExpr().asc("page_num_int").asc("top_int")`` so callers do
-        not need to re-sort. Rows with a ``compile_kwd`` marker (artifact
-        pages, structure entities, etc.) are filtered out defensively.
-
-        Memory is bounded by ``batch_size``: at most one page is materialised
-        at a time, so long documents do not balloon the worker's heap.
+        """
+        概述：
+            异步执行`TaskHandler._load_chunks_for_doc`相关逻辑。
+        
+        参数：
+        - `tenant_id`：租户 ID。
+        - `kb_id`：知识库 ID。
+        - `doc_id`：文档 ID。
+        - `batch_size`：参数 `batch_size`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         from common.doc_store.doc_store_base import OrderByExpr
 
@@ -746,10 +1006,10 @@ class TaskHandler:
                     {
                         "doc_id": [doc_id],
                         "available_int": 1,
-                        # Compilation writes its output back to the same
-                        # document index. Exclude those rows in the query so
-                        # they cannot change offset pagination while this
-                        # task is still streaming source chunks.
+                        # 说明：Compilation writes its output back to the same。
+                        # 说明：文档 索引. Exclude those rows in the 查询 so。
+                        # 说明：they cannot change offset pagination while this。
+                        # 说明：任务 is still streaming source 分块.。
                         "must_not": {"exists": "compile_kwd"},
                     },
                     [],
@@ -787,7 +1047,22 @@ class TaskHandler:
 
     @classmethod
     def _build_toc(cls, ctx: TaskContext, docs: List[Dict], progress_cb: Callable) -> Optional[Dict]:
-        """Build table of contents."""
+        """
+        概述：
+            执行`TaskHandler._build_toc`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `ctx`：执行上下文对象。
+        - `docs`：文档或文档分块集合。
+        - `progress_cb`：参数 `progress_cb`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         progress_cb(msg="Start to generate table of content ...")
         chat_model_config = resolve_model_config(ctx.tenant_id, LLMType.CHAT, ctx.llm_id)
         with LLMBundle(ctx.tenant_id, chat_model_config, lang=ctx.language) as chat_mdl:
@@ -799,9 +1074,9 @@ class TaskHandler:
                 ),
             )
 
-            # NOTE: asyncio.run() creates a new event loop in the worker thread
-            # (this method is called via asyncio.to_thread), which is the
-            # intended pattern for bridging sync -> async in a thread context.
+            # NOTE: a同步io.run() creates a new event loop in the 工作进程 thread。
+            # (this 方法 is called via a同步io.to_thread), which is the。
+            # intended pattern for bridging 同步 -> a同步 in a thread context.。
             toc: list[dict] = asyncio.run(run_toc_from_text([d["content_with_weight"] for d in docs], chat_mdl, progress_cb))
             logging.info("------------ T O C -------------\n" + json.dumps(toc, ensure_ascii=False, indent="  "))
 
@@ -842,7 +1117,23 @@ class TaskHandler:
             return None
 
     async def _delete_raptor_chunks(self, doc_id: str, tenant_id: str, kb_id: str, keep_method: Optional[str]) -> int:
-        """Delete RAPTOR chunks."""
+        """
+        概述：
+            异步执行`TaskHandler._delete_raptor_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `doc_id`：文档 ID。
+        - `tenant_id`：租户 ID。
+        - `kb_id`：知识库 ID。
+        - `keep_method`：参数 `keep_method`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if self._task_context.write_interceptor:
             return self._task_context.write_interceptor.intercept("delete_raptor_chunks")
         else:

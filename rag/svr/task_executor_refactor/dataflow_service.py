@@ -1,23 +1,39 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 
 """
-Dataflow Service Module.
+================================================================================
+概述：
+================================================================================
 
-Provides [`DataflowService`](rag/svr/task_executor_refactor/dataflow_service.py:42) for dataflow
-pipeline execution.
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `dataflow_service` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`BillingHook`、`DataflowService`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 import abc
@@ -49,26 +65,66 @@ from rag.svr.task_executor_refactor.task_context import TaskContext
 
 
 class BillingHook(abc.ABC):
-    """Abstract base for billing hooks on pipeline success/error.
-
-    Implementations override the no-op methods to integrate with billing
-    systems (e.g., consume quota on success, release hold on error).
+    """
+    概述：
+        封装类 `BillingHook` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`ABC`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     async def on_pipeline_success(self) -> None:
-        """Called when the dataflow pipeline completes successfully."""
+        """
+        概述：
+            异步执行`BillingHook.on_pipeline_success`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
 
     async def on_pipeline_error(self) -> None:
-        """Called when the dataflow pipeline encounters an error."""
+        """
+        概述：
+            异步执行`BillingHook.on_pipeline_error`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
 
 
 class DataflowService:
-    """Service for dataflow pipeline execution.
-
-    This service handles:
-    - Dataflow DSL loading and execution
-    - Chunk embedding for dataflow output
-    - Chunk metadata processing and indexing
+    """
+    概述：
+        封装类 `DataflowService` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     def __init__(
@@ -78,13 +134,22 @@ class DataflowService:
         embedding_batch_size: int = None,
         doc_bulk_size: int = None,
     ):
-        """Initialize DataflowService.
-
-        Args:
-            ctx: TaskContext containing task configuration and execution resources.
-            billing_hook: Optional billing hook for pipeline success/error callbacks.
-            embedding_batch_size: Batch size for embedding operations.
-            doc_bulk_size: Batch size for document store inserts.
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        - `ctx`：执行上下文对象。
+        - `billing_hook`：参数 `billing_hook`，含义以当前调用链约定为准。
+        - `embedding_batch_size`：参数 `embedding_batch_size`，含义以当前调用链约定为准。
+        - `doc_bulk_size`：参数 `doc_bulk_size`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         self._task_context = ctx
         self._billing_hook = billing_hook
@@ -92,7 +157,19 @@ class DataflowService:
         self._doc_bulk_size = doc_bulk_size or self._get_default_bulk_size()
 
     async def run_dataflow(self) -> None:
-        """Run a dataflow pipeline."""
+        """
+        概述：
+            执行`DataflowService.run_dataflow`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         pipeline = None
         try:
@@ -102,13 +179,13 @@ class DataflowService:
             task_id = ctx.id
             task_dataset_id = ctx.kb_id
 
-            # Load DSL
+            # 说明：加载DSL。
             dsl, corrected_id = await self._load_dsl(dataflow_id)
             if dsl is None:
                 return
             dataflow_id = corrected_id
 
-            # Run pipeline
+            # 执行流水线。
             pipeline = Pipeline(
                 dsl,
                 tenant_id=ctx.tenant_id,
@@ -141,7 +218,7 @@ class DataflowService:
                 self._record_pipeline_log(doc_id, dataflow_id, pipeline)
                 return
 
-            # Embed chunks if needed
+            # 说明：为分块生成向量。 if needed。
             keys = [k for o in chunks for k in list(o.keys())]
             if not any([re.match(r"q_[0-9]+_vec", k) for k in keys]):
                 chunks, embedding_token_consumption = await self._embed_chunks(chunks, embedding_token_consumption)
@@ -149,14 +226,14 @@ class DataflowService:
                     self._record_pipeline_log(doc_id, dataflow_id, pipeline)
                     return
 
-            # Process chunks
+            # 说明：Process 分块。
             metadata = self._process_chunks(chunks)
 
-            # Update document metadata
+            # 更新文档 元数据。
             if metadata:
                 self._update_document_metadata(doc_id, metadata)
 
-            # Insert chunks
+            # 插入分块。
             start_ts = timer()
             self._progress(prog=0.82, msg="[DOC Engine]:\nStart to index...")
             e = await self._insert_chunks(task_id, ctx.tenant_id, ctx.kb_id, chunks)
@@ -168,7 +245,7 @@ class DataflowService:
             task_time_cost = timer() - task_start_ts
             self._progress(prog=1.0, msg="Indexing done ({:.2f}s). Task done ({:.2f}s)".format(time_cost, task_time_cost))
 
-            # Update document stats
+            # 说明：更新文档 stats。
             if ctx.write_interceptor:
                 ctx.write_interceptor.intercept("DocumentService.increment_chunk_num")
             else:
@@ -178,7 +255,7 @@ class DataflowService:
             ctx.recording_context.record("dataflow_chunks", chunks)
             self._record_pipeline_log(doc_id, dataflow_id, pipeline)
 
-            # Billing hook: pipeline succeeded
+            # 说明：Billing hook: 流水线 succeeded。
             if self._billing_hook:
                 await self._billing_hook.on_pipeline_success()
         except Exception:
@@ -187,12 +264,19 @@ class DataflowService:
             raise
 
     async def _load_dsl(self, dataflow_id: str) -> tuple:
-        """Load dataflow DSL from service.
-
-        Returns:
-            Tuple of (dsl, corrected_dataflow_id).
-            When task_type is not 'dataflow', the dataflow_id is corrected
-            from the pipeline log's pipeline_id.
+        """
+        概述：
+            异步执行`DataflowService._load_dsl`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `dataflow_id`：`dataflow_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
         if ctx.task_type == "dataflow":
@@ -206,7 +290,19 @@ class DataflowService:
 
     @staticmethod
     def _get_output_type(chunks: Dict) -> str:
-        """Determine output type from chunks dict."""
+        """
+        概述：
+            执行`DataflowService._get_output_type`相关逻辑。
+        
+        参数：
+        - `chunks`：分块列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if "chunks" in chunks:
             return "chunks"
         elif "json" in chunks:
@@ -221,7 +317,20 @@ class DataflowService:
 
     @classmethod
     def _normalize_chunks(cls, chunks: Dict) -> List[Dict]:
-        """Normalize chunks from various output formats."""
+        """
+        概述：
+            执行`DataflowService._normalize_chunks`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `chunks`：分块列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if "chunks" in chunks:
             return copy.deepcopy(chunks["chunks"])
         elif "json" in chunks:
@@ -236,7 +345,21 @@ class DataflowService:
 
     @timeout(60)
     async def _embed_chunks(self, chunks: List[Dict], token_consumption: int) -> Tuple[Optional[List[Dict]], int]:
-        """Embed chunks using the embedding model."""
+        """
+        概述：
+            异步执行`DataflowService._embed_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunks`：分块列表。
+        - `token_consumption`：参数 `token_consumption`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         try:
             self._progress(prog=0.82, msg="\n-------------------------------------\nStart to embedding...")
@@ -252,12 +375,12 @@ class DataflowService:
             from api.db.services.llm_service import LLMBundle
 
             with LLMBundle(ctx.tenant_id, embd_model_config) as embedding_model:
-                # Prepare texts for embedding using EmbeddingUtils
+                # 说明：准备texts for 嵌入 using EmbeddingUtils。
                 texts = EmbeddingUtils.prepare_texts_for_dataflow_embedding(chunks)
                 delta = 0.20 / (len(texts) // self._embedding_batch_size + 1)
                 prog = 0.8
 
-                # Batch encode using EmbeddingUtils
+                # 说明：批次 encode using EmbeddingUtils。
                 vects_batches = []
                 for i in range(0, len(texts), self._embedding_batch_size):
                     batch = texts[i : i + self._embedding_batch_size]
@@ -269,12 +392,12 @@ class DataflowService:
                     if i % (len(texts) // self._embedding_batch_size / 100 + 1) == 1:
                         self._progress(prog=prog, msg=f"{i + 1} / {len(texts) // self._embedding_batch_size}")
 
-                # Stack vectors using EmbeddingUtils
+                # 说明：Stack 向量s using EmbeddingUtils。
                 vects = EmbeddingUtils.stack_vectors(vects_batches)
                 if len(vects) != len(chunks):
                     raise ValueError(f"Vector count mismatch: {len(vects)} vs {len(chunks)}")
 
-                # Attach vectors using EmbeddingUtils
+                # 说明：Attach 向量s using EmbeddingUtils。
                 EmbeddingUtils.attach_vectors(chunks, vects)
 
                 return chunks, token_consumption
@@ -285,12 +408,39 @@ class DataflowService:
 
     @classmethod
     async def _encode_batch(cls, txts: List[str], embedding_model) -> Tuple[np.ndarray, int]:
-        """Batch encode texts using the embedding model with truncation."""
+        """
+        概述：
+            异步执行`DataflowService._encode_batch`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `txts`：参数 `txts`，含义以当前调用链约定为准。
+        - `embedding_model`：参数 `embedding_model`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         truncated = EmbeddingUtils.truncate_texts(txts, embedding_model.max_length)
         return embedding_model.encode(truncated)
 
     def _process_chunks(self, chunks: List[Dict]) -> Dict:
-        """Process chunks for metadata and indexing."""
+        """
+        概述：
+            执行`DataflowService._process_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunks`：分块列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         ctx = self._task_context
         metadata = {}
         for ck in chunks:
@@ -336,7 +486,21 @@ class DataflowService:
         return metadata
 
     def _update_document_metadata(self, doc_id: str, metadata: Dict) -> None:
-        """Update document metadata."""
+        """
+        概述：
+            执行`DataflowService._update_document_metadata`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `doc_id`：文档 ID。
+        - `metadata`：参数 `metadata`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         existing_meta = DocMetadataService.get_document_metadata(doc_id)
         existing_meta = existing_meta if isinstance(existing_meta, dict) else {}
         metadata = update_metadata_to(metadata, existing_meta)
@@ -347,14 +511,45 @@ class DataflowService:
             DocMetadataService.update_document_metadata(doc_id, metadata)
 
     async def _insert_chunks(self, task_id: str, tenant_id: str, kb_id: str, chunks: List[Dict]) -> bool:
-        """Insert chunks into document store."""
+        """
+        概述：
+            异步执行`DataflowService._insert_chunks`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_id`：任务 ID。
+        - `tenant_id`：租户 ID。
+        - `kb_id`：知识库 ID。
+        - `chunks`：分块列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         from rag.svr.task_executor_refactor.chunk_service import ChunkService
 
         chunk_service = ChunkService(self._task_context)
         return await chunk_service.insert_chunks(task_id, tenant_id, kb_id, chunks)
 
     def _record_pipeline_log(self, doc_id: str, dataflow_id: str, pipeline) -> None:
-        """Record pipeline operation log."""
+        """
+        概述：
+            执行`DataflowService._record_pipeline_log`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `doc_id`：文档 ID。
+        - `dataflow_id`：`dataflow_id` 对应的标识符。
+        - `pipeline`：参数 `pipeline`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if self._task_context.write_interceptor:
             self._task_context.write_interceptor.intercept("PipelineOperationLogService.create")
         else:
@@ -362,22 +557,73 @@ class DataflowService:
 
     @classmethod
     def _get_kb_by_id(cls, kb_id: str):
-        """Get knowledge base by ID."""
+        """
+        概述：
+            执行`DataflowService._get_kb_by_id`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `kb_id`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         from api.db.services.knowledgebase_service import KnowledgebaseService
 
         return KnowledgebaseService.get_by_id(kb_id)
 
     def _progress(self, prog=None, msg=None):
-        """Progress callback helper."""
+        """
+        概述：
+            执行`DataflowService._progress`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `prog`：参数 `prog`，含义以当前调用链约定为准。
+        - `msg`：参数 `msg`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if prog is not None or msg is not None:
             self._task_context.progress_cb(prog=prog, msg=msg)
 
     @classmethod
     def _get_default_embedding_batch_size(cls) -> int:
-        """Get default embedding batch size."""
+        """
+        概述：
+            执行`DataflowService._get_default_embedding_batch_size`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         return settings.EMBEDDING_BATCH_SIZE
 
     @classmethod
     def _get_default_bulk_size(cls) -> int:
-        """Get default bulk size."""
+        """
+        概述：
+            执行`DataflowService._get_default_bulk_size`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         return settings.DOC_BULK_SIZE

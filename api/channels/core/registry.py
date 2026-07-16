@@ -38,10 +38,14 @@ _BUILDERS: Dict[str, ChannelBuilder] = {}
 
 
 def register_channel(name: str, builder: ChannelBuilder) -> None:
+
+    """注册渠道。"""
     _BUILDERS[name] = builder
 
 
 def registered_channel_ids() -> List[str]:
+
+    """处理registered渠道ids。"""
     return sorted(_BUILDERS)
 
 

@@ -14,20 +14,26 @@
 #  limitations under the License.
 #
 
-"""Agentic-RAG capability layer.
+"""
+================================================================================
+功能概述：负责高级 RAG 相关能力，实现代理式检索、结构化查询或思考日志中的…
+================================================================================
 
-``RAGTools`` bundles every retrieval primitive the agentic-search graph
-(:mod:`rag.advanced_rag.agentic_rag_graph`) needs — question formalisation,
-document scoping, keyword analysis, KB / web / structured retrieval, a
-sufficiency judge and follow-up-question generation — plus the two things
-the *outer* LLM is ever allowed to call as tools: ``rag`` (run the whole
-agentic-search graph) and ``summarize_document`` (dump one document for an
-explicit summary request).
+【这个文件是干什么的？】
+  功能概述：负责高级 RAG 相关能力，实现代理式检索、结构化查询或思考日志中的一个环节。
+  核心流程：主要流程围绕问题拆解、检索编排、结果整合与中间状态记录展开。
+  关键对象：关键对象通常包括 `agentic_rag` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
 
-The individual search steps are deliberately NOT ``@tool``-decorated: the
-graph orchestrates them itself, so ``chat_mdl`` stays a plain reasoning
-model (no tool schema is bound onto it) and its ``async_chat*`` calls take
-the fast non-tool-calling path.
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 from copy import deepcopy
@@ -59,16 +65,17 @@ from api.db.db_models import Document, Knowledgebase
 from rag.utils.tavily_conn import Tavily
 
 
-# Tokens held back from the model's context when fitting retrieved evidence
-# into the sufficiency / follow-up prompts. The evidence sits in the MIDDLE of
-# those templates (question first, JSON output rules last), so if the combined
-# prompt overflows the downstream trimmer eats the output rules, not the
-# evidence. Reserving headroom for the template skeleton + question + output
-# lets us trim the evidence up front instead.
+# 说明：Tokens held back from the model's context when fitting retrieved evidence
+# 说明：into the sufficiency / follow-up prompts. The evidence sits in the MIDDLE of
+# 说明：those templates (question first, JSON output rules last), so if the combined
+# 说明：prompt overflows the downstream trimmer eats the output rules, not the
+# 说明：evidence. Reserving headroom for the template skeleton + question + output
+# 说明：lets us trim the evidence up front instead.
 _EVIDENCE_PROMPT_RESERVE_TOKENS = 1024
 
 
 class RAGTools:
+    """封装 ragtools 相关能力，作为当前模块的核心对象之一。"""
     def __init__(
         self,
         tenant_ids: list[str],
@@ -82,6 +89,7 @@ class RAGTools:
         do_refer: bool | None = True,
         thinking_mode: str = "medium",
     ):
+        """初始化 `RAGTools` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self.tenant_ids = tenant_ids
         self.chat_mdl = deepcopy(chat_mdl)
         self.embed_mdl = embed_mdl
@@ -92,6 +100,7 @@ class RAGTools:
         self.kb_ids = []
 
         def _exclude_sql_kb(kb):
+            """处理 `_exclude_sql_kb` 的内部逻辑，围绕 exclude、sql、知识库 完成当前步骤需要的转换或编排。"""
             if kb.parser_config and "field_map" in kb.parser_config:
                 self.field_map.update(kb.parser_config["field_map"])
                 self.sql_kbs.append(kb)
@@ -111,49 +120,48 @@ class RAGTools:
         self.user_defined_prompts = user_defined_prompts or {}
         self.kbinfos = {"chunks": [], "doc_aggs": []}
         self.do_refer = do_refer
-        # Citation pool shared with the final-answer node: the graph publishes
-        # the chunks it actually used here (in the SAME order the answer's
-        # ``[ID:n]`` markers index), so the caller can resolve references.
+        # 说明：Citation pool shared with the final-answer node: the graph publishes
+        # 说明：the chunks it actually used here (in the SAME order the answer's
+        # 说明：``[ID:n]`` markers index), so the caller can resolve references.
         self.kbinfos: dict[str, list] = {"chunks": [], "doc_aggs": []}
 
-        # The two tools the outer LLM may bind. They are NOT auto-bound here —
-        # the agentic-search flow drives the graph directly — but callers that
-        # want a tool surface can do ``chat_mdl.bind_tools(tools=rag_tools.tools)``.
+        # 说明：The two tools the outer LLM may bind. They are NOT auto-bound here —
+        # 说明：the agentic-search flow drives the graph directly — but callers that
+        # 说明：want a tool surface can do ``chat_mdl.bind_tools(tools=rag_tools.tools)``.
         self.tools = [self.rag, self.summarize_document]
 
     # ------------------------------------------------------------------ #
-    # Capability flags / cheap introspection
+    # 说明：Capability flags / cheap introspection
     # ------------------------------------------------------------------ #
     def has_unstructured(self) -> bool:
+        """判断 unstructured 是否满足当前流程约束，并返回对应结论。"""
         return bool(self.kb_ids)
 
     def has_structured(self) -> bool:
+        """判断 structured 是否满足当前流程约束，并返回对应结论。"""
         return bool(self.sql_kbs and self.field_map)
 
     def has_web(self) -> bool:
+        """判断 web 是否满足当前流程约束，并返回对应结论。"""
         return self.tav is not None
 
     def has_llm(self) -> bool:
+        """判断 模型 是否满足当前流程约束，并返回对应结论。"""
         return self.chat_mdl is not None
 
     async def _fit_messages(self, system: str, user: str) -> list:
-        """Fit system+user messages into the model's context window."""
+        """处理 `_fit_messages` 的内部逻辑，围绕 fit、messages 完成当前步骤需要的转换或编排。"""
         from rag.prompts.generator import form_message, message_fit_in
 
         _, msg = message_fit_in(form_message(system, user), self.chat_mdl.max_length)
         return msg
 
     def get_citation_guidelines(self) -> str:
-        """Return the citation guidelines the final answer must follow."""
+        """获取citation、guidelines相关信息，供当前流程继续使用。"""
         return citation_prompt(self.user_defined_prompts)
 
     def sys_prompt(self) -> str:
-        """Thin router prompt for callers that bind ``self.tools``.
-
-        The heavy workflow now lives inside the ``rag`` graph, so the outer
-        model only has to decide between answering-with-retrieval (``rag``)
-        and an explicit single-document summary (``summarize_document``).
-        """
+        """处理 `sys_prompt` 的内部逻辑，围绕 sys、提示词 完成当前步骤需要的转换或编排。"""
         summarize_line = (
             "- Call `summarize_document` ONLY when the user explicitly asks to summarise a specific document ('summarise the security audit', 'tldr the onboarding guide'). It needs a document ID.\n"
             if self.has_unstructured()
@@ -172,19 +180,10 @@ class RAGTools:
         )
 
     # ------------------------------------------------------------------ #
-    # Graph node helpers (plain async methods — never exposed as tools)
+    # 说明：Graph node helpers (plain async methods — never exposed as tools)
     # ------------------------------------------------------------------ #
     async def formalize(self, messages: List[Any]) -> tuple[str, str]:
-        """Rewrite the latest user message into a standalone question AND derive
-        its search keywords (each with close synonyms), in one LLM call.
-
-        ``messages`` may be a list of role dicts (``{"role", "content"}``) or
-        pre-formatted ``"Speaker: text"`` strings.
-
-        Returns ``(question, keywords)`` where ``keywords`` is a comma-separated
-        string of the question's key terms plus 1-2 close synonyms / alternative
-        phrasings for each, in the same language as the question.
-        """
+        """处理 `formalize` 的内部逻辑，围绕 formalize 完成当前步骤需要的转换或编排。"""
         if not messages:
             return "", ""
 
@@ -238,7 +237,7 @@ class RAGTools:
 
         question = str(data.get("question") or "").strip().strip('"').strip("'")
         if not question:
-            # Fall back to the raw last user message rather than an empty question.
+            # 说明：Fall back to the raw last user message rather than an empty question.
             question = (last_user or "").strip()
 
         keywords = data.get("keywords") or ""
@@ -248,13 +247,7 @@ class RAGTools:
         return question, keywords
 
     async def pick_documents(self, question: str) -> List[str] | None:
-        """Narrow the search to a document subset for ``question``.
-
-        Uses document metadata when the bound KBs carry any (mirrors the old
-        ``filter_docs_by_metadata``); otherwise asks an LLM to pick relevant
-        titles (mirrors the old ``select_documents``). Returns ``None`` when
-        no useful scope can be derived, meaning "search everything".
-        """
+        """处理 `pick_documents` 的内部逻辑，围绕 pick、documents 完成当前步骤需要的转换或编排。"""
         return None
         if not self.kb_ids:
             return None
@@ -268,6 +261,7 @@ class RAGTools:
         return ids or None
 
     async def _filter_by_metadata(self, question: str, metas: dict) -> List[str]:
+        """处理 `_filter_by_metadata` 的内部逻辑，围绕 过滤、by、metadata 完成当前步骤需要的转换或编排。"""
         filters = await gen_meta_filter(self.chat_mdl, metas, question)
         logging.debug(f"Metadata filter(auto) generated: {filters}")
         conditions = filters.get("conditions") or []
@@ -287,6 +281,7 @@ class RAGTools:
         return doc_ids or []
 
     async def _select_by_titles(self, question: str, max_docs: int = 512) -> List[str]:
+        """选择by、titles相关信息，供当前流程继续使用。"""
         docs = await thread_pool_exec(self._collect_doc_titles, max_docs)
         if not docs:
             return []
@@ -318,11 +313,7 @@ class RAGTools:
         return [doc_id for doc_id in ids if isinstance(doc_id, str) and doc_id in known]
 
     async def extract_keywords(self, question: str) -> str:
-        """Produce a compact keyword string (terms + a few close synonyms).
-
-        Replaces the keywords the outer LLM used to hand to the retrieval
-        tool. Falls back to the question itself when extraction fails.
-        """
+        """抽取keywords相关内容，服务当前模块的内部流程。"""
         if not question:
             return ""
         system = (
@@ -353,12 +344,7 @@ class RAGTools:
         similarity_threshold: float = 0.2,
         using_embedding: bool = False,
     ) -> dict[str, list]:
-        """Retrieve chunks from the unstructured KBs for one question.
-
-        Returns a raw ``{"chunks": [...], "doc_aggs": [...]}`` dict — no
-        citation stamping, no accumulation onto ``self.kbinfos`` (the graph
-        owns merging so parallel per-question retrieval stays race-free).
-        """
+        """处理 `retrieve` 的内部逻辑，围绕 retrieve 完成当前步骤需要的转换或编排。"""
         if not self.kb_ids:
             return {"chunks": [], "doc_aggs": []}
         if isinstance(keywords, list):
@@ -404,7 +390,7 @@ class RAGTools:
         return {"chunks": kbinfos.get("chunks", []), "doc_aggs": kbinfos.get("doc_aggs", [])}
 
     async def web_retrieve(self, query: str) -> dict[str, list]:
-        """Retrieve chunks from the public web (Tavily). Raw kbinfos shape."""
+        """处理 `web_retrieve` 的内部逻辑，围绕 web、retrieve 完成当前步骤需要的转换或编排。"""
         if self.tav is None:
             return {"chunks": [], "doc_aggs": []}
         try:
@@ -415,16 +401,11 @@ class RAGTools:
         return {"chunks": tav_res.get("chunks", []), "doc_aggs": tav_res.get("doc_aggs", [])}
 
     async def structured_retrieve(self, question: str) -> dict[str, Any]:
-        """Query the structured (tabular) KBs by translating to SQL.
-
-        Returns ``{"answer": str, "chunks": [...], "doc_aggs": [...]}``. The
-        answer is the natural-language SQL result the final node can weave in;
-        the chunks/doc_aggs feed the shared citation pool.
-        """
+        """处理 `structured_retrieve` 的内部逻辑，围绕 structured、retrieve 完成当前步骤需要的转换或编排。"""
         if not self.has_structured():
             return {"answer": "", "chunks": [], "doc_aggs": []}
 
-        # Lazy import — dialog_service constructs RAGTools.
+        # 说明：Lazy import — dialog_service constructs RAGTools.
         from api.db.services.dialog_service import use_sql
 
         sql_kb_ids = [kb.id for kb in self.sql_kbs]
@@ -444,13 +425,7 @@ class RAGTools:
         }
 
     def _fit_evidence(self, question: str, evidence_md: str) -> str:
-        """Trim ``evidence_md`` so ``question`` + evidence + the prompt template
-        stay inside the model's context window.
-
-        ``message_fit_in`` keeps the small side (the question) whole and trims
-        the large side (the evidence); we shrink the budget by a reserve so the
-        template skeleton and JSON output rules still fit afterwards.
-        """
+        """处理 `_fit_evidence` 的内部逻辑，围绕 fit、证据 完成当前步骤需要的转换或编排。"""
         if not evidence_md:
             return evidence_md
         budget = max(256, self.chat_mdl.max_length - _EVIDENCE_PROMPT_RESERVE_TOKENS)
@@ -458,13 +433,7 @@ class RAGTools:
         return msg[-1]["content"]
 
     async def judge_sufficiency(self, question: str, evidence_md: str) -> dict:
-        """Judge whether ``evidence_md`` answers ``question`` and pick useful chunks.
-
-        ``evidence_md`` must carry ``ID: n`` markers per chunk (as produced by
-        ``kb_prompt``). Returns the verdict dict:
-        ``{"is_sufficient": bool, "reasoning": str, "missing_information": [...],
-        "useful_chunk_ids": [int, ...]}``.
-        """
+        """处理 `judge_sufficiency` 的内部逻辑，围绕 judge、充分性 完成当前步骤需要的转换或编排。"""
         evidence_md = self._fit_evidence(question, evidence_md)
         try:
             return await sufficiency_select(self.chat_mdl, question, evidence_md) or {}
@@ -473,7 +442,7 @@ class RAGTools:
             return {}
 
     async def gen_followups(self, question: str, query: str, missing: List[str], evidence_md: str) -> List[dict]:
-        """Generate complementary follow-up (question, query) pairs for gaps."""
+        """处理 `gen_followups` 的内部逻辑，围绕 gen、followups 完成当前步骤需要的转换或编排。"""
         evidence_md = self._fit_evidence(question, evidence_md)
         try:
             res = await multi_queries_gen(self.chat_mdl, question, query or question, missing or [], evidence_md) or {}
@@ -484,7 +453,7 @@ class RAGTools:
         return [q for q in qs if isinstance(q, dict) and (q.get("question") or "").strip()]
 
     async def fetch_full_document(self, doc_id: str) -> dict[str, list]:
-        """Fetch a whole document's chunks in reading order (raw kbinfos)."""
+        """处理 `fetch_full_document` 的内部逻辑，围绕 fetch、full、document 完成当前步骤需要的转换或编排。"""
         if not self.kb_ids:
             return {"chunks": [], "doc_aggs": []}
         resolved = await thread_pool_exec(self._resolve_doc_tenant, doc_id)
@@ -524,21 +493,11 @@ class RAGTools:
         }
 
     # ------------------------------------------------------------------ #
-    # Bound tools
+    # 说明：Bound tools
     # ------------------------------------------------------------------ #
     @tool(timeout=600)
     async def rag(self, question: str) -> str:
-        """Answer a question with evidence from the knowledge bases and the web.
-
-        Runs the full agentic-search pipeline: it formalises the question,
-        narrows the document scope, analyses keywords, retrieves evidence,
-        checks whether the evidence is sufficient (looping with follow-up
-        searches when it is not), and finally composes a cited answer.
-
-        :param question: a self-contained natural-language question.
-
-        :returns: the composed answer with inline citation markers.
-        """
+        """处理 `rag` 的内部逻辑，围绕 RAG 完成当前步骤需要的转换或编排。"""
         from rag.advanced_rag.agentic_rag_graph import run_agentic_rag
 
         messages = [{"role": "user", "content": question}] if question else []
@@ -552,17 +511,7 @@ class RAGTools:
 
     @tool
     async def summarize_document(self, doc_id: str) -> list[str]:
-        """Return a single document's content, position-ordered, ready to summarise.
-
-        Call ONLY for an explicit summary request about a specific document.
-        For general Q&A use the `rag` tool instead.
-
-        :param doc_id: a 32-character lowercase hex document ID that some
-            other tool returned in this turn. Never invent one.
-
-        :returns: formatted chunk blocks (document order) fitting the model's
-            context budget, prefixed with the citation rules to apply.
-        """
+        """处理 `summarize_document` 的内部逻辑，围绕 summarize、document 完成当前步骤需要的转换或编排。"""
         kbinfos = await self.fetch_full_document(doc_id)
         if not kbinfos["chunks"]:
             return []
@@ -576,9 +525,10 @@ class RAGTools:
         return [header] + (blocks[start_idx:] if start_idx else blocks)
 
     # ------------------------------------------------------------------ #
-    # Low-level DB helpers (sync — wrap in thread_pool_exec at call sites)
+    # 说明：Low-level DB helpers (sync — wrap in thread_pool_exec at call sites)
     # ------------------------------------------------------------------ #
     async def _get_cached_metas(self) -> dict:
+        """获取cached、metas相关信息，供当前流程继续使用。"""
         cached = getattr(self, "_metas_cache", None)
         if cached is not None:
             return cached
@@ -589,6 +539,7 @@ class RAGTools:
         return self._metas_cache or {}
 
     def _collect_doc_titles(self, max_docs: int = 512) -> list[tuple[str, str]] | None:
+        """收集文档、titles相关内容，服务当前模块的内部流程。"""
         result: list[tuple[str, str]] = []
         for kb_id in self.kb_ids:
             for doc in DocumentService.query(kb_id=kb_id):
@@ -598,12 +549,14 @@ class RAGTools:
         return result
 
     def _filter_known_doc_ids(self, candidate_ids: list[str]) -> set[str]:
+        """处理 `_filter_known_doc_ids` 的内部逻辑，围绕 过滤、known、文档、标识 完成当前步骤需要的转换或编排。"""
         if not candidate_ids or not self.kb_ids:
             return set()
         rows = Document.select(Document.id).where((Document.id.in_(list(candidate_ids))) & (Document.kb_id.in_(self.kb_ids)))
         return {row.id for row in rows}
 
     def _resolve_doc_tenant(self, doc_id: str) -> tuple[str, str] | None:
+        """解析文档、tenant相关内容，服务当前模块的内部流程。"""
         rows = list(Document.select(Document.kb_id).where((Document.id == doc_id) & (Document.kb_id.in_(self.kb_ids))))
         if not rows:
             return None

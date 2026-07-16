@@ -13,6 +13,22 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+【这个文件是干什么的？】
+这个文件负责管理代码执行容器池，包括容器创建、回收、健康检查、重新创建，以及按语言分配可用容器。
+
+【在项目中的角色】
+它是 executor_manager 的核心基础设施模块，直接承载“代码在哪个隔离环境里运行”这一关键职责，同时承担并发控制和容器复用，避免每次请求都重新冷启动容器。
+
+【几个初学者需要知道的概念】
+1. 容器池：提前创建好一批容器，执行时从池里拿，用完再放回去。
+2. 信号量：限制并发执行数量，避免超过容器池容量。
+3. gVisor / `runsc`：更偏安全的容器运行时，用于加强沙箱隔离。
+4. 健康检查与重建：容器崩溃后不能继续复用，需要重新创建再放回池子。
+
+【谁调用它？】
+`core.config` 会在服务启动/关闭时调用这里初始化和销毁容器；`services.execution` 会在真正执行代码前后调用这里分配和释放容器；`api.handlers` 会直接使用这里导出的执行信号量。
+"""
 import asyncio
 import contextlib
 import os
@@ -30,6 +46,7 @@ _CONTAINER_EXECUTION_SEMAPHORES: dict[SupportLanguage, asyncio.Semaphore] = {}
 
 
 async def init_containers(size: int) -> tuple[int, int]:
+    """处理 `init_containers` 相关逻辑。"""
     global _CONTAINER_QUEUES
     _CONTAINER_QUEUES = {SupportLanguage.PYTHON: Queue(), SupportLanguage.NODEJS: Queue()}
 
@@ -59,6 +76,7 @@ async def init_containers(size: int) -> tuple[int, int]:
 
 
 async def teardown_containers():
+    """处理 `teardown_containers` 相关逻辑。"""
     async with _CONTAINER_LOCK:
         while not _CONTAINER_QUEUES[SupportLanguage.PYTHON].empty():
             name = _CONTAINER_QUEUES[SupportLanguage.PYTHON].get_nowait()
@@ -69,7 +87,7 @@ async def teardown_containers():
 
 
 async def _prepare_container(name: str, language: SupportLanguage) -> bool:
-    """Prepare a single container"""
+    """准备单个容器：若旧容器残留则先删除，再重新创建并放回队列。"""
     with contextlib.suppress(Exception):
         await async_run_command("docker", "rm", "-f", name, timeout=5)
 
@@ -80,7 +98,7 @@ async def _prepare_container(name: str, language: SupportLanguage) -> bool:
 
 
 async def create_container(name: str, language: SupportLanguage) -> bool:
-    """Asynchronously create a container"""
+    """异步创建一个可执行用户代码的沙箱容器。"""
     create_args = [
         "docker",
         "run",
@@ -141,7 +159,7 @@ async def create_container(name: str, language: SupportLanguage) -> bool:
 
 
 async def recreate_container(name: str, language: SupportLanguage) -> bool:
-    """Asynchronously recreate a container"""
+    """异步重建一个异常退出或不可用的容器。"""
     logger.info(f"🛠️ Recreating container: {name}")
     try:
         await async_run_command("docker", "rm", "-f", name, timeout=5)
@@ -153,7 +171,7 @@ async def recreate_container(name: str, language: SupportLanguage) -> bool:
 
 
 async def release_container(name: str, language: SupportLanguage):
-    """Asynchronously release a container"""
+    """归还容器；如果容器已损坏，则先尝试重建后再放回池中。"""
     async with _CONTAINER_LOCK:
         if await container_is_running(name):
             _CONTAINER_QUEUES[language].put(name)
@@ -166,7 +184,7 @@ async def release_container(name: str, language: SupportLanguage):
 
 
 async def allocate_container_blocking(language: SupportLanguage, timeout=10) -> str:
-    """Asynchronously allocate an available container"""
+    """在给定超时时间内阻塞等待并分配一个可用容器。"""
     start_time = asyncio.get_running_loop().time()
     while asyncio.get_running_loop().time() - start_time < timeout:
         try:
@@ -183,7 +201,7 @@ async def allocate_container_blocking(language: SupportLanguage, timeout=10) -> 
 
 
 async def container_is_running(name: str) -> bool:
-    """Asynchronously check the container status"""
+    """异步检查指定容器当前是否仍处于运行状态。"""
     try:
         return_code, stdout, _ = await async_run_command("docker", "inspect", "-f", "{{.State.Running}}", name, timeout=2)
         return return_code == 0 and stdout.strip() == "true"

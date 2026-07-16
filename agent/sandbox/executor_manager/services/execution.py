@@ -13,6 +13,22 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+【这个文件是干什么的？】
+这个文件实现 executor_manager 的核心执行流程：准备运行文件、把文件打包送进容器、调用容器里的解释器执行代码、收集结构化返回值与产物文件，并把错误分类成统一结果。
+
+【在项目中的角色】
+它是整个子系统最核心的业务模块，把 API 层收到的执行请求真正落到沙箱容器中去执行，并协调容器池、超时控制、文件传输与结果解析。
+
+【几个初学者需要知道的概念】
+1. bundle：把源码、runner 脚本和参数文件打成一组待执行文件。
+2. runner：真正放进容器中执行的入口脚本，用来统一调用用户定义的 `main()`。
+3. 结构化结果标记：除了 stdout 之外，这里还会用特殊前缀在输出流里夹带 JSON 返回值。
+4. 产物收集：用户代码在 `artifacts` 目录里生成的图片、PDF、CSV 等文件，会被打包回响应里。
+
+【谁调用它？】
+`api.handlers.run_code_handler()` 在通过安全检查后会调用这里的 `execute_code()`；内部又会继续调用 `core.container` 分配容器、`utils.common` 执行系统命令，并使用 `models.schemas` 构造响应。
+"""
 import asyncio
 import base64
 import json
@@ -30,6 +46,7 @@ RESULT_MARKER_PREFIX = "__RAGFLOW_RESULT__:"
 
 
 def _extract_result_envelope(stdout: str) -> tuple[str, ExecutionStructuredResult | None]:
+    """从标准输出中提取结构化结果标记，并返回清理后的 stdout。"""
     if not stdout:
         return "", None
 
@@ -57,6 +74,7 @@ def _extract_result_envelope(stdout: str) -> tuple[str, ExecutionStructuredResul
 
 
 def _build_execution_bundle(req: CodeExecutionRequest, workdir: str) -> dict[str, str | bytes]:
+    """根据语言类型生成源码、参数文件和 runner 脚本的组合包。"""
     arguments = req.arguments or {}
     args_source = json.dumps(arguments, ensure_ascii=False)
     args_name = "args.json"
@@ -177,6 +195,7 @@ if (fs.existsSync(mainPath)) {
 
 
 def _build_container_run_args(language: SupportLanguage, task_id: str, container: str, runner_name: str) -> list[str]:
+    """拼出容器内执行 runner 脚本所需的命令行参数。"""
     run_args = [
         "docker",
         "exec",
@@ -194,6 +213,7 @@ def _build_container_run_args(language: SupportLanguage, task_id: str, container
 
 
 async def execute_code(req: CodeExecutionRequest):
+    """在沙箱容器中执行代码，并返回统一格式的执行结果。"""
     language = req.language
     container = await allocate_container_blocking(language)
     if not container:
@@ -328,9 +348,10 @@ MAX_ARTIFACT_SIZE = 10 * 1024 * 1024  # 10MB per file
 
 
 async def _collect_artifacts(container: str, task_id: str, host_workdir: str) -> list[ArtifactItem]:
+    """收集用户代码生成的文件产物，并打包为响应里的 `ArtifactItem` 列表。"""
     artifacts_path = f"/workspace/{task_id}/artifacts"
 
-    # List files in the artifacts directory inside the container
+    # 先列出容器内产物目录中的文件名，后面再逐个校验和读取。
     returncode, stdout, _ = await async_run_command(
         "docker",
         "exec",
@@ -347,7 +368,7 @@ async def _collect_artifacts(container: str, task_id: str, host_workdir: str) ->
         return []
 
     raw_names = [line.split("/")[-1] for line in stdout.strip().splitlines() if line.strip()]
-    # Sanitize: reject names with path traversal or control characters
+    # 过滤掉路径穿越、隐藏文件或控制字符风险，避免把异常文件名带出容器。
     filenames = [n for n in raw_names if n and "/" not in n and "\\" not in n and ".." not in n and not n.startswith(".")]
     if not filenames:
         return []
@@ -363,7 +384,7 @@ async def _collect_artifacts(container: str, task_id: str, host_workdir: str) ->
 
         file_path = f"{artifacts_path}/{fname}"
 
-        # Check file size inside the container
+        # 先检查文件大小，避免把过大的产物整体读回到服务内存里。
         returncode, size_str, _ = await async_run_command(
             "docker",
             "exec",
@@ -385,7 +406,7 @@ async def _collect_artifacts(container: str, task_id: str, host_workdir: str) ->
         if file_size == 0:
             continue
 
-        # Read file content via docker exec (docker cp doesn't work with gVisor tmpfs)
+        # 通过 `docker exec base64` 直接读取内容；这里不能依赖 `docker cp`，因为 gVisor 的 tmpfs 场景下不稳定。
         returncode, content_b64, stderr = await async_run_command(
             "docker",
             "exec",
@@ -414,7 +435,7 @@ async def _collect_artifacts(container: str, task_id: str, host_workdir: str) ->
 
 
 def analyze_error_result(stderr: str, exit_code: int) -> CodeExecutionResult:
-    """Analyze the error result and classify it"""
+    """分析 stderr 和退出码，把执行失败归类成更明确的结果类型。"""
     if "Permission denied" in stderr:
         return CodeExecutionResult(
             status=ResultStatus.UNAUTHORIZED_ACCESS,

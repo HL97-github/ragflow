@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   Memory 配置表：类型、模型、容量与系统 Prompt。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  memory_app、joint memory_message_service
-
-【阅读建议】
+【几个初学者需要知道的概念】
   MemoryService
+
+【谁调用它？】
+  memory_app、joint memory_message_service
 ================================================================================
 """
 
@@ -54,22 +54,28 @@ class MemoryService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_memory_id(cls, memory_id: str):
+
+        """获取by记忆id。"""
         return cls.model.select().where(cls.model.id == memory_id).first()
 
     @classmethod
     @DB.connection_context()
     def get_by_tenant_id(cls, tenant_id: str):
+
+        """获取by租户id。"""
         return cls.model.select().where(cls.model.tenant_id == tenant_id)
 
     @classmethod
     @DB.connection_context()
     def get_all_memory(cls):
+        """获取all记忆。"""
         memory_list = cls.model.select()
         return list(memory_list)
 
     @classmethod
     @DB.connection_context()
     def get_with_owner_name_by_id(cls, memory_id: str):
+        """获取with所有者名称byid。"""
         fields = [
             cls.model.id,
             cls.model.name,
@@ -96,6 +102,7 @@ class MemoryService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_filter(cls, filter_dict: dict, keywords: str, page: int = 1, page_size: int = 50):
+        """获取byfilter。"""
         fields = [
             cls.model.id,
             cls.model.name,
@@ -133,6 +140,7 @@ class MemoryService(CommonService):
     @DB.connection_context()
     def create_memory(cls, tenant_id: str, name: str, memory_type: List[str], embd_id: str, llm_id: str, tenant_embd_id: str | None = None, tenant_llm_id: str | None = None):
         # 同一租户内名称去重
+        """创建记忆。"""
         memory_name = duplicate_name(cls.query, name=name, tenant_id=tenant_id)
         if len(memory_name) > MEMORY_NAME_LIMIT:
             return False, f"Memory name {memory_name} exceeds limit of {MEMORY_NAME_LIMIT}."
@@ -167,6 +175,7 @@ class MemoryService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_memory(cls, tenant_id: str, memory_id: str, update_dict: dict):
+        """更新记忆。"""
         if not update_dict:
             return 0
         if "temperature" in update_dict and isinstance(update_dict["temperature"], str):
@@ -186,11 +195,14 @@ class MemoryService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_memory(cls, memory_id: str):
+
+        """删除记忆。"""
         return cls.delete_by_id(memory_id)
 
     @classmethod
     @DB.connection_context()
     def get_null_tenant_embd_id_row(cls):
+        """获取null租户embdidrow。"""
         fields = [cls.model.id, cls.model.tenant_id, cls.model.embd_id]
         objs = cls.model.select(*fields).where(cls.model.tenant_embd_id.is_null())
         return list(objs)
@@ -198,6 +210,7 @@ class MemoryService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_null_tenant_llm_id_row(cls):
+        """获取null租户LLMidrow。"""
         fields = [cls.model.id, cls.model.tenant_id, cls.model.llm_id]
         objs = cls.model.select(*fields).where(cls.model.tenant_llm_id.is_null())
         return list(objs)

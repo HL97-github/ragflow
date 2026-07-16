@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Wikipedia 搜索工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装 Wikipedia 搜索与页面读取能力，用于获取百科型背景知识。
+【在项目中的角色】
+它适合处理人物、概念、历史事件等需要通用背景介绍的场景，是通识知识检索工具。
+【几个初学者需要知道的概念】
+- Wikipedia 搜索结果可能遇到歧义页。
+- 命中的页面会进一步读取摘要和链接。
+- `language` 决定查询的是哪个语种的维基百科。
+【谁调用它？】
+通常由百科问答 Agent、联网背景检索流程，或 LLM 在需要快速获取通识说明时调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -23,11 +41,10 @@ from common.connection_utils import timeout
 
 
 class WikipediaParam(ToolParamBase):
-    """
-    Define the Wikipedia component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "wikipedia_search",
             "description": """A wide range of how-to and information pages are made available in wikipedia. Since 2001, it has grown rapidly to become the world's largest reference website. From Wikipedia, the free encyclopedia.""",
@@ -45,6 +62,7 @@ class WikipediaParam(ToolParamBase):
         self.language = "en"
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_positive_integer(self.top_n, "Top N")
         self.check_valid_value(
             self.language,
@@ -124,23 +142,24 @@ class WikipediaParam(ToolParamBase):
         )
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}}
 
 
 class Wikipedia(ToolBase, ABC):
-    """Wikipedia search tool that retrieves and processes Wikipedia articles."""
+    """Wikipedia 搜索工具：负责检索并整理维基百科页面内容。"""
 
     component_name = "Wikipedia"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 60)))
     def _invoke(self, **kwargs):
-        """Search Wikipedia for articles matching the query and return formalized content.
+        """按查询词搜索 Wikipedia 页面，并返回整理后的文本结果。
 
-        Args:
-            **kwargs: Must include 'query' key with the search keyword.
+        参数：
+            **kwargs：必须包含 `query` 字段，表示搜索关键词。
 
-        Returns:
-            Formatted Wikipedia content or error message.
+        返回：
+            整理后的 Wikipedia 内容，或错误信息。
         """
         if self.check_if_canceled("Wikipedia processing"):
             return
@@ -165,11 +184,11 @@ class Wikipedia(ToolBase, ABC):
                     try:
                         pages.append(wikipedia.page(p))
                     except wikipedia.exceptions.DisambiguationError as e:
-                        logging.info(f"Wikipedia disambiguation for '{p}', options: {e.options[:5]}")
+                        logging.info(f"Wikipedia 歧义词条 '{p}'，候选项: {e.options[:5]}")
                     except wikipedia.exceptions.PageError:
-                        logging.info(f"Wikipedia page not found: '{p}'")
+                        logging.info(f"Wikipedia 页面不存在: '{p}'")
                     except Exception as e:
-                        logging.exception(f"Unexpected error fetching Wikipedia page '{p}': {e}")
+                        logging.exception(f"抓取 Wikipedia 页面 '{p}' 时出现意外错误: {e}")
                 self._retrieve_chunks(pages, get_title=lambda r: r.title, get_url=lambda r: r.url, get_content=lambda r: r.summary)
                 return self.output("formalized_content")
             except Exception as e:
@@ -187,6 +206,7 @@ class Wikipedia(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return """
 Keywords: {}
 Looking for the most relevant articles.

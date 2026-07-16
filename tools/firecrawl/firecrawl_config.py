@@ -1,5 +1,23 @@
 """
-Configuration management for Firecrawl integration with RAGFlow.
+================================================================================
+模块名称：Firecrawl 集成配置模块。
+================================================================================
+
+【这个文件是干什么的？】
+  模块名称：Firecrawl 集成配置模块。
+  主要职责：定义 Firecrawl 接入 RAGFlow 时需要使用的配置结构，并负责基础合法性校验与序列化转换。
+  关键组成：模块包含 `FirecrawlConfig` 数据类，以及从环境变量、字典、JSON 字符串互转的辅助方法。
+  使用说明：调用方可先构造 `FirecrawlConfig`，再将其传给连接器或集成层，以保证后续请求具备完整配置。
+
+【在项目中的角色】
+  属于 tools 目录下的辅助脚本/工具模块。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  开发者本地运行、运维脚本或相关集成流程。
+================================================================================
 """
 
 import os
@@ -10,7 +28,7 @@ import json
 
 @dataclass
 class FirecrawlConfig:
-    """Configuration class for Firecrawl integration."""
+    """保存 Firecrawl 集成配置并在初始化后执行基础校验。"""
 
     api_key: str
     api_url: str = "https://api.firecrawl.dev"
@@ -20,7 +38,7 @@ class FirecrawlConfig:
     max_concurrent_requests: int = 5
 
     def __post_init__(self):
-        """Validate configuration after initialization."""
+        """在数据类初始化完成后校验关键配置项是否合法。"""
         if not self.api_key:
             raise ValueError("Firecrawl API key is required")
 
@@ -38,7 +56,7 @@ class FirecrawlConfig:
 
     @classmethod
     def from_env(cls) -> "FirecrawlConfig":
-        """Create configuration from environment variables."""
+        """从环境变量读取配置并构造 `FirecrawlConfig` 实例。"""
         api_key = os.getenv("FIRECRAWL_API_KEY")
         if not api_key:
             raise ValueError("FIRECRAWL_API_KEY environment variable not set")
@@ -54,11 +72,11 @@ class FirecrawlConfig:
 
     @classmethod
     def from_dict(cls, config_dict: Dict[str, Any]) -> "FirecrawlConfig":
-        """Create configuration from dictionary."""
+        """根据字典内容创建配置对象。"""
         return cls(**config_dict)
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert configuration to dictionary."""
+        """将当前配置对象转换为字典。"""
         return {
             "api_key": self.api_key,
             "api_url": self.api_url,
@@ -69,11 +87,11 @@ class FirecrawlConfig:
         }
 
     def to_json(self) -> str:
-        """Convert configuration to JSON string."""
+        """将当前配置对象序列化为 JSON 字符串。"""
         return json.dumps(self.to_dict(), indent=2)
 
     @classmethod
     def from_json(cls, json_str: str) -> "FirecrawlConfig":
-        """Create configuration from JSON string."""
+        """从 JSON 字符串反序列化并创建配置对象。"""
         config_dict = json.loads(json_str)
         return cls.from_dict(config_dict)

@@ -14,12 +14,17 @@
 #  limitations under the License.
 
 """
-Unit tests for DataflowService module.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/test_dataflow_service.py` 的单元测试，围绕 `dataflow 服务` 相关行为组织断言。
 
-Tests validate behavior through the public run_dataflow() entry point.
-Private orchestration helpers (_process_chunks, _encode_batch, _normalize_chunks,
-_get_output_type, _embed_chunks, _load_dsl, etc.) are exercised implicitly; no test
-reaches directly into those internals.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import pytest
@@ -29,18 +34,13 @@ from rag.svr.task_executor_refactor.dataflow_service import DataflowService
 
 
 class TestDataflowServiceRunDataflow:
-    """Tests for the public run_dataflow() method.
-
-    Internal helpers (_load_dsl, _normalize_chunks, _get_output_type, _process_chunks,
-    _embed_chunks, _encode_batch) are exercised through this single entry point so
-    the suite stays resilient when internal method boundaries change.
-    """
+    """归类 `TestDataflowServiceRunDataflow` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.asyncio
     @patch("rag.svr.task_executor_refactor.dataflow_service.UserCanvasService")
     @patch("rag.svr.task_executor_refactor.dataflow_service.PipelineOperationLogService")
     async def test_run_dataflow_dsl_not_found(self, mock_pipeline_log, mock_canvas, task_context):
-        """Test run_dataflow returns early when DSL is not found."""
+        """验证 `测试 运行 dataflow dsl 不 found` 场景的行为与断言结果保持一致。"""
         task_context._task["task_type"] = "dataflow"
         task_context._task["dataflow_id"] = "dataflow_test"
         mock_canvas.get_by_id.return_value = (False, None)
@@ -53,7 +53,7 @@ class TestDataflowServiceRunDataflow:
     @patch("rag.svr.task_executor_refactor.dataflow_service.Pipeline")
     @patch("rag.svr.task_executor_refactor.dataflow_service.UserCanvasService")
     async def test_run_dataflow_empty_chunks(self, mock_canvas, mock_pipeline_class, task_context):
-        """Test run_dataflow handles empty pipeline output."""
+        """验证 `测试 运行 dataflow empty 分块` 场景的行为与断言结果保持一致。"""
         task_context._task["task_type"] = "dataflow"
         task_context._task["dataflow_id"] = "dataflow_test"
         mock_canvas.get_by_id.return_value = (True, MagicMock(dsl='{"id": "test"}'))
@@ -70,7 +70,7 @@ class TestDataflowServiceRunDataflow:
     @patch("rag.svr.task_executor_refactor.dataflow_service.Pipeline")
     @patch("rag.svr.task_executor_refactor.dataflow_service.UserCanvasService")
     async def test_run_dataflow_with_output_type(self, mock_canvas, mock_pipeline_class, task_context, output_key):
-        """Test run_dataflow processes output end-to-end (chunks / json)."""
+        """验证 `测试 运行 dataflow with output 类型` 场景的行为与断言结果保持一致。"""
         task_context._task["task_type"] = "dataflow"
         task_context._task["dataflow_id"] = "dataflow_test"
         task_context._task["tenant_id"] = "tenant_test"
@@ -101,7 +101,7 @@ class TestDataflowServiceRunDataflow:
     @patch("rag.svr.task_executor_refactor.dataflow_service.Pipeline")
     @patch("rag.svr.task_executor_refactor.dataflow_service.UserCanvasService")
     async def test_run_dataflow_embedding_failure(self, mock_canvas, mock_pipeline_class, task_context):
-        """Test run_dataflow handles embedding failure gracefully."""
+        """验证 `测试 运行 dataflow Embedding failure` 场景的行为与断言结果保持一致。"""
         task_context._task["task_type"] = "dataflow"
         task_context._task["dataflow_id"] = "dataflow_test"
         task_context._task["name"] = "test.pdf"
@@ -127,7 +127,7 @@ class TestDataflowServiceRunDataflow:
     @patch("rag.svr.task_executor_refactor.dataflow_service.Pipeline")
     @patch("rag.svr.task_executor_refactor.dataflow_service.UserCanvasService")
     async def test_run_dataflow_with_billing_hook_success(self, mock_canvas, mock_pipeline_class, task_context):
-        """Test run_dataflow calls billing hook on success."""
+        """验证 `测试 运行 dataflow with billing hook success` 场景的行为与断言结果保持一致。"""
         task_context._task["task_type"] = "dataflow"
         task_context._task["dataflow_id"] = "dataflow_test"
         task_context._task["tenant_id"] = "tenant_test"
@@ -167,7 +167,7 @@ class TestDataflowServiceRunDataflow:
     @patch("rag.svr.task_executor_refactor.dataflow_service.Pipeline")
     @patch("rag.svr.task_executor_refactor.dataflow_service.UserCanvasService")
     async def test_run_dataflow_with_billing_hook_error(self, mock_canvas, mock_pipeline_class, task_context):
-        """Test run_dataflow calls billing hook on error."""
+        """验证 `测试 运行 dataflow with billing hook 错误` 场景的行为与断言结果保持一致。"""
         task_context._task["task_type"] = "dataflow"
         task_context._task["dataflow_id"] = "dataflow_test"
         task_context._task["name"] = "test.pdf"
@@ -191,45 +191,45 @@ class TestDataflowServiceRunDataflow:
 
 
 class TestDataflowServiceNormalizeChunks:
-    """Tests for _normalize_chunks — stable pure helper for output-format normalization."""
+    """归类 `TestDataflowServiceNormalizeChunks` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_normalize_chunks_from_chunks_key(self):
-        """Test normalization from 'chunks' key."""
+        """验证 `测试 normalize 分块 从 分块 key` 场景的行为与断言结果保持一致。"""
         result = DataflowService._normalize_chunks({"chunks": [{"a": 1}]})
         assert result == [{"a": 1}]
 
     def test_normalize_chunks_from_json_key(self):
-        """Test normalization from 'json' key."""
+        """验证 `测试 normalize 分块 从 json key` 场景的行为与断言结果保持一致。"""
         result = DataflowService._normalize_chunks({"json": [{"a": 1}]})
         assert result == [{"a": 1}]
 
     def test_normalize_chunks_from_markdown_key(self):
-        """Test normalization from 'markdown' key."""
+        """验证 `测试 normalize 分块 从 markdown key` 场景的行为与断言结果保持一致。"""
         result = DataflowService._normalize_chunks({"markdown": "# Title"})
         assert result == [{"text": ["# Title"]}]
 
     def test_normalize_chunks_from_text_key(self):
-        """Test normalization from 'text' key."""
+        """验证 `测试 normalize 分块 从 文本 key` 场景的行为与断言结果保持一致。"""
         result = DataflowService._normalize_chunks({"text": "plain text"})
         assert result == [{"text": ["plain text"]}]
 
     def test_normalize_chunks_from_html_key(self):
-        """Test normalization from 'html' key."""
+        """验证 `测试 normalize 分块 从 html key` 场景的行为与断言结果保持一致。"""
         result = DataflowService._normalize_chunks({"html": "<p>content</p>"})
         assert result == [{"text": ["<p>content</p>"]}]
 
     def test_normalize_chunks_unknown_key(self):
-        """Test normalization with unknown key returns empty."""
+        """验证 `测试 normalize 分块 unknown key` 场景的行为与断言结果保持一致。"""
         result = DataflowService._normalize_chunks({"unknown": "data"})
         assert result == []
 
     def test_normalize_chunks_empty_markdown(self):
-        """Test normalization with empty markdown value returns empty."""
+        """验证 `测试 normalize 分块 empty markdown` 场景的行为与断言结果保持一致。"""
         result = DataflowService._normalize_chunks({"markdown": ""})
         assert result == []
 
     def test_normalize_chunks_preserves_deepcopy(self):
-        """Test normalization returns a deepcopy so mutations don't leak."""
+        """验证 `测试 normalize 分块 preserves deepcopy` 场景的行为与断言结果保持一致。"""
         input_data = {"chunks": [{"key": "value"}]}
         result = DataflowService._normalize_chunks(input_data)
         result[0]["key"] = "modified"
@@ -237,32 +237,38 @@ class TestDataflowServiceNormalizeChunks:
 
 
 class TestDataflowServiceGetOutputType:
-    """Tests for _get_output_type — stable pure helper for output-type detection."""
+    """归类 `TestDataflowServiceGetOutputType` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_get_output_type_chunks(self):
+        """验证 `测试 get output 类型 分块` 场景的行为与断言结果保持一致。"""
         assert DataflowService._get_output_type({"chunks": []}) == "chunks"
 
     def test_get_output_type_json(self):
+        """验证 `测试 get output 类型 json` 场景的行为与断言结果保持一致。"""
         assert DataflowService._get_output_type({"json": []}) == "json"
 
     def test_get_output_type_markdown(self):
+        """验证 `测试 get output 类型 markdown` 场景的行为与断言结果保持一致。"""
         assert DataflowService._get_output_type({"markdown": ""}) == "markdown"
 
     def test_get_output_type_text(self):
+        """验证 `测试 get output 类型 文本` 场景的行为与断言结果保持一致。"""
         assert DataflowService._get_output_type({"text": ""}) == "text"
 
     def test_get_output_type_html(self):
+        """验证 `测试 get output 类型 html` 场景的行为与断言结果保持一致。"""
         assert DataflowService._get_output_type({"html": ""}) == "html"
 
     def test_get_output_type_empty(self):
+        """验证 `测试 get output 类型 empty` 场景的行为与断言结果保持一致。"""
         assert DataflowService._get_output_type({}) == "empty"
 
 
 class TestDataflowServiceProcessChunks:
-    """Tests for _process_chunks — stable pure helper for chunk metadata processing."""
+    """归类 `TestDataflowServiceProcessChunks` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_process_chunks_adds_doc_id_and_kb_id(self, task_context):
-        """Test _process_chunks adds doc_id, kb_id, and metadata."""
+        """验证 `测试 process 分块 adds doc id 并且 kb id` 场景的行为与断言结果保持一致。"""
         task_context._task["doc_id"] = "doc_123"
         task_context._task["kb_id"] = "kb_456"
         task_context._task["name"] = "test.pdf"
@@ -274,7 +280,7 @@ class TestDataflowServiceProcessChunks:
         assert "text" not in chunks[0]
 
     def test_process_chunks_generates_id(self, task_context):
-        """Test _process_chunks auto-generates id."""
+        """验证 `测试 process 分块 generates id` 场景的行为与断言结果保持一致。"""
         task_context._task["doc_id"] = "doc_123"
         task_context._task["kb_id"] = "kb_456"
         task_context._task["name"] = "test.pdf"
@@ -283,7 +289,7 @@ class TestDataflowServiceProcessChunks:
         assert "id" in chunks[0]
 
     def test_process_chunks_questions_field(self, task_context):
-        """Test _process_chunks processes questions field."""
+        """验证 `测试 process 分块 questions field` 场景的行为与断言结果保持一致。"""
         task_context._task["doc_id"] = "doc_123"
         task_context._task["kb_id"] = "kb_456"
         task_context._task["name"] = "test.pdf"
@@ -293,7 +299,7 @@ class TestDataflowServiceProcessChunks:
         assert "question_kwd" in chunks[0]
 
     def test_process_chunks_summary_field(self, task_context):
-        """Test _process_chunks processes summary field."""
+        """验证 `测试 process 分块 summary field` 场景的行为与断言结果保持一致。"""
         task_context._task["doc_id"] = "doc_123"
         task_context._task["kb_id"] = "kb_456"
         task_context._task["name"] = "test.pdf"
@@ -303,7 +309,7 @@ class TestDataflowServiceProcessChunks:
         assert "content_ltks" in chunks[0]
 
     def test_process_chunks_metadata_field(self, task_context):
-        """Test _process_chunks extracts metadata."""
+        """验证 `测试 process 分块 metadata field` 场景的行为与断言结果保持一致。"""
         task_context._task["doc_id"] = "doc_123"
         task_context._task["kb_id"] = "kb_456"
         task_context._task["name"] = "test.pdf"
@@ -314,11 +320,11 @@ class TestDataflowServiceProcessChunks:
 
 
 class TestDataflowServiceInit:
-    """Tests for DataflowService initialization."""
+    """归类 `TestDataflowServiceInit` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("rag.svr.task_executor_refactor.dataflow_service.settings")
     def test_init_with_custom_batch_sizes(self, mock_settings):
-        """Test initialization with custom batch sizes."""
+        """验证 `测试 init with custom 批量 sizes` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         service = DataflowService(ctx=ctx, embedding_batch_size=64, doc_bulk_size=50)
         assert service._embedding_batch_size == 64
@@ -326,7 +332,7 @@ class TestDataflowServiceInit:
 
     @patch("rag.svr.task_executor_refactor.dataflow_service.settings")
     def test_init_with_default_sizes(self, mock_settings):
-        """Test initialization with default batch sizes."""
+        """验证 `测试 init with 默认 sizes` 场景的行为与断言结果保持一致。"""
         mock_settings.EMBEDDING_BATCH_SIZE = 32
         mock_settings.DOC_BULK_SIZE = 100
         ctx = MagicMock()
@@ -335,7 +341,7 @@ class TestDataflowServiceInit:
         assert service._doc_bulk_size == 100
 
     def test_init_stores_context_and_hook(self):
-        """Test initialization stores context and billing hook."""
+        """验证 `测试 init stores 上下文 并且 hook` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         hook = MagicMock()
         service = DataflowService(ctx=ctx, billing_hook=hook)
@@ -344,11 +350,11 @@ class TestDataflowServiceInit:
 
 
 class TestDataflowServiceLoadDsl:
-    """Tests for _load_dsl with dataflow_id correction."""
+    """归类 `TestDataflowServiceLoadDsl` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.asyncio
     async def test_load_dsl_for_dataflow_task_type_returns_unchanged_id(self):
-        """When task_type == 'dataflow', dataflow_id is returned unchanged."""
+        """验证 `测试 加载 dsl 用于 dataflow task 类型 返回 unchanged id` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.task_type = "dataflow"
         dataflow_id = "original_dataflow_id"
@@ -365,7 +371,7 @@ class TestDataflowServiceLoadDsl:
 
     @pytest.mark.asyncio
     async def test_load_dsl_for_pipeline_log_task_type_returns_corrected_id(self):
-        """When task_type != 'dataflow', dataflow_id comes from pipeline_log.pipeline_id."""
+        """验证 `测试 加载 dsl 用于 pipeline log task 类型 返回 corrected id` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.task_type = "raptor"
         dataflow_id = "pipeline_log_id"

@@ -13,21 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Handler-free core for document-scoped knowledge (structure) compilation.
+"""
+================================================================================
+功能概述：负责高级索引中的知识编译能力，是 Wiki、结构化编译或数据导航流程…
+================================================================================
 
-Extracted from
-``rag/svr/task_executor_refactor/chunk_post_processor.py`` so the same
-template resolution, batching, accumulate / merge-flush and synthesis logic
-can be driven from two places:
+【这个文件是干什么的？】
+  功能概述：负责高级索引中的知识编译能力，是 Wiki、结构化编译或数据导航流程的一部分。
+  核心流程：主要流程围绕抽取、归并、规划、写作、图重建或索引导航展开。
+  关键对象：关键对象通常包括 `runner` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
 
-* the chunking **task executor**, which streams a document's chunks out of
-  the doc store (``run_document_structure_compile``), and
-* the ``rag.flow`` **Compiler** component, which receives chunks in-memory
-  from an upstream pipeline node.
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
 
-Only the non-``tree`` template kinds are handled here. ``tree`` templates run
-RAPTOR over the whole document and are still driven from the task executor
-(``run_tree_templates``), which owns the doc-store reload + ``RaptorService``.
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 from __future__ import annotations
@@ -50,26 +55,26 @@ from rag.advanced_rag.knowlege_compile.structure import (
 
 
 # ----- tunables ------------------------------------------------------
-# Bound how many source chunks are handed to a single
-# ``compile_structure_from_text`` invocation.
+# 说明：Bound how many source chunks are handed to a single
+# 说明：``compile_structure_from_text`` invocation.
 DOC_STRUCTURE_COMPILE_BATCH_CHUNKS = 4
 
-# Bound the number of batch/template extraction calls in flight. Results are
-# committed in submission order so accumulator updates and merge flushes stay
-# deterministic while the LLM calls run concurrently.
+# 说明：Bound the number of batch/template extraction calls in flight. Results are
+# 说明：committed in submission order so accumulator updates and merge flushes stay
+# 说明：deterministic while the LLM calls run concurrently.
 DOC_STRUCTURE_COMPILE_MAX_IN_FLIGHT = 15
 
-# Total task-scoped Chat LLM capacity shared by compile, chain validation and
-# merge decisions. A request waits in the priority queue when all slots are busy.
+# 说明：Total task-scoped Chat LLM capacity shared by compile, chain validation and
+# 说明：merge decisions. A request waits in the priority queue when all slots are busy.
 DOC_STRUCTURE_LLM_POOL_SIZE = 20
 
-# Bound how many compiled ES-ready docs may accumulate before we flush
-# them through ``merge_compiled_structures``. The merger does pairwise
-# cosine + LLM duplicate-judging, so it's the more expensive step; we
-# cap the per-flush set to keep the local-dedup buckets tractable.
+# 说明：Bound how many compiled ES-ready docs may accumulate before we flush
+# 说明：them through ``merge_compiled_structures``. The merger does pairwise
+# 说明：cosine + LLM duplicate-judging, so it's the more expensive step; we
+# 说明：cap the per-flush set to keep the local-dedup buckets tractable.
 DOC_STRUCTURE_MERGE_MAX_DOCS = 512
 
-# Hard wall on the chain-validator LLM correction step.
+# 说明：Hard wall on the chain-validator LLM correction step.
 STRUCTURE_CHAIN_CORRECTION_TIMEOUT_S = 120.0
 
 
@@ -77,13 +82,7 @@ STRUCTURE_CHAIN_CORRECTION_TIMEOUT_S = 120.0
 
 
 def resolve_template_ids_from_groups(group_ids, tenant_id: str) -> list[str]:
-    """Resolve an ordered, de-duplicated list of compilation-template ids
-    from a list of template-*group* ids.
-
-    Mirrors ``_parser_config_compilation_template_ids`` but takes the group
-    ids directly (the ``rag.flow`` Compiler carries them as a component
-    parameter rather than inside ``parser_config``).
-    """
+    """解析template、标识、from、分组相关内容，服务当前模块的内部流程。"""
     template_ids: list[str] = []
     seen: set[str] = set()
     for group_id in group_ids or []:
@@ -101,13 +100,7 @@ def resolve_template_ids_from_groups(group_ids, tenant_id: str) -> list[str]:
 
 
 def load_active_templates(template_ids, tenant_id: str) -> list[tuple[str, dict]]:
-    """Load each template's saved config and keep only the ones that drive a
-    real, non-``artifacts`` structure compilation.
-
-    Returns ``[(template_id, parser_cfg), ...]`` — templates that are missing,
-    have an invalid config, or resolve to no/``artifacts`` kind are dropped
-    (with a warning for the missing/invalid cases).
-    """
+    """加载active、templates相关信息，供当前流程继续使用。"""
     from api.apps.restful_apis.chunk_api import _compilation_template_kind
 
     active_templates: list[tuple[str, dict]] = []
@@ -130,7 +123,7 @@ def load_active_templates(template_ids, tenant_id: str) -> list[tuple[str, dict]
 def split_tree_templates(
     active_templates: list[tuple[str, dict]],
 ) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]]]:
-    """Partition templates into ``(tree, non_tree)`` by kind."""
+    """处理 `split_tree_templates` 的内部逻辑，围绕 split、树、templates 完成当前步骤需要的转换或编排。"""
     from api.apps.restful_apis.chunk_api import _compilation_template_kind
 
     tree_templates: list[tuple[str, dict]] = []
@@ -160,18 +153,7 @@ async def run_structure_compile_over_batches(
     cancel_check: Callable[[], bool] = lambda: False,
     record: Callable[[str, dict], None] | None = None,
 ) -> dict[str, dict]:
-    """Extract + merge structures for every non-``tree`` template over an
-    async stream of chunk batches, then run the optional synthesis phase.
-
-    ``active_templates`` must already be the non-tree subset with a resolved
-    chat model in ``chat_mdl_by_tid``. Chunks arrive as an async iterator of
-    batches so callers can stream them from the doc store or hand over an
-    in-memory list; each ``dict`` must expose ``id`` and text
-    (``content_with_weight`` / ``text``).
-
-    Returns ``{template_id: {"inserted", "updated", "duplicates_dropped"}}``.
-    Raises :class:`TaskCanceledException` when ``cancel_check`` trips.
-    """
+    """处理 `run_structure_compile_over_batches` 的内部逻辑，围绕 run、structure、compile、over 完成当前步骤需要的转换或编排。"""
     from api.apps.restful_apis.chunk_api import _compilation_template_kind
 
     if not active_templates:
@@ -190,6 +172,7 @@ async def run_structure_compile_over_batches(
     next_es_sequence = 0
 
     async def _flush(template_id: str) -> None:
+        """处理 `_flush` 的内部逻辑，围绕 flush 完成当前步骤需要的转换或编排。"""
         nonlocal flush_sequence
         acc = accumulators[template_id]
         if not acc:
@@ -201,17 +184,20 @@ async def run_structure_compile_over_batches(
         timing_context = f"{doc_id}:{template_id}:flush-{flush_sequence}"
 
         async def _run_flush() -> None:
+            """处理 `_run_flush` 的内部逻辑，围绕 run、flush 完成当前步骤需要的转换或编排。"""
             nonlocal next_es_sequence
             es_acquired = False
             es_released = False
 
             async def _wait_for_es() -> None:
+                """处理 `_wait_for_es` 的内部逻辑，围绕 wait、for、ES 完成当前步骤需要的转换或编排。"""
                 nonlocal es_acquired
                 async with es_condition:
                     await es_condition.wait_for(lambda: next_es_sequence == sequence)
                     es_acquired = True
 
             async def _release_es() -> None:
+                """处理 `_release_es` 的内部逻辑，围绕 release、ES 完成当前步骤需要的转换或编排。"""
                 nonlocal next_es_sequence, es_released
                 async with es_condition:
                     if next_es_sequence != sequence:
@@ -259,6 +245,7 @@ async def run_structure_compile_over_batches(
     progress_cb(msg=f"Start document knowledge compilation ({total} template(s)) ...")
 
     async def _compile_batch(batch_no: int, batch: list[dict], template_id: str, parser_cfg: dict) -> list[dict]:
+        """编译批次相关内容，服务当前模块的内部流程。"""
         context = f"{doc_id}:{template_id}:compile-batch-{batch_no}"
         progress_cb(msg=f"  compile batch {batch_no} ({len(batch)} chunks) for template ({template_ids_by_id[template_id]}/{total})")
         compile_chat_mdl = llm_pool.wrap(
@@ -280,6 +267,7 @@ async def run_structure_compile_over_batches(
         )
 
     async def _commit_result(batch_no: int, batch_len: int, template_id: str, docs: list[dict]) -> None:
+        """处理 `_commit_result` 的内部逻辑，围绕 commit、result 完成当前步骤需要的转换或编排。"""
         if docs:
             accumulators[template_id].extend(docs)
         if len(accumulators[template_id]) >= DOC_STRUCTURE_MERGE_MAX_DOCS:
@@ -293,6 +281,7 @@ async def run_structure_compile_over_batches(
     commit_sequence = 0
 
     async def _commit_ready() -> None:
+        """处理 `_commit_ready` 的内部逻辑，围绕 commit、ready 完成当前步骤需要的转换或编排。"""
         nonlocal commit_sequence
         while commit_sequence in completed:
             batch_no, batch_len, template_id, docs = completed.pop(commit_sequence)
@@ -300,6 +289,7 @@ async def run_structure_compile_over_batches(
             commit_sequence += 1
 
     async def _cancel_pending() -> None:
+        """处理 `_cancel_pending` 的内部逻辑，围绕 cancel、pending 完成当前步骤需要的转换或编排。"""
         pending = [task for task in (*inflight, *flush_tasks) if not task.done()]
         for task in pending:
             task.cancel()
@@ -309,6 +299,7 @@ async def run_structure_compile_over_batches(
         flush_tasks.clear()
 
     async def _reap_one() -> None:
+        """处理 `_reap_one` 的内部逻辑，围绕 reap、one 完成当前步骤需要的转换或编排。"""
         if not inflight:
             return
         try:
@@ -327,6 +318,7 @@ async def run_structure_compile_over_batches(
         await _commit_ready()
 
     async def _submit_batches() -> None:
+        """处理 `_submit_batches` 的内部逻辑，围绕 submit、batches 完成当前步骤需要的转换或编排。"""
         nonlocal submit_sequence
         batch_no = 0
         try:
@@ -380,17 +372,17 @@ async def run_structure_compile_over_batches(
             record(f"document_structure_compile:{template_id}", agg)
         progress_cb(msg=f"Document knowledge compilation done ({idx + 1}/{total}): {agg}")
 
-        # ── Synthesis phase ──────────────────────────────────────────────
-        # If the template has synthesis.enabled, run wiki PLAN+REFINE
-        # to generate output (wiki page, essence paragraph, etc.).
+        # 说明：── Synthesis phase ──────────────────────────────────────────────
+        # 说明：If the template has synthesis.enabled, run wiki PLAN+REFINE
+        # 说明：to generate output (wiki page, essence paragraph, etc.).
         synthesis_cfg = (parser_cfg or {}).get("synthesis") or {}
         if synthesis_cfg.get("enabled"):
             example = synthesis_cfg.get("example")
             compile_kwd = synthesis_cfg.get("compile_kwd", "artifact_page")
             plan_cfg = synthesis_cfg.get("plan") or {}
 
-            # Reserved for future wiki_plan_from_reduction extension:
-            # entity_type_filter, mention_count_threshold, top_n
+            # 说明：Reserved for future wiki_plan_from_reduction extension:
+            # 说明：entity_type_filter, mention_count_threshold, top_n
             if plan_cfg:
                 logging.debug(
                     "synthesis: template %s plan config %r reserved for future use",
@@ -446,8 +438,8 @@ async def run_structure_compile_over_batches(
                             callback=progress_cb,
                             example=example,
                         )
-                        # Overwrite compile_kwd on every output page so the
-                        # synthesis type is tracked correctly in ES.
+                        # 说明：Overwrite compile_kwd on every output page so the
+                        # 说明：synthesis type is tracked correctly in ES.
                         for p in pages or []:
                             p["compile_kwd"] = compile_kwd
                         progress_cb(msg=f"Synthesis done: {len(pages or [])} {compile_kwd} page(s) written.")

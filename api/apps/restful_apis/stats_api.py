@@ -47,6 +47,7 @@ from api.apps import login_required, current_user
 @manager.route("/system/stats", methods=["GET"])  # noqa: F821
 @login_required
 def stats():
+    """处理统计。"""
     try:
         tenants = UserTenantService.query(user_id=current_user.id)
         if not tenants:

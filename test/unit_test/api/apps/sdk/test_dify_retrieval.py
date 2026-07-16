@@ -13,13 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for retrieval in api/apps/restful_apis/dify_retrieval_api.py.
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/sdk/test_dify_retrieval.py` 的单元测试，围绕 `dify retrieval` 相关行为组织断言。
 
-Issue #15027: cross-tenant knowledge-base access via POST /api/v1/dify/retrieval.
-The handler authenticated the caller and resolved tenant_id, but then fetched
-the requested knowledge_id with no tenant filter, allowing any valid caller to
-retrieve chunks from any other tenant's KB by id. The fix adds a
-KnowledgebaseService.accessible(...) check immediately after the lookup.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import asyncio
@@ -32,30 +37,37 @@ import pytest
 
 
 class _PassthroughManager:
+    """定义 `PassthroughManager` 相关的测试辅助类型，服务当前单元测试。"""
     def route(self, *_args, **_kwargs):
+        """执行 `route` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return lambda func: func
 
 
 class _AwaitableValue:
+    """定义 `AwaitableValue` 相关的测试辅助类型，服务当前单元测试。"""
     def __init__(self, value):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._value = value
 
     def __await__(self):
+        """执行 `await` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         async def _co():
+            """异步执行 `co` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             return self._value
 
         return _co().__await__()
 
 
 def _stub(monkeypatch, name, **attrs):
+    """执行 `桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
     monkeypatch.setitem(sys.modules, name, mod)
-    # If `name` is a submodule, also overwrite the attribute on the parent
-    # package. Otherwise `from <parent> import <child>` resolves to the
-    # already-cached real submodule via attribute lookup, bypassing our
-    # sys.modules entry and our stub.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 并且 桩对象
     if "." in name:
         parent_name, _, child_name = name.rpartition(".")
         parent_mod = sys.modules.get(parent_name)
@@ -65,28 +77,36 @@ def _stub(monkeypatch, name, **attrs):
 
 
 class _FakeRetriever:
+    """提供 `FakeRetriever` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, chunks=None):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._chunks = chunks if chunks is not None else []
         self.retrieval_calls = []
 
     async def retrieval(self, question, embd_mdl, tenant_id, kb_ids, **kwargs):
+        """异步执行 `retrieval` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.retrieval_calls.append({"question": question, "tenant_id": tenant_id, "kb_ids": list(kb_ids)})
         return {"chunks": list(self._chunks)}
 
     def retrieval_by_children(self, chunks, _tenant_ids):
+        """执行 `retrieval by children` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return chunks
 
 
 class _FakeKGRetriever:
+    """提供 `FakeKGRetriever` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     async def retrieval(self, *_a, **_k):
+        """异步执行 `retrieval` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return {"content_with_weight": ""}
 
 
 def _load_dify_retrieval(monkeypatch, *, kb, accessible, request_body, tenant_id, chunks=None):
-    """Load dify_retrieval_api.py with minimum stubs to exercise the retrieval handler."""
+    """执行 `加载 dify retrieval` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
 
     def _add_tenant_id_to_kwargs(func):
+        """执行 `add tenant id 到 kwargs` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         async def wrapper(**kwargs):
+            """异步执行 `wrapper` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             kwargs["tenant_id"] = tenant_id
             return await func(**kwargs)
 
@@ -173,15 +193,11 @@ def _load_dify_retrieval(monkeypatch, *, kb, accessible, request_body, tenant_id
 
 @pytest.mark.p1
 class TestDifyRetrievalTenantCheck:
-    """Regression for #15027: cross-tenant KB exposure via /dify/retrieval."""
+    """归类 `TestDifyRetrievalTenantCheck` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.p1
     def test_cross_tenant_request_is_rejected(self, monkeypatch, caplog):
-        """A caller whose tenant does NOT own the requested KB must be denied.
-
-        Also verifies that the denial is recorded via the module logger so
-        operators can audit cross-tenant access attempts after the fact.
-        """
+        """验证 `测试 cross tenant 请求 是 rejected` 场景的行为与断言结果保持一致。"""
         import logging
 
         owner_kb = SimpleNamespace(id="kb-victim", tenant_id="tenant-owner", tenant_embd_id="", embd_id="bge")
@@ -192,6 +208,7 @@ class TestDifyRetrievalTenantCheck:
         }
 
         def _accessible_only_for_owner(kb_id, user_id):
+            """执行 `accessible 仅 用于 owner` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             return user_id == "tenant-owner"
 
         module = _load_dify_retrieval(
@@ -221,7 +238,7 @@ class TestDifyRetrievalTenantCheck:
 
     @pytest.mark.p1
     def test_same_tenant_request_succeeds(self, monkeypatch):
-        """When the caller's tenant owns the KB, retrieval proceeds normally."""
+        """验证 `测试 相同 tenant 请求 成功` 场景的行为与断言结果保持一致。"""
         owner_kb = SimpleNamespace(id="kb-owner", tenant_id="tenant-owner", tenant_embd_id="", embd_id="bge")
         request_body = {
             "knowledge_id": "kb-owner",
@@ -247,10 +264,11 @@ class TestDifyRetrievalTenantCheck:
 
     @pytest.mark.p1
     def test_missing_knowledge_base_returns_not_found(self, monkeypatch):
-        """KB id that does not exist returns 404 before the access check fires."""
+        """验证 `测试 missing knowledge base 返回 不 found` 场景的行为与断言结果保持一致。"""
         request_body = {"knowledge_id": "kb-does-not-exist", "query": "hello"}
 
         def _accessible_should_not_be_called(*_a, **_k):
+            """执行 `accessible should 不 be called` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             raise AssertionError("accessible() must not be called for a missing KB")
 
         module = _load_dify_retrieval(

@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/app/test_picture_video.py` 的单元测试，围绕 `picture video` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import importlib.util
 import sys
 from pathlib import Path
@@ -22,16 +36,17 @@ from unittest.mock import patch
 
 
 def _load_picture_module(tokenized_texts):
-    """Load the picture parser with lightweight fakes for external services."""
+    """执行 `加载 picture 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
 
     class FakeLLMBundle:
+        """提供 `FakeLLMBundle` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
         def __init__(self, *args, **kwargs):
-            """Accept the same construction arguments as the real LLM bundle."""
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
 
             pass
 
         async def async_chat(self, **kwargs):
-            """Return a deterministic video description for the regression test."""
+            """异步执行 `异步 聊天` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
 
             return "A concise video description."
 
@@ -61,7 +76,7 @@ def _load_picture_module(tokenized_texts):
     nlp.rag_tokenizer = SimpleNamespace(tokenize=lambda value: value)
 
     def fake_tokenize(doc, text, *_args, **_kwargs):
-        """Capture the exact text passed to tokenization."""
+        """提供 `伪造 tokenize` 的测试替身逻辑，减少外部依赖干扰。"""
 
         tokenized_texts.append(text)
         doc["content_with_weight"] = text
@@ -87,7 +102,7 @@ def _load_picture_module(tokenized_texts):
 
 
 def test_video_description_is_tokenized_once():
-    """Ensure one model response produces one tokenized video description."""
+    """验证 `测试 video description 是 分词后的 once` 场景的行为与断言结果保持一致。"""
 
     tokenized_texts = []
     picture = _load_picture_module(tokenized_texts)

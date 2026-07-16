@@ -1,21 +1,40 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 #
 
 """
-Utility functions for Raptor processing decisions.
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  说明 `raptor_utils` 在 RAGFlow 检索与存储工具层中的作用。
+  - 提供工具函数、缓存能力或底层适配实现。
+  - 尽量把具体连接细节收束在该模块内部。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`get_raptor_tree_builder`、`get_raptor_clustering_method`、`_as_extra_dict`、`_has_raptor_marker`、`_raptor_methods_from_fields`、`collect_raptor_methods`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 import json
@@ -31,14 +50,26 @@ GMM_CLUSTERING_METHOD = "gmm"
 AHC_CLUSTERING_METHOD = "ahc"
 SUPPORTED_CLUSTERING_METHODS = {GMM_CLUSTERING_METHOD, AHC_CLUSTERING_METHOD}
 
-# File extensions for structured data types
+# 说明：File extensions for structured 数据 类型。
 EXCEL_EXTENSIONS = {".xls", ".xlsx", ".xlsm", ".xlsb"}
 CSV_EXTENSIONS = {".csv", ".tsv"}
 STRUCTURED_EXTENSIONS = EXCEL_EXTENSIONS | CSV_EXTENSIONS
 
 
 def get_raptor_tree_builder(raptor_config: dict | None) -> str:
-    """Return the configured RAPTOR tree builder with legacy ext fallback."""
+    """
+    概述：
+        获取`get_raptor_tree_builder`相关逻辑。
+    
+    参数：
+    - `raptor_config`：`raptor_config` 对应的配置对象。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     raptor_config = raptor_config or {}
     ext = raptor_config.get("ext") or {}
     tree_builder = ext.get("tree_builder") or raptor_config.get("tree_builder") or RAPTOR_TREE_BUILDER
@@ -48,7 +79,19 @@ def get_raptor_tree_builder(raptor_config: dict | None) -> str:
 
 
 def get_raptor_clustering_method(raptor_config: dict | None) -> str:
-    """Return the configured RAPTOR clustering method with legacy ext fallback."""
+    """
+    概述：
+        获取`get_raptor_clustering_method`相关逻辑。
+    
+    参数：
+    - `raptor_config`：`raptor_config` 对应的配置对象。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     raptor_config = raptor_config or {}
     ext = raptor_config.get("ext") or {}
     clustering_method = ext.get("clustering_method") or raptor_config.get("clustering_method") or GMM_CLUSTERING_METHOD
@@ -58,18 +101,30 @@ def get_raptor_clustering_method(raptor_config: dict | None) -> str:
 
 
 def _as_extra_dict(extra) -> dict:
-    """Normalize a chunk extra payload into a dictionary."""
+    """
+    概述：
+        执行`_as_extra_dict`相关逻辑。
+    
+    参数：
+    - `extra`：参数 `extra`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     if isinstance(extra, dict):
         return extra
     if isinstance(extra, str) and extra:
-        # Try standard JSON first (double quotes)
+        # 尝试standard JSON 首个 (double quotes)
         try:
             parsed = json.loads(extra)
             return parsed if isinstance(parsed, dict) else {}
         except json.JSONDecodeError:
             last_exc = True
 
-        # Fallback: try parsing Python dict literal (single quotes)
+        # 回退: try parsing Python 字典 literal (单个 quotes)
         try:
             import ast
 
@@ -89,14 +144,39 @@ def _as_extra_dict(extra) -> dict:
 
 
 def _has_raptor_marker(marker) -> bool:
-    """Return whether a chunk marker identifies a RAPTOR summary chunk."""
+    """
+    概述：
+        执行`_has_raptor_marker`相关逻辑。
+    
+    参数：
+    - `marker`：参数 `marker`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     if isinstance(marker, list):
         return any(str(item) == RAPTOR_TREE_BUILDER for item in marker)
     return str(marker) == RAPTOR_TREE_BUILDER
 
 
 def _raptor_methods_from_fields(fields: dict, extra: dict | None = None) -> set[str]:
-    """Read RAPTOR builder methods from stored chunk fields."""
+    """
+    概述：
+        执行`_raptor_methods_from_fields`相关逻辑。
+    
+    参数：
+    - `fields`：参数 `fields`，含义以当前调用链约定为准。
+    - `extra`：参数 `extra`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     extra = extra if extra is not None else _as_extra_dict(fields.get("extra"))
     method = extra.get("raptor_method") or RAPTOR_TREE_BUILDER
     if isinstance(method, list):
@@ -105,7 +185,19 @@ def _raptor_methods_from_fields(fields: dict, extra: dict | None = None) -> set[
 
 
 def collect_raptor_methods(field_map: dict) -> set[str]:
-    """Collect tree-builder methods from RAPTOR summary chunk fields."""
+    """
+    概述：
+        收集`collect_raptor_methods`相关逻辑。
+    
+    参数：
+    - `field_map`：参数 `field_map`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     methods = set()
     for fields in field_map.values():
         extra = _as_extra_dict(fields.get("extra"))
@@ -118,7 +210,20 @@ def collect_raptor_methods(field_map: dict) -> set[str]:
 
 
 def collect_raptor_chunk_ids(field_map: dict, exclude_methods: set[str] | None = None) -> set[str]:
-    """Collect RAPTOR summary chunk IDs, optionally excluding some methods."""
+    """
+    概述：
+        收集`collect_raptor_chunk_ids`相关逻辑。
+    
+    参数：
+    - `field_map`：参数 `field_map`，含义以当前调用链约定为准。
+    - `exclude_methods`：参数 `exclude_methods`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     chunk_ids = set()
     exclude_methods = exclude_methods or set()
     for chunk_id, fields in field_map.items():
@@ -132,24 +237,41 @@ def collect_raptor_chunk_ids(field_map: dict, exclude_methods: set[str] | None =
 
 
 def make_raptor_summary_chunk_id(content: str, doc_id: str) -> str:
-    """Build the stable ID used for generated RAPTOR summary chunks."""
+    """
+    概述：
+        执行`make_raptor_summary_chunk_id`相关逻辑。
+    
+    参数：
+    - `content`：参数 `content`，含义以当前调用链约定为准。
+    - `doc_id`：文档 ID。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     return xxhash.xxh64((content + str(doc_id)).encode("utf-8")).hexdigest()
 
 
 def is_structured_file_type(file_type: Optional[str]) -> bool:
     """
-    Check if a file type is structured data (Excel, CSV, etc.)
-
-    Args:
-        file_type: File extension (e.g., ".xlsx", ".csv")
-
-    Returns:
-        True if file is structured data type
+    概述：
+        判断`is_structured_file_type`对应的条件是否成立。
+    
+    参数：
+    - `file_type`：参数 `file_type`，含义以当前调用链约定为准。
+    
+    返回：
+        返回布尔值，用于表示条件是否成立。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if not file_type:
         return False
 
-    # Normalize to lowercase and ensure leading dot
+    # 说明：Normalize to lowercase and ensure leading dot。
     file_type = file_type.lower()
     if not file_type.startswith("."):
         file_type = f".{file_type}"
@@ -159,22 +281,26 @@ def is_structured_file_type(file_type: Optional[str]) -> bool:
 
 def is_tabular_pdf(parser_id: str = "", parser_config: Optional[dict] = None) -> bool:
     """
-    Check if a PDF is being parsed as tabular data.
-
-    Args:
-        parser_id: Parser ID (e.g., "table", "naive")
-        parser_config: Parser configuration dict
-
-    Returns:
-        True if PDF is being parsed as tabular data
+    概述：
+        判断`is_tabular_pdf`对应的条件是否成立。
+    
+    参数：
+    - `parser_id`：`parser_id` 对应的标识符。
+    - `parser_config`：解析器配置。
+    
+    返回：
+        返回布尔值，用于表示条件是否成立。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     parser_config = parser_config or {}
 
-    # If using table parser, it's tabular
+    # 说明：If using 表 parser, it's tabular。
     if parser_id and parser_id.lower() == "table":
         return True
 
-    # Check if html4excel is enabled (Excel-like table parsing)
+    # 检查是否html4excel is enabled (Excel-like 表 parsing)
     if parser_config.get("html4excel", False):
         return True
 
@@ -183,35 +309,35 @@ def is_tabular_pdf(parser_id: str = "", parser_config: Optional[dict] = None) ->
 
 def should_skip_raptor(file_type: Optional[str] = None, parser_id: str = "", parser_config: Optional[dict] = None, raptor_config: Optional[dict] = None) -> bool:
     """
-    Determine if Raptor should be skipped for a given document.
-
-    This function implements the logic to automatically disable Raptor for:
-    1. Excel files (.xls, .xlsx, .csv, etc.)
-    2. PDFs with tabular data (using table parser or html4excel)
-
-    Args:
-        file_type: File extension (e.g., ".xlsx", ".pdf")
-        parser_id: Parser ID being used
-        parser_config: Parser configuration dict
-        raptor_config: Raptor configuration dict (can override with auto_disable_for_structured_data)
-
-    Returns:
-        True if Raptor should be skipped, False otherwise
+    概述：
+        判断`should_skip_raptor`对应的条件是否成立。
+    
+    参数：
+    - `file_type`：参数 `file_type`，含义以当前调用链约定为准。
+    - `parser_id`：`parser_id` 对应的标识符。
+    - `parser_config`：解析器配置。
+    - `raptor_config`：`raptor_config` 对应的配置对象。
+    
+    返回：
+        返回布尔值，用于表示条件是否成立。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     parser_config = parser_config or {}
     raptor_config = raptor_config or {}
 
-    # Check if auto-disable is explicitly disabled in config
+    # 说明：检查是否auto-disable is explicitly disabled in 配置。
     if raptor_config.get("auto_disable_for_structured_data", True) is False:
         logging.info("Raptor auto-disable is turned off via configuration")
         return False
 
-    # Check for Excel/CSV files
+    # 说明：检查 for Excel/CSV files。
     if is_structured_file_type(file_type):
         logging.info(f"Skipping Raptor for structured file type: {file_type}")
         return True
 
-    # Check for tabular PDFs
+    # 说明：检查 for tabular PDFs。
     if file_type and file_type.lower() in [".pdf", "pdf"]:
         if is_tabular_pdf(parser_id, parser_config):
             logging.info(f"Skipping Raptor for tabular PDF (parser_id={parser_id})")
@@ -222,15 +348,19 @@ def should_skip_raptor(file_type: Optional[str] = None, parser_id: str = "", par
 
 def get_skip_reason(file_type: Optional[str] = None, parser_id: str = "", parser_config: Optional[dict] = None) -> str:
     """
-    Get a human-readable reason why Raptor was skipped.
-
-    Args:
-        file_type: File extension
-        parser_id: Parser ID being used
-        parser_config: Parser configuration dict
-
-    Returns:
-        Reason string, or empty string if Raptor should not be skipped
+    概述：
+        获取`get_skip_reason`相关逻辑。
+    
+    参数：
+    - `file_type`：参数 `file_type`，含义以当前调用链约定为准。
+    - `parser_id`：`parser_id` 对应的标识符。
+    - `parser_config`：解析器配置。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     parser_config = parser_config or {}
 

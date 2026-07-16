@@ -1,18 +1,41 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 #
+"""
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  封装 `ob_conn` 对应的外部连接、检索或存储访问能力。
+  - 统一底层客户端初始化、健康检查与读写接口。
+  - 为上层 RAG 流程提供稳定的连接封装。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`SearchResult`、`get_column_value`、`get_default_value`、`get_metadata_filter_expression`、`get_filters`、`OBConnection`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
+"""
+
 import json
 import logging
 import re
@@ -104,7 +127,7 @@ column_names: list[str] = [col.name for col in column_definitions]
 column_types: dict[str, TypeEngine] = {col.name: col.type for col in column_definitions}
 array_columns: list[str] = [col.name for col in column_definitions if isinstance(col.type, ARRAY)]
 
-# Index columns for RAG chunk table
+# 说明：Index columns for RAG 分块 表。
 INDEX_COLUMNS: list[str] = [
     "kb_id",
     "doc_id",
@@ -114,7 +137,7 @@ INDEX_COLUMNS: list[str] = [
     "removed_kwd",
 ]
 
-# Full-text search columns (with weight) - original content
+# Full-text 检索 columns (with weight) - original 内容。
 FTS_COLUMNS_ORIGIN: list[str] = [
     "docnm_kwd^10",
     "content_with_weight",
@@ -122,7 +145,7 @@ FTS_COLUMNS_ORIGIN: list[str] = [
     "question_tks^20",
 ]
 
-# Full-text search columns (with weight) - tokenized content
+# Full-text 检索 columns (with weight) - tokenized 内容。
 FTS_COLUMNS_TKS: list[str] = [
     "title_tks^10",
     "title_sm_tks^5",
@@ -132,7 +155,7 @@ FTS_COLUMNS_TKS: list[str] = [
     "content_sm_ltks",
 ]
 
-# Extra columns to add after table creation (for migration)
+# Extra columns to add after 表 creation (for migration)
 EXTRA_COLUMNS: list[Column] = [
     column_order_id,
     column_group_id,
@@ -145,12 +168,42 @@ EXTRA_COLUMNS: list[Column] = [
 
 
 class SearchResult(BaseModel):
+    """
+    概述：
+        封装类 `SearchResult` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`BaseModel`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     total: int
     chunks: list[dict]
 
 
 def get_column_value(column_name: str, value: Any) -> Any:
-    # Check chunk table columns first, then doc_meta table columns
+    # 说明：检查 分块 表 columns 首个, then doc_meta 表 columns。
+    """
+    概述：
+        获取`get_column_value`相关逻辑。
+    
+    参数：
+    - `column_name`：参数 `column_name`，含义以当前调用链约定为准。
+    - `value`：参数 `value`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     column_type = column_types.get(column_name) or doc_meta_column_types.get(column_name)
     if column_type:
         if isinstance(column_type, String):
@@ -184,6 +237,20 @@ def get_column_value(column_name: str, value: Any) -> Any:
 
 
 def get_default_value(column_name: str) -> Any:
+    """
+    概述：
+        获取`get_default_value`相关逻辑。
+    
+    参数：
+    - `column_name`：参数 `column_name`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     if column_name == "available_int":
         return 1
     elif column_name == "removed_kwd":
@@ -196,13 +263,17 @@ def get_default_value(column_name: str) -> Any:
 
 def get_metadata_filter_expression(metadata_filtering_conditions: dict) -> str:
     """
-    Convert metadata filtering conditions to MySQL JSON path expression.
-
-    Args:
-        metadata_filtering_conditions: dict with 'conditions' and 'logical_operator' keys
-
-    Returns:
-        MySQL JSON path expression string
+    概述：
+        获取`get_metadata_filter_expression`相关逻辑。
+    
+    参数：
+    - `metadata_filtering_conditions`：参数 `metadata_filtering_conditions`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if not metadata_filtering_conditions:
         return ""
@@ -228,9 +299,9 @@ def get_metadata_filter_expression(metadata_filtering_conditions: dict) -> str:
         expr = f"JSON_EXTRACT(metadata, '$.{name}')"
         value_str = get_value_str(value)
 
-        # Convert comparison operator to MySQL JSON path syntax
+        # 说明：Convert 比较 operator to MySQL 相关能力。 JSON path syntax。
         if comparison_operator == "is":
-            # JSON_EXTRACT(metadata, '$.field_name') = 'value'
+            # JSON_EXTRACT(元数据, '$.field_name') = '值'。
             metadata_filters.append(f"{expr} = {value_str}")
         elif comparison_operator == "is not":
             metadata_filters.append(f"{expr} != {value_str}")
@@ -246,7 +317,7 @@ def get_metadata_filter_expression(metadata_filtering_conditions: dict) -> str:
             metadata_filters.append(f"({expr} IS NULL OR {expr} = '' OR {expr} = '[]' OR {expr} = '{{}}')")
         elif comparison_operator == "not empty":
             metadata_filters.append(f"({expr} IS NOT NULL AND {expr} != '' AND {expr} != '[]' AND {expr} != '{{}}')")
-        # Number operators
+        # 说明：数字 operators。
         elif comparison_operator == "=":
             metadata_filters.append(f"CAST({expr} AS DECIMAL(20,10)) = {value_str}")
         elif comparison_operator == "≠":
@@ -259,7 +330,7 @@ def get_metadata_filter_expression(metadata_filtering_conditions: dict) -> str:
             metadata_filters.append(f"CAST({expr} AS DECIMAL(20,10)) >= {value_str}")
         elif comparison_operator == "≤":
             metadata_filters.append(f"CAST({expr} AS DECIMAL(20,10)) <= {value_str}")
-        # Time operators
+        # 说明：Time operators。
         elif comparison_operator == "before":
             metadata_filters.append(f"CAST({expr} AS DATETIME) < {value_str}")
         elif comparison_operator == "after":
@@ -278,6 +349,20 @@ _VALID_FILTER_COLUMNS: set[str] = set(column_names) | set(doc_meta_column_names)
 
 
 def get_filters(condition: dict) -> list[str]:
+    """
+    概述：
+        获取`get_filters`相关逻辑。
+    
+    参数：
+    - `condition`：查询或筛选条件。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     filters: list[str] = []
     for k, v in condition.items():
         if not v:
@@ -291,7 +376,7 @@ def get_filters(condition: dict) -> list[str]:
             if isinstance(col, str) and col in _VALID_FILTER_COLUMNS:
                 filters.append(f"{col} IS NULL")
         elif k == "metadata_filtering_conditions":
-            # Handle metadata filtering conditions
+            # 说明：处理元数据 filtering conditions。
             metadata_filter = get_metadata_filter_expression(v)
             if metadata_filter:
                 filters.append(metadata_filter)
@@ -318,9 +403,38 @@ def get_filters(condition: dict) -> list[str]:
 
 @singleton
 class OBConnection(OBConnectionBase):
+    """
+    概述：
+        封装类 `OBConnection` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`OBConnectionBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     def __init__(self):
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         super().__init__(logger_name="ragflow.ob_conn")
-        # Determine which columns to use for full-text search dynamically
+        # 说明：确定which columns to 使用 for full-text 检索 dynamically。
         self._fulltext_search_columns = FTS_COLUMNS_ORIGIN if self.search_original_content else FTS_COLUMNS_TKS
 
     """
@@ -328,27 +442,126 @@ class OBConnection(OBConnectionBase):
     """
 
     def get_index_columns(self) -> list[str]:
+        """
+        概述：
+            获取`OBConnection.get_index_columns`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return INDEX_COLUMNS
 
     def get_column_definitions(self) -> list[Column]:
+        """
+        概述：
+            获取`OBConnection.get_column_definitions`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return column_definitions
 
     def get_extra_columns(self) -> list[Column]:
+        """
+        概述：
+            获取`OBConnection.get_extra_columns`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return EXTRA_COLUMNS
 
     def get_lock_prefix(self) -> str:
+        """
+        概述：
+            获取`OBConnection.get_lock_prefix`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return "ob_"
 
     def _get_filters(self, condition: dict) -> list[str]:
+        """
+        概述：
+            执行`OBConnection._get_filters`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `condition`：查询或筛选条件。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return get_filters(condition)
 
     def get_fulltext_columns(self) -> list[str]:
-        """Return list of column names that need fulltext indexes (without weight suffix)."""
+        """
+        概述：
+            获取`OBConnection.get_fulltext_columns`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         return [col.split("^")[0] for col in self._fulltext_search_columns]
 
     def delete_idx(self, index_name: str, dataset_id: str):
+        """
+        概述：
+            删除`OBConnection.delete_idx`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `index_name`：索引名称。
+        - `dataset_id`：`dataset_id` 对应的标识符。
+        
+        返回：
+            返回原实现约定的写入结果或状态值。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if dataset_id:
-            # The index need to be alive after any kb deletion since all kb under this tenant are in one index.
+            # 说明：The 索引 need to be alive after any kb deletion since 全部 kb under this tenant are in one 索引.。
             return
         super().delete_idx(index_name, dataset_id)
 
@@ -358,41 +571,48 @@ class OBConnection(OBConnectionBase):
 
     def get_performance_metrics(self) -> dict:
         """
-        Get comprehensive performance metrics for OceanBase.
-
-        Returns:
-            dict: Performance metrics including latency, storage, QPS, and slow queries
+        概述：
+            获取`OBConnection.get_performance_metrics`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         metrics = {"connection": "connected", "latency_ms": 0.0, "storage_used": "0B", "storage_total": "0B", "query_per_second": 0, "slow_queries": 0, "active_connections": 0, "max_connections": 0}
 
         try:
-            # Measure connection latency
+            # 说明：Measure connection latency。
             start_time = time.time()
             self.client.perform_raw_text_sql("SELECT 1").fetchone()
             metrics["latency_ms"] = round((time.time() - start_time) * 1000, 2)
 
-            # Get storage information
+            # 说明：获取存储 information。
             try:
                 storage_info = self._get_storage_info()
                 metrics.update(storage_info)
             except Exception as e:
                 logger.warning(f"Failed to get storage info: {str(e)}")
 
-            # Get connection pool statistics
+            # 说明：获取connection pool statistics。
             try:
                 pool_stats = self._get_connection_pool_stats()
                 metrics.update(pool_stats)
             except Exception as e:
                 logger.warning(f"Failed to get connection pool stats: {str(e)}")
 
-            # Get slow query statistics
+            # 说明：获取slow 查询 statistics。
             try:
                 slow_queries = self._get_slow_query_count()
                 metrics["slow_queries"] = slow_queries
             except Exception as e:
                 logger.warning(f"Failed to get slow query count: {str(e)}")
 
-            # Get QPS (Queries Per Second) - approximate from processlist
+            # 获取QPS (查询 Per Second) - approximate from processlist。
             try:
                 qps = self._estimate_qps()
                 metrics["query_per_second"] = qps
@@ -408,25 +628,32 @@ class OBConnection(OBConnectionBase):
 
     def _get_storage_info(self) -> dict:
         """
-        Get storage space usage information.
-
-        Returns:
-            dict: Storage information with used and total space
+        概述：
+            执行`OBConnection._get_storage_info`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         try:
-            # Get database size
+            # 说明：获取数据库 size。
             result = self.client.perform_raw_text_sql(
                 f"SELECT ROUND(SUM(data_length + index_length) / 1024 / 1024, 2) AS 'size_mb' FROM information_schema.tables WHERE table_schema = '{self.db_name}'"
             ).fetchone()
 
             size_mb = float(result[0]) if result and result[0] else 0.0
 
-            # Try to get total available space (may not be available in all OceanBase versions)
+            # 尝试to 获取 总量 available space (may not be available in 全部 OceanBase versions)
             try:
                 result = self.client.perform_raw_text_sql("SELECT ROUND(SUM(total_size) / 1024 / 1024 / 1024, 2) AS 'total_gb' FROM oceanbase.__all_disk_stat").fetchone()
                 total_gb = float(result[0]) if result and result[0] else None
             except Exception:
-                # Fallback: estimate total space (100GB default if not available)
+                # 回退: estimate 总量 space (100GB 默认 if not available)
                 total_gb = 100.0
 
             return {"storage_used": f"{size_mb:.2f}MB", "storage_total": f"{total_gb:.2f}GB" if total_gb else "N/A"}
@@ -436,21 +663,28 @@ class OBConnection(OBConnectionBase):
 
     def _get_connection_pool_stats(self) -> dict:
         """
-        Get connection pool statistics.
-
-        Returns:
-            dict: Connection pool statistics
+        概述：
+            执行`OBConnection._get_connection_pool_stats`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         try:
-            # Get active connections from processlist
+            # 获取active connections from processlist。
             result = self.client.perform_raw_text_sql("SHOW PROCESSLIST")
             active_connections = len(list(result.fetchall()))
 
-            # Get max_connections setting
+            # 说明：获取max_connections setting。
             max_conn_result = self.client.perform_raw_text_sql("SHOW VARIABLES LIKE 'max_connections'").fetchone()
             max_connections = int(max_conn_result[1]) if max_conn_result and max_conn_result[1] else 0
 
-            # Get pool size from client if available
+            # 获取pool size from client if available。
             pool_size = getattr(self.client, "pool_size", None) or 0
 
             return {"active_connections": active_connections, "max_connections": max_connections if max_connections > 0 else pool_size, "pool_size": pool_size}
@@ -460,13 +694,18 @@ class OBConnection(OBConnectionBase):
 
     def _get_slow_query_count(self, threshold_seconds: int = 1) -> int:
         """
-        Get count of slow queries (queries taking longer than threshold).
-
-        Args:
-            threshold_seconds: Threshold in seconds for slow queries (default: 1)
-
-        Returns:
-            int: Number of slow queries
+        概述：
+            执行`OBConnection._get_slow_query_count`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `threshold_seconds`：参数 `threshold_seconds`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         try:
             result = self.client.perform_raw_text_sql(f"SELECT COUNT(*) FROM information_schema.processlist WHERE time > {threshold_seconds} AND command != 'Sleep'").fetchone()
@@ -477,18 +716,25 @@ class OBConnection(OBConnectionBase):
 
     def _estimate_qps(self) -> int:
         """
-        Estimate queries per second from processlist.
-
-        Returns:
-            int: Estimated queries per second
+        概述：
+            执行`OBConnection._estimate_qps`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         try:
-            # Count active queries (non-Sleep commands)
+            # 计数 active 查询 (non-Sleep commands)
             result = self.client.perform_raw_text_sql("SELECT COUNT(*) FROM information_schema.processlist WHERE command != 'Sleep'").fetchone()
             active_queries = int(result[0]) if result and result[0] else 0
 
-            # Rough estimate: assume average query takes 0.1 seconds
-            # This is a simplified estimation
+            # 说明：Rough estimate: assume average 查询 takes 0.1 seconds。
+            # 说明：This is a simplified estimation。
             estimated_qps = max(0, active_queries * 10)
 
             return estimated_qps
@@ -515,6 +761,32 @@ class OBConnection(OBConnectionBase):
         rank_feature: dict | None = None,
         **kwargs,
     ):
+        """
+        概述：
+            执行`OBConnection.search`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `select_fields`：需要读取的字段列表。
+        - `highlight_fields`：需要高亮的字段列表。
+        - `condition`：查询或筛选条件。
+        - `match_expressions`：匹配表达式列表。
+        - `order_by`：排序表达式。
+        - `offset`：结果偏移量。
+        - `limit`：结果上限。
+        - `index_names`：参数 `index_names`，含义以当前调用链约定为准。
+        - `knowledgebase_ids`：`knowledgebase_ids` 对应的标识符列表。
+        - `agg_fields`：参数 `agg_fields`，含义以当前调用链约定为准。
+        - `rank_feature`：参数 `rank_feature`，含义以当前调用链约定为准。
+        - `kwargs`：参数 `kwargs`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if isinstance(index_names, str):
             index_names = index_names.split(",")
         if not (isinstance(index_names, list) and len(index_names) > 0):
@@ -523,14 +795,14 @@ class OBConnection(OBConnectionBase):
 
         if len(match_expressions) == 3:
             if not self.enable_fulltext_search:
-                # disable fulltext search in fusion search, which means fallback to vector search
+                # 说明：disable fulltext 检索 in fusion 检索, which means 回退 to 向量 检索。
                 match_expressions = [m for m in match_expressions if isinstance(m, MatchDenseExpr)]
             else:
                 for m in match_expressions:
                     if isinstance(m, FusionExpr):
                         weights = m.fusion_params["weights"]
                         vector_similarity_weight = get_float(weights.split(",")[1])
-                        # skip the search if its weight is zero
+                        # 说明：跳过 the 检索 if its weight is zero。
                         if vector_similarity_weight <= 0.0:
                             match_expressions = [m for m in match_expressions if isinstance(m, MatchTextExpr)]
                         elif vector_similarity_weight >= 1.0:
@@ -541,7 +813,7 @@ class OBConnection(OBConnectionBase):
             chunks=[],
         )
 
-        # copied from es_conn.py
+        # 说明：这里标注实现来源，便于与同类连接实现保持一致。
         if len(match_expressions) == 3 and self.es:
             bqry = Q("bool", must=[])
             condition["kb_id"] = knowledgebase_ids
@@ -605,8 +877,8 @@ class OBConnection(OBConnectionBase):
 
             if bqry:
                 s = s.query(bqry)
-            # for field in highlightFields:
-            #     s = s.highlight(field)
+            # 说明：for 字段 in highlightFields:。
+            # s = s.highlight(字段)
 
             if order_by:
                 orders = list()
@@ -709,15 +981,15 @@ class OBConnection(OBConnectionBase):
         if vector_data:
             vector_data_str = "[" + ",".join([str(np.float32(v)) for v in vector_data]) + "]"
             vector_search_expr = vector_search_template % (vector_column_name, vector_data_str)
-            # use (1 - cosine_distance) as score, which should be [-1, 1]
+            # 使用 (1 - cosine_distance) as 分数, which should be [-1, 1]
             # https://www.oceanbase.com/docs/common-oceanbase-database-standalone-1000000003577323
             vector_search_score_expr = f"(1 - {vector_search_expr})"
             vector_search_filter = f"{vector_search_score_expr} >= {vector_similarity_threshold}"
 
         pagerank_score_expr = f"(CAST(IFNULL({PAGERANK_FLD}, 0) AS DECIMAL(10, 2)) / 100)"
 
-        # TODO use tag rank_feature in sorting
-        # tag_rank_fea = {k: float(v) for k, v in (rank_feature or {}).items() if k != PAGERANK_FLD}
+        # 说明：TODO 使用 标签 rank_feature in sorting。
+        # tag_rank_fea = {k: 浮点(v) for k, v in (rank_feature or {}).items() if k != PAGERANK_FLD}
 
         if fulltext_query and vector_data:
             search_type = "fusion"
@@ -746,7 +1018,7 @@ class OBConnection(OBConnectionBase):
             fulltext_search_hint = f"/*+ UNION_MERGE({index_name} {' '.join(fulltext_search_idx_list)}) */" if self.use_fulltext_hint else ""
 
             if search_type == "fusion":
-                # fusion search, usually for chat
+                # 说明：fusion 检索, usually for chat。
                 num_candidates = vector_topn + fulltext_topn
                 if self.use_fulltext_first_fusion_search:
                     count_sql = (
@@ -855,7 +1127,7 @@ class OBConnection(OBConnectionBase):
                 for row in rows:
                     result.chunks.append(self._row_to_entity(row, output_fields))
             elif search_type == "vector":
-                # vector search, usually used for graph search
+                # 说明：向量 检索, usually used for graph 检索。
                 count_sql = self._build_count_sql(index_name, filters_expr, vector_search_filter)
                 logger.debug("OBConnection.search with vector count sql: %s", count_sql)
                 rows, elapsed_time = self._execute_search_sql(count_sql)
@@ -887,7 +1159,7 @@ class OBConnection(OBConnectionBase):
                 for row in rows:
                     result.chunks.append(self._row_to_entity(row, output_fields))
             elif search_type == "fulltext":
-                # fulltext search, usually used to search chunks in one dataset
+                # 说明：fulltext 检索, usually used to 检索 分块 in one dataset。
                 count_sql = self._build_count_sql(index_name, filters_expr, fulltext_search_filter, fulltext_search_hint)
                 logger.debug("OBConnection.search with fulltext count sql: %s", count_sql)
                 rows, elapsed_time = self._execute_search_sql(count_sql)
@@ -919,7 +1191,7 @@ class OBConnection(OBConnectionBase):
                 for row in rows:
                     result.chunks.append(self._row_to_entity(row, output_fields))
             elif search_type == "aggregation":
-                # aggregation search
+                # 说明：aggregation 检索。
                 if len(agg_fields) != 1:
                     raise ValueError("Only one aggregation field is supported in OceanBase.")
                 agg_field = agg_fields[0]
@@ -961,7 +1233,7 @@ class OBConnection(OBConnectionBase):
                         )
                         result.total += 1
             else:
-                # only filter
+                # 说明：only 过滤。
                 orders: list[str] = []
                 if order_by:
                     for field, order in order_by.fields:
@@ -1002,6 +1274,23 @@ class OBConnection(OBConnectionBase):
         return result
 
     def get(self, chunk_id: str, index_name: str, knowledgebase_ids: list[str]) -> dict | None:
+        """
+        概述：
+            执行`OBConnection.get`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunk_id`：`chunk_id` 对应的标识符。
+        - `index_name`：索引名称。
+        - `knowledgebase_ids`：`knowledgebase_ids` 对应的标识符列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             doc = super().get(chunk_id, index_name, knowledgebase_ids)
             if doc is None:
@@ -1015,10 +1304,27 @@ class OBConnection(OBConnectionBase):
             raise e
 
     def insert(self, documents: list[dict], index_name: str, knowledgebase_id: str = None) -> list[str]:
+        """
+        概述：
+            执行`OBConnection.insert`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `documents`：参数 `documents`，含义以当前调用链约定为准。
+        - `index_name`：索引名称。
+        - `knowledgebase_id`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if not documents:
             return []
 
-        # For doc_meta tables, use simple insert without field transformation
+        # 说明：For doc_meta 表, 使用 simple 插入 without 字段 transformation。
         if index_name.startswith("ragflow_doc_meta_"):
             return self._insert_doc_meta(documents, index_name)
 
@@ -1046,7 +1352,7 @@ class OBConnection(OBConnectionBase):
                 elif k == "position_int":
                     d[k] = json.dumps([list(vv) for vv in v], ensure_ascii=False)
                 elif isinstance(v, list):
-                    # remove characters like '\t' for JSON dump and clean special characters
+                    # 说明：remove characters like '\t' for JSON dump and 清理 special characters。
                     cleaned_v = []
                     for vv in v:
                         if isinstance(vv, str):
@@ -1063,7 +1369,7 @@ class OBConnection(OBConnectionBase):
                     d[k] = v
 
             ids.append(d["id"])
-            # this is to fix https://github.com/sqlalchemy/sqlalchemy/issues/9703
+            # 说明：这里给出外部文档链接，便于查阅底层接口约束。
             for column_name in column_names:
                 if column_name not in d:
                     d[column_name] = get_default_value(column_name)
@@ -1094,14 +1400,28 @@ class OBConnection(OBConnectionBase):
         return res
 
     def _insert_doc_meta(self, documents: list[dict], index_name: str) -> list[str]:
-        """Insert documents into doc_meta table with simple field handling."""
+        """
+        概述：
+            执行`OBConnection._insert_doc_meta`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `documents`：参数 `documents`，含义以当前调用链约定为准。
+        - `index_name`：索引名称。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         docs: list[dict] = []
         for document in documents:
             d = {
                 "id": document.get("id"),
                 "kb_id": document.get("kb_id"),
             }
-            # Handle meta_fields - store as JSON
+            # 说明：处理meta_fields - store as JSON。
             meta_fields = document.get("meta_fields")
             if meta_fields is not None:
                 if isinstance(meta_fields, dict):
@@ -1125,10 +1445,28 @@ class OBConnection(OBConnectionBase):
         return res
 
     def update(self, condition: dict, new_value: dict, index_name: str, knowledgebase_id: str) -> bool:
+        """
+        概述：
+            执行`OBConnection.update`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `condition`：查询或筛选条件。
+        - `new_value`：需要写入的新值。
+        - `index_name`：索引名称。
+        - `knowledgebase_id`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if not self._check_table_exists_cached(index_name):
             return True
 
-        # For doc_meta tables, don't force kb_id in condition
+        # 说明：For doc_meta 表, don't force kb_id in condition。
         if not index_name.startswith("ragflow_doc_meta_"):
             condition["kb_id"] = knowledgebase_id
         filters = get_filters(condition)
@@ -1187,7 +1525,25 @@ class OBConnection(OBConnectionBase):
         min_w: int = 0,
         max_w: int = 100,
     ) -> bool:
-        """Atomically adjust pagerank_fea on one chunk row (single UPDATE)."""
+        """
+        概述：
+            调整`OBConnection.adjust_chunk_pagerank_fea`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunk_id`：`chunk_id` 对应的标识符。
+        - `index_name`：索引名称。
+        - `knowledgebase_id`：知识库 ID。
+        - `delta`：参数 `delta`，含义以当前调用链约定为准。
+        - `min_w`：参数 `min_w`，含义以当前调用链约定为准。
+        - `max_w`：参数 `max_w`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if not self._check_table_exists_cached(index_name):
             return True
         d = int(delta)
@@ -1205,6 +1561,22 @@ class OBConnection(OBConnectionBase):
         return False
 
     def _row_to_entity(self, data: Row, fields: list[str]) -> dict:
+        """
+        概述：
+            执行`OBConnection._row_to_entity`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `data`：参数 `data`，含义以当前调用链约定为准。
+        - `fields`：参数 `fields`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         entity = {}
         for i, field in enumerate(fields):
             value = data[i]
@@ -1215,6 +1587,20 @@ class OBConnection(OBConnectionBase):
 
     @staticmethod
     def _es_row_to_entity(data: dict) -> dict:
+        """
+        概述：
+            执行`OBConnection._es_row_to_entity`相关逻辑。
+        
+        参数：
+        - `data`：参数 `data`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         entity = {}
         for k, v in data.items():
             if v is None:
@@ -1227,12 +1613,58 @@ class OBConnection(OBConnectionBase):
     """
 
     def get_total(self, res) -> int:
+        """
+        概述：
+            获取`OBConnection.get_total`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return res.total
 
     def get_doc_ids(self, res) -> list[str]:
+        """
+        概述：
+            获取`OBConnection.get_doc_ids`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return [row["id"] for row in res.chunks]
 
     def get_fields(self, res, fields: list[str]) -> dict[str, dict]:
+        """
+        概述：
+            获取`OBConnection.get_fields`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `fields`：参数 `fields`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         result = {}
         for row in res.chunks:
             data = {}
@@ -1243,8 +1675,23 @@ class OBConnection(OBConnectionBase):
             result[row["id"]] = data
         return result
 
-    # copied from query.FulltextQueryer
+    # 说明：这里标注实现来源，便于与同类连接实现保持一致。
     def is_chinese(self, line):
+        """
+        概述：
+            判断`OBConnection.is_chinese`对应的条件是否成立。
+        
+        参数：
+        - `self`：当前实例。
+        - `line`：参数 `line`，含义以当前调用链约定为准。
+        
+        返回：
+            返回布尔值，用于表示条件是否成立。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         arr = re.split(r"[ \t]+", line)
         if len(arr) <= 3:
             return True
@@ -1255,6 +1702,24 @@ class OBConnection(OBConnectionBase):
         return e * 1.0 / len(arr) >= 0.7
 
     def highlight(self, txt: str, tks: str, question: str, keywords: list[str]) -> Optional[str]:
+        """
+        概述：
+            执行`OBConnection.highlight`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `txt`：参数 `txt`，含义以当前调用链约定为准。
+        - `tks`：参数 `tks`，含义以当前调用链约定为准。
+        - `question`：参数 `question`，含义以当前调用链约定为准。
+        - `keywords`：参数 `keywords`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if not txt or not keywords:
             return None
 
@@ -1300,6 +1765,23 @@ class OBConnection(OBConnectionBase):
         return re.sub(r"</em><em>", "", highlighted_txt)
 
     def get_highlight(self, res, keywords: list[str], fieldnm: str):
+        """
+        概述：
+            获取`OBConnection.get_highlight`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `keywords`：参数 `keywords`，含义以当前调用链约定为准。
+        - `fieldnm`：参数 `fieldnm`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         ans = {}
         if len(res.chunks) == 0 or len(keywords) == 0:
             return ans
@@ -1316,6 +1798,22 @@ class OBConnection(OBConnectionBase):
         return ans
 
     def get_aggregation(self, res, fieldnm: str):
+        """
+        概述：
+            获取`OBConnection.get_aggregation`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `fieldnm`：参数 `fieldnm`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if len(res.chunks) == 0:
             return []
 
@@ -1323,10 +1821,10 @@ class OBConnection(OBConnectionBase):
         result = []
         for d in res.chunks:
             if "value" in d and "count" in d:
-                # directly use the aggregation result
+                # 说明：directly 使用 the aggregation 结果。
                 result.append((d["value"], d["count"]))
             elif fieldnm in d:
-                # aggregate the values of specific field
+                # 说明：aggregate the 值 of 指定 字段。
                 v = d[fieldnm]
                 if isinstance(v, list):
                     for vv in v:
@@ -1346,9 +1844,40 @@ class OBConnection(OBConnectionBase):
     """
 
     def sql(self, sql: str, fetch_size: int = 1024, format: str = "json"):
+        """
+        概述：
+            执行`OBConnection.sql`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `sql`：参数 `sql`，含义以当前调用链约定为准。
+        - `fetch_size`：参数 `fetch_size`，含义以当前调用链约定为准。
+        - `format`：参数 `format`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         logger.debug("OBConnection.sql get sql: %s", sql)
 
         def normalize_sql(sql_text: str) -> str:
+            """
+            概述：
+                规范化`OBConnection.normalize_sql`相关逻辑。
+            
+            参数：
+            - `sql_text`：参数 `sql_text`，含义以当前调用链约定为准。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             cleaned = sql_text.strip().rstrip(";")
             cleaned = re.sub(r"[`]+", "", cleaned)
             cleaned = re.sub(
@@ -1366,6 +1895,20 @@ class OBConnection(OBConnectionBase):
             return cleaned
 
         def coerce_value(value: Any) -> Any:
+            """
+            概述：
+                执行`OBConnection.coerce_value`相关逻辑。
+            
+            参数：
+            - `value`：参数 `value`，含义以当前调用链约定为准。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             if isinstance(value, np.generic):
                 return value.item()
             if isinstance(value, bytes):

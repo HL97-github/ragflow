@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+代码执行沙箱工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件实现了一个可供 Agent 调用的代码执行工具，支持把 Python 或 JavaScript 代码发送到沙箱执行，并回收结构化结果与附件。
+【在项目中的角色】
+它在整个工具体系里承担“让 Agent 临时写代码并运行”的角色，常用于计算、数据处理、图表生成和文件产出。
+【几个初学者需要知道的概念】
+- 沙箱执行与主进程隔离，避免任意代码直接在服务进程中运行。
+- 工具会校验业务输出契约，保证返回值类型稳定。
+- 产出的图片、PDF、CSV 等文件会作为附件上传并补充到文本输出里。
+【谁调用它？】
+通常由具备代码求解能力的 Agent、分析型工作流节点，或 LLM 在需要借助代码完成任务时调用。
+================================================================================
+"""
+
 import ast
 import base64
 import json
@@ -49,10 +67,12 @@ SYSTEM_OUTPUT_KEYS = frozenset(
 
 
 class ContractError(ValueError):
+    """代码执行结果不符合输出契约时抛出的异常。"""
     pass
 
 
 def _validate_business_output_name(name: str) -> None:
+    """校验内部配置内容。"""
     if not name or not name.strip():
         raise ContractError("CodeExec business output name must not be empty")
     if name in SYSTEM_OUTPUT_KEYS:
@@ -62,6 +82,7 @@ def _validate_business_output_name(name: str) -> None:
 
 
 def select_business_output(outputs: Mapping[str, object]) -> tuple[str, object]:
+    """处理 `select_business_output` 相关逻辑。"""
     if len(outputs) == 1:
         only_name, only_meta = next(iter(outputs.items()))
         _validate_business_output_name(only_name)
@@ -75,6 +96,7 @@ def select_business_output(outputs: Mapping[str, object]) -> tuple[str, object]:
 
 
 def normalize_output_value(value):
+    """归一化`output value`。"""
     if isinstance(value, (tuple, list)):
         return [normalize_output_value(item) for item in value]
     if isinstance(value, dict):
@@ -83,6 +105,7 @@ def normalize_output_value(value):
 
 
 def infer_actual_type(value) -> str:
+    """处理 `infer_actual_type` 相关逻辑。"""
     value = normalize_output_value(value)
     if value is None:
         return "Null"
@@ -105,6 +128,7 @@ def infer_actual_type(value) -> str:
 
 
 def render_canonical_content(value) -> str:
+    """处理 `render_canonical_content` 相关逻辑。"""
     value = normalize_output_value(value)
     if value is None:
         return ""
@@ -116,16 +140,19 @@ def render_canonical_content(value) -> str:
 
 
 def _is_number(value) -> bool:
+    """判断`number`。"""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _validate_top_level_value_domain(value) -> None:
+    """校验内部配置内容。"""
     allowed = value is None or isinstance(value, (bool, str, dict, list)) or _is_number(value)
     if not allowed:
         raise ContractError(f"CodeExec unsupported top-level result type: {type(value).__name__}. Allowed top-level values are String, Number, Boolean, Object, Array, or Null.")
 
 
 def _normalize_expected_type(expected_type: str) -> str:
+    """归一化内部输入数据。"""
     etype = expected_type.strip()
     low = etype.lower()
     simple_types = {
@@ -147,6 +174,7 @@ def _normalize_expected_type(expected_type: str) -> str:
 
 
 def _validate_expected_type(expected_type: str, value, path: str = "") -> None:
+    """校验内部配置内容。"""
     etype = _normalize_expected_type(expected_type)
     if not etype or etype.lower() == "any":
         return
@@ -181,6 +209,7 @@ def _validate_expected_type(expected_type: str, value, path: str = "") -> None:
 
 
 def build_code_exec_contract(outputs: Mapping[str, object], raw_result) -> dict[str, object]:
+    """构建`code exec contract`。"""
     business_name, business_meta = select_business_output(outputs)
     expected_type = ""
     if isinstance(business_meta, Mapping):
@@ -199,15 +228,18 @@ def build_code_exec_contract(outputs: Mapping[str, object], raw_result) -> dict[
 
 
 def _art_field(art, field: str, default=""):
+    """处理 `_art_field` 相关逻辑。"""
     return art.get(field, default) if isinstance(art, dict) else getattr(art, field, default)
 
 
 class Language(StrEnum):
+    """实现 `Language` 相关功能。"""
     PYTHON = "python"
     NODEJS = "nodejs"
 
 
 class CodeExecutionRequest(BaseModel):
+    """发送给沙箱执行服务的请求模型。"""
     code_b64: str = Field(..., description="Base64 encoded code string")
     language: str = Field(default=Language.PYTHON.value, description="Programming language")
     arguments: Optional[dict] = Field(default={}, description="Arguments")
@@ -215,6 +247,7 @@ class CodeExecutionRequest(BaseModel):
     @field_validator("code_b64")
     @classmethod
     def validate_base64(cls, v: str) -> str:
+        """校验`base64`。"""
         try:
             base64.b64decode(v, validate=True)
             return v
@@ -224,6 +257,7 @@ class CodeExecutionRequest(BaseModel):
     @field_validator("language", mode="before")
     @classmethod
     def normalize_language(cls, v) -> str:
+        """归一化`language`。"""
         if isinstance(v, str):
             low = v.lower()
             if low in ("python", "python3"):
@@ -234,11 +268,10 @@ class CodeExecutionRequest(BaseModel):
 
 
 class CodeExecParam(ToolParamBase):
-    """
-    Define the code sandbox component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "execute_code",
             "description": """
@@ -310,10 +343,12 @@ module.exports = { main };
         }
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.lang, "Support languages", ["python", "python3", "nodejs", "javascript"])
         self.check_empty(self.script, "Script")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         res = {}
         for k, v in self.arguments.items():
             res[k] = {"type": "line", "name": k}
@@ -321,11 +356,13 @@ module.exports = { main };
 
 
 class CodeExec(ToolBase, ABC):
+    """把代码发送到沙箱执行，并整理稳定输出与附件。"""
     component_name = "CodeExec"
     _lifecycle_configured = False
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("CodeExec processing"):
             return
 
@@ -341,6 +378,7 @@ class CodeExec(ToolBase, ABC):
         return self._execute_code(language=lang, code=script, arguments=arguments)
 
     def _execute_code(self, language: str, code: str, arguments: dict):
+        """执行代码，并在新旧两套沙箱后端之间做兼容调度。"""
         import requests
 
         if self.check_if_canceled("CodeExec execution"):
@@ -349,7 +387,7 @@ class CodeExec(ToolBase, ABC):
         timeout_seconds = int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60))
 
         try:
-            # Try using the new sandbox provider system first
+            # 先尝试新的沙箱 provider 体系
             try:
                 from agent.sandbox.client import execute_code as sandbox_execute_code
                 from agent.sandbox.client import get_provider_info
@@ -364,7 +402,7 @@ class CodeExec(ToolBase, ABC):
                 provider_type = provider_info.get("provider_type") or "unknown"
                 logging.info(f"[CodeExec]: dispatching execution to sandbox provider '{provider_type}' (language={language}, timeout={timeout_seconds}s)")
 
-                # Execute code using the provider system
+                # 通过 provider 体系执行代码
                 result = sandbox_execute_code(code=code, language=language, timeout=timeout_seconds, arguments=arguments)
 
                 if self.check_if_canceled("CodeExec execution"):
@@ -383,13 +421,13 @@ class CodeExec(ToolBase, ABC):
                 self.set_output("_ERROR", str(provider_error))
                 return self.output()
             except ImportError as provider_error:
-                # Provider modules are unavailable, fall back to legacy HTTP sandbox.
+                # 如果 provider 模块不可用，就回退到旧的 HTTP 沙箱实现。
                 logging.info(f"[CodeExec]: Provider system not available, using HTTP fallback: {provider_error}")
             except RuntimeError as provider_error:
                 self.set_output("_ERROR", f"Provider system execution failed: {provider_error}")
                 return self.output()
 
-            # Fallback to direct HTTP request
+            # 回退到直接发 HTTP 请求的旧路径
             code_b64 = self._encode_code(code)
             code_req = CodeExecutionRequest(code_b64=code_b64, language=language, arguments=arguments).model_dump()
         except Exception as e:
@@ -441,6 +479,7 @@ class CodeExec(ToolBase, ABC):
         artifacts: list | None = None,
         execution_metadata: dict | None = None,
     ):
+        """把沙箱返回的标准输出、错误信息和附件整理成统一工具输出。"""
         has_structured_result = bool((execution_metadata or {}).get("result_present") is True)
         resolved_value, used_stdout_fallback = self._resolve_execution_result_value(stdout, execution_metadata)
 
@@ -448,7 +487,7 @@ class CodeExec(ToolBase, ABC):
             self.set_output("_ERROR", stderr)
             return self.output()
 
-        # Clear any stale error from previous runs or base class initialization
+        # 清理前一次运行或基类初始化残留的旧错误信息
         self.set_output("_ERROR", "")
 
         if stderr:
@@ -481,6 +520,7 @@ class CodeExec(ToolBase, ABC):
         return self.output()
 
     def _build_http_execution_metadata(self, body: Mapping | None) -> dict:
+        """从旧 HTTP 沙箱返回体里提取统一的执行元数据。"""
         if not isinstance(body, Mapping):
             return {}
         structured_result = body.get("result")
@@ -493,6 +533,7 @@ class CodeExec(ToolBase, ABC):
         }
 
     def _resolve_execution_result_value(self, stdout: str, execution_metadata: Mapping | None = None):
+        """优先使用结构化结果；如果没有，再退回到标准输出反序列化。"""
         metadata = execution_metadata or {}
         if metadata.get("result_present") is True:
             return metadata.get("result_value"), False
@@ -500,11 +541,12 @@ class CodeExec(ToolBase, ABC):
 
     @classmethod
     def _ensure_bucket_lifecycle(cls):
+        """处理 `_ensure_bucket_lifecycle` 相关逻辑。"""
         if cls._lifecycle_configured:
             return
         try:
             storage = settings.STORAGE_IMPL
-            # Only MinIO/S3 backends expose .conn for lifecycle config
+            # 只有 MinIO/S3 这类后端才会暴露 `.conn` 用于配置生命周期规则
             if not hasattr(storage, "conn") or storage.conn is None:
                 cls._lifecycle_configured = True
                 return
@@ -523,10 +565,11 @@ class CodeExec(ToolBase, ABC):
             logging.info(f"[CodeExec]: Set {SANDBOX_ARTIFACT_EXPIRE_DAYS}-day lifecycle on bucket '{SANDBOX_ARTIFACT_BUCKET}'")
             cls._lifecycle_configured = True
         except Exception as e:
-            # Do NOT set _lifecycle_configured so we retry next time
+            # 这里不要把 `_lifecycle_configured` 设为真，这样下次还能继续重试配置
             logging.warning(f"[CodeExec]: Failed to set bucket lifecycle: {e}")
 
     def _upload_artifacts(self, artifacts: list) -> list[dict]:
+        """上传沙箱产物，并返回可供前端访问的附件地址。"""
         self._ensure_bucket_lifecycle()
         uploaded = []
         for art in artifacts:
@@ -559,12 +602,15 @@ class CodeExec(ToolBase, ABC):
         return uploaded
 
     def _encode_code(self, code: str) -> str:
+        """处理 `_encode_code` 相关逻辑。"""
         return base64.b64encode(code.encode("utf-8")).decode("utf-8")
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Running a short script to process data."
 
     def _deserialize_stdout(self, stdout: str):
+        """反序列化`stdout`。"""
         text = str(stdout).strip()
         if not text:
             return ""
@@ -576,6 +622,7 @@ class CodeExec(ToolBase, ABC):
         return text
 
     def _apply_business_output(self, parsed_stdout) -> str:
+        """按输出契约把执行结果写回业务输出字段。"""
         normalized_result = normalize_output_value(parsed_stdout)
         self.set_output("raw_result", normalized_result)
 
@@ -595,6 +642,7 @@ class CodeExec(ToolBase, ABC):
         return contract["content"]
 
     def _build_attachment_content(self, artifacts: list, artifact_urls: list[dict] | None = None) -> str:
+        """构建内部结果结构。"""
         sections = []
         artifact_urls = artifact_urls or []
 
@@ -635,6 +683,7 @@ class CodeExec(ToolBase, ABC):
         return "attachment_count: 0"
 
     def _build_attachment_markdown_list(self, artifact_urls: list[dict]) -> list[str]:
+        """构建内部结果结构。"""
         markdown_items = []
         for art in artifact_urls:
             name = _art_field(art, "name")
@@ -652,6 +701,7 @@ class CodeExec(ToolBase, ABC):
         return markdown_items
 
     def _normalize_attachment_type(self, name: str, mime_type: str) -> str:
+        """归一化内部输入数据。"""
         mime_type = str(mime_type or "").strip().lower()
         if mime_type.startswith("image/"):
             return "image"
@@ -668,6 +718,7 @@ class CodeExec(ToolBase, ABC):
         return ext or "file"
 
     def _format_attachment_section(self, key: str, attachment_type: str, name: str, parsed: str) -> str:
+        """格式化`attachment section`。"""
         title = f"{key} ({attachment_type})"
         if name:
             title += f": {name}"

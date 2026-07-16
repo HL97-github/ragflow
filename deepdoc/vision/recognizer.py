@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+视觉识别基类模块
+================================================================================
+
+【这个文件是干什么的？】
+  提供视觉识别基类，统一封装 ONNX 模型的输入准备、推理执行、框排序与结果后处理等共用能力。
+
+【在项目中的角色】
+  - 位于 DeepDoc 视觉识别层的抽象基座，供版面识别器和表格结构识别器继承。
+  - 把模型加载、预处理、推理和后处理中的通用部分集中到一个地方。
+
+【几个初学者需要知道的概念】
+  - 基类关注的是通用检测框流程，而不是某个具体任务的业务规则。
+  - 排序、重叠计算和框变换函数会被多个视觉任务反复复用。
+
+【谁调用它？】
+  - `layout_recognizer.py` 和 `table_structure_recognizer.py` 会直接继承 `Recognizer`。
+  - 新增视觉检测任务时，开发者通常也会先从这里扩展。
+================================================================================
+"""
+
 import gc
 import logging
 import os
@@ -30,18 +52,10 @@ from .ocr import load_model
 
 
 class Recognizer:
+    """视觉识别基类，统一封装模型加载、预处理、推理与框结果后处理流程。"""
     def __init__(self, label_list, task_name, model_dir=None):
-        """
-        If you have trouble downloading HuggingFace models, -_^ this might help!!
+        """初始化识别基类，加载指定任务的 ONNX 模型与输入输出元信息。"""
 
-        For Linux:
-        export HF_ENDPOINT=https://hf-mirror.com
-
-        For Windows:
-        Good luck
-        ^_-
-
-        """
         if not model_dir:
             model_dir = os.path.join(get_project_base_directory(), "rag/res/deepdoc")
         self.ort_sess, self.run_options = load_model(model_dir, task_name)
@@ -52,7 +66,9 @@ class Recognizer:
 
     @staticmethod
     def sort_Y_firstly(arr, threshold):
+        """优先按纵向位置排序，必要时再按横向位置打破并列。"""
         def cmp(c1, c2):
+            """比较两个框的纵向优先顺序。"""
             diff = c1["top"] - c2["top"]
             if abs(diff) < threshold:
                 diff = c1["x0"] - c2["x0"]
@@ -63,7 +79,9 @@ class Recognizer:
 
     @staticmethod
     def sort_X_firstly(arr, threshold):
+        """优先按横向位置排序，必要时再按纵向位置打破并列。"""
         def cmp(c1, c2):
+            """比较两个框的横向优先顺序。"""
             diff = c1["x0"] - c2["x0"]
             if abs(diff) < threshold:
                 diff = c1["top"] - c2["top"]
@@ -74,12 +92,13 @@ class Recognizer:
 
     @staticmethod
     def sort_C_firstly(arr, thr=0):
-        # sort using y1 first and then x1
-        # sorted(arr, key=lambda r: (r["x0"], r["top"]))
+        # 先按列序信息排序，再用纵向位置细化顺序
+        # 等价的直观写法是按 `(x0, top)` 排序
+        """优先按列关系整理元素顺序，并尽量恢复同列内容的阅读顺序。"""
         arr = Recognizer.sort_X_firstly(arr, thr)
         for i in range(len(arr) - 1):
             for j in range(i, -1, -1):
-                # restore the order using th
+                # 利用列编号信息尽量恢复更自然的阅读顺序
                 if "C" not in arr[j] or "C" not in arr[j + 1]:
                     continue
                 if arr[j + 1]["C"] < arr[j]["C"] or (arr[j + 1]["C"] == arr[j]["C"] and arr[j + 1]["top"] < arr[j]["top"]):
@@ -90,8 +109,9 @@ class Recognizer:
 
     @staticmethod
     def sort_R_firstly(arr, thr=0):
-        # sort using y1 first and then x1
-        # sorted(arr, key=lambda r: (r["top"], r["x0"]))
+        # 先按行序信息排序，再用横向位置细化顺序
+        # 等价的直观写法是按 `(top, x0)` 排序
+        """优先按行关系整理元素顺序，并尽量恢复同行内容的阅读顺序。"""
         arr = Recognizer.sort_Y_firstly(arr, thr)
         for i in range(len(arr) - 1):
             for j in range(i, -1, -1):
@@ -105,6 +125,7 @@ class Recognizer:
 
     @staticmethod
     def overlapped_area(a, b, ratio=True):
+        """计算两个框的重叠面积，必要时返回相对重叠比例。"""
         tp, btm, x0, x1 = a["top"], a["bottom"], a["x0"], a["x1"]
         if b["x0"] > x1 or b["x1"] < x0:
             return 0
@@ -123,7 +144,9 @@ class Recognizer:
 
     @staticmethod
     def layouts_cleanup(boxes, layouts, far=2, thr=0.7):
+        """合并或剔除重叠布局框，减少重复布局标注。"""
         def not_overlapped(a, b):
+            """判断两个框是否完全没有几何重叠。"""
             return any([a["x1"] < b["x0"], a["x0"] > b["x1"], a["bottom"] < b["top"], a["top"] > b["bottom"]])
 
         i = 0
@@ -160,13 +183,8 @@ class Recognizer:
         return layouts
 
     def create_inputs(self, imgs, im_info):
-        """generate input for different model type
-        Args:
-            imgs (list(numpy)): list of images (np.ndarray)
-            im_info (list(dict)): list of image info
-        Returns:
-            inputs (dict): input of model
-        """
+        """把多张预处理后的图像整理成模型批输入张量。"""
+
         inputs = {}
 
         im_shape = []
@@ -197,6 +215,7 @@ class Recognizer:
 
     @staticmethod
     def find_overlapped(box, boxes_sorted_by_y, naive=False):
+        """在按纵向排序的框列表中查找与目标框重叠最多的元素。"""
         if not boxes_sorted_by_y:
             return
         bxs = boxes_sorted_by_y
@@ -232,6 +251,7 @@ class Recognizer:
 
     @staticmethod
     def find_horizontally_tightest_fit(box, boxes):
+        """在候选框中寻找与目标框水平方向最贴合的元素。"""
         if not boxes:
             return
         min_dis, min_i = 1000000, None
@@ -246,6 +266,7 @@ class Recognizer:
 
     @staticmethod
     def find_overlapped_with_threshold(box, boxes, thr=0.3):
+        """在满足阈值的候选框中找到重叠程度最高的那个。"""
         if not boxes:
             return
         max_overlapped_i, max_overlapped, _max_overlapped = None, thr, 0
@@ -262,6 +283,7 @@ class Recognizer:
         return max_overlapped_i
 
     def preprocess(self, image_list):
+        """把输入图像转换为当前模型后端可直接消费的张量结构。"""
         inputs = []
         if "scale_factor" in self.input_names:
             preprocess_ops = []
@@ -284,7 +306,7 @@ class Recognizer:
                 h, w = img.shape[:2]
                 img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                 img = cv2.resize(np.array(img).astype("float32"), (ww, hh))
-                # Scale input pixel values to 0 to 1
+                # 把输入像素值缩放到 0 到 1 之间
                 img /= 255.0
                 img = img.transpose(2, 0, 1)
                 img = img[np.newaxis, :, :, :].astype(np.float32)
@@ -292,6 +314,7 @@ class Recognizer:
         return inputs
 
     def postprocess(self, boxes, inputs, thr):
+        """把模型原始输出转换为带标签、坐标和分数的框结果。"""
         if "scale_factor" in self.input_names:
             bb = []
             for b in boxes:
@@ -304,7 +327,8 @@ class Recognizer:
             return bb
 
         def xywh2xyxy(x):
-            # [x, y, w, h] to [x1, y1, x2, y2]
+            # 把中心点宽高格式转换为左上右下坐标
+            """把中心点宽高格式的框转换成左上右下坐标格式。"""
             y = np.copy(x)
             y[:, 0] = x[:, 0] - x[:, 2] / 2
             y[:, 1] = x[:, 1] - x[:, 3] / 2
@@ -313,54 +337,56 @@ class Recognizer:
             return y
 
         def compute_iou(box, boxes):
-            # Compute xmin, ymin, xmax, ymax for both boxes
+            # 计算当前框与候选框集合的交集边界
+            """计算单个框与一组框之间的 IoU。"""
             xmin = np.maximum(box[0], boxes[:, 0])
             ymin = np.maximum(box[1], boxes[:, 1])
             xmax = np.minimum(box[2], boxes[:, 2])
             ymax = np.minimum(box[3], boxes[:, 3])
 
-            # Compute intersection area
+            # 计算交集面积
             intersection_area = np.maximum(0, xmax - xmin) * np.maximum(0, ymax - ymin)
 
-            # Compute union area
+            # 计算并集面积
             box_area = (box[2] - box[0]) * (box[3] - box[1])
             boxes_area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
             union_area = box_area + boxes_area - intersection_area
 
-            # Compute IoU
+            # 计算 IoU
             iou = intersection_area / union_area
 
             return iou
 
         def iou_filter(boxes, scores, iou_threshold):
+            """按 IoU 阈值执行同类框过滤。"""
             sorted_indices = np.argsort(scores)[::-1]
 
             keep_boxes = []
             while sorted_indices.size > 0:
-                # Pick the last box
+                # 取当前分数最高的框作为保留框
                 box_id = sorted_indices[0]
                 keep_boxes.append(box_id)
 
-                # Compute IoU of the picked box with the rest
+                # 计算保留框与其余候选框的 IoU
                 ious = compute_iou(boxes[box_id, :], boxes[sorted_indices[1:], :])
 
-                # Remove boxes with IoU over the threshold
+                # 移除 IoU 超过阈值的候选框
                 keep_indices = np.where(ious < iou_threshold)[0]
 
-                # print(keep_indices.shape, sorted_indices.shape)
+                # 调试时可打印筛选前后的索引形状
                 sorted_indices = sorted_indices[keep_indices + 1]
 
             return keep_boxes
 
         boxes = np.squeeze(boxes).T
-        # Filter out object confidence scores below threshold
+        # 先过滤掉目标置信度低于阈值的候选框
         scores = np.max(boxes[:, 4:], axis=1)
         boxes = boxes[scores > thr, :]
         scores = scores[scores > thr]
         if len(boxes) == 0:
             return []
 
-        # Get the class with the highest confidence
+        # 为每个候选框选择得分最高的类别
         class_ids = np.argmax(boxes[:, 4:], axis=1)
         boxes = boxes[:, :4]
         input_shape = np.array([inputs["scale_factor"][0], inputs["scale_factor"][1], inputs["scale_factor"][0], inputs["scale_factor"][1]])
@@ -379,12 +405,14 @@ class Recognizer:
         return [{"type": self.label_list[class_ids[i]].lower(), "bbox": [float(t) for t in boxes[i].tolist()], "score": float(scores[i])} for i in indices]
 
     def close(self):
+        """主动释放识别基类持有的 ONNX 会话资源。"""
         logging.info("Close recognizer.")
         if hasattr(self, "ort_sess"):
             del self.ort_sess
         gc.collect()
 
     def __call__(self, image_list, thr=0.7, batch_size=16):
+        """批量执行模型推理，并返回每张图像对应的框结果。"""
         res = []
         images = []
         for i in range(len(image_list)):
@@ -404,9 +432,10 @@ class Recognizer:
                 bb = self.postprocess(self.ort_sess.run(None, {k: v for k, v in ins.items() if k in self.input_names}, self.run_options)[0], ins, thr)
                 res.append(bb)
 
-        # seeit.save_results(image_list, res, self.label_list, threshold=thr)
+        # 如需可视化调试，可启用以下结果保存语句：seeit.save_results(image_list, res, self.label_list, threshold=thr)
 
         return res
 
     def __del__(self):
+        """在对象销毁时兜底释放底层模型资源。"""
         self.close()

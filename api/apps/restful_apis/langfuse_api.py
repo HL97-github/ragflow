@@ -50,6 +50,7 @@ from api.utils.api_utils import get_error_data_result, get_json_result, get_requ
 @login_required
 @validate_request("secret_key", "public_key", "host")
 async def set_api_key():
+    """设置API密钥。"""
     req = await get_request_json()
     secret_key = req.get("secret_key", "")
     public_key = req.get("public_key", "")
@@ -86,6 +87,7 @@ async def set_api_key():
 @login_required
 @validate_request()
 def get_api_key():
+    """获取API密钥。"""
     current_user_id = current_user.id
     langfuse_entry = TenantLangfuseService.filter_by_tenant_with_info(tenant_id=current_user_id)
     if not langfuse_entry:
@@ -111,6 +113,7 @@ def get_api_key():
 @login_required
 @validate_request()
 def delete_api_key():
+    """删除API密钥。"""
     current_user_id = current_user.id
     langfuse_entry = TenantLangfuseService.filter_by_tenant(tenant_id=current_user_id)
     if not langfuse_entry:

@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+功能概述：负责通用 GraphRAG 流程中的抽取、索引、社区或提示词能力。
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责通用 GraphRAG 流程中的抽取、索引、社区或提示词能力。
+  核心流程：主要流程围绕知识图谱抽取、图后处理、社区报告或对应提示词展开。
+  关键对象：关键对象通常包括 `extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 import asyncio
 import logging
 import os
@@ -49,6 +71,7 @@ MAX_CONCURRENT_PROCESS_AND_EXTRACT_CHUNK = int(os.environ.get("MAX_CONCURRENT_PR
 
 
 class Extractor:
+    """封装 extractor 相关能力，作为当前模块的核心对象之一。"""
     _llm: CompletionLLM
 
     def __init__(
@@ -57,12 +80,14 @@ class Extractor:
         language: str | None = "English",
         entity_types: list[str] | None = None,
     ):
+        """初始化 `Extractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self._llm = llm_invoker
         self._language = language
         self._entity_types = entity_types or DEFAULT_ENTITY_TYPES
 
     @staticmethod
     def _normalize_response_text(response):
+        """规范化response、文本相关内容，服务当前模块的内部流程。"""
         if isinstance(response, (list, tuple)):
             response = response[0] if response else ""
         if response is None:
@@ -71,9 +96,11 @@ class Extractor:
 
     @staticmethod
     def _is_truncated_cache(response):
+        """判断 truncated、缓存 是否满足当前流程约束，并返回对应结论。"""
         return len((response or "").strip()) <= 1
 
     async def _async_chat(self, system, history, gen_conf={}, task_id=""):
+        """提供 `_async_chat` 对应的异步处理封装，便于当前流程调度。"""
         hist = deepcopy(history)
         conf = deepcopy(gen_conf)
         response = await thread_pool_exec(get_llm_cache, self._llm.llm_name, system, hist, conf)
@@ -103,7 +130,7 @@ class Extractor:
                 break
             except asyncio.TimeoutError:
                 logging.warning("_async_chat timed out after 20 minutes")
-                raise  # timeout is not a transient error; do not retry
+                raise  # 说明：timeout is not a transient error; do not retry
             except Exception as e:
                 logging.exception(e)
                 if attempt == 2:
@@ -112,6 +139,7 @@ class Extractor:
         return response
 
     def _entities_and_relations(self, chunk_key: str, records: list, tuple_delimiter: str):
+        """处理 `_entities_and_relations` 的内部逻辑，围绕 实体、and、关系 完成当前步骤需要的转换或编排。"""
         maybe_nodes = defaultdict(list)
         maybe_edges = defaultdict(list)
         ent_types = [t.lower() for t in self._entity_types]
@@ -129,10 +157,12 @@ class Extractor:
         return dict(maybe_nodes), dict(maybe_edges)
 
     async def __call__(self, doc_id: str, chunks: list[str], callback: Callable | None = None, task_id: str = ""):
+        """执行 `Extractor` 的主入口逻辑，并返回本轮处理结果。"""
         self.callback = callback
         start_ts = asyncio.get_running_loop().time()
 
         async def extract_all(doc_id, chunks, max_concurrency=MAX_CONCURRENT_PROCESS_AND_EXTRACT_CHUNK, task_id=""):
+            """抽取all相关内容，服务当前模块的内部流程。"""
             out_results = []
             error_count = 0
             max_errors = int(os.environ.get("GRAPHRAG_MAX_ERRORS", 3))
@@ -140,6 +170,7 @@ class Extractor:
             limiter = asyncio.Semaphore(max_concurrency)
 
             async def worker(chunk_key_dp: tuple[str, str], idx: int, total: int, task_id=""):
+                """处理 `worker` 的内部逻辑，围绕 worker 完成当前步骤需要的转换或编排。"""
                 nonlocal error_count
                 async with limiter:
                     if task_id and has_canceled(task_id):
@@ -257,6 +288,7 @@ class Extractor:
         return all_entities_data, all_relationships_data
 
     async def _merge_nodes(self, entity_name: str, entities: list[dict], all_relationships_data, task_id=""):
+        """合并节点相关内容，服务当前模块的内部流程。"""
         if task_id and has_canceled(task_id):
             raise TaskCanceledException(f"Task {task_id} was cancelled during merge nodes")
 
@@ -279,6 +311,7 @@ class Extractor:
         all_relationships_data.append(node_data)
 
     async def _merge_edges(self, src_id: str, tgt_id: str, edges_data: list[dict], all_relationships_data=None, task_id=""):
+        """合并边相关内容，服务当前模块的内部流程。"""
         if not edges_data:
             return
         weight = sum([edge["weight"] for edge in edges_data])
@@ -290,6 +323,7 @@ class Extractor:
         all_relationships_data.append(edge_data)
 
     async def _merge_graph_nodes(self, graph: nx.Graph, nodes: list[str], change: GraphChange, task_id=""):
+        """合并图结构、节点相关内容，服务当前模块的内部流程。"""
         if task_id and has_canceled(task_id):
             raise TaskCanceledException(f"Task {task_id} was cancelled during merge graph nodes")
 
@@ -304,19 +338,19 @@ class Extractor:
             if task_id and has_canceled(task_id):
                 raise TaskCanceledException(f"Task {task_id} was cancelled during merge_graph nodes")
 
-            # Merge two nodes, keep "entity_name", "entity_type", "page_rank" unchanged.
+            # 说明：Merge two nodes, keep "entity_name", "entity_type", "page_rank" unchanged.
             node1_attrs = graph.nodes[node1]
             node0_attrs["description"] += f"{GRAPH_FIELD_SEP}{node1_attrs['description']}"
             node0_attrs["source_id"] = sorted(set(node0_attrs["source_id"] + node1_attrs["source_id"]))
-            # Snapshot neighbors before mutation; otherwise networkx raises
-            # "dictionary keys changed during iteration" when concurrent merges
-            # or graph.add_edge/remove_node below touch the same adjacency dict.
+            # 说明：Snapshot neighbors before mutation; otherwise networkx raises
+            # 说明："dictionary keys changed during iteration" when concurrent merges
+            # 说明：or graph.add_edge/remove_node below touch the same adjacency dict.
             for neighbor in list(graph.neighbors(node1)):
                 change.removed_edges.add(get_from_to(node1, neighbor))
                 if neighbor not in nodes_set:
                     edge1_attrs = graph.get_edge_data(node1, neighbor)
                     if neighbor in node0_neighbors:
-                        # Merge two edges
+                        # 说明：Merge two edges
                         change.added_updated_edges.add(get_from_to(nodes[0], neighbor))
                         edge0_attrs = graph.get_edge_data(nodes[0], neighbor)
                         edge0_attrs["weight"] += edge1_attrs["weight"]
@@ -327,15 +361,16 @@ class Extractor:
                         graph.add_edge(nodes[0], neighbor, **edge0_attrs)
                     else:
                         graph.add_edge(nodes[0], neighbor, **edge1_attrs)
-                        # Track the redirected neighbour so a later node1 in this
-                        # merge that also points to it takes the merge branch
-                        # above instead of overwriting the edge we just added.
+                        # 说明：Track the redirected neighbour so a later node1 in this
+                        # 说明：merge that also points to it takes the merge branch
+                        # 说明：above instead of overwriting the edge we just added.
                         node0_neighbors.add(neighbor)
             graph.remove_node(node1)
         node0_attrs["description"] = await self._handle_entity_relation_summary(nodes[0], node0_attrs["description"], task_id=task_id)
         graph.nodes[nodes[0]].update(node0_attrs)
 
     async def _handle_entity_relation_summary(self, entity_or_relation_name: str, description: str, task_id="") -> str:
+        """处理 `_handle_entity_relation_summary` 的内部逻辑，围绕 handle、实体、关系、摘要 完成当前步骤需要的转换或编排。"""
         if task_id and has_canceled(task_id):
             raise TaskCanceledException(f"Task {task_id} was cancelled during summary handling")
 

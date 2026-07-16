@@ -14,7 +14,19 @@
 #  limitations under the License.
 #
 
-"""Unit tests for api.apps.sdk.doc_validation module."""
+"""
+模块概述：
+本模块收集 `test/unit_test/api/utils/test_doc_validation.py` 的单元测试，围绕 `doc validation` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
 
 from unittest.mock import Mock
 
@@ -37,6 +49,7 @@ from common.constants import RetCode
 
 
 def test_rest_api_page_size_rejects_values_above_100():
+    """验证 `测试 rest API 页 size rejects values above 100` 场景的行为与断言结果保持一致。"""
     assert validate_rest_api_page_size(REST_API_MAX_PAGE_SIZE) == REST_API_MAX_PAGE_SIZE
     with pytest.raises(ValueError, match="page_size must be less than or equal to 100"):
         validate_rest_api_page_size(REST_API_MAX_PAGE_SIZE + 1)
@@ -47,7 +60,7 @@ def test_rest_api_page_size_rejects_values_above_100():
 
 
 def test_validate_immutable_fields_no_changes():
-    """Test when no immutable fields are present in request."""
+    """验证 `测试 validate immutable fields 没有 changes` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq()
     doc = Mock()
     doc.chunk_num = 10
@@ -60,7 +73,7 @@ def test_validate_immutable_fields_no_changes():
 
 
 def test_validate_immutable_fields_chunk_count_matches():
-    """Test when chunk_count matches the document's chunk_num."""
+    """验证 `测试 validate immutable fields 分块 计数 matches` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(chunk_count=10)
     doc = Mock()
     doc.chunk_num = 10
@@ -73,7 +86,7 @@ def test_validate_immutable_fields_chunk_count_matches():
 
 
 def test_validate_immutable_fields_token_count_matches():
-    """Test when token_count matches the document's token_num."""
+    """验证 `测试 validate immutable fields token 计数 matches` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(token_count=100)
     doc = Mock()
     doc.chunk_num = 10
@@ -86,7 +99,7 @@ def test_validate_immutable_fields_token_count_matches():
 
 
 def test_validate_immutable_fields_progress_matches():
-    """Test when progress matches the document's progress."""
+    """验证 `测试 validate immutable fields progress matches` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(progress=0.5)
     doc = Mock()
     doc.chunk_num = 10
@@ -99,7 +112,7 @@ def test_validate_immutable_fields_progress_matches():
 
 
 def test_validate_immutable_fields_chunk_count_mismatch():
-    """Test when chunk_count doesn't match the document's chunk_num."""
+    """验证 `测试 validate immutable fields 分块 计数 mismatch` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(chunk_count=15)
     doc = Mock()
     doc.chunk_num = 10
@@ -112,7 +125,7 @@ def test_validate_immutable_fields_chunk_count_mismatch():
 
 
 def test_validate_immutable_fields_token_count_mismatch():
-    """Test when token_count doesn't match the document's token_num."""
+    """验证 `测试 validate immutable fields token 计数 mismatch` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(token_count=150)
     doc = Mock()
     doc.chunk_num = 10
@@ -125,7 +138,7 @@ def test_validate_immutable_fields_token_count_mismatch():
 
 
 def test_validate_immutable_fields_progress_mismatch():
-    """Test when progress doesn't match the document's progress."""
+    """验证 `测试 validate immutable fields progress mismatch` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(progress=0.75)
     doc = Mock()
     doc.chunk_num = 10
@@ -138,8 +151,8 @@ def test_validate_immutable_fields_progress_mismatch():
 
 
 def test_validate_immutable_fields_progress_boundary_values():
-    """Test progress with boundary values (0.0 and 1.0)."""
-    # Test with 0.0
+    """验证 `测试 validate immutable fields progress 边界 values` 场景的行为与断言结果保持一致。"""
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     update_doc_req = UpdateDocumentReq(progress=0.0)
     doc = Mock()
     doc.chunk_num = 10
@@ -150,7 +163,7 @@ def test_validate_immutable_fields_progress_boundary_values():
     assert error_msg is None
     assert error_code is None
 
-    # Test with 1.0
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     update_doc_req = UpdateDocumentReq(progress=1.0)
     doc = Mock()
     doc.chunk_num = 10
@@ -163,7 +176,7 @@ def test_validate_immutable_fields_progress_boundary_values():
 
 
 def test_validate_immutable_fields_none_values():
-    """Test when request fields are None."""
+    """验证 `测试 validate immutable fields none values` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(chunk_count=None, token_count=None, progress=None)
     doc = Mock()
     doc.chunk_num = 10
@@ -177,7 +190,7 @@ def test_validate_immutable_fields_none_values():
 
 @pytest.mark.p2
 def test_validate_immutable_fields_zero_values_must_match():
-    """Regression: falsy zero values must still be validated, not skipped."""
+    """验证 `测试 validate immutable fields zero values 必须 match` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(chunk_count=0, token_count=0, progress=0.0)
     doc = Mock()
     doc.chunk_num = 10
@@ -191,6 +204,7 @@ def test_validate_immutable_fields_zero_values_must_match():
 
 @pytest.mark.p2
 def test_validate_immutable_fields_zero_token_count_mismatch_when_chunk_count_matches():
+    """验证 `测试 validate immutable fields zero token 计数 mismatch when 分块 计数 matches` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(chunk_count=0, token_count=0, progress=0.0)
     doc = Mock()
     doc.chunk_num = 0
@@ -204,6 +218,7 @@ def test_validate_immutable_fields_zero_token_count_mismatch_when_chunk_count_ma
 
 @pytest.mark.p2
 def test_validate_immutable_fields_zero_progress_mismatch_when_counts_match():
+    """验证 `测试 validate immutable fields zero progress mismatch when 计数 match` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(chunk_count=0, token_count=0, progress=0.0)
     doc = Mock()
     doc.chunk_num = 0
@@ -217,6 +232,7 @@ def test_validate_immutable_fields_zero_progress_mismatch_when_counts_match():
 
 @pytest.mark.p2
 def test_validate_immutable_fields_zero_values_matching_doc():
+    """验证 `测试 validate immutable fields zero values matching doc` 场景的行为与断言结果保持一致。"""
     update_doc_req = UpdateDocumentReq(chunk_count=0, token_count=0, progress=0.0)
     doc = Mock()
     doc.chunk_num = 0
@@ -229,7 +245,7 @@ def test_validate_immutable_fields_zero_values_matching_doc():
 
 
 def test_validate_document_name_valid():
-    """Test valid document name update."""
+    """验证 `测试 validate document name valid` 场景的行为与断言结果保持一致。"""
     req_doc_name = "new_document.pdf"
     doc = Mock()
     doc.name = "old_document.pdf"
@@ -242,7 +258,7 @@ def test_validate_document_name_valid():
 
 
 def test_validate_document_name_attr_error():
-    """Test valid document name update."""
+    """验证 `测试 validate document name attr 错误` 场景的行为与断言结果保持一致。"""
     req_doc_name = 0
     doc = Mock()
     doc.name = "old_document.pdf"
@@ -255,7 +271,7 @@ def test_validate_document_name_attr_error():
 
 
 def test_validate_document_name_exceeds_byte_limit():
-    """Test when name exceeds byte limit."""
+    """验证 `测试 validate document name exceeds byte 限制` 场景的行为与断言结果保持一致。"""
     long_name = "a" * (FILE_NAME_LEN_LIMIT + 1)
     doc = Mock()
     doc.name = "old_document.pdf"
@@ -268,7 +284,7 @@ def test_validate_document_name_exceeds_byte_limit():
 
 
 def test_validate_document_name_different_extension():
-    """Test when extension is different from original."""
+    """验证 `测试 validate document name different extension` 场景的行为与断言结果保持一致。"""
     req_doc_name = "new_document.docx"
     doc = Mock()
     doc.name = "old_document.pdf"
@@ -281,7 +297,7 @@ def test_validate_document_name_different_extension():
 
 
 def test_validate_document_name_duplicate():
-    """Test when name already exists in the same dataset."""
+    """验证 `测试 validate document name duplicate` 场景的行为与断言结果保持一致。"""
     req_doc_name = "duplicate.pdf"
     doc = Mock()
     doc.name = "original.pdf"
@@ -296,7 +312,7 @@ def test_validate_document_name_duplicate():
 
 
 def test_validate_document_name_case_insensitive_extension():
-    """Test that extension check is case-insensitive."""
+    """验证 `测试 validate document name case insensitive extension` 场景的行为与断言结果保持一致。"""
     req_doc_name = "new_document.PDF"
     doc = Mock()
     doc.name = "old_document.pdf"
@@ -309,7 +325,7 @@ def test_validate_document_name_case_insensitive_extension():
 
 
 def test_validate_chunk_method_valid():
-    """Test with a valid chunk method."""
+    """验证 `测试 validate 分块 method valid` 场景的行为与断言结果保持一致。"""
     doc = Mock()
     doc.type = FileType.PDF
     doc.name = "document.pdf"
@@ -320,7 +336,7 @@ def test_validate_chunk_method_valid():
 
 
 def test_validate_chunk_method_visual_not_supported():
-    """Test that visual file types are not supported."""
+    """验证 `测试 validate 分块 method visual 不 supported` 场景的行为与断言结果保持一致。"""
     doc = Mock()
     doc.type = FileType.VISUAL
     doc.name = "image.jpg"
@@ -331,7 +347,7 @@ def test_validate_chunk_method_visual_not_supported():
 
 
 def test_validate_chunk_method_ppt_not_supported():
-    """Test that PPT files are not supported."""
+    """验证 `测试 validate 分块 method ppt 不 supported` 场景的行为与断言结果保持一致。"""
     doc = Mock()
     doc.type = FileType.PDF
     doc.name = "presentation.ppt"
@@ -342,7 +358,7 @@ def test_validate_chunk_method_ppt_not_supported():
 
 
 def test_validate_chunk_method_pptx_not_supported():
-    """Test that PPTX files are not supported."""
+    """验证 `测试 validate 分块 method pptx 不 supported` 场景的行为与断言结果保持一致。"""
     doc = Mock()
     doc.type = FileType.PDF
     doc.name = "presentation.pptx"
@@ -353,7 +369,7 @@ def test_validate_chunk_method_pptx_not_supported():
 
 
 def test_validate_chunk_method_pages_not_supported():
-    """Test that Pages files are not supported."""
+    """验证 `测试 validate 分块 method 分页 不 supported` 场景的行为与断言结果保持一致。"""
     doc = Mock()
     doc.type = FileType.PDF
     doc.name = "document.pages"
@@ -364,7 +380,7 @@ def test_validate_chunk_method_pages_not_supported():
 
 
 def test_validate_chunk_method_other_extensions_still_valid():
-    """Test that other file extensions are still valid."""
+    """验证 `测试 validate 分块 method 其他 extensions 仍然 valid` 场景的行为与断言结果保持一致。"""
     doc = Mock()
     doc.type = FileType.PDF
     doc.name = "document.docx"
@@ -375,6 +391,7 @@ def test_validate_chunk_method_other_extensions_still_valid():
 
 
 def test_parser_config_normalizes_legacy_vectorize_table_column_role():
+    """验证 `测试 parser config normalizes legacy vectorize table column role` 场景的行为与断言结果保持一致。"""
     p = ParserConfig(
         table_column_roles={"title": "vectorize", "country": "metadata", "x": "both"},
     )

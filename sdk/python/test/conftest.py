@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+功能概述：
+    提供 Python SDK 前端接口测试所需的共享夹具、认证流程和模型初始化逻辑。
+
+主要内容：
+    包含测试账号注册登录、API Token 申请、默认模型配置，以及供测试用例复用的 pytest fixtures。
+
+使用方式：
+    `pytest` 运行测试时会自动加载本模块，测试用例通过注入 `get_auth`、`get_api_key_fixture` 等夹具获取上下文。
+
+注意事项：
+    运行前需要设置 `ZHIPU_AI_API_KEY` 环境变量；模块中的账号与密码仅用于测试环境。
+"""
+
 import os
 
 import pytest
@@ -29,17 +43,19 @@ if ZHIPU_AI_API_KEY is None:
 
 
 def generate_email():
+    """生成固定的测试邮箱地址。"""
     return "user_123@1.com"
 
 
 EMAIL = generate_email()
-# password is "123"
+# 明文密码是 "123"。
 PASSWORD = """ctAseGvejiaSWWZ88T/m4FQVOpQyUvP+x7sXtdv3feqZACiQleuewkUi35E16wSd5C5QcnkkcV9cYc8TKPTRZlxappDuirxghxoOvFcJxFU4ixLsD
 fN33jCHRoDUW81IH9zjij/vaw8IbVyb6vuwg6MX6inOEBRRzVbRYxXOu1wkWY6SsI8X70oF9aeLFp/PzQpjoe/YbSqpTq8qqrmHzn9vO+yvyYyvmDsphXe
 X8f7fp9c7vUsfOCkM+gHY3PadG+QHa7KI7mzTKgUTZImK6BZtfRBATDTthEUbbaTewY4H0MnWiCeeDhcbeQao6cFy1To8pE3RpmxnGnS8BsBn8w=="""
 
 
 def register():
+    """注册测试账号。"""
     url = HOST_ADDRESS + "/api/v1/users"
     name = "user"
     register_data = {"email": EMAIL, "nickname": name, "password": PASSWORD}
@@ -50,6 +66,7 @@ def register():
 
 
 def login():
+    """登录测试账号并返回鉴权头。"""
     url = HOST_ADDRESS + "/api/v1/auth/login"
     login_data = {"email": EMAIL, "password": PASSWORD}
     response = requests.post(url=url, json=login_data)
@@ -62,6 +79,7 @@ def login():
 
 @pytest.fixture(scope="session")
 def get_api_key_fixture():
+    """获取会话级测试 API Key。"""
     try:
         register()
     except Exception as e:
@@ -78,6 +96,7 @@ def get_api_key_fixture():
 
 @pytest.fixture(scope="session")
 def get_auth():
+    """获取会话级登录鉴权头。"""
     try:
         register()
     except Exception as e:
@@ -88,10 +107,12 @@ def get_auth():
 
 @pytest.fixture(scope="session")
 def get_email():
+    """返回当前测试账号邮箱。"""
     return EMAIL
 
 
 def get_added_models(auth, factory_name):
+    """检查指定模型提供商是否已经被添加。"""
     url = HOST_ADDRESS + "/api/v1/models"
     authorization = {"Authorization": auth}
     response = requests.get(url=url, headers=authorization)
@@ -105,6 +126,7 @@ def get_added_models(auth, factory_name):
 
 
 def add_model_instance(auth):
+    """为测试租户添加 ZHIPU-AI 模型提供商及实例。"""
     add_provider_api = HOST_ADDRESS + "/api/v1/providers"
     authorization = {"Authorization": auth}
     add_provider_response = requests.put(url=add_provider_api, headers=authorization, json={"provider_name": "ZHIPU-AI"})
@@ -125,6 +147,7 @@ def add_model_instance(auth):
 
 @pytest.fixture(scope="session", autouse=True)
 def set_tenant_info(get_auth):
+    """为测试租户配置默认聊天、向量和视觉模型。"""
     auth = get_auth
     if not get_added_models(auth, "ZHIPU-AI"):
         try:
@@ -133,19 +156,19 @@ def set_tenant_info(get_auth):
             pytest.exit(f"Error in set_tenant_info: {str(e)}")
     url = HOST_ADDRESS + "/api/v1/models/default"
     authorization = {"Authorization": get_auth}
-    # set chat model
+    # 设置默认聊天模型。
     set_default_llm_response = requests.patch(url=url, headers=authorization, json={"model_provider": "ZHIPU-AI", "model_instance": "CI", "model_type": "chat", "model_name": "glm-4-flash"})
     llm_res = set_default_llm_response.json()
     if llm_res.get("code") != 0:
         raise Exception(llm_res.get("message"))
-    # set embedding model
+    # 设置默认向量模型。
     set_default_embedding_response = requests.patch(
         url=url, headers=authorization, json={"model_provider": "Builtin", "model_instance": "Local", "model_type": "embedding", "model_name": "BAAI/bge-small-en-v1.5"}
     )
     embd_res = set_default_embedding_response.json()
     if embd_res.get("code") != 0:
         raise Exception(embd_res.get("message"))
-    # set image to text model
+    # 设置默认图像转文本模型。
     set_default_img2txt_response = requests.patch(url=url, headers=authorization, json={"model_provider": "ZHIPU-AI", "model_instance": "CI", "model_type": "vision", "model_name": "glm-4v"})
     img2txt_res = set_default_img2txt_response.json()
     if img2txt_res.get("code") != 0:

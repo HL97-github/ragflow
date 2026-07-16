@@ -25,18 +25,18 @@ api/db 包：共享枚举与常量（你可以把它理解成「数据库层用�
   Pipeline 任务类型等。很多表字段、Service 判断都会 import 这里的枚举，
   避免魔法字符串散落各处。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/ 是数据访问层的根包。本文件是包入口，不创建数据库连接，
   只放与持久化无关、但被 db_models / services 共用的枚举值。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  先扫一遍各个 StrEnum / IntEnum 的名字和成员值，再去看谁在 `from api.db import ...`。
+  不需要按「程序启动顺序」读这个文件。
+
+【谁调用它？】
   - api/db/db_models.py、api/db/services/*.py
   - api/apps 下各 Blueprint（上传、Pipeline、权限校验）
   - rag/svr/task_executor.py 等任务侧代码
-
-【阅读建议】
-  先扫一遍各个 StrEnum / IntEnum 的名字和成员值，再去看谁在 `from api.db import ...`。
-  不需要按「程序启动顺序」读这个文件。
 ================================================================================
 """
 from enum import IntEnum

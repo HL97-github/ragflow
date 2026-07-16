@@ -21,15 +21,15 @@
 【这个文件是干什么的？】
   services 包初始化，并提供 duplicate_name：当文件名/知识库名冲突时自动追加 (1)、(2)…
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层的包入口。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  重点看 duplicate_name；UserService 再导出一次是为了兼容旧 import。
+
+【谁调用它？】
   - file_service、knowledgebase_service 等创建资源时
   - `from api.db.services import UserService` 等 import
-
-【阅读建议】
-  重点看 duplicate_name；UserService 再导出一次是为了兼容旧 import。
 ================================================================================
 """
 

@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+计算词项权重，为检索查询和相似度比较提供重要性评分。
+
+=====
+【在项目中的角色】
+它是检索排序前的特征提取组件，把分词结果转换成可加权的 term 列表。
+
+=====
+【几个初学者需要知道的概念】
+1. 词频、文档频率和实体类型都会影响词项权重。
+2. 停用词过滤能减少噪声。
+3. 权重结果既能参与构造查询，也能参与局部相似度计算。
+
+=====
+【谁调用它？】
+`rag.nlp.query`、`rag.nlp.search` 等检索前处理模块都会依赖它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -25,7 +44,28 @@ from common.file_utils import get_project_base_directory
 
 
 class Dealer:
+    """
+    做什么：
+    - 封装词项预处理与权重计算逻辑。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.stop_words = set(
             [
                 "请问",
@@ -63,6 +103,16 @@ class Dealer:
         )
 
         def load_dict(fnm):
+            """
+            做什么：
+            - 获取 `load_dict` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - `fnm`：参数 `fnm`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回获取到的数据或配置结果。
+            """
             res = {}
             with open(fnm, "r") as f:
                 while True:
@@ -95,6 +145,18 @@ class Dealer:
             logging.warning("Load term.freq FAIL!")
 
     def pretoken(self, txt, num=False, stpwd=True):
+        """
+        做什么：
+        - 对原始文本做预清洗，为后续分词和权重计算做准备。
+
+        关键参数：
+        - `txt`：待处理的文本内容。
+        - `num`：参数 `num`，供当前函数内部逻辑使用。
+        - `stpwd`：参数 `stpwd`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         patt = [r"[~—\t @#%!<>,\.\?\":;'\{\}\[\]_=\(\)\|，。？》•●○↓《；‘’：“”【¥ 】…￥！、·（）×`&\\/「」\\]"]
         rewt = []
         for p, r in rewt:
@@ -115,7 +177,27 @@ class Dealer:
         return res
 
     def token_merge(self, tks):
+        """
+        做什么：
+        - 合并切分后的短 token，得到更稳定的词项序列。
+
+        关键参数：
+        - `tks`：参数 `tks`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         def one_term(t):
+            """
+            做什么：
+            - 执行 `one_term` 对应的文本处理或检索辅助逻辑。
+
+            关键参数：
+            - `t`：参数 `t`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             return len(t) == 1 or re.match(r"[0-9a-z]{1,2}$", t)
 
         res, i = [], 0
@@ -142,6 +224,16 @@ class Dealer:
         return [t for t in res if t]
 
     def ner(self, t):
+        """
+        做什么：
+        - 执行 `ner` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `t`：参数 `t`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if not self.ne:
             return ""
         res = self.ne.get(t, "")
@@ -149,6 +241,16 @@ class Dealer:
             return res
 
     def split(self, txt):
+        """
+        做什么：
+        - 把输入文本按当前规则拆分成更合适的片段。
+
+        关键参数：
+        - `txt`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         tks = []
         for t in re.sub(r"[ \t]+", " ", txt).split():
             if tks and re.match(r".*[a-zA-Z]$", tks[-1]) and re.match(r".*[a-zA-Z]$", t) and tks and self.ne.get(t, "") != "func" and self.ne.get(tks[-1], "") != "func":
@@ -158,12 +260,33 @@ class Dealer:
         return tks
 
     def weights(self, tks, preprocess=True):
+        """
+        做什么：
+        - 计算输入词项的权重分布。
+
+        关键参数：
+        - `tks`：参数 `tks`，供当前函数内部逻辑使用。
+        - `preprocess`：参数 `preprocess`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         num_pattern = re.compile(r"[0-9,.]{2,}$")
         short_letter_pattern = re.compile(r"[a-z]{1,2}$")
         num_space_pattern = re.compile(r"[0-9. -]{2,}$")
         letter_pattern = re.compile(r"[a-z. -]+$")
 
         def ner(t):
+            """
+            做什么：
+            - 执行 `ner` 对应的文本处理或检索辅助逻辑。
+
+            关键参数：
+            - `t`：参数 `t`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             if num_pattern.match(t):
                 return 2
             if short_letter_pattern.match(t):
@@ -174,6 +297,16 @@ class Dealer:
             return m[self.ne[t]]
 
         def postag(t):
+            """
+            做什么：
+            - 执行 `postag` 对应的文本处理或检索辅助逻辑。
+
+            关键参数：
+            - `t`：参数 `t`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             t = rag_tokenizer.tag(t)
             if t in set(["r", "c", "d"]):
                 return 0.3
@@ -186,6 +319,16 @@ class Dealer:
             return 1
 
         def freq(t):
+            """
+            做什么：
+            - 执行 `freq` 对应的文本处理或检索辅助逻辑。
+
+            关键参数：
+            - `t`：参数 `t`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             if num_space_pattern.match(t):
                 return 3
             s = rag_tokenizer.freq(t)
@@ -204,6 +347,16 @@ class Dealer:
             return max(s, 10)
 
         def df(t):
+            """
+            做什么：
+            - 执行 `df` 对应的文本处理或检索辅助逻辑。
+
+            关键参数：
+            - `t`：参数 `t`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             if num_space_pattern.match(t):
                 return 5
             if t in self.df:
@@ -218,6 +371,17 @@ class Dealer:
             return 3
 
         def idf(s, N):
+            """
+            做什么：
+            - 执行 `idf` 对应的文本处理或检索辅助逻辑。
+
+            关键参数：
+            - `s`：参数 `s`，供当前函数内部逻辑使用。
+            - `N`：参数 `N`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             return math.log10(10 + ((N - s + 0.5) / (s + 0.5)))
 
         tw = []

@@ -1,3 +1,28 @@
+"""
+================================================================================
+Sandbox 结构化结果协议（让执行输出既能给人看，也能给程序读）
+================================================================================
+
+【这个文件是干什么的？】
+  定义 Sandbox 执行结果的轻量协议：把 `main()` 的返回值包装为一行带特殊前缀的文本，
+  跟普通 stdout 一起输出；执行完毕后再把它从日志里提取出来，还原为结构化结果。
+
+【在项目中的角色】
+  - 它是 `agent.sandbox` 的协议层工具模块，被多个 provider 共同依赖。
+  - 它让 Agent 既能保留调试日志，又能稳定读取 `main()` 的返回值，不必靠正则猜输出。
+
+【几个初学者需要知道的概念】
+  - `stdout` 是程序标准输出，`print()` 和 `console.log()` 默认都会写到这里。
+  - Base64 不是加密，而是把字节编码成安全文本，方便跨语言传递。
+  - wrapper 的作用是“替用户补一层启动代码”，统一调用 `main(**args)` 或 `main(args)`。
+
+【谁调用它？】
+  - `agent/sandbox/providers/local.py`
+  - `agent/sandbox/providers/ssh.py`
+  - `agent/sandbox/providers/aliyun_codeinterpreter.py`
+================================================================================
+"""
+
 #
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -19,10 +44,12 @@ import json
 from typing import Any
 
 
+# 结构化结果专用前缀：stdout 中遇到这类行，就说明后面是编码后的返回值载荷。
 RESULT_MARKER_PREFIX = "__RAGFLOW_RESULT__:"
 
 
 def build_python_wrapper(code: str, args_json: str) -> str:
+    """给 Python 用户代码补外壳，统一调用 `main(**args)` 并回传结构化结果。"""
     return f'''{code}
 
 if __name__ == "__main__":
@@ -36,6 +63,7 @@ if __name__ == "__main__":
 
 
 def build_javascript_wrapper(code: str, args_json: str) -> str:
+    """给 JavaScript 用户代码补外壳，统一调用 `main(args)` 并回传结构化结果。"""
     return f"""{code}
 
 const __ragflowArgs = {args_json};
@@ -59,6 +87,7 @@ const __ragflowArgs = {args_json};
 
 
 def extract_structured_result(stdout: str) -> tuple[str, dict[str, Any]]:
+    """从 stdout 中剥离结构化结果，保留给人看的普通输出。"""
     if not stdout:
         return "", {}
 
@@ -75,6 +104,7 @@ def extract_structured_result(stdout: str) -> tuple[str, dict[str, Any]]:
                 payload = base64.b64decode(payload_b64, validate=True).decode("utf-8")
                 structured_result = json.loads(payload)
             except Exception:
+                # 解析失败时保留原始行，避免问题排查时看不到真实输出。
                 cleaned_lines.append(line)
             continue
         cleaned_lines.append(line)

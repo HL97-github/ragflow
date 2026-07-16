@@ -54,6 +54,7 @@ from rag.llm import ChatModel, CvModel, EmbeddingModel, ModelMeta, OcrModel, Rer
 
 
 def _to_int(v, default=500):
+    """转换为int。"""
     try:
         return int(v)
     except (TypeError, ValueError):
@@ -61,6 +62,7 @@ def _to_int(v, default=500):
 
 
 def _factory_model_types(llm: dict) -> list[str]:
+    """创建模型types。"""
     model_type = llm.get("model_type")
     if isinstance(model_type, list):
         return model_type
@@ -68,6 +70,7 @@ def _factory_model_types(llm: dict) -> list[str]:
 
 
 def _normalize_provider_base_url(provider_name: str, base_url: str | None):
+    """规范化供应商基础URL。"""
     if provider_name != "VLLM" or not base_url:
         return base_url
     base_url = base_url.strip().rstrip("/")
@@ -77,12 +80,14 @@ def _normalize_provider_base_url(provider_name: str, base_url: str | None):
 
 
 def _normalize_provider_api_key(provider_name: str, api_key: str | dict | None):
+    """规范化供应商API密钥。"""
     if provider_name == "VLLM" and not api_key:
         return "x"
     return api_key
 
 
 def _factory_llm_name(llm: dict) -> str:
+    """创建LLM名称。"""
     return llm.get("name") or llm.get("llm_name", "")
 
 
@@ -721,6 +726,7 @@ async def verify_api_key(provider_id_or_name: str, api_key: str | dict, base_url
             try:
 
                 async def check_streamly():
+                    """检查流式状态。"""
                     async for chunk in mdl.async_chat_streamly(
                         None,
                         [{"role": "user", "content": "Hi"}],
@@ -796,6 +802,7 @@ async def verify_api_key(provider_id_or_name: str, api_key: str | dict, base_url
             try:
 
                 def drain_tts():
+                    """消费语音合成。"""
                     for _ in mdl.tts("Hello~ RAGFlower!"):
                         pass
 

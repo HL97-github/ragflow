@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+模块概述：
+本模块收集 `test/unit_test/test_testcases/test_config_host_address_unit.py` 的单元测试，围绕 `config host address unit` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import os
 import subprocess
 import sys
@@ -33,6 +47,7 @@ CONFIG_ENV_KEYS = {
 
 
 def _host_address(**env_overrides: str) -> str:
+    """执行 `host address` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     env = os.environ.copy()
     env.update(
         {
@@ -52,10 +67,12 @@ def _host_address(**env_overrides: str) -> str:
 
 
 def test_explicit_host_address_wins():
+    """验证 `测试 explicit host address wins` 场景的行为与断言结果保持一致。"""
     assert _host_address(HOST_ADDRESS="http://example.test:1234", API_PROXY_SCHEME="go") == "http://example.test:1234"
 
 
 def test_default_host_address_only_changes_for_go_proxy_scheme():
+    """验证 `测试 默认 host address 仅 changes 用于 go proxy scheme` 场景的行为与断言结果保持一致。"""
     assert _host_address(API_PROXY_SCHEME="python") == "http://127.0.0.1:9380"
     assert _host_address(API_PROXY_SCHEME="python", SVR_HTTP_PORT="19380") == "http://127.0.0.1:9380"
     assert _host_address(API_PROXY_SCHEME="go") == "http://127.0.0.1:9384"
@@ -63,6 +80,7 @@ def test_default_host_address_only_changes_for_go_proxy_scheme():
 
 
 def test_default_host_address_uses_docker_go_port(monkeypatch, tmp_path):
+    """验证 `测试 默认 host address 使用 docker go port` 场景的行为与断言结果保持一致。"""
     from test.testcases import configs
 
     docker_env = tmp_path / "docker.env"
@@ -76,6 +94,7 @@ def test_default_host_address_uses_docker_go_port(monkeypatch, tmp_path):
 
 
 def test_non_json_setup_response_is_only_tolerated_in_go_mode(monkeypatch):
+    """验证 `测试 non json setup 响应 是 仅 tolerated 在 go mode` 场景的行为与断言结果保持一致。"""
     from test.testcases import conftest
 
     response = SimpleNamespace(

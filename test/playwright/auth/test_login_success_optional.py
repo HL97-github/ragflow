@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖可选登录成功路径的 Playwright 认证流程用例。
+
+核心对象：
+    包含分步操作函数与最终测试函数，用于覆盖认证相关交互流程。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import json
 import os
 from urllib.parse import urlparse
@@ -22,6 +36,7 @@ DEMO_PASSWORD = "123"
 
 
 def _resolve_creds():
+    """解析resolve、凭据。"""
     if env_bool("DEMO_CREDS"):
         return DEMO_EMAIL, DEMO_PASSWORD, "demo"
     email = os.getenv("SEEDED_USER_EMAIL")
@@ -32,6 +47,7 @@ def _resolve_creds():
 
 
 def _debug_login_state(page, label: str) -> None:
+    """输出调试、登录、状态。"""
     if not env_bool("PW_DEBUG_DUMP"):
         return
     try:
@@ -65,6 +81,7 @@ def step_01_open_login(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开登录页。"""
     _ = seeded_user_credentials
     creds = _resolve_creds()
     if not creds:
@@ -95,6 +112,7 @@ def step_02_submit_login(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：提交登录表单。"""
     require(flow_state, "login_opened", "seeded_email", "seeded_password")
     form, _ = active_auth_context()
     email_input = form.locator(EMAIL_INPUT)
@@ -127,6 +145,7 @@ def step_03_verify_login(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：验证登录结果。"""
     require(flow_state, "login_submitted")
     page = flow_page
     post_login_path = os.getenv("POST_LOGIN_PATH")
@@ -224,6 +243,7 @@ def test_login_success_optional_flow(
     auth_click,
     seeded_user_credentials,
 ):
+    """验证可选登录成功路径。"""
     step_fn(
         flow_page,
         flow_state,

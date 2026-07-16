@@ -13,6 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+StringTransform 组件（对字符串做拆分或模板合并）
+================================================================================
+
+【这个文件是干什么的？】
+  定义 StringTransform 节点，支持两类能力：一类是按分隔符把字符串拆成列表，另一类是把
+  模板字符串和变量值合并成最终文本。
+
+【在项目中的角色】
+  - 它是 Agent 工作流里的轻量文本处理组件，经常用于把上一节点生成的文本拆片，或者把多
+    个变量拼成提示词、消息正文、查询语句等。
+  - 因为它继承自 `Message`，所以天然支持变量替换以及模板文本的基础处理能力。
+
+【几个初学者需要知道的概念】
+  - `split`：使用正则分隔并保留分隔结构的实现方式，再把真正的分片提取出来。
+  - `merge`：把脚本/模板里的变量占位符替换成运行时传入的值。
+  - `SandboxedEnvironment`：Jinja2 的沙箱环境，比直接执行任意模板逻辑更安全一些。
+
+【谁调用它？】
+  - 由 Agent 画布运行时调用 `_invoke()`。
+  - 上游提供待拆分的字符串或模板变量，下游读取 `result` 输出继续处理。
+================================================================================
+"""
+
 import os
 import re
 from abc import ABC
@@ -28,10 +54,11 @@ from .message import Message
 
 class StringTransformParam(ComponentParamBase):
     """
-    Define the code sandbox component parameters.
+    StringTransform 组件的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         self.method = "split"
         self.script = ""
@@ -40,23 +67,28 @@ class StringTransformParam(ComponentParamBase):
         self.outputs = {"result": {"value": "", "type": "string"}}
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.method, "Support method", ["split", "merge"])
         self.check_empty(self.delimiters, "delimiters")
 
 
 class StringTransform(Message, ABC):
+    """实现 `StringTransform` 相关功能。"""
     component_name = "StringTransform"
 
     def get_input_elements(self) -> dict[str, Any]:
+        """获取`input elements`。"""
         return self.get_input_elements_from_text(self._param.script)
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         if self._param.method == "split":
             return {"line": {"name": "String", "type": "line"}}
         return {k: {"name": o["name"], "type": "line"} for k, o in self.get_input_elements_from_text(self._param.script).items()}
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("StringTransform processing"):
             return
 
@@ -66,6 +98,7 @@ class StringTransform(Message, ABC):
             self._merge(kwargs)
 
     def _split(self, line: str | None = None):
+        """处理 `_split` 相关逻辑。"""
         if self.check_if_canceled("StringTransform split processing"):
             return
 
@@ -83,6 +116,7 @@ class StringTransform(Message, ABC):
         self.set_output("result", res)
 
     def _merge(self, kwargs: dict[str, str] = {}):
+        """处理 `_merge` 相关逻辑。"""
         if self.check_if_canceled("StringTransform merge processing"):
             return
 
@@ -104,4 +138,5 @@ class StringTransform(Message, ABC):
         self.set_output("result", script)
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return f"It's {self._param.method}ing."

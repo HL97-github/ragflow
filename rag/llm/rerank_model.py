@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装多家重排模型，把初筛召回结果重新排序。
+
+=====
+【在项目中的角色】
+它位于检索召回与最终上下文选择之间，负责统一 rerank provider 的调用方式。
+
+=====
+【几个初学者需要知道的概念】
+1. Rerank 会在候选集合上做更精细的相关性排序。
+2. 重排模型输入通常是 query 加候选文本列表。
+3. 统一接口后，上层可以自由替换不同供应商。
+
+=====
+【谁调用它？】
+检索后处理、问答上下文重排和需要提升相关性排序质量的流程都会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -30,22 +49,43 @@ from common.token_utils import num_tokens_from_string, truncate, total_token_cou
 
 
 class Base(ABC):
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         pass
 
     def similarity(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
-        """Score ``texts`` against ``query`` and return ``(rank, token_count)``.
+        """
+        做什么：
+        - 计算查询词权重与文档词权重的重合程度。
 
-        This is the single public entry point shared by every reranker. It
-        short-circuits empty input and guarantees the returned scores are
-        min-max normalized to ``[0, 1]`` regardless of what the backend emits
-        (relevance scores, cosine similarities or raw logits). Downstream
-        hybrid scoring blends the reranker output with token similarity on a
-        fixed ``[0, 1]`` scale, so an un-normalized provider (e.g. NVIDIA's
-        unbounded logits) would otherwise corrupt the final ordering.
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
 
-        Subclasses implement provider-specific scoring in :meth:`_compute_rank`
-        and must not normalize themselves.
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
         """
         if not query or not texts:
             return np.zeros(len(texts) if texts else 0, dtype=float), 0
@@ -62,23 +102,30 @@ class Base(ABC):
         return self._normalize_rank(rank), token_count
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
-        """Provider-specific scoring. ``query`` and ``texts`` are non-empty."""
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         raise NotImplementedError("Please implement _compute_rank method!")
 
     @staticmethod
     def _normalize_rank(rank: np.ndarray) -> np.ndarray:
-        """Guarantee scores land in ``[0, 1]`` for the hybrid blend.
+        """
+        做什么：
+        - 对输入数据执行 `_normalize_rank` 对应的整理或转换。
 
-        Providers that already emit calibrated relevance scores in ``[0, 1]``
-        (Cohere, Jina, Voyage, ...) are returned unchanged, so their absolute
-        magnitudes, ``similarity_threshold`` semantics and reported
-        ``vector_similarity`` are preserved. Only out-of-range output (e.g.
-        NVIDIA's unbounded, often negative logits) is rescaled: a batch with a
-        usable spread is min-max mapped onto ``[0, 1]`` (which stops a negative
-        logit from dragging a relevant chunk below pure keyword matches once
-        weighted by ``vtweight``), while a spreadless batch (including a single
-        candidate) has no relative signal and is clamped instead, so a lone
-        high score is not silently zeroed.
+        关键参数：
+        - `rank`：参数 `rank`，供当前函数内部逻辑使用。 类型提示为 `np.ndarray`。
+
+        返回：
+        - 返回 `np.ndarray` 类型结果，具体内容由实现逻辑决定。
         """
         if rank.size == 0:
             return rank
@@ -94,14 +141,48 @@ class Base(ABC):
 
 
 class JinaRerank(Base):
+    """
+    做什么：
+    - 对接 `JinaRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Jina"
 
     def __init__(self, key, model_name="jina-reranker-v2-base-multilingual", base_url="https://api.jina.ai/v1/rerank"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.base_url = base_url or "https://api.jina.ai/v1/rerank"
         self.headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
         self.model_name = model_name
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `JinaRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         texts = [truncate(t, 8196) for t in texts]
         data = {"model": self.model_name, "query": query, "documents": texts, "top_n": len(texts)}
         response = requests.post(self.base_url, headers=self.headers, json=data, timeout=30)
@@ -117,9 +198,32 @@ class JinaRerank(Base):
 
 
 class XInferenceRerank(Base):
+    """
+    做什么：
+    - 对接 `XInferenceRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xinference"
 
     def __init__(self, key="x", model_name="", base_url=""):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if base_url.find("/v1") == -1:
             base_url = urljoin(base_url, "/v1/rerank")
         if base_url.find("/rerank") == -1:
@@ -131,6 +235,17 @@ class XInferenceRerank(Base):
             self.headers["Authorization"] = f"Bearer {key}"
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `XInferenceRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         pairs = [(query, truncate(t, 4096)) for t in texts]
         token_count = 0
         for _, t in pairs:
@@ -149,9 +264,32 @@ class XInferenceRerank(Base):
 
 
 class LocalAIRerank(Base):
+    """
+    做什么：
+    - 对接 `LocalAIRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LocalAI"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if base_url.find("/rerank") == -1:
             self.base_url = urljoin(base_url, "/rerank")
         else:
@@ -160,6 +298,17 @@ class LocalAIRerank(Base):
         self.model_name = model_name.split("___")[0]
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `LocalAIRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         texts = [truncate(t, 500) for t in texts]
         data = {
             "model": self.model_name,
@@ -183,9 +332,32 @@ class LocalAIRerank(Base):
 
 
 class NvidiaRerank(Base):
+    """
+    做什么：
+    - 对接 `NvidiaRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "NVIDIA"
 
     def __init__(self, key, model_name, base_url="https://ai.api.nvidia.com/v1/retrieval/nvidia/"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://ai.api.nvidia.com/v1/retrieval/nvidia/"
         self.model_name = model_name
@@ -204,6 +376,17 @@ class NvidiaRerank(Base):
         }
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `NvidiaRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         token_count = num_tokens_from_string(query) + sum([num_tokens_from_string(t) for t in texts])
         data = {
             "model": self.model_name,
@@ -225,19 +408,77 @@ class NvidiaRerank(Base):
 
 
 class LmStudioRerank(Base):
+    """
+    做什么：
+    - 对接 `LmStudioRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LM-Studio"
 
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         pass
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `LmStudioRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         raise NotImplementedError("The LmStudioRerank has not been implemented")
 
 
 class OpenAI_APIRerank(Base):
+    """
+    做什么：
+    - 对接 `OpenAI_APIRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenAI-API-Compatible"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         normalized_base_url = (base_url or "").strip()
         if "/rerank" in normalized_base_url:
             self.base_url = normalized_base_url.rstrip("/")
@@ -247,6 +488,17 @@ class OpenAI_APIRerank(Base):
         self.model_name = model_name.split("___")[0]
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `OpenAI_APIRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         texts = [truncate(t, 500) for t in texts]
         data = {
             "model": self.model_name,
@@ -270,9 +522,32 @@ class OpenAI_APIRerank(Base):
 
 
 class CoHereRerank(Base):
+    """
+    做什么：
+    - 对接 `CoHereRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = ["Cohere", "VLLM"]
 
     def __init__(self, key, model_name, base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from cohere import Client
 
         client_kwargs = {"api_key": key, "timeout": 30.0}
@@ -282,6 +557,17 @@ class CoHereRerank(Base):
         self.model_name = model_name.split("___")[0]
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `CoHereRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         token_count = num_tokens_from_string(query) + sum([num_tokens_from_string(t) for t in texts])
         res = self.client.rerank(
             model=self.model_name,
@@ -304,6 +590,17 @@ class CoHereRerank(Base):
 # (auth_mode / bedrock_region / bedrock_ak / bedrock_sk) mirrors BedrockEmbed in
 # embedding_model.py.
 class BedrockRerank(Base):
+    """
+    做什么：
+    - 对接 `BedrockRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Bedrock"
 
     # Hard limits of the bedrock-agent-runtime Rerank API: each document text
@@ -313,6 +610,18 @@ class BedrockRerank(Base):
     _MAX_SOURCES = 1000
 
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import boto3
 
         key = json.loads(key)
@@ -356,6 +665,17 @@ class BedrockRerank(Base):
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
         # Truncate to the model token window, then enforce the API's hard 32k-char
         # per-text limit (a longer RerankTextQuery / RerankTextDocument is rejected).
+        """
+        做什么：
+        - 为 `BedrockRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         query = query[: self._MAX_DOC_CHARS]
         texts = [truncate(t, self.doc_max_tokens)[: self._MAX_DOC_CHARS] for t in texts]
         # Bedrock does not report token usage; count locally like CoHereRerank.
@@ -406,19 +726,77 @@ class BedrockRerank(Base):
 
 
 class TogetherAIRerank(Base):
+    """
+    做什么：
+    - 对接 `TogetherAIRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "TogetherAI"
 
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         pass
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `TogetherAIRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         raise NotImplementedError("The api has not been implemented")
 
 
 class SILICONFLOWRerank(Base):
+    """
+    做什么：
+    - 对接 `SILICONFLOWRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "SILICONFLOW"
 
     def __init__(self, key, model_name, base_url="https://api.siliconflow.cn/v1/rerank"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         normalized_base_url = (base_url or "").strip()
         if not normalized_base_url:
             normalized_base_url = "https://api.siliconflow.cn/v1/rerank"
@@ -433,6 +811,17 @@ class SILICONFLOWRerank(Base):
         }
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `SILICONFLOWRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         payload = {
             "model": self.model_name,
             "query": query,
@@ -455,9 +844,32 @@ class SILICONFLOWRerank(Base):
 
 
 class BaiduYiyanRerank(Base):
+    """
+    做什么：
+    - 对接 `BaiduYiyanRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "BaiduYiyan"
 
     def __init__(self, key, model_name, base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from qianfan.resources import Reranker
 
         key = json.loads(key)
@@ -467,6 +879,17 @@ class BaiduYiyanRerank(Base):
         self.model_name = model_name
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `BaiduYiyanRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         res = self.client.do(
             model=self.model_name,
             query=query,
@@ -483,15 +906,49 @@ class BaiduYiyanRerank(Base):
 
 
 class VoyageRerank(Base):
+    """
+    做什么：
+    - 对接 `VoyageRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Voyage AI"
 
     def __init__(self, key, model_name, base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import voyageai
 
         self.client = voyageai.Client(api_key=key, timeout=30.0)
         self.model_name = model_name
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `VoyageRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         rank = np.zeros(len(texts), dtype=float)
 
         res = self.client.rerank(query=query, documents=texts, model=self.model_name, top_k=len(texts))
@@ -504,9 +961,32 @@ class VoyageRerank(Base):
 
 
 class QWenRerank(Base):
+    """
+    做什么：
+    - 对接 `QWenRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Tongyi-Qianwen"
 
     def __init__(self, key, model_name="gte-rerank", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import dashscope
 
         self.api_key = key
@@ -515,6 +995,17 @@ class QWenRerank(Base):
         self.request_timeout = 30.0
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `QWenRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         import dashscope
 
         # Pass official request_timeout parameter to both API call branches
@@ -545,10 +1036,33 @@ class QWenRerank(Base):
 
 
 class HuggingfaceRerank(Base):
+    """
+    做什么：
+    - 对接 `HuggingfaceRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "HuggingFace"
 
     @staticmethod
     def post(query: str, texts: list, url: str = "http://127.0.0.1"):
+        """
+        做什么：
+        - 为 `HuggingfaceRerank` 适配器执行 `post` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+        - `url`：参数 `url`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         exc = None
         scores = [0 for _ in range(len(texts))]
         batch_size = 8
@@ -576,10 +1090,33 @@ class HuggingfaceRerank(Base):
         return np.array(scores)
 
     def __init__(self, key, model_name="BAAI/bge-reranker-v2-m3", base_url="http://127.0.0.1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.model_name = model_name.split("___")[0]
         self.base_url = base_url
 
     def _compute_rank(self, query: str, texts: List) -> tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `HuggingfaceRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         token_count = 0
         for t in texts:
             token_count += num_tokens_from_string(t)
@@ -587,9 +1124,32 @@ class HuggingfaceRerank(Base):
 
 
 class GPUStackRerank(Base):
+    """
+    做什么：
+    - 对接 `GPUStackRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GPUStack"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
 
@@ -602,6 +1162,17 @@ class GPUStackRerank(Base):
         }
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `GPUStackRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         payload = {
             "model": self.model_name,
             "query": query,
@@ -629,32 +1200,112 @@ class GPUStackRerank(Base):
 
 
 class NovitaRerank(JinaRerank):
+    """
+    做什么：
+    - 对接 `NovitaRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "NovitaAI"
 
     def __init__(self, key, model_name, base_url="https://api.novita.ai/v3/openai/rerank"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.novita.ai/v3/openai/rerank"
         super().__init__(key, model_name, base_url)
 
 
 class GiteeRerank(JinaRerank):
+    """
+    做什么：
+    - 对接 `GiteeRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GiteeAI"
 
     def __init__(self, key, model_name, base_url="https://ai.gitee.com/v1/rerank"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://ai.gitee.com/v1/rerank"
         super().__init__(key, model_name, base_url)
 
 
 class Ai302Rerank(Base):
+    """
+    做什么：
+    - 对接 `Ai302Rerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "302.AI"
 
     def __init__(self, key, model_name, base_url="https://api.302.ai/v1/rerank"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.base_url = base_url or "https://api.302.ai/v1/rerank"
         self.headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
         self.model_name = model_name
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `Ai302Rerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         texts = [truncate(t, 500) for t in texts]
         data = {"model": self.model_name, "query": query, "documents": texts, "top_n": len(texts)}
         response = requests.post(self.base_url, headers=self.headers, json=data, timeout=30)
@@ -670,18 +1321,64 @@ class Ai302Rerank(Base):
 
 
 class JiekouAIRerank(JinaRerank):
+    """
+    做什么：
+    - 对接 `JiekouAIRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Jiekou.AI"
 
     def __init__(self, key, model_name, base_url="https://api.jiekou.ai/openai/v1/rerank"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.jiekou.ai/openai/v1/rerank"
         super().__init__(key, model_name, base_url)
 
 
 class FuturMixRerank(OpenAI_APIRerank):
+    """
+    做什么：
+    - 对接 `FuturMixRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "FuturMix"
 
     def __init__(self, key, model_name, base_url="https://futurmix.ai/v1/rerank"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://futurmix.ai/v1/rerank"
         super().__init__(key, model_name, base_url)
@@ -689,9 +1386,33 @@ class FuturMixRerank(OpenAI_APIRerank):
 
 
 class RAGconRerank(Base):
+    """
+    做什么：
+    - 对接 `RAGconRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "RAGcon"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://connect.ragcon.com/v1"
 
@@ -702,6 +1423,17 @@ class RAGconRerank(Base):
         self.model_name = model_name
 
     def _compute_rank(self, query: str, texts: List) -> Tuple[np.ndarray, int]:
+        """
+        做什么：
+        - 为 `RAGconRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `List`。
+
+        返回：
+        - 返回 `Tuple[np.ndarray, int]` 类型结果，具体内容由实现逻辑决定。
+        """
         texts = [truncate(t, 500) for t in texts]
         data = {
             "model": self.model_name,
@@ -723,9 +1455,32 @@ class RAGconRerank(Base):
 
 
 class NewAPIRerank(Base):
+    """
+    做什么：
+    - 对接 `NewAPIRerank` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "New API"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         normalized_base_url = (base_url or "").strip()
         if "/rerank" in normalized_base_url:
             self.base_url = normalized_base_url.rstrip("/")
@@ -738,6 +1493,17 @@ class NewAPIRerank(Base):
         self.model_name = model_name.split("___")[0]
 
     def _compute_rank(self, query: str, texts: list):
+        """
+        做什么：
+        - 为 `NewAPIRerank` 适配器执行 `_compute_rank` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         texts = [truncate(t, 500) for t in texts]
         data = {
             "model": self.model_name,

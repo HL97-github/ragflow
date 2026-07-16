@@ -12,6 +12,30 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  结构编译节点与模板编排逻辑。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import random
 from copy import deepcopy
@@ -37,32 +61,34 @@ from rag.flow.base import ProcessBase, ProcessParamBase
 
 
 class CompilerParam(ProcessParamBase, LLMParam):
-    """Parameters for the knowledge-Compiler flow component.
-
-    Same LLM-backed shape as the Extractor, but instead of a single inline
-    ``knowledge_compilation`` config it drives compilation from one or more
-    saved **compilation-template groups** (``compilation_template_group_ids``).
-    Each group resolves to a set of templates, each of which carries its own
-    structure-compilation config (kind, fields, synthesis, ...).
+    """
+    定义 CompilerParam 的参数集合与校验约束。
     """
 
     def __init__(self):
+        """
+        初始化CompilerParam并准备运行所需状态。
+        """
         super().__init__()
         self.compilation_template_group_ids = []
 
     def check(self):
+        """
+        校验当前参数配置是否合法。
+        """
         super().check()
         self.check_empty(self.compilation_template_group_ids, "Compilation Template Groups")
 
 
 class Compiler(ProcessBase, LLM):
+    """
+    封装 Compiler 相关的处理逻辑。
+    """
     component_name = "Compiler"
 
     def _compile_progress(self, prog=None, msg=""):
-        """Adapt the knowledge-compile ``callback`` protocol to the flow
-        callback. Downstream compile helpers invoke the callback either as
-        ``callback(prog, msg)`` (positional) or ``callback(msg=...)``; the
-        flow's ``self.callback`` expects ``(progress, message)``.
+        """
+        编译progress。
         """
         self.callback(0 if prog is None else prog, msg)
 
@@ -76,12 +102,8 @@ class Compiler(ProcessBase, LLM):
         kb_id: str,
         doc_id: str,
     ) -> None:
-        """Build and persist tree graphs from the pipeline's in-memory chunks.
-
-        The document post-chunking path can reload chunks from the doc store,
-        but a pipeline Compiler runs before DataflowService persists its final
-        chunks. Supply RAPTOR with the same ``(text, vector, chunk_id)`` shape
-        from the current pipeline output instead.
+        """
+        编译树templates。
         """
         from rag.advanced_rag.knowlege_compile.structure import _struct_upsert_graph_json
         from rag.svr.task_executor_refactor.chunk_post_processor import raptor_tree_to_graph
@@ -168,6 +190,9 @@ class Compiler(ProcessBase, LLM):
             self._compile_progress(msg=f"tree-template ({idx + 1}/{len(templates)}): persisted tree graph for doc {doc_id}")
 
     def _compile_language(self, kwargs: dict) -> str:
+        """
+        编译language。
+        """
         language = kwargs.get("language") or getattr(self._canvas, "_language", None)
         if isinstance(language, str):
             language = language.strip()
@@ -179,6 +204,9 @@ class Compiler(ProcessBase, LLM):
         return language or "English"
 
     async def _invoke(self, **kwargs):
+        """
+        执行当前组件的内部处理流程。
+        """
         self.set_output("output_format", "chunks")
         self.callback(random.randint(1, 5) / 100.0, "Start knowledge compilation.")
 
@@ -294,9 +322,15 @@ class Compiler(ProcessBase, LLM):
             task_id = getattr(self._canvas, "task_id", None)
 
             def _cancelled() -> bool:
+                """
+                判断当前结构编译任务是否已被取消。
+                """
                 return bool(task_id) and has_canceled(task_id)
 
             async def _chunk_batches():
+                """
+                按批次产出待处理的 chunk 集合。
+                """
                 for i in range(0, len(chunks), DOC_STRUCTURE_COMPILE_BATCH_CHUNKS):
                     yield chunks[i : i + DOC_STRUCTURE_COMPILE_BATCH_CHUNKS]
 

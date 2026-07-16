@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+腾讯云文档解析适配模块
+================================================================================
+
+【这个文件是干什么的？】
+  通过腾讯云官方 SDK 调用文档重建接口，并把下载回来的解析结果整理成 RAGFlow 兼容的段落与表格。
+
+【在项目中的角色】
+  - 位于 DeepDoc 解析层，负责把腾讯云文档解析能力接入统一 PDF 解析接口。
+  - 同时封装云端客户端初始化、结果下载、ZIP 解析和内容转换逻辑。
+
+【几个初学者需要知道的概念】
+  - 腾讯云返回的是异步任务和结果文件，本模块负责等待事件流完成并解包结果。
+  - 服务端配置项会决定鉴权与区域信息，因此注释需要保留这些依赖关系。
+
+【谁调用它？】
+  - 上层解析流程会创建 `TCADPParser` 并调用 `check_installation()`、`parse_pdf()`。
+  - 运行时也会通过这里的腾讯云客户端封装访问远端能力并回填 outlines。
+================================================================================
+"""
+
 import base64
 import json
 import logging
@@ -43,42 +65,43 @@ from deepdoc.parser.utils import extract_pdf_outlines
 
 
 class TencentCloudAPIClient:
-    """Tencent Cloud API client using official SDK"""
+    """封装腾讯云官方 SDK 的文档解析调用。"""
 
     def __init__(self, secret_id, secret_key, region):
+        """初始化腾讯云鉴权信息与 SDK 客户端。"""
         self.secret_id = secret_id
         self.secret_key = secret_key
         self.region = region
         self.outlines = []
 
-        # Create credentials
+        # 创建腾讯云鉴权凭证。
         self.cred = credential.Credential(secret_id, secret_key)
 
-        # Instantiate an http option, optional, can be skipped if no special requirements
+        # 创建 HTTP 配置对象；如无特殊需求可以使用默认值。
         self.httpProfile = HttpProfile()
         self.httpProfile.endpoint = "lkeap.tencentcloudapi.com"
 
-        # Instantiate a client option, optional, can be skipped if no special requirements
+        # 创建客户端配置对象；如无特殊需求可以使用默认值。
         self.clientProfile = ClientProfile()
         self.clientProfile.httpProfile = self.httpProfile
 
-        # Instantiate the client object for the product to be requested, clientProfile is optional
+        # 创建目标产品的客户端对象，`clientProfile` 可按需传入。
         self.client = lkeap_client.LkeapClient(self.cred, region, self.clientProfile)
 
     def reconstruct_document_sse(self, file_type, file_url=None, file_base64=None, file_start_page=1, file_end_page=1000, config=None):
-        """Call document parsing API using official SDK"""
+        """调用腾讯云文档重建接口并汇总最终结果。"""
         try:
-            # Instantiate a request object, each interface corresponds to a request object
+            # 创建请求对象；每个接口都对应一个独立的请求类型。
             req = models.ReconstructDocumentSSERequest()
 
-            # Build request parameters
+            # 组装请求参数。
             params = {
                 "FileType": file_type,
                 "FileStartPageNumber": file_start_page,
                 "FileEndPageNumber": file_end_page,
             }
 
-            # According to Tencent Cloud API documentation, either FileUrl or FileBase64 parameter must be provided, if both are provided only FileUrl will be used
+            # 根据腾讯云接口文档，`FileUrl` 和 `FileBase64` 至少提供一个；若同时提供，则优先使用 `FileUrl`。
             if file_url:
                 params["FileUrl"] = file_url
                 logging.info(f"[TCADP] Using file URL: {file_url}")
@@ -93,12 +116,12 @@ class TencentCloudAPIClient:
 
             req.from_json_string(json.dumps(params))
 
-            # The returned resp is an instance of ReconstructDocumentSSEResponse, corresponding to the request object
+            # 返回的 `resp` 是 `ReconstructDocumentSSEResponse` 实例，与请求对象一一对应。
             resp = self.client.ReconstructDocumentSSE(req)
             parser_result = {}
 
-            # Output json format string response
-            if isinstance(resp, types.GeneratorType):  # Streaming response
+            # 处理 JSON 字符串格式的响应。
+            if isinstance(resp, types.GeneratorType):  # 流式响应。
                 logging.info("[TCADP] Detected streaming response")
                 for event in resp:
                     logging.info(f"[TCADP] Received event: {event}")
@@ -114,23 +137,23 @@ class TencentCloudAPIClient:
                                 logging.info(f"[TCADP] Success pages: {data_dict.get('SuccessPageNum')}")
                                 logging.info(f"[TCADP] Failed pages: {data_dict.get('FailPageNum')}")
 
-                                # Print failed page information
+                                # 输出失败页信息。
                                 failed_pages = data_dict.get("FailedPages", [])
                                 if failed_pages:
                                     logging.warning("[TCADP] Failed parsing pages:")
                                     for page in failed_pages:
                                         logging.warning(f"[TCADP]   Page number: {page.get('PageNumber')}, Error: {page.get('ErrorMsg')}")
 
-                                # Check if there is a download link
+                                # 检查是否返回下载链接。
                                 download_url = data_dict.get("DocumentRecognizeResultUrl")
                                 if download_url:
                                     logging.info(f"[TCADP] Got download link: {download_url}")
                                 else:
                                     logging.warning("[TCADP] No download link obtained")
 
-                                break  # Found final result, exit loop
+                                break  # 找到最终结果后退出循环。
                             else:
-                                # Print progress information
+                                # 输出进度信息。
                                 progress = data_dict.get("Progress", "0")
                                 logging.info(f"[TCADP] Progress: {progress}%")
                         except json.JSONDecodeError as e:
@@ -139,7 +162,7 @@ class TencentCloudAPIClient:
                             continue
                     else:
                         logging.info(f"[TCADP] Event without data: {event}")
-            else:  # Non-streaming response
+            else:  # 非流式响应。
                 logging.info("[TCADP] Detected non-streaming response")
                 if hasattr(resp, "data") and resp.data:
                     try:
@@ -164,16 +187,16 @@ class TencentCloudAPIClient:
             return None
 
     def download_result_file(self, download_url, output_dir):
-        """Download parsing result file"""
+        """下载腾讯云返回的解析结果压缩包。"""
         if not download_url:
             logging.warning("[TCADP] No downloadable result file")
             return None
 
         try:
-            # Ensure output directory exists
+            # 确保输出目录存在。
             os.makedirs(output_dir, exist_ok=True)
 
-            # Generate filename
+            # 生成下载文件名。
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = f"tcadp_result_{timestamp}.zip"
             file_path = os.path.join(output_dir, filename)
@@ -198,29 +221,31 @@ class TencentCloudAPIClient:
 
 
 class TCADPParser(RAGFlowPdfParser):
+    """封装腾讯云文档解析接入与结果转换流程。"""
     def __init__(self, secret_id: str = None, secret_key: str = None, region: str = "ap-guangzhou", table_result_type: str = None, markdown_image_response_type: str = None):
+        """初始化腾讯云解析器并读取配置。"""
         super().__init__()
 
-        # First initialize logger
+        # 先初始化日志对象。
         self.logger = logging.getLogger(self.__class__.__name__)
 
-        # Log received parameters
+        # 记录传入参数。
         self.logger.info(f"[TCADP] Initializing with parameters - table_result_type: {table_result_type}, markdown_image_response_type: {markdown_image_response_type}")
 
-        # Priority: read configuration from RAGFlow configuration system (service_conf.yaml)
+        # 优先从 RAGFlow 配置系统（`service_conf.yaml`）读取参数。
         try:
             tcadp_parser = get_base_config("tcadp_config", {})
             if isinstance(tcadp_parser, dict) and tcadp_parser:
                 self.secret_id = secret_id or tcadp_parser.get("secret_id")
                 self.secret_key = secret_key or tcadp_parser.get("secret_key")
                 self.region = region or tcadp_parser.get("region", "ap-guangzhou")
-                # Set table_result_type and markdown_image_response_type from config or parameters
+                # 从配置或显式参数中确定 `table_result_type` 与 `markdown_image_response_type`。
                 self.table_result_type = table_result_type if table_result_type is not None else tcadp_parser.get("table_result_type", "1")
                 self.markdown_image_response_type = markdown_image_response_type if markdown_image_response_type is not None else tcadp_parser.get("markdown_image_response_type", "1")
 
             else:
                 self.logger.error("[TCADP] Please configure tcadp_config in service_conf.yaml first")
-                # If config file is empty, use provided parameters or defaults
+                # 如果配置为空，则回退到传入参数或默认值。
                 self.secret_id = secret_id
                 self.secret_key = secret_key
                 self.region = region or "ap-guangzhou"
@@ -229,14 +254,14 @@ class TCADPParser(RAGFlowPdfParser):
 
         except ImportError:
             self.logger.info("[TCADP] Configuration module import failed")
-            # If config file is not available, use provided parameters or defaults
+            # 如果配置模块不可用，则回退到传入参数或默认值。
             self.secret_id = secret_id
             self.secret_key = secret_key
             self.region = region or "ap-guangzhou"
             self.table_result_type = table_result_type if table_result_type is not None else "1"
             self.markdown_image_response_type = markdown_image_response_type if markdown_image_response_type is not None else "1"
 
-        # Log final values
+        # 记录最终生效的参数。
         self.logger.info(f"[TCADP] Final values - table_result_type: {self.table_result_type}, markdown_image_response_type: {self.markdown_image_response_type}")
 
         if not self.secret_id or not self.secret_key:
@@ -244,17 +269,18 @@ class TCADPParser(RAGFlowPdfParser):
 
     @staticmethod
     def _is_zipinfo_symlink(member: zipfile.ZipInfo) -> bool:
+        """判断 ZIP 成员是否为符号链接。"""
         return (member.external_attr >> 16) & 0o170000 == 0o120000
 
     def check_installation(self) -> bool:
-        """Check if Tencent Cloud API configuration is correct"""
+        """检查腾讯云解析配置是否完整可用。"""
         try:
-            # Check necessary configuration parameters
+            # 检查必要配置项是否齐全。
             if not self.secret_id or not self.secret_key:
                 self.logger.error("[TCADP] Tencent Cloud API configuration incomplete")
                 return False
 
-            # Try to create client to verify configuration
+            # 通过尝试创建客户端来验证配置。
             TencentCloudAPIClient(self.secret_id, self.secret_key, self.region)
             self.logger.info("[TCADP] Tencent Cloud API configuration check passed")
             return True
@@ -263,19 +289,19 @@ class TCADPParser(RAGFlowPdfParser):
             return False
 
     def _file_to_base64(self, file_path: str, binary: bytes = None) -> str:
-        """Convert file to Base64 format"""
+        """把输入文件或二进制内容转换为 Base64 字符串。"""
 
         if binary:
-            # If binary data is directly available, convert directly
+            # 如果已经拿到二进制数据，则直接转换。
             return base64.b64encode(binary).decode("utf-8")
         else:
-            # Read from file path and convert
+            # 否则从文件路径读取后再转换。
             with open(file_path, "rb") as f:
                 file_data = f.read()
                 return base64.b64encode(file_data).decode("utf-8")
 
     def _extract_content_from_zip(self, zip_path: str) -> list[dict[str, Any]]:
-        """Extract parsing results from downloaded ZIP file"""
+        """从下载的 ZIP 中提取解析内容块。"""
         results = []
 
         try:
@@ -315,7 +341,7 @@ class TCADPParser(RAGFlowPdfParser):
         return results
 
     def _parse_content_to_sections(self, content_data: list[dict[str, Any]]) -> list[tuple[str, str]]:
-        """Convert parsing results to sections format"""
+        """把解析内容块转换为分段结果。"""
         sections = []
 
         for item in content_data:
@@ -325,37 +351,37 @@ class TCADPParser(RAGFlowPdfParser):
             if not content:
                 continue
 
-            # Process based on content type
+            # 根据内容类型整理文本。
             if content_type == "text" or content_type == "paragraph":
                 section_text = content
             elif content_type == "table":
-                # Handle table content
+                # 处理表格内容。
                 table_data = item.get("table_data", {})
                 if isinstance(table_data, dict):
-                    # Convert table data to text
+                    # 把表格数据转成文本。
                     rows = table_data.get("rows", [])
                     section_text = "\n".join([" | ".join(row) for row in rows])
                 else:
                     section_text = str(table_data)
             elif content_type == "image":
-                # Handle image content
+                # 处理图片内容。
                 caption = item.get("caption", "")
                 section_text = f"[Image] {caption}" if caption else "[Image]"
             elif content_type == "equation":
-                # Handle equation content
+                # 处理公式内容。
                 section_text = f"$${content}$$"
             else:
                 section_text = content
 
             if section_text.strip():
-                # Generate position tag (simplified version)
+                # 生成位置标签（简化实现）。
                 position_tag = "@@1\t0.0\t1000.0\t0.0\t100.0##"
                 sections.append((section_text, position_tag))
 
         return sections
 
     def _parse_content_to_tables(self, content_data: list[dict[str, Any]]) -> list:
-        """Convert parsing results to tables format"""
+        """把解析内容块转换为表格结果。"""
         tables = []
 
         for item in content_data:
@@ -364,7 +390,7 @@ class TCADPParser(RAGFlowPdfParser):
                 if isinstance(table_data, dict):
                     rows = table_data.get("rows", [])
                     if rows:
-                        # Convert to table format
+                        # 转换为表格结构。
                         table_html = "<table>\n"
                         for i, row in enumerate(rows):
                             table_html += "  <tr>\n"
@@ -390,14 +416,14 @@ class TCADPParser(RAGFlowPdfParser):
         delete_output: Optional[bool] = True,
         max_retries: Optional[int] = 1,
     ) -> tuple:
-        """Parse PDF document"""
+        """执行腾讯云 PDF 解析并返回分段与表格。"""
 
         self.outlines = extract_pdf_outlines(binary if binary else filepath)
         temp_file = None
         created_tmp_dir = False
 
         try:
-            # Handle input file
+            # 处理输入文件。
             if binary:
                 temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
                 temp_file.write(binary)
@@ -413,7 +439,7 @@ class TCADPParser(RAGFlowPdfParser):
                         callback(-1, f"[TCADP] PDF file does not exist: {file_path}")
                     raise FileNotFoundError(f"[TCADP] PDF file does not exist: {file_path}")
 
-            # Convert file to Base64 format
+            # 把文件转换为 Base64 字符串。
             if callback:
                 callback(0.2, "[TCADP] Converting file to Base64 format")
 
@@ -421,10 +447,10 @@ class TCADPParser(RAGFlowPdfParser):
             if callback:
                 callback(0.25, f"[TCADP] File converted to Base64, size: {len(file_base64)} characters")
 
-            # Create Tencent Cloud API client
+            # 创建腾讯云 API 客户端。
             client = TencentCloudAPIClient(self.secret_id, self.secret_key, self.region)
 
-            # Call document parsing API (with retry mechanism)
+            # 调用文档解析接口，并在失败时按配置重试。
             if callback:
                 callback(0.3, "[TCADP] Starting to call Tencent Cloud document parsing API")
 
@@ -435,7 +461,7 @@ class TCADPParser(RAGFlowPdfParser):
                         self.logger.info(f"[TCADP] Retry attempt {attempt + 1}")
                         if callback:
                             callback(0.3 + attempt * 0.1, f"[TCADP] Retry attempt {attempt + 1}")
-                        time.sleep(2**attempt)  # Exponential backoff
+                        time.sleep(2**attempt)  # 指数退避等待。
 
                     config = {"TableResultType": self.table_result_type, "MarkdownImageResponseType": self.markdown_image_response_type}
 
@@ -461,7 +487,7 @@ class TCADPParser(RAGFlowPdfParser):
                     callback(-1, error_msg)
                 raise RuntimeError(error_msg)
 
-            # Get download link
+            # 获取结果下载链接。
             download_url = result.get("DocumentRecognizeResultUrl")
             if not download_url:
                 if callback:
@@ -471,7 +497,7 @@ class TCADPParser(RAGFlowPdfParser):
             if callback:
                 callback(0.6, f"[TCADP] Parsing result download link: {download_url}")
 
-            # Set output directory
+            # 设置输出目录。
             if output_dir:
                 out_dir = Path(output_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -479,7 +505,7 @@ class TCADPParser(RAGFlowPdfParser):
                 out_dir = Path(tempfile.mkdtemp(prefix="adp_pdf_"))
                 created_tmp_dir = True
 
-            # Download result file
+            # 下载结果文件。
             zip_path = client.download_result_file(download_url, str(out_dir))
             if not zip_path:
                 if callback:
@@ -487,18 +513,18 @@ class TCADPParser(RAGFlowPdfParser):
                 raise RuntimeError("[TCADP] Failed to download parsing result")
 
             if callback:
-                # Shorten file path display, only show filename
+                # 缩短回调中的路径展示，只显示文件名。
                 zip_filename = os.path.basename(zip_path)
                 callback(0.8, f"[TCADP] Parsing result downloaded: {zip_filename}")
 
-            # Extract ZIP file content
+            # 解析 ZIP 文件内容。
             content_data = self._extract_content_from_zip(zip_path)
             self.logger.info(f"[TCADP] Extracted {len(content_data)} content blocks")
 
             if callback:
                 callback(0.9, f"[TCADP] Extracted {len(content_data)} content blocks")
 
-            # Convert to sections and tables format
+            # 转换为分段和表格结果。
             sections = self._parse_content_to_sections(content_data)
             tables = self._parse_content_to_tables(content_data)
 
@@ -510,7 +536,7 @@ class TCADPParser(RAGFlowPdfParser):
             return sections, tables
 
         finally:
-            # Clean up temporary files
+            # 清理临时文件。
             if temp_file and os.path.exists(temp_file.name):
                 try:
                     os.unlink(temp_file.name)
@@ -525,15 +551,15 @@ class TCADPParser(RAGFlowPdfParser):
 
 
 if __name__ == "__main__":
-    # Test ADP parser
+    # 测试 ADP 解析器。
     parser = TCADPParser()
     print("ADP available:", parser.check_installation())
 
-    # Test parsing
+    # 测试解析流程。
     filepath = ""
     if filepath and os.path.exists(filepath):
         with open(filepath, "rb") as file:
             sections, tables = parser.parse_pdf(filepath=filepath, binary=file.read())
             print(f"Parsing result: {len(sections)} sections, {len(tables)} tables")
-            for i, (section, tag) in enumerate(sections[:3]):  # Only print first 3
+            for i, (section, tag) in enumerate(sections[:3]):  # 仅打印前三条结果。
                 print(f"Section {i + 1}: {section[:100]}...")

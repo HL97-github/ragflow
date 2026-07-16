@@ -1,4 +1,25 @@
 #!/usr/bin/env python3
+"""
+================================================================================
+提供一组面向暂存区文件的检查函数，用来校验 JSON、YAML、行尾换行、尾随…
+================================================================================
+
+【这个文件是干什么的？】
+  提供一组面向暂存区文件的检查函数，用来校验 JSON、YAML、行尾换行、尾随空白、合并冲突标记、大小写冲突以及 Python 注释字符集等问题。
+
+【在项目中的角色】
+  它是 `tools/hooks` 下的预提交检查入口，帮助仓库在代码进入提交前尽早发现格式和基础内容问题。
+
+【几个初学者需要知道的概念】
+  staged files：已经被 `git add` 放入暂存区、准备提交的文件。
+  pre-commit check：提交前自动执行的轻量检查，用来阻止明显错误进入仓库。
+  tokenize / ast：Python 用来分析源码注释、docstring 和语法结构的标准库。
+  fix 模式：部分检查支持自动修复，部分检查只能报告问题。
+
+【谁调用它？】
+  通常由 Git hook、提交脚本，或开发者手动执行 `python tools/hooks/check_files.py <check>` 调用。
+================================================================================
+"""
 from __future__ import annotations
 
 import ast
@@ -14,16 +35,18 @@ import yaml
 
 MERGE_PATTERNS = ("<<<<<<< ", "=======\n", ">>>>>>> ")
 
-# Printable ASCII (0x20-0x7E) plus newline — matches the regex used by the
-# historical check_comment_ascii.py.
+# 可打印 ASCII（0x20-0x7E）加换行，规则与历史 `check_comment_ascii.py` 保持一致。
+# 这样可以复用旧脚本的字符集限制语义。
 _PRINTABLE_ASCII = re.compile(r"^[\n -~]*\Z")
 
 
 def _read_bytes(path: Path) -> bytes:
+    """以字节形式读取文件内容。"""
     return path.read_bytes()
 
 
 def _staged_paths() -> list[Path]:
+    """读取 Git 暂存区中待检查的文件路径列表。"""
     proc = subprocess.run(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
         check=True,
@@ -34,6 +57,7 @@ def _staged_paths() -> list[Path]:
 
 
 def _report(errors: list[str]) -> int:
+    """统一输出错误列表，并返回适合命令行退出码的整数。"""
     if not errors:
         return 0
     for error in errors:
@@ -42,6 +66,7 @@ def _report(errors: list[str]) -> int:
 
 
 def check_json(paths: list[Path], fix: bool = False) -> int:
+    """检查暂存区中的 JSON 文件是否可以被正确解析。"""
     errors: list[str] = []
     for path in paths:
         if path.suffix != ".json" or not path.is_file():
@@ -54,6 +79,7 @@ def check_json(paths: list[Path], fix: bool = False) -> int:
 
 
 def check_yaml(paths: list[Path], fix: bool = False) -> int:
+    """检查暂存区中的 YAML 文件是否可以被正确解析。"""
     errors: list[str] = []
     for path in paths:
         if path.suffix not in {".yaml", ".yml"} or not path.is_file():
@@ -66,6 +92,7 @@ def check_yaml(paths: list[Path], fix: bool = False) -> int:
 
 
 def check_eof(paths: list[Path], fix: bool = False) -> int:
+    """检查文件是否以换行结束，并在需要时自动补齐。"""
     errors: list[str] = []
     for path in paths:
         if not path.is_file():
@@ -85,6 +112,7 @@ _TRAILING_WS_RE = re.compile(r"[ \t]+(?=\r?\n|$)")
 
 
 def check_trailing_whitespace(paths: list[Path], fix: bool = False) -> int:
+    """检查并可选修复行尾多余空白。"""
     errors: list[str] = []
     for path in paths:
         if not path.is_file():
@@ -111,6 +139,7 @@ def check_trailing_whitespace(paths: list[Path], fix: bool = False) -> int:
 
 
 def check_mixed_line_endings(paths: list[Path], fix: bool = False) -> int:
+    """检查文件中是否混用了 LF 与 CRLF 行结束符。"""
     errors: list[str] = []
     for path in paths:
         if not path.is_file():
@@ -128,6 +157,7 @@ def check_mixed_line_endings(paths: list[Path], fix: bool = False) -> int:
 
 
 def check_merge_conflicts(paths: list[Path], fix: bool = False) -> int:
+    """检查文件里是否残留 Git 合并冲突标记。"""
     errors: list[str] = []
     for path in paths:
         if not path.is_file():
@@ -139,6 +169,7 @@ def check_merge_conflicts(paths: list[Path], fix: bool = False) -> int:
 
 
 def check_symlinks(paths: list[Path], fix: bool = False) -> int:
+    """检查符号链接是否已经失效。"""
     errors: list[str] = []
     for path in paths:
         if path.is_symlink() and not path.exists():
@@ -147,6 +178,7 @@ def check_symlinks(paths: list[Path], fix: bool = False) -> int:
 
 
 def check_case_conflicts(_: list[Path], fix: bool = False) -> int:
+    """检查仓库里是否存在仅大小写不同的路径冲突。"""
     proc = subprocess.run(
         ["git", "ls-files"],
         check=True,
@@ -165,28 +197,23 @@ def check_case_conflicts(_: list[Path], fix: bool = False) -> int:
 
 
 def check_comment_ascii(paths: list[Path], fix: bool = False) -> int:
-    """Ensure Python comments and docstrings contain only ASCII characters.
-
-    Ported from the legacy check_comment_ascii.py. The fix flag is accepted
-    for signature consistency but no auto-fix exists — non-ASCII comments
-    must be rewritten by hand.
-    """
+    """检查 Python 注释和 docstring 是否只包含 ASCII 字符。"""
     errors: list[str] = []
     for path in paths:
         if path.suffix != ".py" or not path.is_file():
             continue
-        # A common comment begins with `#`
+        # 普通注释通常以 `#` 开头。
         try:
             with tokenize.open(path) as fp:
                 for tk in tokenize.generate_tokens(fp.readline):
                     if tk.type == tokenize.COMMENT and not _PRINTABLE_ASCII.fullmatch(tk.string):
                         errors.append(f"non-ASCII comment: {path}:{tk.start[0]}: {tk.string}")
         except (OSError, SyntaxError, UnicodeDecodeError, tokenize.TokenError):
-            # Skip files that can't be tokenised (binary, bad encoding decl,
-            # syntax errors). Other tools (e.g. ruff) handle those separately.
+            # 如果文件无法被正确分词（如二进制文件、错误编码声明等），则直接跳过，
+            # 这类问题通常交给 `ruff` 等其他工具单独处理。
             pass
 
-        # A docstring begins and ends with `'''` (or `"""`)
+        # docstring 由三引号包裹，可能是 `'''` 也可能是 `"""`。
         try:
             source = path.read_text()
         except (OSError, UnicodeDecodeError):
@@ -196,10 +223,10 @@ def check_comment_ascii(paths: list[Path], fix: bool = False) -> int:
         except SyntaxError:
             continue
         for node in ast.walk(tree):
-            # AsyncFunctionDef is included alongside FunctionDef so that
-            # `async def` docstrings are also validated; without it, a
-            # non-ASCII docstring on an async function would slip past
-            # the scan silently.
+            # 这里把 `AsyncFunctionDef` 与普通函数一起检查，
+            # 这样异步函数的 docstring 也会被校验，否则
+            # 异步函数上的非 ASCII docstring 就会漏检。
+            # 这个问题很容易在静默状态下混进仓库。
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Module)):
                 continue
             doc = ast.get_docstring(node)
@@ -224,6 +251,7 @@ CHECKS = {
 
 
 def main() -> int:
+    """解析命令行参数，并执行指定的暂存区文件检查。"""
     args = sys.argv[1:]
     valid = set(CHECKS)
     if not args or args[0] not in valid or len(args) > 2 or (len(args) == 2 and args[1] != "--fix"):

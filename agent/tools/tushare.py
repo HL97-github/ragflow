@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+TuShare 财经快讯工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装 TuShare 财经新闻接口，用于抓取指定时间段内的新闻并按关键词过滤。
+【在项目中的角色】
+它属于金融资讯类工具，适合在证券研究或舆情跟踪任务里快速筛选相关新闻。
+【几个初学者需要知道的概念】
+- TuShare 提供结构化财经数据接口。
+- 模块会先拉取新闻列表，再按关键词过滤正文。
+- 这个模块沿用较早的 `ComponentBase` 节点接口。
+【谁调用它？】
+通常由财经分析工作流、市场监测节点，或 Agent 在需要补充财经快讯时调用。
+================================================================================
+"""
+
 import json
 import logging
 from abc import ABC
@@ -24,11 +42,10 @@ from common.http_client import DEFAULT_TIMEOUT
 
 
 class TuShareParam(ComponentParamBase):
-    """
-    Define the TuShare component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         self.token = "xxx"
         self.src = "eastmoney"
@@ -37,13 +54,16 @@ class TuShareParam(ComponentParamBase):
         self.keyword = ""
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.src, "Quick News Source", ["sina", "wallstreetcn", "10jqka", "eastmoney", "yuncaijing", "fenghuang", "jinrongjie"])
 
 
 class TuShare(ComponentBase, ABC):
+    """实现 `TuShare` 相关功能。"""
     component_name = "TuShare"
 
     def _run(self, history, **kwargs):
+        """执行内部运行流程。"""
         if self.check_if_canceled("TuShare processing"):
             return
 

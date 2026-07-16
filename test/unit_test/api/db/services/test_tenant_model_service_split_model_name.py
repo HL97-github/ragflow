@@ -13,27 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for split_model_name() in api.db.joint_services.tenant_model_service.
+"""
+模块概述：
+本模块收集 `test/unit_test/api/db/services/test_tenant_model_service_split_model_name.py` 的单元测试，围绕 `tenant model 服务 切分 model name` 相关行为组织断言。
 
-The composite model key format used by RAGFlow is right-anchored:
-``model_name@instance_name@provider_name`` for a manual instance, or
-``model_name@provider_name`` when the instance defaults to ``"default"``.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-Some model names legitimately contain ``@`` characters (for example LM
-Studio embedding IDs like ``text-embedding-nomic-embed-text-v1.5@q8_0``),
-producing four-``@``-separated composite keys such as
-``text-embedding-nomic-embed-text-v1.5@q8_0@lmstudio@LM-Studio``.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
 
-A naive ``split("@")`` would mis-parse these keys, stripping the
-quantization suffix off the model name and treating the wrong middle field
-as the provider. The function uses ``rsplit("@", 2)`` so the rightmost two
-fields remain the instance and provider regardless of how many ``@``
-characters appear in the leftmost model-name field.
-
-This test loads only the function definition from the source file via AST,
-so it doesn't pull in the full ``common.settings`` import chain (which
-transitively imports ``tiktoken``, ``onnxruntime``, the ES connector, etc.)
-and can run in any minimal pytest environment.
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import ast
@@ -45,11 +36,7 @@ pytestmark = pytest.mark.p2
 
 
 def _load_split_model_name():
-    """Load the `split_model_name` function from the production source file.
-
-    The function is pure-Python and does not reference any module-level
-    names, so it can be exec'd standalone in an empty namespace.
-    """
+    """执行 `加载 切分 model name` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     src_path = (
         Path(__file__).resolve().parents[5]
         / "api"
@@ -73,14 +60,7 @@ split_model_name = _load_split_model_name()
 
 @pytest.mark.p2
 def test_split_model_name_with_at_symbol_in_model_name_lm_studio_embedding():
-    """The exact LM Studio case from the dataset-configuration bug.
-
-    Before the fix, this raised nothing but returned the wrong
-    ``provider_name='lmstudio'``, triggering
-    ``LookupError("Provider lmstudio not found ...")``. After the rsplit
-    fix, the full ``@q8_0`` suffix stays attached to ``model_name`` and
-    ``provider_name`` correctly resolves to ``LM-Studio``.
-    """
+    """验证 `测试 切分 model name with at symbol 在 model name lm studio Embedding` 场景的行为与断言结果保持一致。"""
     composite = "text-embedding-nomic-embed-text-v1.5@q8_0@lmstudio@LM-Studio"
     pure, instance, provider = split_model_name(composite)
 
@@ -91,7 +71,7 @@ def test_split_model_name_with_at_symbol_in_model_name_lm_studio_embedding():
 
 @pytest.mark.p2
 def test_split_model_name_plain_three_part():
-    """Standard 3-part key: model@instance@provider."""
+    """验证 `测试 切分 model name plain 三次 part` 场景的行为与断言结果保持一致。"""
     pure, instance, provider = split_model_name("gpt-4o@eastus@OpenAI")
 
     assert pure == "gpt-4o"
@@ -101,7 +81,7 @@ def test_split_model_name_plain_three_part():
 
 @pytest.mark.p2
 def test_split_model_name_two_part_defaults_instance():
-    """Two-part key (no explicit instance) falls back to ``default``."""
+    """验证 `测试 切分 model name 两个 part defaults instance` 场景的行为与断言结果保持一致。"""
     pure, instance, provider = split_model_name("gpt-4o@OpenAI")
 
     assert pure == "gpt-4o"
@@ -111,7 +91,7 @@ def test_split_model_name_two_part_defaults_instance():
 
 @pytest.mark.p2
 def test_split_model_name_bare_model_name():
-    """Bare model name (no '@' anywhere) yields empty provider/instance."""
+    """验证 `测试 切分 model name 裸 model name` 场景的行为与断言结果保持一致。"""
     pure, instance, provider = split_model_name("qwen2.5-7b-instruct")
 
     assert pure == "qwen2.5-7b-instruct"
@@ -121,7 +101,7 @@ def test_split_model_name_bare_model_name():
 
 @pytest.mark.p2
 def test_split_model_name_multiple_at_symbols_in_model_name():
-    """Several embedded ``@`` characters in the model name are preserved."""
+    """验证 `测试 切分 model name multiple at symbols 在 model name` 场景的行为与断言结果保持一致。"""
     composite = "foo@bar@baz@q4_k_m@myinst@MyProvider"
     pure, instance, provider = split_model_name(composite)
 
@@ -132,13 +112,7 @@ def test_split_model_name_multiple_at_symbols_in_model_name():
 
 @pytest.mark.p2
 def test_split_model_name_three_part_with_at_in_model_name():
-    """3-part key where the model name contains a single ``@``.
-
-    Composite: ``foo@bar@HuggingFace`` parses as a 3-part key
-    (``foo``, ``bar``, ``HuggingFace``). The middle field is treated as
-    the explicit instance. This is the smallest case that exercises the
-    rsplit behavior on a model name containing ``@``.
-    """
+    """验证 `测试 切分 model name 三次 part with at 在 model name` 场景的行为与断言结果保持一致。"""
     pure, instance, provider = split_model_name("foo@bar@HuggingFace")
 
     assert pure == "foo"
@@ -148,7 +122,7 @@ def test_split_model_name_three_part_with_at_in_model_name():
 
 @pytest.mark.p2
 def test_split_model_name_returns_tuple_of_strings():
-    """Sanity: the function must always return three string values."""
+    """验证 `测试 切分 model name 返回 tuple 的 strings` 场景的行为与断言结果保持一致。"""
     pure, instance, provider = split_model_name("a@b@c")
     assert isinstance(pure, str)
     assert isinstance(instance, str)

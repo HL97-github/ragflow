@@ -1,24 +1,39 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 
 """
-Report Generator Module.
+================================================================================
+概述：
+================================================================================
 
-Provides data classes for comparison result reporting:
-- [`ComparisonResult`](rag/svr/task_executor_refactor/report_generator.py:40): Single key comparison result
-- [`ComparisonReport`](rag/svr/task_executor_refactor/report_generator.py:66): Full comparison report with serialization
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `report_generator` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`ComparisonResult`、`ComparisonReport`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 from dataclasses import dataclass, field
@@ -27,14 +42,19 @@ from typing import Any, List, Optional
 
 @dataclass
 class ComparisonResult:
-    """Result of comparing a single key between two contexts.
-
-    Attributes:
-        key: The key being compared.
-        match: Whether the values match.
-        production_value: Value from production context.
-        dry_run_value: Value from dry-run context.
-        diff_details: Optional description of the difference.
+    """
+    概述：
+        封装类 `ComparisonResult` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     key: str
@@ -44,7 +64,19 @@ class ComparisonResult:
     diff_details: Optional[str] = None
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for serialization."""
+        """
+        概述：
+            执行`ComparisonResult.to_dict`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         return {
             "key": self.key,
             "match": self.match,
@@ -54,16 +86,19 @@ class ComparisonResult:
 
 @dataclass
 class ComparisonReport:
-    """Report of comparing two RecordingContext instances.
-
-    Attributes:
-        task_id: The task identifier.
-        total_keys: Total number of keys compared.
-        matched_keys: Number of keys that matched.
-        mismatched_keys: Number of keys that mismatched.
-        missing_in_production: Keys missing in production context.
-        missing_in_dry_run: Keys missing in dry-run context.
-        details: List of individual comparison results.
+    """
+    概述：
+        封装类 `ComparisonReport` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     task_id: str
@@ -75,10 +110,18 @@ class ComparisonReport:
     details: List["ComparisonResult"] = field(default_factory=list)
 
     def summary(self) -> str:
-        """Generate a summary string.
-
-        Returns:
-            A human-readable summary of the comparison.
+        """
+        概述：
+            执行`ComparisonReport.summary`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         if self.total_keys == 0:
             return f"Task {self.task_id}: No keys to compare"
@@ -86,10 +129,18 @@ class ComparisonReport:
         return f"Task {self.task_id}: {self.matched_keys}/{self.total_keys} keys matched ({match_rate:.1f}%)"
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for serialization.
-
-        Returns:
-            A dictionary representation of the report.
+        """
+        概述：
+            执行`ComparisonReport.to_dict`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         return {
             "task_id": self.task_id,
@@ -103,10 +154,18 @@ class ComparisonReport:
         }
 
     def to_markdown(self) -> str:
-        """Generate a mark-down report.
-
-        Returns:
-            A markdown-formatted report string.
+        """
+        概述：
+            执行`ComparisonReport.to_markdown`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         lines = [
             f"# Comparison Report: {self.task_id}",

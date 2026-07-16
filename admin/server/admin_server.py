@@ -1,17 +1,36 @@
+"""
+================================================================================
+管理端服务启动入口
+================================================================================
+
+【这个文件是干什么的？】
+  负责创建 Flask 管理端应用、注册蓝图、初始化登录态与系统配置，
+  然后以独立进程方式启动 admin 服务。
+【在项目中的角色】
+  - `admin/server/` 的实际启动脚本
+  - 将鉴权、默认管理员初始化、配置加载串起来
+  - 与主 API 分离，专门面向用户/角色/租户运维场景
+【几个初学者需要知道的概念】
+  - Blueprint：Flask 中用于组织路由的一层模块化封装
+  - LoginManager：`flask_login` 提供的登录态管理器
+  - Session：这里使用文件型会话保存登录状态
+【谁调用它？】
+  - 管理端服务启动命令
+  - 运维脚本或容器启动流程
+================================================================================
+"""
 #
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  采用 Apache License 2.0 许可证（下称“许可证”）；
+#  除非遵守该许可证，否则你不能使用此文件。
+#  你可以在以下地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，本软件按“原样”分发，
+#  不附带任何明示或暗示担保或条件。
+#  许可证中关于权限和限制的具体语言同样适用于此文件。
 #
 
 import time

@@ -81,10 +81,12 @@ class CanvasReplicaService:
 
     @classmethod
     def _replica_key(cls, canvas_id: str, tenant_id: str, runtime_user_id: str) -> str:
+        """处理副本密钥。"""
         return f"{cls.REPLICA_KEY_PREFIX}:{canvas_id}:{tenant_id}:{runtime_user_id}"
 
     @classmethod
     def _lock_key(cls, canvas_id: str, tenant_id: str, runtime_user_id: str) -> str:
+        """处理lock密钥。"""
         return f"{cls.LOCK_KEY_PREFIX}:{canvas_id}:{tenant_id}:{runtime_user_id}"
 
     @classmethod
@@ -119,6 +121,7 @@ class CanvasReplicaService:
         canvas_category=CanvasCategory.Agent,
         title="",
     ):
+        """构建payload。"""
         return {
             "canvas_id": canvas_id,
             "tenant_id": str(tenant_id),

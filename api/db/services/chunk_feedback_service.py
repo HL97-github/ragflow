@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   用户对检索分块点赞/点踩，调整后续检索权重。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  聊天引用反馈接口
-
-【阅读建议】
+【几个初学者需要知道的概念】
   ChunkFeedbackService
+
+【谁调用它？】
+  聊天引用反馈接口
 ================================================================================
 """
 
@@ -86,7 +86,7 @@ _SCORE_KEYS = ("similarity", "vector_similarity", "term_similarity")
 
 
 def _retrieval_signal(chunk: dict) -> float:
-    """Best available retrieval score for feedback allocation; 0 if none."""
+    """处理检索signal。"""
     best = 0.0
     for key in _SCORE_KEYS:
         raw = chunk.get(key)
@@ -102,7 +102,7 @@ def _retrieval_signal(chunk: dict) -> float:
 
 
 def _split_integer_budget(magnitudes: List[float], budget: int) -> List[int]:
-    """Split nonnegative integer budget across positive magnitudes (largest remainder)."""
+    """拆分integerbudget。"""
     n = len(magnitudes)
     if n == 0 or budget == 0:
         return [0] * n
@@ -127,7 +127,7 @@ def _allocate_deltas_uniform(
     chunk_rows: List[Tuple[str, str]],
     signed_budget: int,
 ) -> List[Tuple[str, str, int]]:
-    """Each row gets the full signed step (legacy: one unit per cited chunk)."""
+    """处理allocatedeltasuniform。"""
     step = UPVOTE_WEIGHT_INCREMENT if signed_budget > 0 else -DOWNVOTE_WEIGHT_DECREMENT
     return [(cid, kb, step) for cid, kb in chunk_rows]
 
@@ -136,10 +136,7 @@ def _allocate_deltas_relevance(
     chunk_rows: List[Tuple[str, str, dict]],
     signed_budget: int,
 ) -> List[Tuple[str, str, int]]:
-    """
-    Split |signed_budget| integer units across chunks using retrieval_signal weights.
-    chunk_rows: (chunk_id, kb_id, original_chunk_dict)
-    """
+    """处理allocatedeltasrelevance。"""
     if not chunk_rows:
         return []
 
@@ -168,10 +165,7 @@ class ChunkFeedbackService:
 
     @staticmethod
     def _feedback_rows_from_reference(reference: dict) -> List[Tuple[str, str, dict]]:
-        """(chunk_id, kb_id, raw_chunk) for chunks that can be updated (single pass).
-
-        raw_chunk is kept for retrieval-signal weighting and optional row_id.
-        """
+        """处理反馈rowsfrom引用。"""
         if not reference:
             return []
         rows: List[Tuple[str, str, dict]] = []
@@ -190,22 +184,7 @@ class ChunkFeedbackService:
         delta: int,
         row_id: int | None = None,
     ) -> bool:
-        """
-        Update the pagerank weight of a single chunk.
-
-        Elasticsearch, OpenSearch, OceanBase/SeekDB, and Infinity use an
-        atomic adjust on the doc store when supported. Infinity passes
-        row_id (from retrieval results) for targeted single-row updates.
-
-        Args:
-            tenant_id: The tenant ID for index naming
-            chunk_id: The chunk ID to update
-            kb_id: The knowledgebase ID
-            delta: Signed integer weight change (pagerank_fea is stored as int)
-
-        Returns:
-            True if update succeeded, False otherwise
-        """
+        """更新分块weight。"""
         try:
             idx_name = index_name(tenant_id)
             conn = settings.docStoreConn
@@ -269,17 +248,7 @@ class ChunkFeedbackService:
 
     @classmethod
     def apply_feedback(cls, tenant_id: str, reference: dict, is_positive: bool) -> dict:
-        """
-        Apply user feedback to all chunks referenced in a response.
-
-        Args:
-            tenant_id: The tenant ID
-            reference: The reference dict from the conversation message
-            is_positive: True for upvote (thumbup), False for downvote
-
-        Returns:
-            Dict with 'success_count', 'fail_count', and 'chunk_ids' processed
-        """
+        """处理apply反馈。"""
         # 检查功能开关是否开启
         if not CHUNK_FEEDBACK_ENABLED:
             logging.debug("Chunk feedback feature is disabled")

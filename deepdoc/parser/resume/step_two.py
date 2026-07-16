@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+简历特征抽取第二步模块
+================================================================================
+
+【这个文件是干什么的？】
+  在结构化简历基础上抽取教育、项目、工作、出生信息等特征，并生成检索与排序使用的衍生字段。
+
+【在项目中的角色】
+  - 位于简历解析第二阶段，负责把清洗后的简历转换成索引和检索更容易使用的特征字典。
+  - 同时包含超时控制、文本清洗、日期解析、院校与公司标签识别以及特征字段组装逻辑。
+
+【几个初学者需要知道的概念】
+  - 这里生成的字段后缀和命名会被下游广泛依赖，因此更像数据协议而不是内部临时变量。
+  - 学历、学校、公司等识别会依赖实体词表模块提供的静态资源。
+
+【谁调用它？】
+  - 简历解析流水线会在 `step_one` 之后调用这里的 `parse()`。
+  - 搜索、排序或画像相关下游能力会继续消费本模块生成的特征字段。
+================================================================================
+"""
+
 import logging
 import re
 import copy
@@ -30,12 +52,15 @@ from contextlib import contextmanager
 
 
 class TimeoutException(Exception):
+    """表示简历特征抽取中的超时异常。"""
     pass
 
 
 @contextmanager
 def time_limit(seconds):
+    """在限定时间内执行代码块。"""
     def signal_handler(signum, frame):
+        """在触发超时时抛出自定义异常。"""
         raise TimeoutException("Timed out!")
 
     signal.signal(signal.SIGALRM, signal_handler)
@@ -51,10 +76,12 @@ PY = Pinyin()
 
 
 def rmHtmlTag(line):
+    """去除文本中的 HTML 标签噪声。"""
     return re.sub(r"<[a-z0-9.\"=';,:\+_/ -]+>", " ", line, count=100000, flags=re.IGNORECASE)
 
 
 def highest_degree(dg):
+    """从多个学历描述中选出最高学历。"""
     if not dg:
         return ""
     if isinstance(dg, str):
@@ -64,6 +91,7 @@ def highest_degree(dg):
 
 
 def forEdu(cv):
+    """抽取并补充教育经历相关特征。"""
     if not cv.get("education_obj"):
         cv["integerity_flt"] *= 0.8
         return cv
@@ -135,7 +163,7 @@ def forEdu(cv):
             if d:
                 deg.append(d)
 
-            # for first degree
+            # 记录第一学历相关特征。
             if not fdeg and d in ["中专", "专升本", "专科", "本科", "大专"]:
                 fdeg = [d]
                 if n.get("school_name"):
@@ -225,6 +253,7 @@ def forEdu(cv):
 
 
 def forProj(cv):
+    """抽取并补充项目经历相关特征。"""
     if not cv.get("project_obj"):
         return cv
 
@@ -250,10 +279,12 @@ def forProj(cv):
 
 
 def json_loads(line):
+    """以容错方式解析简历中的 JSON 字符串。"""
     return demjson3.decode(re.sub(r": *(True|False)", r": '\1'", line))
 
 
 def forWork(cv):
+    """抽取并补充工作经历相关特征。"""
     if not cv.get("work_obj"):
         cv["integerity_flt"] *= 0.7
         return cv
@@ -393,6 +424,7 @@ def forWork(cv):
 
 
 def turnTm2Dt(b):
+    """把时间戳字符串转换为日期时间字符串。"""
     if not b:
         return None
     b = str(b).strip()
@@ -402,6 +434,7 @@ def turnTm2Dt(b):
 
 
 def getYMD(b):
+    """从日期字符串中提取年、月、日。"""
     y, m, d = "", "", "01"
     if not b:
         return y, m, d
@@ -422,6 +455,7 @@ def getYMD(b):
 
 
 def birth(cv):
+    """补充出生日期与年龄相关特征。"""
     if not cv.get("birth"):
         cv["integerity_flt"] *= 0.9
         return cv
@@ -437,6 +471,7 @@ def birth(cv):
 
 
 def parse(cv):
+    """生成用于索引和检索的完整简历特征字典。"""
     for k in cv.keys():
         if cv[k] == "\\N":
             cv[k] = ""
@@ -502,6 +537,7 @@ def parse(cv):
     flds_num = 0.0
 
     def hasValues(flds):
+        """统计指定字段组的完整度得分。"""
         nonlocal integrity, flds_num
         flds_num += len(flds)
         for f in flds:
@@ -542,7 +578,7 @@ def parse(cv):
 
     keys = list(cv.keys())
     for k in keys:
-        # deal with json objects
+        # 处理 JSON 对象字段。
         if k.find("_obj") > 0:
             try:
                 cv[k] = json_loads(cv[k])
@@ -563,13 +599,13 @@ def parse(cv):
                 logging.exception("parse {} {}".format(str(traceback.format_exc()), cv[k]))
                 cv[k] = []
 
-        # tokenize fields
+        # 为可分词字段生成分词特征。
         if k in tks_fld:
             cv[f"{k}_tks"] = rag_tokenizer.tokenize(cv[k])
             if k in small_tks_fld:
                 cv[f"{k}_sm_tks"] = rag_tokenizer.tokenize(cv[f"{k}_tks"])
 
-        # keyword fields
+        # 生成关键词字段。
         if k in kwd_fld:
             cv[f"{k}_kwd"] = [n.lower() for n in re.split(r"[\t,，；;. ]", re.sub(r"([^a-zA-Z])[ ]+([^a-zA-Z ])", r"\1，\2", cv[k])) if n]
 
@@ -577,7 +613,7 @@ def parse(cv):
             cv[f"{k}_int"] = cv[k]
 
     cv["email_kwd"] = cv.get("email_tks", "").replace(" ", "")
-    # for name field
+    # 处理姓名相关特征。
     if cv.get("name"):
         nm = re.sub(r"[\n——\-\(（\+].*", "", cv["name"].strip())
         nm = re.sub(r"[ \t　]+", " ", nm)
@@ -593,7 +629,7 @@ def parse(cv):
         cv["name"] = nm.strip()
         name = cv["name"]
 
-        # name pingyin and its prefix
+        # 生成姓名拼音及其前缀特征。
         cv["name_py_tks"] = " ".join(PY.get_pinyins(nm[:20], "")) + " " + " ".join(PY.get_pinyins(nm[:20], " "))
         cv["name_py_pref0_tks"] = ""
         cv["name_py_pref_tks"] = ""
@@ -618,7 +654,7 @@ def parse(cv):
         else:
             cv["phone"] = r.group(1)
 
-    # deal with date  fields
+    # 处理日期类字段。
     if cv.get("updated_at") and isinstance(cv["updated_at"], datetime.datetime):
         cv["updated_at_dt"] = cv["updated_at"].strftime("%Y-%m-%d %H:%M:%S")
     else:
@@ -630,12 +666,12 @@ def parse(cv):
         if not d:
             d = "01"
         cv["updated_at_dt"] = "%s-%02d-%02d 00:00:00" % (y, int(m), int(d))
-        # long text tokenize
+        # 为长文本字段生成分词特征。
 
     if cv.get("responsibilities"):
         cv["responsibilities_ltks"] = rag_tokenizer.tokenize(rmHtmlTag(cv["responsibilities"]))
 
-    # for yes or no field
+    # 处理是/否类特征字段。
     fea = []
     for f, y, n in is_fld:
         if f not in cv:
@@ -696,6 +732,7 @@ def parse(cv):
 
 
 def dealWithInt64(d):
+    """递归把 NumPy 整数转换为原生整数。"""
     if isinstance(d, dict):
         for n, v in d.items():
             d[n] = dealWithInt64(v)

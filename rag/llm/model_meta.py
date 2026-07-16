@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+从不同模型服务端拉取模型列表，并整理成 RAGFlow 统一元数据格式。
+
+=====
+【在项目中的角色】
+它是“模型发现”层，帮助后台或配置界面了解某个 provider 当前可用的模型与能力。
+
+=====
+【几个初学者需要知道的概念】
+1. 不同服务端暴露模型列表的接口并不一致。
+2. 统一模型元数据后，上层才能用同一套 UI 与配置逻辑。
+3. 模型类型、功能特性和最大上下文长度都是关键元信息。
+
+=====
+【谁调用它？】
+后台管理、模型配置页面以及需要动态探测 provider 能力的服务都会调用它。
+"""
+
 #
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -23,14 +42,56 @@ from common.constants import LLMType
 
 
 class Base(ABC):
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, api_key: str, base_url: str = None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `api_key`：访问远端模型或服务所需的密钥。 类型提示为 `str`。
+        - `base_url`：远端服务的基础地址。 类型提示为 `str`。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.api_key = api_key
         self.base_url = base_url
 
     def _get_api_key(self):
+        """
+        做什么：
+        - 获取 `_get_api_key` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.api_key
 
     def _get_model_list_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_list_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         if not self.base_url:
             return None
         if "/v1" in self.base_url:
@@ -38,6 +99,16 @@ class Base(ABC):
         return self.base_url.rstrip("/") + "/v1/models"
 
     async def _get_raw_model_list(self):
+        """
+        做什么：
+        - 获取 `_get_raw_model_list` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         url = self._get_model_list_url()
         if not url:
             return None
@@ -48,9 +119,29 @@ class Base(ABC):
                 return await resp.json()
 
     def _format_model_list(self, raw_model_list):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_format_model_list` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `raw_model_list`：远端接口返回的原始模型列表。
+
+        返回：
+        - 返回模型列表，通常是便于界面或配置层消费的结构。
+        """
         return raw_model_list
 
     async def get_model_list(self):
+        """
+        做什么：
+        - 拉取并整理当前 provider 的模型列表。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         raw_model_list = await self._get_raw_model_list()
         if not raw_model_list:
             return []
@@ -58,9 +149,30 @@ class Base(ABC):
 
 
 class VolcEngine(Base):
+    """
+    做什么：
+    - 对接 `VolcEngine` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "VolcEngine"
 
     def _get_api_key(self):
+        """
+        做什么：
+        - 获取 `_get_api_key` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         try:
             api_key = json.loads(self.api_key).get("ark_api_key", "")
         except JSONDecodeError:
@@ -68,12 +180,32 @@ class VolcEngine(Base):
         return api_key
 
     def _get_model_list_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_list_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         if not self.base_url:
             self.base_url = "https://ark.cn-beijing.volces.com/api/v3"
         parsed = urlparse(self.base_url)
         return f"{parsed.scheme}://{parsed.netloc}/api/v3/models"
 
     def _format_model_list(self, raw_model_list):
+        """
+        做什么：
+        - 为 `VolcEngine` 适配器执行 `_format_model_list` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `raw_model_list`：远端接口返回的原始模型列表。
+
+        返回：
+        - 返回模型列表，通常是便于界面或配置层消费的结构。
+        """
         serving_model = [model for model in raw_model_list["data"] if model.get("status", "") != "Shutdown"]
         res = []
         for model in serving_model:
@@ -115,15 +247,56 @@ class VolcEngine(Base):
 
 
 class Ollama(Base):
+    """
+    做什么：
+    - 对接 `Ollama` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Ollama"
 
     def _get_model_tags_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_tags_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.base_url.rstrip("/") + "/api/tags"
 
     def _get_model_detail_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_detail_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.base_url.rstrip("/") + "/api/show"
 
     async def get_model_list(self):
+        """
+        做什么：
+        - 拉取并整理当前 provider 的模型列表。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         if not self.base_url:
             return []
         headers = {}
@@ -159,16 +332,46 @@ class Ollama(Base):
 
 
 class Xinference(Base):
+    """
+    做什么：
+    - 对接 `Xinference` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xinference"
 
     def _get_model_list_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_list_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         if not self.base_url:
             return None
         return self.base_url.rstrip("/") + "/v1/models"
 
     @staticmethod
     def _xinference_model_type_to_llm_type(model_type_str):
-        """Map Xinference model type strings to RAGFlow LLMType values."""
+        """
+        做什么：
+        - 为 `Xinference` 适配器执行 `_xinference_model_type_to_llm_type` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `model_type_str`：参数 `model_type_str`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         mapping = {
             "LLM": LLMType.CHAT.value,
             "chat": LLMType.CHAT.value,
@@ -181,7 +384,16 @@ class Xinference(Base):
         return mapping.get(model_type_str, LLMType.CHAT.value)
 
     def _format_model_list(self, raw_model_list):
-        """Xinference /v1/models returns model_type and context_length in addition to OpenAI-standard fields."""
+        """
+        做什么：
+        - 为 `Xinference` 适配器执行 `_format_model_list` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `raw_model_list`：远端接口返回的原始模型列表。
+
+        返回：
+        - 返回模型列表，通常是便于界面或配置层消费的结构。
+        """
         data = raw_model_list.get("data", [])
         if not data:
             return []
@@ -205,21 +417,57 @@ class Xinference(Base):
 
 
 class LocalAI(Base):
-    """LocalAI exposes Ollama-compatible /api/tags and /api/show endpoints.
+    """
+    做什么：
+    - 对接 `LocalAI` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    ``GET /api/tags`` returns model list with capabilities (completion, embedding, vision, tools, thinking).
-    ``POST /api/show`` returns ``model_info`` containing ``general.context_length``.
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     _FACTORY_NAME = "LocalAI"
 
     def _get_model_tags_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_tags_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.base_url.rstrip("/") + "/api/tags"
 
     def _get_model_detail_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_detail_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         return self.base_url.rstrip("/") + "/api/show"
 
     async def get_model_list(self):
+        """
+        做什么：
+        - 拉取并整理当前 provider 的模型列表。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         if not self.base_url:
             return []
         headers = {}
@@ -266,14 +514,29 @@ class LocalAI(Base):
 
 
 class BaiduYiyan(Base):
+    """
+    做什么：
+    - 对接 `BaiduYiyan` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "BaiduYiyan"
 
     async def get_model_list(self):
-        """BaiduYiyan uses the Qianfan SDK which provides static model catalogs.
+        """
+        做什么：
+        - 拉取并整理当前 provider 的模型列表。
 
-        The ``models()`` class method returns all supported model names
-        without requiring AK/SK credentials.
-        ``get_model_info()`` returns ``max_input_tokens`` for each model.
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
         """
         import qianfan
 
@@ -315,9 +578,30 @@ class BaiduYiyan(Base):
 
 
 class OpenRouter(Base):
+    """
+    做什么：
+    - 对接 `OpenRouter` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenRouter"
 
     def _get_api_key(self):
+        """
+        做什么：
+        - 获取 `_get_api_key` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         api_key = self.api_key
         if not api_key:
             return ""
@@ -330,6 +614,16 @@ class OpenRouter(Base):
         return api_key
 
     def _get_model_list_url(self):
+        """
+        做什么：
+        - 获取 `_get_model_list_url` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         tail = "/api/v1/models?output_modalities=all"
         if not self.base_url:
             return "https://openrouter.ai" + tail
@@ -341,6 +635,16 @@ class OpenRouter(Base):
         return base_url + tail
 
     def _format_model_list(self, raw_model_list):
+        """
+        做什么：
+        - 为 `OpenRouter` 适配器执行 `_format_model_list` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `raw_model_list`：远端接口返回的原始模型列表。
+
+        返回：
+        - 返回模型列表，通常是便于界面或配置层消费的结构。
+        """
         models = raw_model_list.get("data") if isinstance(raw_model_list, dict) else raw_model_list
         if not isinstance(models, list):
             return []
@@ -392,6 +696,17 @@ class OpenRouter(Base):
 
 
 class OpenAIAPICompatible(Base):
+    """
+    做什么：
+    - 对接 `OpenAIAPICompatible` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenAI-API-Compatible"
 
     _EMBEDDING_HINTS = ("embed", "embedding", "bge")
@@ -413,10 +728,31 @@ class OpenAIAPICompatible(Base):
 
     @classmethod
     def _contains_hint(cls, model_name, hints):
+        """
+        做什么：
+        - 为 `OpenAIAPICompatible` 适配器执行 `_contains_hint` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `hints`：参数 `hints`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return any(hint in model_name for hint in hints)
 
     @classmethod
     def _infer_model_types(cls, model_name):
+        """
+        做什么：
+        - 为 `OpenAIAPICompatible` 适配器执行 `_infer_model_types` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `model_name`：模型名称或 provider 侧的模型标识。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if cls._contains_hint(model_name, cls._RERANK_HINTS):
             return [LLMType.RERANK.value]
         if cls._contains_hint(model_name, cls._EMBEDDING_HINTS):
@@ -432,6 +768,16 @@ class OpenAIAPICompatible(Base):
         return model_types
 
     def _format_model_list(self, raw_model_list):
+        """
+        做什么：
+        - 为 `OpenAIAPICompatible` 适配器执行 `_format_model_list` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `raw_model_list`：远端接口返回的原始模型列表。
+
+        返回：
+        - 返回模型列表，通常是便于界面或配置层消费的结构。
+        """
         models = raw_model_list.get("data") if isinstance(raw_model_list, dict) else raw_model_list
         if not isinstance(models, list):
             return []
@@ -459,9 +805,30 @@ class OpenAIAPICompatible(Base):
 
 
 class FunASR(Base):
+    """
+    做什么：
+    - 对接 `FunASR` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "FunASR"
 
     def _format_model_list(self, raw_model_list):
+        """
+        做什么：
+        - 为 `FunASR` 适配器执行 `_format_model_list` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `raw_model_list`：远端接口返回的原始模型列表。
+
+        返回：
+        - 返回模型列表，通常是便于界面或配置层消费的结构。
+        """
         models = raw_model_list.get("data") if isinstance(raw_model_list, dict) else None
         if not isinstance(models, list):
             return []
@@ -482,17 +849,60 @@ class FunASR(Base):
 
 
 class VLLM(OpenAIAPICompatible):
+    """
+    做什么：
+    - 对接 `VLLM` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "VLLM"
 
 
 class LMStudio(OpenAIAPICompatible):
+    """
+    做什么：
+    - 对接 `LMStudio` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LM-Studio"
 
 
 class NewAPI(OpenAIAPICompatible):
+    """
+    做什么：
+    - 对接 `NewAPI` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "New API"
 
     def _get_api_key(self):
+        """
+        做什么：
+        - 获取 `_get_api_key` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         try:
             parsed = json.loads(self.api_key)
             if isinstance(parsed, dict):
@@ -503,4 +913,15 @@ class NewAPI(OpenAIAPICompatible):
 
 
 class RAGcon(OpenAIAPICompatible):
+    """
+    做什么：
+    - 对接 `RAGcon` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "RAGcon"

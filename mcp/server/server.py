@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+【这个文件是干什么的？】
+这个文件实现 RAGFlow 的 MCP 服务端，负责把数据集检索、数据集枚举、聊天助手枚举等能力包装成 MCP 工具，并暴露为 SSE 与 Streamable HTTP 接口。
+=====
+【在项目中的角色】
+它是 RAGFlow 对外提供 MCP 集成能力的核心入口，向上承接 Starlette/uvicorn 启动流程，向下调用 RAGFlow REST API 完成真实业务。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. MCP 工具本质上是带输入模式定义的远程函数；2. 这里的 `RAGFlowConnector` 用 HTTP 调后端接口；3. host 与 self-host 两种模式主要区别在认证来源。
+=====
+【谁调用它？】
+主要由 `uvicorn` 启动、MCP 客户端访问，也会被本仓库里的示例客户端和外部接入方调用。
+"""
+
 import json
 import logging
 import random
@@ -36,11 +50,17 @@ from enum import StrEnum
 
 
 class LaunchMode(StrEnum):
+    """
+    定义 MCP 服务支持的启动模式枚举。
+    """
     SELF_HOST = "self-host"
     HOST = "host"
 
 
 class Transport(StrEnum):
+    """
+    定义当前服务中涉及的传输协议枚举。
+    """
     SSE = "sse"
     STEAMABLE_HTTP = "streamable-http"
 
@@ -56,31 +76,46 @@ JSON_RESPONSE = True
 
 
 class RAGFlowConnector:
+    """
+    封装对 RAGFlow REST API 的异步访问，以及 MCP 侧需要的缓存与结果整理逻辑。
+    """
     _MAX_DATASET_CACHE = 32
     _CACHE_TTL = 300
-    # Keep in sync with api.utils.pagination_utils.REST_API_MAX_PAGE_SIZE.
+    # 这里的最大分页大小要与 `api.utils.pagination_utils.REST_API_MAX_PAGE_SIZE` 保持一致。
     _REST_API_MAX_PAGE_SIZE = 100
 
     _dataset_metadata_cache: OrderedDict[str, tuple[dict, float | int]] = OrderedDict()  # "dataset_id" -> (metadata, expiry_ts)
     _document_metadata_cache: OrderedDict[str, tuple[list[tuple[str, dict]], float | int]] = OrderedDict()  # "dataset_id" -> ([(document_id, doc_metadata)], expiry_ts)
 
     def __init__(self, base_url: str, version="v1"):
+        """
+        初始化连接器的基础地址、API 版本和延迟创建的异步 HTTP 客户端。
+        """
         self.base_url = base_url
         self.version = version
         self.api_url = f"{self.base_url}/api/{self.version}"
         self._async_client = None
 
     async def _get_client(self):
+        """
+        按需创建并返回复用的异步 HTTP 客户端。
+        """
         if self._async_client is None:
             self._async_client = httpx.AsyncClient(timeout=httpx.Timeout(60.0))
         return self._async_client
 
     async def close(self):
+        """
+        关闭连接器内部持有的异步 HTTP 客户端。
+        """
         if self._async_client is not None:
             await self._async_client.aclose()
             self._async_client = None
 
     async def _post(self, path, json=None, stream=False, files=None, api_key: str = ""):
+        """
+        以 Bearer Token 方式向 RAGFlow 后端发送 POST 请求。
+        """
         if not api_key:
             return None
         client = await self._get_client()
@@ -88,6 +123,9 @@ class RAGFlowConnector:
         return res
 
     async def _get(self, path, params=None, api_key: str = ""):
+        """
+        以 Bearer Token 方式向 RAGFlow 后端发送 GET 请求。
+        """
         if not api_key:
             return None
         client = await self._get_client()
@@ -95,13 +133,22 @@ class RAGFlowConnector:
         return res
 
     def _is_cache_valid(self, ts):
+        """
+        判断缓存条目的过期时间是否仍然有效。
+        """
         return time.time() < ts
 
     def _get_expiry_timestamp(self):
+        """
+        生成带随机抖动的缓存过期时间，避免缓存同时失效。
+        """
         offset = random.randint(-30, 30)
         return time.time() + self._CACHE_TTL + offset
 
     def _get_cached_dataset_metadata(self, dataset_id):
+        """
+        从本地缓存中读取指定数据集的元数据。
+        """
         entry = self._dataset_metadata_cache.get(dataset_id)
         if entry:
             data, ts = entry
@@ -111,12 +158,18 @@ class RAGFlowConnector:
         return None
 
     def _set_cached_dataset_metadata(self, dataset_id, metadata):
+        """
+        写入指定数据集的元数据缓存，并维护缓存容量。
+        """
         self._dataset_metadata_cache[dataset_id] = (metadata, self._get_expiry_timestamp())
         self._dataset_metadata_cache.move_to_end(dataset_id)
         if len(self._dataset_metadata_cache) > self._MAX_DATASET_CACHE:
             self._dataset_metadata_cache.popitem(last=False)
 
     def _get_cached_document_metadata_by_dataset(self, dataset_id):
+        """
+        读取某个数据集下的文档元数据缓存，并转成按文档 ID 索引的字典。
+        """
         entry = self._document_metadata_cache.get(dataset_id)
         if entry:
             data_list, ts = entry
@@ -126,6 +179,9 @@ class RAGFlowConnector:
         return None
 
     def _set_cached_document_metadata_by_dataset(self, dataset_id, doc_id_meta_list):
+        """
+        缓存某个数据集下的文档元数据列表。
+        """
         self._document_metadata_cache[dataset_id] = (doc_id_meta_list, self._get_expiry_timestamp())
         self._document_metadata_cache.move_to_end(dataset_id)
 
@@ -140,7 +196,9 @@ class RAGFlowConnector:
         id: str | None = None,
         name: str | None = None,
     ):
-        """Fetch one structured page of accessible datasets from the backend API."""
+        """
+        向后端拉取一页结构化的数据集列表结果。
+        """
         params = {"page": page, "page_size": page_size, "orderby": orderby, "desc": desc}
         if id:
             params["id"] = id
@@ -164,7 +222,9 @@ class RAGFlowConnector:
         return res_json
 
     async def list_chats(self, *, api_key: str, page: int = 1, page_size: int = 30, orderby: str = "create_time", desc: bool = True):
-        """Return accessible chat assistants as newline-delimited JSON for MCP tool descriptions."""
+        """
+        列出当前凭证可访问的聊天助手，并转成适合 MCP 工具描述拼接的文本。
+        """
         logging.info("Listing chat assistants via MCP (page=%s, page_size=%s)", page, page_size)
         params = {"page": page, "page_size": page_size, "orderby": orderby, "desc": json.dumps(desc)}
         res = await self._get("/chats", params, api_key=api_key)
@@ -202,7 +262,9 @@ class RAGFlowConnector:
         id: str | None = None,
         name: str | None = None,
     ):
-        """Fetch all accessible datasets without exceeding the REST API page-size limit."""
+        """
+        分页拉取当前凭证下全部可访问的数据集。
+        """
         datasets = []
         page = 1
 
@@ -232,7 +294,9 @@ class RAGFlowConnector:
         return datasets
 
     async def list_datasets(self, *, api_key: str, page: int = 1, page_size: int = -1, orderby: str = "create_time", desc: bool = True, id: str | None = None, name: str | None = None):
-        """Return accessible datasets as newline-delimited JSON for MCP tool descriptions."""
+        """
+        列出可访问的数据集，并转成适合 MCP 工具描述拼接的文本。
+        """
         if page_size == -1:
             datasets = await self._fetch_all_datasets(api_key=api_key, orderby=orderby, desc=desc, id=id, name=name)
         else:
@@ -247,7 +311,9 @@ class RAGFlowConnector:
         return "\n".join(result_list)
 
     async def resolve_dataset_ids(self, *, api_key: str):
-        """Resolve all accessible dataset IDs for MCP retrieval fallback."""
+        """
+        在未显式指定数据集时，解析出当前用户可访问的全部数据集 ID。
+        """
         logging.info("Resolving accessible dataset IDs for MCP retrieval")
         try:
             datasets = await self._fetch_all_datasets(api_key=api_key)
@@ -276,6 +342,9 @@ class RAGFlowConnector:
         keyword: bool = False,
         force_refresh: bool = False,
     ):
+        """
+        调用 RAGFlow 检索接口并把结果整理成 MCP 文本内容。
+        """
         if document_ids is None:
             document_ids = []
 
@@ -298,7 +367,7 @@ class RAGFlowConnector:
             "dataset_ids": dataset_ids,
             "document_ids": document_ids,
         }
-        # Send a POST request to the backend service (using requests library as an example, actual implementation may vary)
+        # 向后端服务发送 POST 请求。
         res = await self._post("/retrieval", json=data_json, api_key=api_key)
         if not res or res.status_code != 200:
             raise Exception([types.TextContent(type="text", text="Cannot process this operation.")])
@@ -308,15 +377,15 @@ class RAGFlowConnector:
             data = res["data"]
             chunks = []
 
-            # Cache document metadata and dataset information
+            # 缓存文档元数据和数据集信息。
             document_cache, dataset_cache = await self._get_document_metadata_cache(dataset_ids, api_key=api_key, force_refresh=force_refresh)
 
-            # Process chunks with enhanced field mapping including per-chunk metadata
+            # 逐个处理分块，并补充每个分块关联的元数据字段。
             for chunk_data in data.get("chunks", []):
                 enhanced_chunk = self._map_chunk_fields(chunk_data, dataset_cache, document_cache)
                 chunks.append(enhanced_chunk)
 
-            # Build structured response (no longer need response-level document_metadata)
+            # 组装结构化响应，此时不再需要响应级别的 document_metadata。
             response = {
                 "chunks": chunks,
                 "pagination": {
@@ -339,7 +408,9 @@ class RAGFlowConnector:
         raise Exception([types.TextContent(type="text", text=res.get("message"))])
 
     async def _get_document_metadata_cache(self, dataset_ids, *, api_key: str, force_refresh=False):
-        """Cache document metadata for all documents in the specified datasets"""
+        """
+        为检索结果补齐数据集和文档元数据缓存。
+        """
         document_cache = {}
         dataset_cache = {}
 
@@ -347,7 +418,7 @@ class RAGFlowConnector:
             for dataset_id in dataset_ids:
                 dataset_meta = None if force_refresh else self._get_cached_dataset_metadata(dataset_id)
                 if not dataset_meta:
-                    # First get dataset info for name
+                    # 先获取数据集信息，以补齐名称等展示字段。
                     dataset_res = await self._get("/datasets", {"id": dataset_id, "page_size": 1}, api_key=api_key)
                     if dataset_res and dataset_res.status_code == 200:
                         dataset_data = dataset_res.json()
@@ -367,11 +438,11 @@ class RAGFlowConnector:
                     while True:
                         docs_res = await self._get(f"/datasets/{dataset_id}/documents?page={page}&page_size={page_size}", api_key=api_key)
                         if not docs_res:
-                            # Transport-level failure: stop without caching a partial result.
+                            # 如果是传输层失败，就直接停止，避免缓存不完整结果。
                             break
                         docs_data = docs_res.json()
                         if docs_data.get("code") != 0:
-                            # API error: stop instead of re-requesting the same page forever.
+                            # 如果接口报错，就停止拉取，避免无限重复请求同一页。
                             break
                         page_docs = docs_data.get("data", {}).get("docs") or []
                         for doc in page_docs:
@@ -397,11 +468,9 @@ class RAGFlowConnector:
 
                         self._set_cached_document_metadata_by_dataset(dataset_id, doc_id_meta_list)
 
-                        # A page smaller than page_size (including an empty one) is the
-                        # last page. This terminates empty/exhausted result sets, which
-                        # previously looped forever re-requesting the same page (#16248),
-                        # and replaces the old `total - page * page_size` check that
-                        # stopped one page early and silently dropped documents.
+                        # 当某一页结果数量小于 page_size（包括空页）时，就说明已经到达最后一页。
+                        # 这样可以正确终止空结果或已耗尽的结果集，避免之前反复请求同一页的死循环，
+                        # 也替代了旧的 `total - page * page_size` 判断，防止提前停止而悄悄漏掉文档。
                         if len(page_docs) < page_size:
                             break
                         page += 1
@@ -409,28 +478,30 @@ class RAGFlowConnector:
                     document_cache.update(docs)
 
         except Exception as e:
-            # Gracefully handle metadata cache failures
+            # 以更温和的方式处理元数据缓存阶段的失败。
             logging.error(f"Problem building the document metadata cache: {str(e)}")
             pass
 
         return document_cache, dataset_cache
 
     def _map_chunk_fields(self, chunk_data, dataset_cache, document_cache):
-        """Preserve all original API fields and add per-chunk document metadata"""
-        # Start with ALL raw data from API (preserve everything like original version)
+        """
+        保留原始分块字段，并补充更易读的数据集和文档信息。
+        """
+        # 先完整保留 API 返回的原始字段。
         mapped = dict(chunk_data)
 
-        # Add dataset name enhancement
+        # 补充更易读的数据集名称字段。
         dataset_id = chunk_data.get("dataset_id") or chunk_data.get("kb_id")
         if dataset_id and dataset_id in dataset_cache:
             mapped["dataset_name"] = dataset_cache[dataset_id]["name"]
         else:
             mapped["dataset_name"] = "Unknown"
 
-        # Add document name convenience field
+        # 补充便于直接展示的文档名称字段。
         mapped["document_name"] = chunk_data.get("document_keyword", "")
 
-        # Add per-chunk document metadata
+        # 补充每个分块对应的文档元数据。
         document_id = chunk_data.get("document_id")
         if document_id and document_id in document_cache:
             mapped["document_metadata"] = document_cache[document_id]
@@ -439,12 +510,21 @@ class RAGFlowConnector:
 
 
 class RAGFlowCtx:
+    """
+    保存 MCP 生命周期中需要共享的 RAGFlow 连接器上下文。
+    """
     def __init__(self, connector: RAGFlowConnector):
+        """
+        把给定连接器放入上下文对象，供后续工具处理函数复用。
+        """
         self.conn = connector
 
 
 @asynccontextmanager
 async def sse_lifespan(server: Server) -> AsyncIterator[dict]:
+    """
+    为 SSE 形态的 MCP 服务提供启动和关闭生命周期管理。
+    """
     ctx = RAGFlowCtx(RAGFlowConnector(base_url=BASE_URL))
 
     logging.info("Legacy SSE application started with StreamableHTTP session manager!")
@@ -460,12 +540,18 @@ AUTH_TOKEN_STATE_KEY = "ragflow_auth_token"
 
 
 def _to_text(value: Any) -> str:
+    """
+    把字节串或任意对象统一转换成文本字符串。
+    """
     if isinstance(value, bytes):
         return value.decode(errors="ignore")
     return str(value)
 
 
 def _extract_token_from_headers(headers: Any) -> str | None:
+    """
+    从请求头中提取 Bearer Token 或 API Key。
+    """
     if not headers or not hasattr(headers, "get"):
         return None
 
@@ -492,6 +578,9 @@ def _extract_token_from_headers(headers: Any) -> str | None:
 
 
 def _extract_token_from_request(request: Any) -> str | None:
+    """
+    优先从请求状态对象中读取令牌，不存在时再从请求头提取。
+    """
     if request is None:
         return None
 
@@ -509,9 +598,18 @@ def _extract_token_from_request(request: Any) -> str | None:
 
 
 def with_api_key(required: bool = True):
+    """
+    构造一个装饰器，在 MCP 处理函数执行前注入连接器和认证信息。
+    """
     def decorator(func):
+        """
+        包装目标函数，使其复用统一的认证与上下文注入流程。
+        """
         @wraps(func)
         async def wrapper(*args, **kwargs):
+            """
+            在真正调用工具处理函数前完成上下文读取、鉴权校验和参数转发。
+            """
             ctx = app.request_context
             ragflow_ctx = ctx.lifespan_context.get("ragflow_ctx")
             if not ragflow_ctx:
@@ -535,6 +633,9 @@ def with_api_key(required: bool = True):
 @app.list_tools()
 @with_api_key(required=True)
 async def list_tools(*, connector: RAGFlowConnector, api_key: str) -> list[types.Tool]:
+    """
+    声明当前 MCP 服务向客户端暴露的全部工具及其输入模式。
+    """
     dataset_description = await connector.list_datasets(api_key=api_key)
     chat_description = await connector.list_chats(api_key=api_key)
 
@@ -659,6 +760,9 @@ async def call_tool(
     connector: RAGFlowConnector,
     api_key: str,
 ) -> list[types.TextContent | types.ImageContent | types.EmbeddedResource]:
+    """
+    根据工具名分发到对应的 RAGFlow 业务实现。
+    """
     if name == "ragflow_retrieval":
         document_ids = arguments.get("document_ids", [])
         dataset_ids = arguments.get("dataset_ids", [])
@@ -703,16 +807,28 @@ async def call_tool(
 
 
 def create_starlette_app():
+    """
+    按照当前配置组装 Starlette 应用、鉴权中间件和各类传输路由。
+    """
     routes = []
     middleware = None
     if MODE == LaunchMode.HOST:
         from starlette.types import ASGIApp, Receive, Scope, Send
 
         class AuthMiddleware:
+            """
+            为 host 模式下的 MCP HTTP 入口统一执行认证校验。
+            """
             def __init__(self, app: ASGIApp):
+                """
+                保存下游 ASGI 应用，供鉴权通过后继续分发请求。
+                """
                 self.app = app
 
             async def __call__(self, scope: Scope, receive: Receive, send: Send):
+                """
+                校验相关路由上的令牌，并把结果写入请求状态供后续处理复用。
+                """
                 if scope["type"] != "http":
                     await self.app(scope, receive, send)
                     return
@@ -732,13 +848,16 @@ def create_starlette_app():
 
         middleware = [Middleware(AuthMiddleware)]
 
-    # Add SSE routes if enabled
+    # 如果启用了 SSE 传输，就注册对应路由。
     if TRANSPORT_SSE_ENABLED:
         from mcp.server.sse import SseServerTransport
 
         sse = SseServerTransport("/messages/")
 
         async def handle_sse(request):
+            """
+            处理 SSE 握手请求，并把连接交给 MCP SSE 传输层运行。
+            """
             async with sse.connect_sse(request.scope, request.receive, request._send) as streams:
                 await app.run(streams[0], streams[1], app.create_initialization_options(experimental_capabilities={"headers": dict(request.headers)}))
             return Response()
@@ -750,7 +869,7 @@ def create_starlette_app():
             ]
         )
 
-    # Add streamable HTTP route if enabled
+    # 如果启用了 streamable HTTP 传输，就注册对应路由。
     streamablehttp_lifespan = None
     if TRANSPORT_STREAMABLE_HTTP_ENABLED:
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -764,13 +883,22 @@ def create_starlette_app():
         )
 
         class StreamableHTTPEntry:
+            """
+            适配 Starlette 路由与 Streamable HTTP 会话管理器之间的调用接口。
+            """
             async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+                """
+                把 `/mcp` 入口请求转交给 Streamable HTTP 会话管理器处理。
+                """
                 await session_manager.handle_request(scope, receive, send)
 
         streamable_http_entry = StreamableHTTPEntry()
 
         @asynccontextmanager
         async def streamablehttp_lifespan(app: Starlette) -> AsyncIterator[None]:
+            """
+            管理 Streamable HTTP 会话管理器的启动与关闭生命周期。
+            """
             async with session_manager.run():
                 logging.info("StreamableHTTP application started with StreamableHTTP session manager!")
                 try:
@@ -820,6 +948,9 @@ def create_starlette_app():
     help="Enable or disable JSON response mode for streamable-http (default: enabled)",
 )
 def main(base_url, host, port, mode, api_key, transport_sse_enabled, transport_streamable_http_enabled, json_response):
+    """
+    解析命令行与环境变量配置，并启动 MCP 服务。
+    """
     import os
 
     import uvicorn
@@ -828,6 +959,9 @@ def main(base_url, host, port, mode, api_key, transport_sse_enabled, transport_s
     load_dotenv()
 
     def parse_bool_flag(key: str, default: bool) -> bool:
+        """
+        把环境变量中的布尔文本安全地解析成布尔值。
+        """
         val = os.environ.get(key, str(default))
         return str(val).strip().lower() in ("1", "true", "yes", "on")
 
@@ -893,31 +1027,31 @@ __  __  ____ ____       ____  _____ ______     _______ ____
 
 if __name__ == "__main__":
     """
-    Launch examples:
+    启动示例：
 
-    1. Self-host mode with both SSE and Streamable HTTP (in JSON response mode) enabled (default):
+    1. 自托管模式：同时启用 SSE 和 Streamable HTTP（默认使用 JSON 响应）：
         uv run mcp/server/server.py --host=127.0.0.1 --port=9382 \
             --base-url=http://127.0.0.1:9380 \
             --mode=self-host --api-key=ragflow-xxxxx
 
-    2. Host mode (multi-tenant, clients must provide Authorization headers):
+    2. Host 模式（多租户，客户端必须提供 Authorization 请求头）：
         uv run mcp/server/server.py --host=127.0.0.1 --port=9382 \
             --base-url=http://127.0.0.1:9380 \
             --mode=host
 
-    3. Disable legacy SSE (only streamable HTTP will be active):
+    3. 禁用旧版 SSE（只保留 Streamable HTTP）：
         uv run mcp/server/server.py --no-transport-sse-enabled \
             --mode=self-host --api-key=ragflow-xxxxx
 
-    4. Disable streamable HTTP (only legacy SSE will be active):
+    4. 禁用 Streamable HTTP（只保留旧版 SSE）：
         uv run mcp/server/server.py --no-transport-streamable-http-enabled \
             --mode=self-host --api-key=ragflow-xxxxx
 
-    5. Use streamable HTTP with SSE-style events (disable JSON response):
+    5. 让 Streamable HTTP 使用 SSE 风格事件（禁用 JSON 响应）：
         uv run mcp/server/server.py --transport-streamable-http-enabled --no-json-response \
             --mode=self-host --api-key=ragflow-xxxxx
 
-    6. Disable both transports (for testing):
+    6. 同时禁用两种传输（用于测试）：
         uv run mcp/server/server.py --no-transport-sse-enabled --no-transport-streamable-http-enabled \
             --mode=self-host --api-key=ragflow-xxxxx
     """

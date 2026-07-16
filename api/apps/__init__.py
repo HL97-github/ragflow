@@ -27,7 +27,10 @@ RAGFlow API 应用工厂与路由注册中心（后端「路由器总控台」�
     3. 提供 `@login_required` 装饰器，保护需要登录的接口
     4. 自动扫描并注册各业务 Blueprint（页面 App / REST / SDK）
 
-【初学者必懂：Quart / Blueprint / login_required】
+【在项目中的角色】
+  - 位于 API 应用装配层，负责创建全局 Quart 应用并挂载各业务 Blueprint。
+
+【几个初学者需要知道的概念】
   - Quart：类似 Flask，但是异步友好（async/await）。`app = Quart(__name__)` 就是
     「整个后端网站」的容器；请求进来后由已注册的路由函数处理。
   - Blueprint（蓝图）：把一组相关路由打包成「子模块」。例如 llm_app.py 里的
@@ -39,7 +42,6 @@ RAGFlow API 应用工厂与路由注册中心（后端「路由器总控台」�
         @login_required          # 必须写在 route 下面（更靠近函数）
         async def xxx(): ...
 
-【初学者必懂：register_page 如何「把 .py 变成 API」】
   RAGFlow 不用手写几十次 `app.register_blueprint`。启动时：
     1. `search_pages_path` 扫描目录，找到 `*_app.py`、`sdk/*.py`、`restful_apis/*.py`
     2. `register_page` 用 importlib 动态加载该文件，并注入：
@@ -48,7 +50,6 @@ RAGFlow API 应用工厂与路由注册中心（后端「路由器总控台」�
        所以各业务文件可以直接写 `@manager.route(...)`——manager 是运行时注入的。
     3. 按文件所在路径决定 URL 前缀，再 `register_blueprint`。
 
-【URL 前缀对照表（非常重要）】
   API_VERSION 常量 = "v1"（见 api/constants.py）
 
   ┌─────────────────────────────┬──────────────────────────────┬────────────────────────────┐
@@ -71,9 +72,12 @@ RAGFlow API 应用工厂与路由注册中心（后端「路由器总控台」�
     - 只有 `/v1/...` 的多半是 Web 控制台老接口（*_app.py）
   同一能力可能两套路径并存；新接口优先看 restful_apis。
 
-【阅读建议】
   先扫一遍：app 创建 → login_required → register_page → 文件末尾的 pages_dir 扫描。
   再对照任意一个 restful_apis/xxx_api.py，看 `@manager.route` 如何和前缀拼成完整 URL。
+
+【谁调用它？】
+  - `api/ragflow_server.py` 通过 `from api.apps import app` 导入这里创建的全局应用对象。
+  - 启动时，`api/apps/`、`api/apps/restful_apis/`、`api/apps/sdk/` 下的业务模块会被这里动态加载并注册路由。
 ================================================================================
 """
 import logging
@@ -174,6 +178,7 @@ DEFAULT_AUTH_TYPES = (AUTH_JWT, AUTH_API)
 
 
 def _normalize_auth_types(auth_types=None):
+    """规范化认证types。"""
     if auth_types is None:
         return set(DEFAULT_AUTH_TYPES)
     if isinstance(auth_types, str):
@@ -331,8 +336,10 @@ def login_required(func: Callable[P, Awaitable[T]] = None, auth_types=None) -> C
 设置环境变量 ``RAGFLOW_API_TIMING`` 可打印鉴权耗时（排查慢接口用）。"""
 
     def decorator(func: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+        """构造装饰器函数。"""
         @wraps(func)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+            """执行包装后的函数调用。"""
             timing_enabled = os.getenv("RAGFLOW_API_TIMING")
             t_start = time.perf_counter() if timing_enabled else None
             user = _load_user(auth_types)
@@ -479,30 +486,35 @@ async def not_found(error):
 
 @app.errorhandler(401)
 async def unauthorized(error):
+    """处理unauthorized。"""
     logging.warning("Unauthorized request")
     return get_json_result(code=RetCode.UNAUTHORIZED, message=_unauthorized_message(error)), RetCode.UNAUTHORIZED
 
 
 @app.errorhandler(QuartAuthUnauthorized)
 async def unauthorized_quart_auth(error):
+    """处理unauthorizedquart认证。"""
     logging.warning("Unauthorized request (quart_auth)")
     return get_json_result(code=RetCode.UNAUTHORIZED, message=repr(error)), RetCode.UNAUTHORIZED
 
 
 @app.errorhandler(WerkzeugUnauthorized)
 async def unauthorized_werkzeug(error):
+    """处理unauthorizedwerkzeug。"""
     logging.warning("Unauthorized request (werkzeug)")
     return get_json_result(code=error.code, message=error.description), RetCode.UNAUTHORIZED
 
 
 @app.errorhandler(ModelException)
 async def handle_model_exception(error):
+    """处理handle模型exception。"""
     logging.warning("Forbidden request")
     return get_json_result(code=RetCode.BAD_REQUEST, message=repr(error)), 200
 
 
 @app.teardown_request
 def _db_close(exception):
+    """处理数据库close。"""
     if exception:
         logging.exception(f"Request failed: {exception}")
     close_connection()

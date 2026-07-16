@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+金十财经数据工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装金十开放数据接口，可读取快讯、财经日历、品种报价和新闻等内容。
+【在项目中的角色】
+它是金融资讯类工具，适合获取实时宏观事件和市场动态。
+【几个初学者需要知道的概念】
+- `type` 决定访问哪一类金十接口。
+- 这个模块走较早的 `ComponentBase` 运行方式。
+- 很多返回内容会被整理成 DataFrame 后再转成 Markdown。
+【谁调用它？】
+通常由财经分析流程、市场监控 Agent，或工作流里的金融数据节点调用。
+================================================================================
+"""
+
 import json
 from abc import ABC
 import pandas as pd
@@ -22,11 +40,10 @@ from common.http_client import DEFAULT_TIMEOUT
 
 
 class Jin10Param(ComponentParamBase):
-    """
-    Define the Jin10 component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         self.type = "flash"
         self.secret_key = "xxx"
@@ -39,6 +56,7 @@ class Jin10Param(ComponentParamBase):
         self.filter = ""
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.type, "Type", ["flash", "calendar", "symbols", "news"])
         self.check_valid_value(self.flash_type, "Flash Type", ["1", "2", "3", "4", "5"])
         self.check_valid_value(self.calendar_type, "Calendar Type", ["cj", "qh", "hk", "us"])
@@ -48,9 +66,11 @@ class Jin10Param(ComponentParamBase):
 
 
 class Jin10(ComponentBase, ABC):
+    """实现 `Jin10` 相关功能。"""
     component_name = "Jin10"
 
     def _run(self, history, **kwargs):
+        """执行内部运行流程。"""
         if self.check_if_canceled("Jin10 processing"):
             return
 

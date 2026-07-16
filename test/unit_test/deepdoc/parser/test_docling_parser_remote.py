@@ -1,3 +1,17 @@
+"""
+模块概述：
+本模块收集 `test/unit_test/deepdoc/parser/test_docling_parser_remote.py` 的单元测试，围绕 `docling parser remote` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 from __future__ import annotations
 
 import importlib.util
@@ -13,18 +27,22 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class _Response:
+    """定义 `Response` 相关的测试辅助类型，服务当前单元测试。"""
     status_code = 200
     text = ""
 
     def __init__(self, payload, status_code: int = 200):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._payload = payload
         self.status_code = status_code
 
     def json(self):
+        """执行 `json` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self._payload
 
 
 def _load_docling_parser(monkeypatch):
+    """执行 `加载 docling parser` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     common_pkg = types.ModuleType("common")
     constants_mod = types.ModuleType("common.constants")
     constants_mod.MAXIMUM_PAGE_NUMBER = 1000
@@ -61,10 +79,12 @@ def _load_docling_parser(monkeypatch):
 
 @pytest.mark.p2
 def test_remote_chunked_200_standard_payload_falls_back(monkeypatch):
+    """验证 `测试 remote chunked 200 标准 载荷 falls back` 场景的行为与断言结果保持一致。"""
     module = _load_docling_parser(monkeypatch)
     calls = []
 
     def fake_post(_url, json, timeout):
+        """提供 `伪造 post` 的测试替身逻辑，减少外部依赖干扰。"""
         calls.append((json, timeout))
         return _Response({"document": {"md_content": "# Parsed\n\nbody"}})
 
@@ -80,8 +100,7 @@ def test_remote_chunked_200_standard_payload_falls_back(monkeypatch):
 
 @pytest.mark.p2
 def test_chunk_shape_helper_recognises_chunk_payloads(monkeypatch):
-    """A response that is chunk-shaped (list, or dict with non-empty results/chunks)
-    is classified as chunked regardless of which payload was sent."""
+    """验证 `测试 分块 形状 辅助函数 recognises 分块 payloads` 场景的行为与断言结果保持一致。"""
     module = _load_docling_parser(monkeypatch)
     assert module.DoclingParser._looks_like_chunk_response(
         [{"text": "chunk-1"}]
@@ -96,8 +115,7 @@ def test_chunk_shape_helper_recognises_chunk_payloads(monkeypatch):
 
 @pytest.mark.p2
 def test_chunk_shape_helper_rejects_standard_payloads(monkeypatch):
-    """A standard conversion response, empty containers, and non-payload types
-    are correctly classified as not-chunked."""
+    """验证 `测试 分块 形状 辅助函数 rejects 标准 payloads` 场景的行为与断言结果保持一致。"""
     module = _load_docling_parser(monkeypatch)
     standard = {"document": {"md_content": "body"}, "status": "success"}
     assert module.DoclingParser._looks_like_chunk_response(standard) is False
@@ -112,11 +130,11 @@ def test_chunk_shape_helper_rejects_standard_payloads(monkeypatch):
 
 @pytest.mark.p2
 def test_remote_chunked_request_with_results_list_is_treated_as_chunked(monkeypatch):
-    """A server that returns a ``results`` list (Docling Serve's native chunk
-    shape) is treated as chunked and each chunk becomes a section."""
+    """验证 `测试 remote chunked 请求 with results 列表 是 treated 作为 chunked` 场景的行为与断言结果保持一致。"""
     module = _load_docling_parser(monkeypatch)
 
     def fake_post(_url, json, timeout):
+        """提供 `伪造 post` 的测试替身逻辑，减少外部依赖干扰。"""
         return _Response({"results": [{"text": "alpha"}, {"text": "beta"}]})
 
     monkeypatch.setattr(module.requests, "post", fake_post)
@@ -130,11 +148,11 @@ def test_remote_chunked_request_with_results_list_is_treated_as_chunked(monkeypa
 
 @pytest.mark.p2
 def test_remote_top_level_list_response_is_treated_as_chunked(monkeypatch):
-    """A server that returns a top-level JSON array of chunks is treated
-    as chunked (matches the existing implicit assumption in the code)."""
+    """验证 `测试 remote top level 列表 响应 是 treated 作为 chunked` 场景的行为与断言结果保持一致。"""
     module = _load_docling_parser(monkeypatch)
 
     def fake_post(_url, json, timeout):
+        """提供 `伪造 post` 的测试替身逻辑，减少外部依赖干扰。"""
         return _Response([{"text": "first"}, {"text": "second"}])
 
     monkeypatch.setattr(module.requests, "post", fake_post)
@@ -147,12 +165,11 @@ def test_remote_top_level_list_response_is_treated_as_chunked(monkeypatch):
 
 @pytest.mark.p2
 def test_remote_chunked_request_with_ignored_flag_does_not_log_success(monkeypatch, caplog):
-    """When Docling Serve silently drops the ``do_chunking`` flag and returns
-    a standard conversion response, RAGFlow must not log a chunking-success
-    message and must log a warning instead."""
+    """验证 `测试 remote chunked 请求 with ignored flag 会 不 log success` 场景的行为与断言结果保持一致。"""
     module = _load_docling_parser(monkeypatch)
 
     def fake_post(_url, json, timeout):
+        """提供 `伪造 post` 的测试替身逻辑，减少外部依赖干扰。"""
         return _Response({"document": {"md_content": "real content"}, "status": "success"})
 
     monkeypatch.setattr(module.requests, "post", fake_post)

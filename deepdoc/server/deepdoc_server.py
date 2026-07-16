@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
-"""Unified OSS DeepDoc Model Server.
-
-Serves DLA, OCR, and TSR models via LiteServe using OSS ONNX Runtime models.
-
-Endpoints:
-    POST /predict/dla    — Document Layout Analysis
-    POST /predict/ocr    — OCR (detect via ?operator=det, recognize via ?operator=rec)
-    POST /predict/tsr    — Table Structure Recognition
-    GET  /health         — Health check
 """
+================================================================================
+DeepDoc 统一服务启动模块
+================================================================================
+
+【这个文件是干什么的？】
+  作为 DeepDoc 统一模型服务的启动入口，把版面分析、OCR、表格结构识别三个能力组合成同一个 LiteServe 服务进程。
+
+【在项目中的角色】
+  - 位于 DeepDoc 服务端入口层，负责解析参数、装配端点并启动 HTTP 服务。
+  - 还提供基础的 `/model` 元数据接口和多个能力开关。
+
+【几个初学者需要知道的概念】
+  - LiteServe 允许把多个 `LitAPI` 端点放到同一个进程里统一服务。
+  - 端点是否启用由命令行参数控制，因此阅读时要先看 `parse_args()`。
+
+【谁调用它？】
+  - 命令行或容器启动脚本会直接执行本文件的 `main()`。
+  - 各个端点类会被这里实例化并注册到运行中的服务中。
+================================================================================
+"""
+
+
 
 import argparse
 import logging
@@ -28,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 
 def parse_args():
+    """解析统一 DeepDoc 服务的命令行参数。"""
     parser = argparse.ArgumentParser(
         description="Unified OSS DeepDoc Model Server",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -48,6 +62,7 @@ def parse_args():
 
 
 def main():
+    """按命令行配置组装并启动统一 DeepDoc 模型服务。"""
     args = parse_args()
     logging.getLogger().setLevel(getattr(logging, args.log_level.upper(), "INFO"))
 
@@ -77,9 +92,10 @@ def main():
         restart_workers=True,
     )
 
-    # /model — returns OSS model metadata (no LitServe path conflict)
+    # `/model` 返回开源模型元数据，并避开 LitServe 的默认路径冲突
     @server.app.get("/model")
     async def model_info():
+        """返回当前服务暴露的模型元数据。"""
         return {"model": "oss", "version": "1.0"}
 
     logger.info("Starting server on port %d...", args.port)

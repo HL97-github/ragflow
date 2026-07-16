@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+邮件发送工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件实现发送邮件的外部工具，支持收件人、抄送、主题和 HTML 内容等常见邮件字段。
+【在项目中的角色】
+它让 Agent 不只会“回答”，还能把结果主动发送到邮箱，属于动作执行类工具。
+【几个初学者需要知道的概念】
+- SMTP 是发送邮件时常见的传输协议。
+- 工具参数里既有运行时输入，也有固定的服务器配置。
+- 发送结果会以布尔值和错误信息形式回写到工具输出。
+【谁调用它？】
+通常由办公自动化 Agent、通知型工作流，或 LLM 在获准执行外发动作时调用。
+================================================================================
+"""
+
 import os
 import time
 from abc import ABC
@@ -30,11 +48,10 @@ from common.connection_utils import timeout
 
 
 class EmailParam(ToolParamBase):
-    """
-    Define the Email component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "email",
             "description": "The email is a method of electronic communication for sending and receiving information through the Internet. This tool helps users to send emails to one person or to multiple recipients with support for CC, BCC, file attachments, and markdown-to-HTML conversion.",
@@ -46,22 +63,24 @@ class EmailParam(ToolParamBase):
             },
         }
         super().__init__()
-        # Fixed configuration parameters
-        self.smtp_server = ""  # SMTP server address
-        self.smtp_port = 465  # SMTP port
-        self.email = ""  # Sender email
-        self.smtp_username = ""  # Optional SMTP login username, fallback to sender email
-        self.password = ""  # Email authorization code
-        self.sender_name = ""  # Sender name
+        # 固定配置参数
+        self.smtp_server = ""  # SMTP 服务器地址
+        self.smtp_port = 465  # SMTP 端口
+        self.email = ""  # 发件人邮箱
+        self.smtp_username = ""  # 可选的 SMTP 登录用户名，留空时回退到发件人邮箱
+        self.password = ""  # 邮件授权码
+        self.sender_name = ""  # 发件人名称
 
     def check(self):
-        # Check required parameters
+        # 检查必填配置
+        """处理 `check` 相关逻辑。"""
         self.check_empty(self.smtp_server, "SMTP Server")
         self.check_empty(self.email, "Email")
         self.check_empty(self.password, "Password")
         self.check_empty(self.sender_name, "Sender Name")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {
             "to_email": {"name": "To ", "type": "line"},
             "subject": {"name": "Subject", "type": "line", "optional": True},
@@ -70,10 +89,12 @@ class EmailParam(ToolParamBase):
 
 
 class Email(ToolBase, ABC):
+    """实现 `Email` 相关功能。"""
     component_name = "Email"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("Email processing"):
             return
 
@@ -87,31 +108,30 @@ class Email(ToolBase, ABC):
                 return
 
             try:
-                # Parse JSON string passed from upstream
+                # 解析上游传入的 JSON 风格字段
                 email_data = kwargs
 
-                # Validate required fields
+                # 校验必填字段
                 if "to_email" not in email_data:
                     self.set_output("_ERROR", "Missing required field: to_email")
                     self.set_output("success", False)
                     return False
 
-                # Create email object
+                # 创建邮件对象
                 msg = MIMEMultipart("alternative")
 
-                # Properly handle sender name encoding
+                # 正确处理发件人名称的编码
                 msg["From"] = formataddr((str(Header(self._param.sender_name, "utf-8")), self._param.email))
                 msg["To"] = email_data["to_email"]
                 if email_data.get("cc_email"):
                     msg["Cc"] = email_data["cc_email"]
                 msg["Subject"] = Header(email_data.get("subject", "No Subject"), "utf-8").encode()
 
-                # Use content from email_data or default content
+                # 优先使用 email_data 中的正文，否则回退到默认内容
                 email_content = email_data.get("content", "No content provided")
-                # msg.attach(MIMEText(email_content, 'plain', 'utf-8'))
                 msg.attach(MIMEText(email_content, "html", "utf-8"))
 
-                # Connect to SMTP server and send
+                # 连接 SMTP 服务器并发送邮件
                 logging.info(f"Connecting to SMTP server {self._param.smtp_server}:{self._param.smtp_port}")
 
                 if self.check_if_canceled("Email processing"):
@@ -129,17 +149,17 @@ class Email(ToolBase, ABC):
                         server.starttls(context=context)
                         server.ehlo()
 
-                    # Login
+                    # 登录 SMTP 服务器
                     smtp_username = self._param.smtp_username or self._param.email
                     logging.info(f"Attempting to login with username: {smtp_username}")
                     server.login(smtp_username, self._param.password)
 
-                    # Get all recipient list
+                    # 整理全部收件人列表
                     recipients = [email_data["to_email"]]
                     if email_data.get("cc_email"):
                         recipients.extend(email_data["cc_email"].split(","))
 
-                    # Send email
+                    # 发送邮件
                     logging.info(f"Sending email to recipients: {recipients}")
 
                     if self.check_if_canceled("Email processing"):
@@ -150,14 +170,14 @@ class Email(ToolBase, ABC):
                         success = True
                     except Exception as e:
                         logging.error(f"Error during send_message: {str(e)}")
-                        # Try alternative method
+                        # 如果 `send_message` 失败，则尝试备用发送方式
                         server.sendmail(self._param.email, recipients, msg.as_string())
                         success = True
 
                     try:
                         server.quit()
                     except Exception as e:
-                        # Ignore errors when closing connection
+                        # 关闭连接时报错时忽略，因为这不影响邮件是否已发送
                         logging.warning(f"Non-fatal error during connection close: {str(e)}")
 
                 self.set_output("success", success)
@@ -203,6 +223,7 @@ class Email(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         inputs = self.get_input()
         return """
 To: {}

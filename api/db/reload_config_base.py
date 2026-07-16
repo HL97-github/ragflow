@@ -22,14 +22,14 @@
   给「用类变量保存配置」的类提供两个通用方法：get_all / get。
   RuntimeConfig 就继承自它。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db 配置辅助工具；不连接数据库。
 
-【主要被谁调用？】
-  - api/db/runtime_config.py（RuntimeConfig 父类）
-
-【阅读建议】
+【几个初学者需要知道的概念】
   十几行代码：会 Python 的 `cls.__dict__` / `getattr` 就能读懂。
+
+【谁调用它？】
+  - api/db/runtime_config.py（RuntimeConfig 父类）
 ================================================================================
 """
 

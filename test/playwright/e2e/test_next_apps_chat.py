@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖 Next Apps 对话创建、多模型配置与发送消息的端到端用例。
+
+核心对象：
+    包含端到端步骤函数、共享状态写入以及最终流程断言。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import pytest
 from pathlib import Path
 from tempfile import gettempdir
@@ -23,6 +37,7 @@ from test.playwright.helpers._next_apps_helpers import (
 
 
 def step_01_ensure_authed(ctx: FlowContext, step, snap):
+    """执行步骤：确保已登录。"""
     with step("ensure logged in"):
         ensure_authed(
             ctx.page,
@@ -36,6 +51,7 @@ def step_01_ensure_authed(ctx: FlowContext, step, snap):
 
 
 def step_02_open_chat_list(ctx: FlowContext, step, snap):
+    """执行步骤：打开对话列表。"""
     require(ctx.state, "logged_in")
     page = ctx.page
     with step("open chat list"):
@@ -46,6 +62,7 @@ def step_02_open_chat_list(ctx: FlowContext, step, snap):
 
 
 def step_03_open_create_modal(ctx: FlowContext, step, snap):
+    """执行步骤：打开创建弹窗。"""
     require(ctx.state, "logged_in")
     page = ctx.page
     with step("open create chat modal"):
@@ -55,6 +72,7 @@ def step_03_open_create_modal(ctx: FlowContext, step, snap):
 
 
 def step_04_create_chat(ctx: FlowContext, step, snap):
+    """执行步骤：创建对话。"""
     require(ctx.state, "chat_modal_open")
     page = ctx.page
     chat_name = _unique_name("qa-chat")
@@ -76,6 +94,7 @@ def step_04_create_chat(ctx: FlowContext, step, snap):
 
 
 def step_05_select_dataset(ctx: FlowContext, step, snap):
+    """执行步骤：选择知识库。"""
     require(ctx.state, "chat_created")
     page = ctx.page
     with step("select dataset"):
@@ -85,6 +104,7 @@ def step_05_select_dataset(ctx: FlowContext, step, snap):
 
 
 def step_06_ask_question(ctx: FlowContext, step, snap):
+    """执行步骤：提问并等待回答。"""
     require(ctx.state, "chat_dataset_selected")
     page = ctx.page
     with step("ask question"):
@@ -118,6 +138,7 @@ def test_chat_create_select_dataset_and_receive_answer_flow(
     auth_click,
     seeded_user_credentials,
 ):
+    """验证创建对话、选择知识库并收到回答流程。"""
     ctx = FlowContext(
         page=flow_page,
         state=flow_state,
@@ -134,6 +155,7 @@ MM_REQUEST_METHOD_WHITELIST = {"POST", "PUT", "PATCH"}
 
 
 def _mm_payload_from_request(req) -> dict:
+    """解析多模型保存请求中的 JSON 载荷。"""
     try:
         payload = req.post_data_json
         if callable(payload):
@@ -146,10 +168,12 @@ def _mm_payload_from_request(req) -> dict:
 
 
 def _mm_is_checked(locator) -> bool:
+    """判断开关或复选控件当前是否选中。"""
     return (locator.get_attribute("data-state") or "") == "checked"
 
 
 def _mm_open_and_close_embed_dialog_if_available(page) -> bool:
+    """在可用时打开并关闭嵌入配置弹窗。"""
     page.get_by_test_id("chat-detail-embed-open").click()
     dialog = page.locator("[role='dialog']").last
     try:
@@ -170,10 +194,12 @@ def _mm_open_and_close_embed_dialog_if_available(page) -> bool:
 
 
 def _mm_settings_save_request(req) -> bool:
+    """判断响应是否属于多模型设置保存请求。"""
     return req.method.upper() in MM_REQUEST_METHOD_WHITELIST and "/api/v1/chats" in req.url
 
 
 def _mm_open_settings_panel(page):
+    """打开聊天详情中的设置面板。"""
     settings_root = page.get_by_test_id("chat-detail-settings")
     if settings_root.count() > 0 and settings_root.is_visible():
         return settings_root
@@ -186,6 +212,7 @@ def _mm_open_settings_panel(page):
 
 
 def _mm_click_model_option_by_testid(page, option_testid: str) -> None:
+    """按 testid 点击指定模型选项。"""
     deadline = monotonic() + 8
     while monotonic() < deadline:
         option = page.locator(f"[data-testid='{option_testid}']").first
@@ -201,6 +228,7 @@ def _mm_click_model_option_by_testid(page, option_testid: str) -> None:
 
 
 def _mm_dismiss_open_popovers(page) -> None:
+    """关闭当前残留的弹层或下拉菜单。"""
     popovers = page.locator("[data-radix-popper-content-wrapper] [role='dialog']")
     for _ in range(4):
         if popovers.count() == 0:
@@ -210,6 +238,7 @@ def _mm_dismiss_open_popovers(page) -> None:
 
 
 def _mm_open_model_options(page, card, option_prefix: str):
+    """打开指定卡片的模型候选列表。"""
     options = page.locator(f"[data-testid^='{option_prefix}']")
     deadline = monotonic() + 12
     while monotonic() < deadline:
@@ -239,6 +268,7 @@ def _mm_open_model_options(page, card, option_prefix: str):
 
 
 def _mm_click_generic_model_option(page, card_index: int, option_prefix: str) -> str:
+    """为指定卡片点击一个通用模型选项。"""
     popover_root = page.locator("[data-radix-popper-content-wrapper]").last
     options = popover_root.locator("[role='option']")
     expect(options.first).to_be_visible(timeout=RESULT_TIMEOUT_MS)
@@ -266,6 +296,7 @@ def _mm_click_generic_model_option(page, card_index: int, option_prefix: str) ->
 
 
 def mm_step_01_ensure_authed_and_open_chat_list(ctx: FlowContext, step, snap):
+    """执行步骤：确保、authed、打开、对话、列表。"""
     page = ctx.page
     with step("ensure logged in and open chat list"):
         ensure_authed(
@@ -283,6 +314,7 @@ def mm_step_01_ensure_authed_and_open_chat_list(ctx: FlowContext, step, snap):
 
 
 def mm_step_02_create_chat_and_open_detail(ctx: FlowContext, step, snap):
+    """执行步骤：创建、对话、打开、详情。"""
     require(ctx.state, "mm_logged_in")
     page = ctx.page
     with step("create chat and open detail"):
@@ -305,6 +337,7 @@ def mm_step_02_create_chat_and_open_detail(ctx: FlowContext, step, snap):
 
 
 def mm_step_03_select_dataset(ctx: FlowContext, step, snap):
+    """执行步骤：选择知识库。"""
     require(ctx.state, "mm_chat_detail_open")
     page = ctx.page
     with step("select dataset deterministically"):
@@ -315,6 +348,7 @@ def mm_step_03_select_dataset(ctx: FlowContext, step, snap):
 
 
 def mm_step_04_embed_open_close(ctx: FlowContext, step, snap):
+    """执行步骤：嵌入、打开、关闭。"""
     require(ctx.state, "mm_dataset_selected")
     page = ctx.page
     with step("embed open and close"):
@@ -325,6 +359,7 @@ def mm_step_04_embed_open_close(ctx: FlowContext, step, snap):
 
 
 def mm_step_05_sessions_panel_row_ops(ctx: FlowContext, step, snap):
+    """执行步骤：sessions、面板、行、ops。"""
     require(ctx.state, "mm_embed_checked")
     page = ctx.page
     with step("sessions panel and session row operations"):
@@ -397,6 +432,7 @@ def mm_step_05_sessions_panel_row_ops(ctx: FlowContext, step, snap):
 
 
 def mm_step_06_selection_mode_batch_delete(ctx: FlowContext, step, snap):
+    """执行步骤：批量删除会话。"""
     require(ctx.state, "mm_session_row_checked", "mm_created_session_id")
     page = ctx.page
     created_session_id = ctx.state["mm_created_session_id"]
@@ -465,6 +501,7 @@ def mm_step_06_selection_mode_batch_delete(ctx: FlowContext, step, snap):
 
 
 def mm_step_07_settings_open_close_cancel_save(ctx: FlowContext, step, snap):
+    """执行步骤：覆盖设置面板开关与保存取消。"""
     require(ctx.state, "mm_sessions_cleanup_done")
     page = ctx.page
     with step("settings open close cancel and save checks"):
@@ -511,6 +548,7 @@ def mm_step_07_settings_open_close_cancel_save(ctx: FlowContext, step, snap):
 
 
 def mm_step_08_enter_multimodel_view(ctx: FlowContext, step, snap):
+    """执行步骤：进入多模型视图。"""
     require(ctx.state, "mm_settings_saved")
     page = ctx.page
     with step("enter multi-model view"):
@@ -531,6 +569,7 @@ def mm_step_08_enter_multimodel_view(ctx: FlowContext, step, snap):
 
 
 def mm_step_09_add_second_multimodel_card(ctx: FlowContext, step, snap):
+    """执行步骤：添加第二个多模型卡片。"""
     require(ctx.state, "mm_multimodel_view_ready")
     page = ctx.page
     with step("add second multi-model card"):
@@ -547,6 +586,7 @@ def mm_step_09_add_second_multimodel_card(ctx: FlowContext, step, snap):
 
 
 def mm_step_10_select_models_for_two_cards(ctx: FlowContext, step, snap):
+    """执行步骤：为两个卡片选择模型。"""
     require(ctx.state, "mm_multimodel_two_cards_ready", "mm_option_prefix")
     page = ctx.page
     option_prefix = ctx.state["mm_option_prefix"]
@@ -580,6 +620,7 @@ def mm_step_10_select_models_for_two_cards(ctx: FlowContext, step, snap):
 
 
 def mm_step_11_apply_multimodel_config(ctx: FlowContext, step, snap):
+    """执行步骤：应用多模型配置。"""
     require(ctx.state, "mm_models_selected")
     page = ctx.page
     with step("apply multi-model config"):
@@ -600,6 +641,7 @@ def mm_step_11_apply_multimodel_config(ctx: FlowContext, step, snap):
 
 
 def mm_step_12_composer_and_single_send(ctx: FlowContext, step, snap):
+    """执行步骤：在编辑器中单次发送消息。"""
     require(ctx.state, "mm_cards_configured", "mm_selected_option_testids", "mm_option_prefix")
     page = ctx.page
     selected_option_testids = ctx.state["mm_selected_option_testids"]
@@ -607,6 +649,7 @@ def mm_step_12_composer_and_single_send(ctx: FlowContext, step, snap):
     completion_payloads: list[dict] = []
 
     def _on_completion_request(req):
+        """校验发送请求中包含多模型相关参数。"""
         if req.method.upper() in MM_REQUEST_METHOD_WHITELIST and "/api/v1/chats/" in req.url and "/sessions/" in req.url and req.url.rstrip("/").endswith("/completions"):
             completion_payloads.append(_mm_payload_from_request(req))
 
@@ -698,6 +741,7 @@ def mm_step_12_composer_and_single_send(ctx: FlowContext, step, snap):
 
 
 def mm_step_13_remove_extra_card_and_exit(ctx: FlowContext, step, snap):
+    """执行步骤：移除多余卡片并退出。"""
     require(ctx.state, "mm_single_send_done")
     page = ctx.page
     with step("remove extra card and exit multi-model"):
@@ -752,6 +796,7 @@ def test_chat_detail_multi_model_mode_coverage_flow(
     auth_click,
     seeded_user_credentials,
 ):
+    """验证对话详情多模型模式覆盖流程。"""
     ctx = FlowContext(
         page=flow_page,
         state=flow_state,

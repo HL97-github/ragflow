@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  演示文稿页面解析与切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import copy
 import logging
 import re
@@ -33,32 +57,41 @@ from rag.utils.lazy_image import ensure_pil_image, is_image_like
 
 
 class Pdf(PdfParser):
+    """
+    封装 presentation 模块中的 Pdf 解析与切分行为。
+    """
     def __init__(self):
+        """
+        初始化Pdf并准备运行所需状态。
+        """
         super().__init__()
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None, **kwargs):
-        # 1. OCR
+        # 1. OCR 识别
+        """
+        执行Pdf的核心处理流程。
+        """
         callback(msg="OCR started")
         self.__images__(filename if not binary else binary, zoomin, from_page, to_page, callback)
 
-        # 2. Layout Analysis
+        # 2. 版面分析
         callback(msg="Layout Analysis")
         self._layouts_rec(zoomin)
 
-        # 3. Table Analysis
+        # 3. 表格分析
         callback(msg="Table Analysis")
         self._table_transformer_job(zoomin)
 
-        # 4. Text Merge
+        # 4. 文本合并
         self._text_merge()
 
-        # 5. Extract Tables (Force HTML)
+        # 5. 提取表格（强制输出 HTML）
         tbls = self._extract_table_figure(True, zoomin, True, True)
 
-        # 6. Re-assemble Page Content
+        # 6. 重新组装页面内容
         page_items = defaultdict(list)
 
-        # (A) Add text
+        # （A）追加文本块
         for b in self.boxes:
             # b["page_number"] is relative page number，must + from_page
             global_page_num = b["page_number"] + from_page
@@ -66,7 +99,7 @@ class Pdf(PdfParser):
                 continue
             page_items[global_page_num].append({"top": b["top"], "x0": b["x0"], "text": b["text"], "type": "text"})
 
-        # (B) Add table and figure
+        # （B）追加表格与图片块
         for (img, content), positions in tbls:
             if not positions:
                 continue
@@ -83,7 +116,7 @@ class Pdf(PdfParser):
                 if isinstance(pn_index, list):
                     pn_index = pn_index[0]
 
-                # pn_index in tbls is absolute page number
+                # tbls 中的 pn_index 是绝对页码
                 current_page_num = int(pn_index) + 1
             except Exception as e:
                 print(f"Error parsing position: {e}")
@@ -97,12 +130,12 @@ class Pdf(PdfParser):
 
             page_items[current_page_num].append({"top": top, "x0": left, "text": final_text, "type": "table_or_figure"})
 
-        # 7. Generate result
+        # 7. 生成最终结果
         res = []
         for i in range(len(self.page_images)):
             current_pn = from_page + i + 1
             items = page_items.get(current_pn, [])
-            # Sort by vertical position
+            # 按垂直位置排序
             items.sort(key=lambda x: (x["top"], x["x0"]))
             full_page_text = "\n\n".join([item["text"] for item in items])
             if not full_page_text.strip():
@@ -116,7 +149,13 @@ class Pdf(PdfParser):
 
 
 class PlainPdf(PlainParser):
+    """
+    封装 presentation 模块中的 PlainPdf 解析与切分行为。
+    """
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, callback=None, **kwargs):
+        """
+        执行PlainPdf的核心处理流程。
+        """
         self.pdf = pdf2_read(filename if not binary else BytesIO(binary))
         page_txt = []
         for page in self.pdf.pages[from_page:to_page]:
@@ -127,9 +166,7 @@ class PlainPdf(PlainParser):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, parser_config=None, **kwargs):
     """
-    The supported file formats are pdf, ppt, pptx.
-    Every page will be treated as a chunk. And the thumbnail of every page will be stored.
-    PPT file will be parsed by using this method automatically, setting-up for every PPT file is not necessary.
+    按当前策略解析输入并产出分块结果。
     """
     if parser_config is None:
         parser_config = {}
@@ -248,6 +285,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(a, b):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], callback=dummy)

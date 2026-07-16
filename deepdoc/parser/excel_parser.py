@@ -1,15 +1,34 @@
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  本文件遵循 Apache License 2.0（以下简称“许可证”）。
+#  除非遵守该许可证，否则你不得使用本文件。
+#  你可以在下列地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，否则本软件
+#  按“原样”基础分发，不附带任何保证，
+#  无论明示还是默示，均不提供任何形式的担保或条件。
+#  关于权限与限制的具体条款，请参见许可证正文。
+#  本文件受该许可证约束。
 #
+
+"""
+【这个文件是干什么的？】
+这个文件实现 Excel 与 CSV 解析器，负责把工作簿、工作表、表格行列以及嵌入图片解析出来，
+并根据不同场景输出 HTML、Markdown 或逐行文本结果。
+=====
+【在项目中的角色】
+它是 DeepDOC 在表格型文档场景中的主入口。
+当知识库需要理解电子表格结构、把表格行展开为文本，或者提取工作表图片时，都会经过这里。
+=====
+【几个初学者需要知道的概念】
+1. Workbook/Worksheet：工作簿与工作表，是 Excel 的基础数据结构。
+2. data_only：读取公式单元格时优先取计算后的值。
+3. chunk_rows：把大表按固定行数分块，避免单块内容过大。
+4. LazyImage：对工作表图片做惰性包装，便于后续视觉模型补充描述。
+=====
+【谁调用它？】
+文档解析流水线、知识库入库逻辑，以及需要把电子表格转成结构化文本的调用方会使用这里。
+"""
 
 import logging
 import re
@@ -22,17 +41,27 @@ from openpyxl import Workbook, load_workbook
 from rag.nlp import find_codec
 from rag.utils.lazy_image import LazyImage
 
-# copied from `/openpyxl/cell/cell.py`
+# 这里的非法字符正则摘自 `openpyxl/cell/cell.py`。
 ILLEGAL_CHARACTERS_RE = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")
 
 
 class RAGFlowExcelParser:
+    """
+    做什么：Excel 与 CSV 主解析器。
+    关键参数：无。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     @staticmethod
     def _load_excel_to_workbook(file_like_object):
+        """
+        做什么：把二进制、Excel 或 CSV 输入统一加载成工作簿对象。
+        关键参数：重点关注 `file_like_object`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         if isinstance(file_like_object, bytes):
             file_like_object = BytesIO(file_like_object)
 
-        # Read first 4 bytes to determine file type
+        # 先读取前 4 个字节，用于判断文件类型。
         file_like_object.seek(0)
         file_head = file_like_object.read(4)
         file_like_object.seek(0)
@@ -67,7 +96,17 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def _clean_dataframe(df: pd.DataFrame):
+        """
+        做什么：清洗 DataFrame 中不合法的字符。
+        关键参数：重点关注 `df`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         def clean_string(s):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `s`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             if isinstance(s, str):
                 return ILLEGAL_CHARACTERS_RE.sub(" ", s)
             return s
@@ -76,6 +115,11 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def _fill_worksheet_from_dataframe(ws, df: pd.DataFrame):
+        """
+        做什么：把 DataFrame 内容逐格写入工作表。
+        关键参数：重点关注 `ws`、`df`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         for col_num, column_name in enumerate(df.columns, 1):
             ws.cell(row=1, column=col_num, value=column_name)
         for row_num, row in enumerate(df.values, 2):
@@ -84,6 +128,11 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def _dataframe_to_workbook(df):
+        """
+        做什么：把单个 DataFrame 封装成工作簿。
+        关键参数：重点关注 `df`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         if isinstance(df, dict) and len(df) > 1:
             return RAGFlowExcelParser._dataframes_to_workbook(df)
 
@@ -96,6 +145,11 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def _dataframes_to_workbook(dfs: dict):
+        """
+        做什么：把多个 DataFrame 封装成多工作表工作簿。
+        关键参数：重点关注 `dfs`。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         wb = Workbook()
         default_sheet = wb.active
         wb.remove(default_sheet)
@@ -109,9 +163,9 @@ class RAGFlowExcelParser:
     @staticmethod
     def _extract_images_from_worksheet(ws, sheetname=None):
         """
-        Extract images from a worksheet and enrich them with vision-based descriptions.
-
-        Returns: List[dict]
+        做什么：提取工作表里的嵌入图片及其坐标信息。
+        关键参数：重点关注 `ws`、`sheetname`。
+        返回：提取、转换或整理后的结果。
         """
         images = getattr(ws, "_images", [])
         if not images:
@@ -154,6 +208,11 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def _get_actual_row_count(ws):
+        """
+        做什么：估算工作表中真正有数据的行数。
+        关键参数：重点关注 `ws`。
+        返回：数量或计数结果。
+        """
         max_row = ws.max_row
         if not max_row:
             return 0
@@ -163,6 +222,11 @@ class RAGFlowExcelParser:
         max_col = min(ws.max_column or 1, 50)
 
         def row_has_data(row_idx):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `row_idx`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             for col_idx in range(1, max_col + 1):
                 cell = ws.cell(row=row_idx, column=col_idx)
                 if cell.value is not None and str(cell.value).strip():
@@ -196,12 +260,22 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def _get_rows_limited(ws):
+        """
+        做什么：在真实行数范围内读取工作表行对象。
+        关键参数：重点关注 `ws`。
+        返回：提取、转换或整理后的结果。
+        """
         actual_rows = RAGFlowExcelParser._get_actual_row_count(ws)
         if actual_rows == 0:
             return []
         return list(ws.iter_rows(min_row=1, max_row=actual_rows))
 
     def html(self, fnm, chunk_rows=256):
+        """
+        做什么：把表格内容转换成按块拆分的 HTML 表格。
+        关键参数：重点关注 `fnm`、`chunk_rows`。
+        返回：解析或处理后的结果对象。
+        """
         from html import escape
 
         file_like_object = BytesIO(fnm) if not isinstance(fnm, str) else fnm
@@ -209,6 +283,11 @@ class RAGFlowExcelParser:
         tb_chunks = []
 
         def _fmt(v):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `v`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             if v is None:
                 return ""
             return str(v).strip()
@@ -252,6 +331,11 @@ class RAGFlowExcelParser:
         return tb_chunks
 
     def markdown(self, fnm):
+        """
+        做什么：把电子表格转成 Markdown 表格字符串。
+        关键参数：重点关注 `fnm`。
+        返回：解析或处理后的结果对象。
+        """
         import pandas as pd
 
         file_like_object = BytesIO(fnm) if not isinstance(fnm, str) else fnm
@@ -266,6 +350,11 @@ class RAGFlowExcelParser:
         return df.to_markdown(index=False)
 
     def __call__(self, fnm):
+        """
+        做什么：把工作表逐行展开为适合检索的文本行列表。
+        关键参数：重点关注 `fnm`。
+        返回：解析或处理后的结果对象。
+        """
         file_like_object = BytesIO(fnm) if not isinstance(fnm, str) else fnm
         wb = RAGFlowExcelParser._load_excel_to_workbook(file_like_object)
 
@@ -298,6 +387,11 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def row_number(fnm, binary):
+        """
+        做什么：统计 Excel、CSV 或 TXT 的行数。
+        关键参数：重点关注 `fnm`、`binary`。
+        返回：数量或计数结果。
+        """
         if fnm.split(".")[-1].lower().find("xls") >= 0:
             wb = RAGFlowExcelParser._load_excel_to_workbook(BytesIO(binary))
             total = 0

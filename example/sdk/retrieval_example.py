@@ -15,8 +15,26 @@
 #
 
 """
-The example demonstrates the RAG retrieval flow using the Python SDK.
-It shows how to perform semantic search across one or more datasets.
+================================================================================
+演示如何使用 Python SDK 执行 RAG 检索流程
+================================================================================
+
+【这个文件是干什么的？】
+    演示如何使用 Python SDK 执行 RAG 检索流程。
+
+    示例会创建数据集、上传并解析文档，然后执行语义检索与关键词增强检索两类查询。
+
+【在项目中的角色】
+  - 作为可直接运行的示例脚本，展示 Python SDK 在真实流程中的典型调用顺序。
+
+【几个初学者需要知道的概念】
+    设置环境变量后直接运行脚本，即可查看检索命中的分块内容和相似度信息。
+
+    示例包含解析等待逻辑，并会在结束时清理测试数据集。
+
+【谁调用它？】
+  - 由开发者手动运行，用来学习接口、验证环境或作为二次开发起点。
+================================================================================
 """
 
 from ragflow_sdk import RAGFlow
@@ -30,20 +48,20 @@ API_KEY = os.environ.get("RAGFLOW_API_KEY", "ragflow-IzZmY1MGVhYTBhMjExZWZiYTdjM
 try:
     rag = RAGFlow(api_key=API_KEY, base_url=HOST_ADDRESS)
 
-    # 1. Create a dataset
+    # 1. 创建数据集。
     print("Creating dataset...")
     dataset = rag.create_dataset(name="retrieval_example_dataset")
 
-    # 2. Upload and parse a document to have content for retrieval
+    # 2. 上传并解析文档，为检索准备内容。
     print("Uploading and parsing document...")
     content = "RAGFlow is an open-source RAG engine based on deep document understanding. It features a streamlined RAG workflow for businesses of any size."
     docs = dataset.upload_documents([{"display_name": "ragflow_info.txt", "blob": content.encode("utf-8")}])
     doc = docs[0]
 
-    # Wait for parsing to complete with timeout
+    # 带超时地等待解析完成。
     print("Parsing document...")
     dataset.async_parse_documents([doc.id])
-    MAX_WAIT = 120  # seconds
+    MAX_WAIT = 120  # 秒。
     elapsed = 0
     while elapsed < MAX_WAIT:
         doc_status = dataset.list_documents(id=doc.id)[0]
@@ -57,12 +75,12 @@ try:
         sys.exit(-1)
     print("Document parsed and ready for retrieval.")
 
-    # 3. Perform retrieval (Semantic Search)
+    # 3. 执行检索（语义搜索）。
     print("\n--- Performing Retrieval ---")
     question = "What is RAGFlow?"
     print(f"Question: {question}")
 
-    # Retrieve relevant chunks from one or more datasets
+    # 从一个或多个数据集中检索相关分块。
     chunks = rag.retrieve(dataset_ids=[dataset.id], question=question, top_k=5, similarity_threshold=0.1)
 
     print(f"Found {len(chunks)} relevant chunks:")
@@ -72,18 +90,18 @@ try:
         print(f"Similarity Score: {chunk.similarity:.4f}")
         print(f"Source Document: {chunk.document_name}")
 
-    # 4. Perform retrieval with additional parameters
+    # 4. 使用附加参数再次执行检索。
     print("\n--- Performing Retrieval with Keyword Search ---")
     chunks = rag.retrieve(
         dataset_ids=[dataset.id],
         question="workflow for businesses",
         top_k=3,
-        keyword=True,  # Enable keyword search in addition to semantic search
+        keyword=True,  # 在语义检索之外额外启用关键词检索。
     )
     for i, chunk in enumerate(chunks):
         print(f"Chunk {i + 1}: {chunk.content[:100]}... (Score: {chunk.similarity:.4f})")
 
-    # Cleanup
+    # 清理示例资源。
     print("\nCleaning up...")
     rag.delete_datasets(ids=[dataset.id])
 

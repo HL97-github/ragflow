@@ -14,7 +14,19 @@
 #  limitations under the License.
 #
 
-"""Highlight helpers for search results (wraps keywords in <em>)."""
+"""
+【这个文件是干什么的？】
+这个文件提供消息高亮辅助函数，用来把命中的关键词包上 `<em>` 标签并生成展示文本。
+=====
+【在项目中的角色】
+它在项目中承担搜索结果展示预处理的角色，让上层接口能直接拿到带高亮的片段。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 英文高亮常依赖单词边界；2. 中文高亮更适合按字面替换；3. 只有真正命中的句子才会进入结果。
+=====
+【谁调用它？】
+通常由搜索结果整理逻辑或存储连接器调用。
+"""
 
 import re
 from collections.abc import Callable
@@ -25,11 +37,8 @@ def highlight_text(
     keywords: list[str],
     is_english_fn: Callable[[str], bool] | None = None,
 ) -> str:
-    """Wrap keyword matches in text with <em>, by sentence.
-
-    - If is_english_fn(sentence) is True: use word-boundary regex.
-    - Otherwise: literal replace (longest keywords first).
-    Only sentences that contain a match are included.
+    """
+    把文本中命中的关键词包上高亮标签，并只保留命中句子。
     """
     if not txt or not keywords:
         return ""
@@ -71,7 +80,9 @@ def get_highlight_from_messages(
     field_name: str,
     is_english_fn: Callable[[str], bool] | None = None,
 ) -> dict[str, str]:
-    """Build id -> highlighted text from a list of message dicts."""
+    """
+    从消息列表中提取指定字段的高亮结果映射。
+    """
     if not messages or not keywords:
         return {}
 

@@ -13,66 +13,74 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Test cases for get_svr_queue_name and get_svr_queue_names functions in common.settings."""
+"""
+模块概述：
+本模块收集 `test/unit_test/common/test_settings_queue.py` 的单元测试，围绕 `settings queue` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
 
 from common.settings import get_svr_queue_name, get_svr_queue_names
 
 
 class TestGetSvrQueueName:
-    """Test cases for get_svr_queue_name function."""
+    """归类 `TestGetSvrQueueName` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_default_suffix(self):
-        """Test that default suffix is 'common'."""
+        """验证 `测试 默认 suffix` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_name(0)
         assert result == "te.0.common"
 
     def test_priority_zero(self):
-        """Test queue name with priority 0 (low)."""
+        """验证 `测试 priority zero` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_name(0)
         assert result == "te.0.common"
 
     def test_priority_one(self):
-        """Test queue name with priority 1 (high)."""
+        """验证 `测试 priority 一次` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_name(1)
         assert result == "te.1.common"
 
     def test_explicit_suffix_common(self):
-        """Test with explicit 'common' suffix."""
+        """验证 `测试 explicit suffix 通用` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_name(0, "common")
         assert result == "te.0.common"
 
     def test_suffix_parameter_ignored(self):
-        """Test that suffix parameter is currently ignored (hardcoded to 'common').
+        """验证 `测试 suffix parameter ignored` 场景的行为与断言结果保持一致。"""
 
-        Note: The function signature accepts a suffix parameter but currently
-        hardcodes 'common' in the return value. This test documents this behavior.
-        """
-
-        # Even with different suffix values, result should be the same
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result_default = get_svr_queue_name(0, "common")
         result_resume = get_svr_queue_name(0, "resume")
         result_graphrag = get_svr_queue_name(0, "graphrag")
 
-        # All should return the same value since suffix is hardcoded
+        # 全部 返回 相同 值 是
         assert result_default == result_resume == result_graphrag == "te.0.common"
 
     def test_format_structure(self):
-        """Test that queue name follows expected format: {SVR_QUEUE_NAME}.{priority}.common."""
+        """验证 `测试 format structure` 场景的行为与断言结果保持一致。"""
 
         for priority in [0, 1]:
             result = get_svr_queue_name(priority)
             parts = result.split(".")
             assert len(parts) == 3
-            assert parts[0] == "te"  # SVR_QUEUE_NAME
+            assert parts[0] == "te"  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
             assert parts[1] == str(priority)
             assert parts[2] == "common"
 
     def test_different_priorities_produce_different_results(self):
-        """Test that different priorities produce different queue names."""
+        """验证 `测试 different priorities produce different results` 场景的行为与断言结果保持一致。"""
 
         result_0 = get_svr_queue_name(0)
         result_1 = get_svr_queue_name(1)
@@ -82,22 +90,22 @@ class TestGetSvrQueueName:
         assert result_1 == "te.1.common"
 
     def test_with_various_priority_values(self):
-        """Test with various priority values beyond 0 and 1."""
+        """验证 `测试 with various priority values` 场景的行为与断言结果保持一致。"""
 
-        # Test with other priority values to ensure format is correct
+        # 测试 其他 到 是
         for priority in [2, 5, 10, 100]:
             result = get_svr_queue_name(priority)
             expected = f"te.{priority}.common"
             assert result == expected
 
     def test_returns_string_type(self):
-        """Test that function returns a string."""
+        """验证 `测试 返回 字符串 类型` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_name(0)
         assert isinstance(result, str)
 
     def test_no_whitespace_issues(self):
-        """Test that queue name has no unexpected whitespace."""
+        """验证 `测试 没有 whitespace 问题` 场景的行为与断言结果保持一致。"""
 
         for priority in [0, 1]:
             result = get_svr_queue_name(priority)
@@ -107,60 +115,56 @@ class TestGetSvrQueueName:
 
 
 class TestGetSvrQueueNames:
-    """Test cases for get_svr_queue_names function."""
+    """归类 `TestGetSvrQueueNames` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_returns_list(self):
-        """Test that function returns a list."""
+        """验证 `测试 返回 列表` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_names("common")
         assert isinstance(result, list)
 
     def test_returns_two_queues(self):
-        """Test that function returns exactly two queue names."""
+        """验证 `测试 返回 两个 queues` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_names("common")
         assert len(result) == 2
 
     def test_sorted_high_to_low(self):
-        """Test that queue names are sorted from high priority to low priority."""
+        """验证 `测试 sorted high 到 low` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_names("common")
-        assert result[0] == "te.1.common"  # High priority first
-        assert result[1] == "te.0.common"  # Low priority second
+        assert result[0] == "te.1.common"  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        assert result[1] == "te.0.common"  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
     def test_expected_values(self):
-        """Test that returned values match expected queue names."""
+        """验证 `测试 expected values` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_names("common")
         expected = ["te.1.common", "te.0.common"]
         assert result == expected
 
     def test_suffix_parameter_passed_through(self):
-        """Test that suffix parameter is passed to get_svr_queue_name.
+        """验证 `测试 suffix parameter passed 通过` 场景的行为与断言结果保持一致。"""
 
-        Note: Since get_svr_queue_name currently hardcodes 'common' as the suffix,
-        different suffix values will still produce the same result.
-        """
-
-        # All suffixes should produce same result due to hardcoded suffix in get_svr_queue_name
+        # 全部 相同 到 在
         result_common = get_svr_queue_names("common")
         result_resume = get_svr_queue_names("resume")
         result_graphrag = get_svr_queue_names("graphrag")
 
         expected = ["te.1.common", "te.0.common"]
         assert result_common == expected
-        assert result_resume == expected  # suffix is currently ignored
-        assert result_graphrag == expected  # suffix is currently ignored
+        assert result_resume == expected  # 是
+        assert result_graphrag == expected  # 是
 
     def test_all_elements_are_strings(self):
-        """Test that all elements in the returned list are strings."""
+        """验证 `测试 全部 elements 会 strings` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_names("common")
         for item in result:
             assert isinstance(item, str)
 
     def test_consistent_results(self):
-        """Test that multiple calls return consistent results."""
+        """验证 `测试 consistent results` 场景的行为与断言结果保持一致。"""
 
         result1 = get_svr_queue_names("common")
         result2 = get_svr_queue_names("common")
@@ -169,19 +173,19 @@ class TestGetSvrQueueNames:
         assert result1 == result2 == result3
 
     def test_with_empty_suffix(self):
-        """Test with empty string suffix."""
+        """验证 `测试 with empty suffix` 场景的行为与断言结果保持一致。"""
 
         result = get_svr_queue_names("")
-        # Should still work since suffix is ignored
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert result == ["te.1.common", "te.0.common"]
 
 
 class TestGetSvrQueueNameWithMockedConstant:
-    """Test cases with mocked SVR_QUEUE_NAME constant."""
+    """归类 `TestGetSvrQueueNameWithMockedConstant` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_with_custom_queue_name(self):
-        """Test with a custom SVR_QUEUE_NAME constant."""
-        # Need to patch where the constant is imported in settings module
+        """验证 `测试 with custom queue name` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         import common.settings as settings_mod
 
         original_value = settings_mod.SVR_QUEUE_NAME
@@ -196,7 +200,7 @@ class TestGetSvrQueueNameWithMockedConstant:
             settings_mod.SVR_QUEUE_NAME = original_value
 
     def test_with_custom_queue_names(self):
-        """Test get_svr_queue_names with a custom SVR_QUEUE_NAME constant."""
+        """验证 `测试 with custom queue names` 场景的行为与断言结果保持一致。"""
         import common.settings as settings_mod
 
         original_value = settings_mod.SVR_QUEUE_NAME

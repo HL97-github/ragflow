@@ -13,17 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+【这个文件是干什么的？】
+这个文件提供消息处理小工具，目前主要负责从 LLM 返回文本中提取 JSON 结果。
+=====
+【在项目中的角色】
+它在项目中承担轻量解析辅助角色，避免解析逻辑散落在业务代码里。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. LLM 常把 JSON 包在 Markdown 代码块里；2. 解析时要先做清洗；3. 解析失败时这里返回空字典而不是抛异常。
+=====
+【谁调用它？】
+通常由调用大模型并期望得到结构化结果的记忆流程调用。
+"""
+
 import json
 
 
 def get_json_result_from_llm_response(response_str: str) -> dict:
     """
-    Parse the LLM response string to extract JSON content.
-    The function looks for the first and last curly braces to identify the JSON part.
-    If parsing fails, it returns an empty dictionary.
-
-    :param response_str: The response string from the LLM.
-    :return: A dictionary parsed from the JSON content in the response.
+    从大模型返回文本中清洗并解析 JSON 结果。
     """
     try:
         clean_str = response_str.strip()

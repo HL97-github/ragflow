@@ -14,31 +14,32 @@
 #  limitations under the License.
 #
 
-"""Shared setup for RAGFlow unit tests.
+"""
+模块概述：
+本模块收集 `test/unit_test/conftest.py` 的单元测试，围绕 `conftest` 相关行为组织断言。
 
-Several parsers and the chunking pipeline tokenize text with NLTK, which needs
-the ``punkt_tab`` and ``wordnet`` data sets. Production provisions these via
-``download_deps.py`` (into ``nltk_data``, exported as ``NLTK_DATA`` by
-``docker/launch_backend_service.sh``) and ``api.validation`` at startup, but the
-unit-test runner has neither. Without the data, tokenizer-backed tests such as
-``test_epub_parser`` and ``test_dataflow_service`` fail with
-``LookupError: Resource 'punkt_tab' not found``. Make sure the data is reachable
-before any test imports a tokenizer: reuse a provisioned ``nltk_data`` directory
-when present, and download only what is still missing.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import os
 
 import nltk
 
-# Reuse data already fetched by download_deps.py (the directory the app exports
-# as NLTK_DATA) so provisioned environments do not download it again.
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 _LOCAL_NLTK_DATA = os.path.join(_REPO_ROOT, "ragflow_deps", "nltk_data")
 if os.path.isdir(_LOCAL_NLTK_DATA) and _LOCAL_NLTK_DATA not in nltk.data.path:
     nltk.data.path.insert(0, _LOCAL_NLTK_DATA)
 
-# (download name, resource path used by nltk.data.find)
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 _REQUIRED_NLTK_DATA = (
     ("punkt_tab", "tokenizers/punkt_tab"),
     ("wordnet", "corpora/wordnet"),

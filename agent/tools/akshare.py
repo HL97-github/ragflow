@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+AkShare A 股新闻工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装了一个基于 AkShare 的股票新闻工具，用来按股票代码抓取东方财富上的相关新闻。
+【在项目中的角色】
+它属于金融信息类外部工具，供 Agent 在回答 A 股公司动态、新闻摘要和市场跟踪类问题时调用。
+【几个初学者需要知道的概念】
+- AkShare 是常见的 Python 金融数据接口库。
+- 这里的 `Param` 类负责声明工具参数，`Tool` 类负责真正执行查询。
+- `formalized_content` 是下游节点更容易消费的稳定文本输出。
+【谁调用它？】
+通常由带工具调用能力的 Agent、工作流里的工具节点，或 LLM 自动选择后通过 `ToolBase.invoke()` 调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -22,11 +40,10 @@ from common.connection_utils import timeout
 
 
 class AkShareParam(ToolParamBase):
-    """
-    Define the AkShare component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "akshare_stock_news",
             "description": "AkShare retrieves the latest news articles for a given Chinese A-share stock from East Money (东方财富).",
@@ -43,17 +60,21 @@ class AkShareParam(ToolParamBase):
         self.top_n = 10
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_positive_integer(self.top_n, "Top N")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Stock symbol", "type": "line"}}
 
 
 class AkShare(ToolBase, ABC):
+    """实现 `AkShare` 相关功能。"""
     component_name = "AkShare"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("AkShare processing"):
             return
 
@@ -94,4 +115,5 @@ class AkShare(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Looking up the latest stock news for: {}".format(self.get_input().get("query", "-_-!"))

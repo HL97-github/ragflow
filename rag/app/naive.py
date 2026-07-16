@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  通用文档解析与朴素切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import re
 import os
@@ -65,27 +89,23 @@ from rag.nlp import (
 
 def _is_short_header(text, max_tokens=50):
     """
-    Check if text is a short markdown header.
-
-    Args:
-        text: The text to check
-        max_tokens: Maximum tokens for a header to be considered "short"
-
-    Returns:
-        bool: True if text is a short markdown header, False otherwise
+    判断文本是否属于适合并入后文的短 Markdown 标题。
     """
     if not text or not text.strip():
         return False
 
-    # Check if it matches markdown header pattern: 1-6 # followed by space
+    # 检查是否符合 Markdown 标题模式：1 到 6 个 # 后跟空格
     if not re.match(r"^#{1,6}\s+", text.strip()):
         return False
 
-    # Check if token count is below threshold
+    # 检查 token 数是否低于阈值
     return num_tokens_from_string(text) < max_tokens
 
 
 def _normalize_section_text_for_rtl_presentation_forms(sections):
+    """
+    统一右到左展示文本的 Unicode 字形，减少分块时的文本差异。
+    """
     if not sections:
         return sections
 
@@ -113,6 +133,9 @@ def _normalize_section_text_for_rtl_presentation_forms(sections):
 
 
 def by_deepdoc(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, pdf_cls=None, **kwargs):
+    """
+    使用 DeepDOC 解析 PDF，并整理出统一的分段与表格结果。
+    """
     callback = callback
     binary = binary
     pdf_parser = pdf_cls() if pdf_cls else Pdf()
@@ -140,6 +163,9 @@ def by_mineru(
     tenant_id: str | None = None,
     **kwargs,
 ):
+    """
+    使用 MinerU 解析 PDF，并按统一结构返回文本、图片与表格信息。
+    """
     pdf_parser = None
     if tenant_id:
         if not mineru_llm_name:
@@ -154,11 +180,11 @@ def by_mineru(
                 ocr_model = LLMBundle(tenant_id=tenant_id, model_config=ocr_model_config, lang=lang)
                 pdf_parser = ocr_model.mdl
 
-                # Closes #14869: when the tenant has a VISION model
-                # configured, let the MinerU parser enrich image chunks with
-                # VLM-generated semantic descriptions (parity with deepdoc's
-                # VisionFigureParser). Best-effort — fall back silently if
-                # no vision model is available.
+                # 修复 #14869：当租户配置了视觉模型时
+                # 允许 MinerU 解析器为图片 chunk 补充
+                # 由 VLM 生成的语义描述（与 deepdoc 的
+                # VisionFigureParser 保持一致）。按尽力而为原则执行，若
+                # 没有可用视觉模型则静默回退。
                 if "vision_model" not in kwargs:
                     try:
                         vision_model_config = get_tenant_default_model_by_type(tenant_id, LLMType.VISION)
@@ -184,6 +210,9 @@ def by_mineru(
 
 
 def by_docling(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, pdf_cls=None, **kwargs):
+    """
+    使用 Docling 解析 PDF，并转换成通用的分段结果。
+    """
     pdf_parser = DoclingParser()
     parse_method = kwargs.get("parse_method", "raw")
 
@@ -217,6 +246,9 @@ def by_opendataloader(
     tenant_id: str | None = None,
     **kwargs,
 ):
+    """
+    使用 OpenDataLoader 解析文档，并规范化其输出结构。
+    """
     if tenant_id:
         if not opendataloader_llm_name:
             try:
@@ -247,6 +279,9 @@ def by_opendataloader(
 
 
 def by_tcadp(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, pdf_cls=None, **kwargs):
+    """
+    使用 TCADP 解析文档，并返回兼容下游的统一结果。
+    """
     tcadp_parser = TCADPParser()
 
     if not tcadp_parser.check_installation():
@@ -270,6 +305,9 @@ def by_paddleocr(
     tenant_id: str | None = None,
     **kwargs,
 ):
+    """
+    使用 PaddleOCR 解析文档，并补齐统一的版面数据。
+    """
     pdf_parser = None
     if tenant_id:
         if not paddleocr_llm_name:
@@ -314,6 +352,9 @@ def by_somark(
     tenant_id: str | None = None,
     **kwargs,
 ):
+    """
+    使用 SoMark 解析 PDF，并输出可继续切分的结构化结果。
+    """
     pdf_parser = None
     if tenant_id:
         if not somark_llm_name:
@@ -349,6 +390,9 @@ def by_somark(
 
 
 def by_plaintext(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, callback=None, **kwargs):
+    """
+    用纯文本方式解析 PDF，适合不依赖复杂版面的场景。
+    """
     layout_recognizer = (kwargs.get("layout_recognizer") or "").strip()
     if (not layout_recognizer) or (layout_recognizer == "Plain Text"):
         pdf_parser = PlainParser()
@@ -381,29 +425,40 @@ PARSERS = {
 
 
 class Docx(DocxParser):
+    """
+    封装 DOCX 文档的朴素切分流程。
+    """
     def __init__(self):
+        """
+        初始化 DOCX 解析器，并缓存文档对象与辅助状态。
+        """
         pass
 
     def __clean(self, line):
+        """
+        清理 DOCX 文本中的噪声字符、无效空白与格式残留。
+        """
         line = re.sub(r"\u3000", " ", line).strip()
         return line
 
     def __get_nearest_title(self, table_index, filename):
-        """Get the hierarchical title structure before the table"""
+        """
+        从当前位置向前回溯最近的标题路径，补足表格与图片上下文。
+        """
         import re
         from docx.text.paragraph import Paragraph
 
         titles = []
         blocks = []
 
-        # Get document name from filename parameter
+        # 从文件名参数中提取文档名
         doc_name = re.sub(r"\.[a-zA-Z]+$", "", filename)
         if not doc_name:
             doc_name = "Untitled Document"
 
-        # Collect all document blocks while maintaining document order
+        # 在保持文档原始顺序的前提下收集所有文档块
         try:
-            # Iterate through all paragraphs and tables in document order
+            # 按文档顺序遍历所有段落与表格
             for i, block in enumerate(self.doc._element.body):
                 if block.tag.endswith("p"):  # Paragraph
                     p = Paragraph(block, self.doc)
@@ -414,7 +469,7 @@ class Docx(DocxParser):
             logging.error(f"Error collecting blocks: {e}")
             return ""
 
-        # Find the target table position
+        # 定位目标表格所在位置
         target_table_pos = -1
         table_count = 0
         for i, (block_type, pos, _) in enumerate(blocks):
@@ -427,7 +482,7 @@ class Docx(DocxParser):
         if target_table_pos == -1:
             return ""  # Target table not found
 
-        # Find the nearest heading paragraph in reverse order
+        # 逆序查找距离最近的标题段落
         nearest_title = None
         for i in range(len(blocks) - 1, -1, -1):
             block_type, pos, block = blocks[i]
@@ -451,11 +506,11 @@ class Docx(DocxParser):
                     logging.error(f"Error parsing heading level: {e}")
 
         if nearest_title:
-            # Add current title
+            # 加入当前标题
             titles.append(nearest_title)
             current_level = nearest_title[0]
 
-            # Find all parent headings, allowing cross-level search
+            # 查找所有父级标题，允许跨层级向上搜索
             while current_level > 1:
                 found = False
                 for i in range(len(blocks) - 1, -1, -1):
@@ -471,7 +526,7 @@ class Docx(DocxParser):
                             level_match = re.search(r"(\d+)", block.style.name)
                             if level_match:
                                 level = int(level_match.group(1))
-                                # Find any heading with a higher level
+                                # 查找任意更高层级的标题
                                 if level < current_level:
                                     title_text = block.text.strip()
                                     if title_text:  # Avoid empty titles
@@ -485,15 +540,18 @@ class Docx(DocxParser):
                 if not found:  # Break if no parent heading is found
                     break
 
-            # Sort by level (ascending, from highest to lowest)
+            # 按层级升序排序（即从最高级标题到最低级标题）
             titles.sort(key=lambda x: x[0])
-            # Organize titles (from highest to lowest)
+            # 整理标题路径（从最高级到最低级）
             hierarchy = [doc_name] + [t[1] for t in titles]
             return " > ".join(hierarchy)
 
         return ""
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER):
+        """
+        解析 DOCX 正文、表格、图片与嵌入文件，并产出统一 chunk。
+        """
         self.doc = Document(filename) if not binary else Document(BytesIO(binary))
         pn = 0
         lines = []
@@ -501,6 +559,9 @@ class Docx(DocxParser):
         table_idx = 0
 
         def flush_last_image():
+            """
+            刷新暂存的图片块，避免连续图片在切分时丢失。
+            """
             nonlocal last_image, lines
             if last_image is not None:
                 lines.append({"text": "", "image": last_image, "table": None, "style": "Image"})
@@ -610,7 +671,7 @@ class Docx(DocxParser):
 
     def to_markdown(self, filename=None, binary=None, inline_images: bool = True):
         """
-        This function uses mammoth, licensed under the BSD 2-Clause License.
+        把解析得到的混合块结果重新拼装为 Markdown 文本。
         """
 
         import base64
@@ -622,6 +683,9 @@ class Docx(DocxParser):
         docx_file = BytesIO(binary) if binary else open(filename, "rb")
 
         def _convert_image_to_base64(image):
+            """
+            将图片对象编码为 base64 字符串，便于后续透传。
+            """
             try:
                 with image.open() as image_file:
                     image_bytes = image_file.read()
@@ -653,10 +717,19 @@ class Docx(DocxParser):
 
 
 class Pdf(PdfParser):
+    """
+    封装 PDF 文档的朴素切分流程。
+    """
     def __init__(self):
+        """
+        初始化 PDF 解析器，并记录当前解析配置。
+        """
         super().__init__()
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None, separate_tables_figures=False):
+        """
+        根据解析方式路由到具体 PDF 解析器，并统一返回结果。
+        """
         start = timer()
         first_start = start
         callback(msg="OCR started")
@@ -691,13 +764,19 @@ class Pdf(PdfParser):
             return [(b["text"], self._line_tag(b, zoomin)) for b in self.boxes], tbls
 
 
-# Maximum number of HTTP redirects followed when fetching a remote image
-# referenced by a markdown document (each hop is SSRF-validated).
+# 抓取远程图片时允许跟随的最大 HTTP 重定向次数
+# 该图片来自 Markdown 文档引用，且每次跳转都会做 SSRF 校验。
 MAX_IMAGE_REDIRECTS = 5
 
 
 class Markdown(MarkdownParser):
+    """
+    处理 Markdown 文档中的正文、链接与远程图片资源。
+    """
     def md_to_html(self, sections):
+        """
+        将 Markdown 内容转换为 HTML，便于后续结构化抽取。
+        """
         if not sections:
             return []
         if isinstance(sections, type("")):
@@ -714,11 +793,17 @@ class Markdown(MarkdownParser):
         return soup
 
     def get_hyperlink_urls(self, soup):
+        """
+        提取 Markdown 中显式声明的超链接地址。
+        """
         if soup:
             return set([a.get("href") for a in soup.find_all("a") if a.get("href")])
         return []
 
     def extract_image_urls_with_lines(self, text):
+        """
+        提取图片 URL 以及它们对应的原始行文本。
+        """
         md_img_re = re.compile(r"!\[[^\]]*\]\(([^)\s]+)")
         html_img_re = re.compile(r'src=["\\\']([^"\\\'>\\s]+)', re.IGNORECASE)
         urls = []
@@ -734,7 +819,7 @@ class Markdown(MarkdownParser):
                     urls.append({"url": url, "line": idx})
                     seen.add((url, idx))
 
-        # cross-line
+        # 跨行拼接
         try:
             from bs4 import BeautifulSoup
 
@@ -748,7 +833,7 @@ class Markdown(MarkdownParser):
                 tag_str = str(img_tag)
                 pos = text.find(tag_str)
                 if pos == -1:
-                    # fallback
+                    # 回退处理
                     pos = max(text.find(src), 0)
                 line_no = 0
                 for i, off in enumerate(newline_offsets):
@@ -765,6 +850,9 @@ class Markdown(MarkdownParser):
         return urls
 
     def load_images_from_urls(self, urls, cache=None):
+        """
+        安全下载并加载 Markdown 里引用的远程图片。
+        """
         import requests
         from pathlib import Path
         from urllib.parse import urljoin
@@ -781,20 +869,20 @@ class Markdown(MarkdownParser):
             img_obj = None
             try:
                 if url.startswith(("http://", "https://")):
-                    # SSRF guard: image references come from the (untrusted) uploaded
-                    # document, so validate and DNS-pin every hop before connecting.
-                    # Otherwise a markdown image like ![x](http://169.254.169.254/...)
-                    # would make the server fetch internal services / cloud metadata.
-                    # Redirects are followed manually so each hop is re-validated,
-                    # mirroring common/data_source/rss_connector.py.
+                    # SSRF 防护：图片引用来自不可信的上传文档，
+                    # 因此在建立连接前必须对每一跳执行校验并固定 DNS 解析结果。
+                    # 否则类似 ![x](http://169.254.169.254/...) 的 Markdown 图片
+                    # 会诱导服务端访问内网服务或云元数据地址。
+                    # 这里手动跟随重定向，确保每一跳都重新校验，
+                    # 实现方式与 common/data_source/rss_connector.py 保持一致。
                     current_hostname, current_ip = assert_url_is_safe(url)
                     current_url = url
                     response = None
                     try:
                         for _ in range(MAX_IMAGE_REDIRECTS + 1):
-                            # Release the previous hop before opening the next: with
-                            # stream=True the connection isn't returned to the pool
-                            # until the body is read or the response is closed.
+                            # 打开下一跳前先释放上一跳连接：在
+                            # stream=True 模式下，连接在响应体被读取或关闭前不会归还连接池
+                            # ，因此必须显式释放。
                             if response is not None:
                                 response.close()
                             with pin_dns(current_hostname, current_ip):
@@ -811,8 +899,8 @@ class Markdown(MarkdownParser):
                         if response.status_code == 200 and response.headers.get("Content-Type", "").startswith("image/"):
                             img_obj = Image.open(BytesIO(response.content)).convert("RGB")
                     finally:
-                        # Always release the final/streamed response, including the
-                        # non-image and redirect-cap paths where the body is unread.
+                        # 无论最终响应是否为图片，都必须释放最终的流式响应，包含
+                        # 非图片分支以及重定向上限分支中尚未读取响应体的情况。
                         if response is not None:
                             response.close()
                 else:
@@ -829,7 +917,9 @@ class Markdown(MarkdownParser):
         return images, cache
 
     def __call__(self, filename, binary=None, separate_tables=True, delimiter=None, return_section_images=False):
-        """Parse markdown into text sections and optional standalone table chunks."""
+        """
+        解析 Markdown 文本，并生成包含媒体上下文的 chunk 结果。
+        """
         if binary:
             encoding = find_codec(binary)
             txt = binary.decode(encoding, errors="ignore")
@@ -870,9 +960,7 @@ class Markdown(MarkdownParser):
 
 def load_from_xml_v2(baseURI, rels_item_xml):
     """
-    Return |_SerializedRelationships| instance loaded with the
-    relationships contained in *rels_item_xml*. Returns an empty
-    collection if *rels_item_xml* is |None|.
+    从关系 XML 中提取嵌入资源引用，恢复真实资源路径。
     """
     srels = _SerializedRelationships()
     if rels_item_xml is not None:
@@ -886,10 +974,7 @@ def load_from_xml_v2(baseURI, rels_item_xml):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Supported file formats are docx, pdf, excel, txt.
-    This method apply the naive ways to chunk files.
-    Successive text will be sliced into pieces using 'delimiter'.
-    Next, these successive pieces are merge into chunks whose token number is no more than 'Max token number'.
+    作为 rag.app.naive 的统一入口，按文件类型执行朴素切分。
     """
     urls = set()
     url_res = []
@@ -919,14 +1004,14 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
     is_root = kwargs.get("is_root", True)
     embed_res = []
     if is_root:
-        # Only extract embedded files at the root call
+        # 仅在根调用层提取嵌入文件
         embeds = []
         if binary is not None:
             embeds = extract_embed_file(binary)
         else:
             raise Exception("Embedding extraction from file path is not supported.")
 
-        # Recursively chunk each embedded file and collect results
+        # 递归切分每个嵌入文件并汇总结果
         for embed_filename, embed_bytes in embeds:
             try:
                 sub_res = chunk(embed_filename, binary=embed_bytes, lang=lang, callback=callback, is_root=False, **kwargs) or []
@@ -953,15 +1038,15 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
                     sub_url_res = chunk(f"{index}.html", html_bytes, callback=callback, lang=lang, is_root=False, **kwargs)
                 url_res.extend(sub_url_res)
 
-        # fix "There is no item named 'word/NULL' in the archive", referring to https://github.com/python-openxml/python-docx/issues/1105#issuecomment-1298075246
+        # 修复 “There is no item named 'word/NULL' in the archive” 问题，参考 python-docx 相关 issue
         _SerializedRelationships.load_from_xml = load_from_xml_v2
 
-        # sections = (text, image, tables)
+        # sections 的结构为 (text, image, tables)
         sections = Docx()(filename, binary)
         sections = _normalize_section_text_for_rtl_presentation_forms(sections)
 
-        # chunks list[dict]
-        # images list - index of image chunk in chunks
+        # chunks 的类型为 list[dict]
+        # images 列表中保存图片 chunk 在 chunks 里的索引
         chunks, images = naive_merge_docx(sections, int(parser_config.get("chunk_token_num", 128)), parser_config.get("delimiter", "\n!?。；！？"), table_context_size, image_context_size)
 
         vision_figure_parser_docx_wrapper_naive(chunks=chunks, idx_lst=images, callback=callback, **kwargs)
@@ -1023,7 +1108,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
     elif re.search(r"\.(csv|xlsx?)$", filename, re.IGNORECASE):
         callback(0.1, "Start to parse.")
 
-        # Check if tcadp_parser is selected for spreadsheet files
+        # 检查表格文件是否选择了 tcadp_parser
         layout_recognizer = parser_config.get("layout_recognize", "DeepDOC")
         if layout_recognizer == "TCADP Parser":
             table_result_type = parser_config.get("table_result_type", "1")
@@ -1033,7 +1118,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
                 callback(-1, "TCADP parser not available. Please check Tencent Cloud API configuration.")
                 return res
 
-            # Determine file type based on extension
+            # 根据扩展名判断文件类型
             file_type = "XLSX" if re.search(r"\.xlsx?$", filename, re.IGNORECASE) else "CSV"
 
             sections, tables = tcadp_parser.parse_pdf(filepath=filename, binary=binary, callback=callback, output_dir=os.environ.get("TCADP_OUTPUT_DIR", ""), file_type=file_type)
@@ -1042,7 +1127,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
             res = tokenize_table(tables, doc, is_english, language=lang)
             callback(0.8, "Finish parsing.")
         else:
-            # Default DeepDOC parser
+            # 默认走 DeepDOC 解析器
             excel_parser = ExcelParser()
             if parser_config.get("html4excel"):
                 sections = [(_, "") for _ in excel_parser.html(binary, 12) if _]
@@ -1083,14 +1168,14 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
             vision_model = None
 
         if vision_model:
-            # Process images for each section
+            # 处理每个分段上的图片内容
             for idx, (section_text, _) in enumerate(sections):
                 images = []
                 if section_images and len(section_images) > idx and section_images[idx] is not None:
                     images.append(section_images[idx])
 
                 if images and len(images) > 0:
-                    # If multiple images found, combine them using concat_img
+                    # 若检测到多张图片，则使用 concat_img 进行拼接
                     combined_image = reduce(concat_img, images) if len(images) > 1 else images[0]
                     if section_images:
                         section_images[idx] = combined_image
@@ -1178,7 +1263,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
             sec_tokens = num_tokens_from_string(text)
             sec_image = section_images[idx] if section_images and idx < len(section_images) else None
 
-            # Don't finalize chunk if current_text is a short header (force merge with next section)
+            # 若当前文本只是很短的标题，则暂不收口，强制与下一段合并
             if current_text and not _is_short_header(current_text) and current_tokens + sec_tokens > chunk_limit:
                 merged_chunks.append(current_text)
                 merged_images.append(current_image)
@@ -1245,8 +1330,8 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
     # if table_context_size or image_context_size:
     #    attach_media_context(res, table_context_size, image_context_size)
 
-    # Attach PDF outline as transient metadata on the first chunk.
-    # task_executor.py will extract and persist it as document metadata.
+    # 将 PDF 目录作为临时元数据挂到首个 chunk 上。
+    # task_executor.py 后续会提取并持久化为文档元数据。
     if res and pdf_parser and getattr(pdf_parser, "outlines", None):
         res[0]["__outline__"] = [{"title": title, "depth": depth} for title, depth, *_ in pdf_parser.outlines]
 
@@ -1257,6 +1342,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造示例结果，便于界面预览或联调。
+        """
         pass
 
     chunk(sys.argv[1], from_page=0, to_page=10, callback=dummy)

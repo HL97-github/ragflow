@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+【这个文件是干什么的？】
+这个文件实现基于 Infinity 数据库的记忆存储连接器，负责字段映射、查询构造、写入更新与结果提取。
+=====
+【在项目中的角色】
+它在项目中承担 Infinity 后端适配层的角色，使上层消息记忆服务不必关心具体数据库 API。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 业务字段会被转换成 Infinity 表字段；2. 全文、向量和融合检索会在这里展开；3. 查询结果最终还要映射回业务消息字典。
+=====
+【谁调用它？】
+通常由 `MessageService` 间接调用，也会被记忆检索相关流程复用。
+"""
+
 import re
 import json
 import copy
@@ -29,20 +43,32 @@ from common.time_utils import date_string_to_timestamp
 
 @singleton
 class InfinityConnection(InfinityConnectionBase):
+    """
+    封装 Infinity 版消息记忆存储连接。
+    """
     def __init__(self):
+        """
+        初始化映射文件名和消息表名前缀。
+        """
         super().__init__(mapping_file_name="message_infinity_mapping.json", table_name_prefix="memory_")
 
     """
-    Dataframe and fields convert
+    DataFrame 与字段转换相关逻辑。
     """
 
     @staticmethod
     def field_keyword(field_name: str):
-        # no keywords right now
+        # 当前还没有按关键词字段特殊处理的列。
+        """
+        判断某个字段当前是否按关键词字段处理。
+        """
         return False
 
     @staticmethod
     def convert_message_field_to_infinity(field_name: str, table_fields: list[str] = None):
+        """
+        把业务消息字段名转换成 Infinity 表字段名。
+        """
         match field_name:
             case "message_type":
                 return "message_type_kwd"
@@ -60,6 +86,9 @@ class InfinityConnection(InfinityConnectionBase):
 
     @staticmethod
     def convert_infinity_field_to_message(field_name: str):
+        """
+        把 Infinity 表字段名映射回业务消息字段名。
+        """
         if field_name.startswith("message_type"):
             return "message_type"
         if field_name.startswith("status"):
@@ -69,10 +98,16 @@ class InfinityConnection(InfinityConnectionBase):
         return field_name
 
     def convert_select_fields(self, output_fields: list[str], table_fields: list[str] = None) -> list[str]:
+        """
+        批量转换查询输出字段名。
+        """
         return list({self.convert_message_field_to_infinity(f, table_fields) for f in output_fields})
 
     @staticmethod
     def convert_matching_field(field_weight_str: str) -> str:
+        """
+        把匹配字段权重表达式转换成 Infinity 可识别的全文字段表达式。
+        """
         tokens = field_weight_str.split("^")
         field = tokens[0]
         if field == "content":
@@ -82,6 +117,9 @@ class InfinityConnection(InfinityConnectionBase):
 
     @staticmethod
     def convert_condition_and_order_field(field_name: str):
+        """
+        把过滤和排序使用的字段名转换成 Infinity 表字段名。
+        """
         match field_name:
             case "message_type":
                 return "message_type_kwd"
@@ -97,7 +135,7 @@ class InfinityConnection(InfinityConnectionBase):
                 return field_name
 
     """
-    CRUD operations
+    增删改查相关操作。
     """
 
     def search(
@@ -116,7 +154,7 @@ class InfinityConnection(InfinityConnectionBase):
         hide_forgotten: bool = True,
     ) -> tuple[pd.DataFrame, int]:
         """
-        BUG: Infinity returns empty for a highlight field if the query string doesn't use that field.
+        在 Infinity 中执行全文、向量或融合搜索。
         """
         if isinstance(index_names, str):
             index_names = index_names.split(",")
@@ -152,7 +190,7 @@ class InfinityConnection(InfinityConnectionBase):
                     output.append(score_func)
             output = [f for f in output if f != "_score"]
             if limit <= 0:
-                # ElasticSearch default limit is 10000
+                # 这里沿用 Elasticsearch 的默认限制 10000。
                 limit = 10000
 
             # Prepare expressions common to all tables
@@ -207,7 +245,7 @@ class InfinityConnection(InfinityConnectionBase):
                     self.logger.debug(f"INFINITY search MatchDenseExpr: {json.dumps(matchExpr.__dict__)}")
                 elif isinstance(matchExpr, FusionExpr):
                     if matchExpr.method == "weighted_sum":
-                        # The default is "minmax" which gives a zero score for the last doc.
+                        # 默认的 `minmax` 归一化会让最后一条文档得到 0 分，这里改用更稳妥的方式。
                         matchExpr.fusion_params["normalize"] = "atan"
                     self.logger.debug(f"INFINITY search FusionExpr: {json.dumps(matchExpr.__dict__)}")
 
@@ -221,7 +259,7 @@ class InfinityConnection(InfinityConnectionBase):
                         order_by_expr_list.append((order_field_name, SortType.Desc))
 
             total_hits_count = 0
-            # Scatter search tables and gather the results
+            # 分散到多张表里执行搜索，再把结果汇总回来。
             column_name_list = []
             for indexName in index_names:
                 for memory_id in memory_ids:
@@ -278,6 +316,9 @@ class InfinityConnection(InfinityConnectionBase):
         return res, total_hits_count
 
     def get_forgotten_messages(self, select_fields: list[str], index_name: str, memory_id: str, limit: int = 512):
+        """
+        获取已经设置遗忘时间的消息。
+        """
         condition = {"memory_id": memory_id, "exists": "forget_at_flt"}
         order_by = OrderByExpr()
         order_by.asc("forget_at_flt")
@@ -310,6 +351,9 @@ class InfinityConnection(InfinityConnectionBase):
         return res
 
     def get_missing_field_message(self, select_fields: list[str], index_name: str, memory_id: str, field_name: str, limit: int = 512):
+        """
+        获取缺少指定字段的消息。
+        """
         condition = {"memory_id": memory_id, "must_not": {"exists": field_name}}
         order_by = OrderByExpr()
         order_by.asc("valid_at_flt")
@@ -342,6 +386,9 @@ class InfinityConnection(InfinityConnectionBase):
         return res
 
     def get(self, message_id: str, index_name: str, memory_ids: list[str]) -> dict | None:
+        """
+        跨多个记忆表获取指定消息。
+        """
         inf_conn = self.connPool.get_conn()
         try:
             db_instance = inf_conn.get_database(self.dbName)
@@ -367,6 +414,9 @@ class InfinityConnection(InfinityConnectionBase):
         return {self.convert_infinity_field_to_message(k): v for k, v in res_fields[message_id].items()} if res_fields.get(message_id) else {}
 
     def insert(self, documents: list[dict], index_name: str, memory_id: str = None) -> list[str]:
+        """
+        把消息写入 Infinity 对应的数据表。
+        """
         if not documents:
             return []
         inf_conn = self.connPool.get_conn()
@@ -377,7 +427,7 @@ class InfinityConnection(InfinityConnectionBase):
             try:
                 table_instance = db_instance.get_table(table_name)
             except InfinityException as e:
-                # src/common/status.cppm, kTableNotExist = 3022
+                # 对应 `src/common/status.cppm` 里的 `kTableNotExist = 3022`。
                 if e.error_code != ErrorCode.TABLE_NOT_EXIST:
                     raise
                 if vector_size == 0:
@@ -385,7 +435,7 @@ class InfinityConnection(InfinityConnectionBase):
                 self.create_idx(index_name, memory_id, vector_size)
                 table_instance = db_instance.get_table(table_name)
 
-            # embedding fields can't have a default value....
+            # 向量字段不能直接依赖默认值，因此要手动补齐。
             embedding_columns = []
             table_columns = table_instance.show_columns().rows()
             for n, ty, _, _ in table_columns:
@@ -415,7 +465,7 @@ class InfinityConnection(InfinityConnectionBase):
                             d[k] = v
                     elif k == "memory_id":
                         if isinstance(d[k], list):
-                            d[k] = d[k][0]  # since d[k] is a list, but we need a str
+                            d[k] = d[k][0]  # 这里拿到的是列表，但表字段需要单个字符串。
                     else:
                         d[field_name] = v
                     if k != field_name:
@@ -436,6 +486,9 @@ class InfinityConnection(InfinityConnectionBase):
         return []
 
     def update(self, condition: dict, new_value: dict, index_name: str, memory_id: str) -> bool:
+        """
+        按条件更新 Infinity 中的消息记录。
+        """
         inf_conn = self.connPool.get_conn()
         try:
             db_instance = inf_conn.get_database(self.dbName)
@@ -443,7 +496,7 @@ class InfinityConnection(InfinityConnectionBase):
             try:
                 table_instance = db_instance.get_table(table_name)
             except InfinityException as e:
-                # src/common/status.cppm, kTableNotExist = 3022
+                # 对应 `src/common/status.cppm` 里的 `kTableNotExist = 3022`。
                 if e.error_code == ErrorCode.TABLE_NOT_EXIST:
                     self.logger.warning(f"Table {table_name} does not exist, skipping update.")
                     return False
@@ -467,7 +520,7 @@ class InfinityConnection(InfinityConnectionBase):
                         update_dict[k] = v
                 elif k == "memory_id":
                     if isinstance(update_dict[k], list):
-                        update_dict[k] = update_dict[k][0]  # since d[k] is a list, but we need a str
+                        update_dict[k] = update_dict[k][0]  # 这里拿到的是列表，但表字段需要单个字符串。
                 else:
                     update_dict[k] = v
             if date_floats:
@@ -480,10 +533,13 @@ class InfinityConnection(InfinityConnectionBase):
         return True
 
     """
-    Helper functions for search result
+    搜索结果辅助函数。
     """
 
     def get_fields(self, res: tuple[pd.DataFrame, int] | pd.DataFrame, fields: list[str]) -> dict[str, dict]:
+        """
+        从 Infinity 查询结果中抽取指定字段。
+        """
         if isinstance(res, tuple):
             res_df = res[0]
         else:

@@ -114,8 +114,10 @@ def _canvas_json_default(obj):
 
 # ----- 权限校验装饰器 -----
 def _require_canvas_access_sync(func):
+    """校验画布访问权限sync。"""
     @wraps(func)
     def wrapper(*args, **kwargs):
+        """执行包装后的函数调用。"""
         if not UserCanvasService.accessible(kwargs.get("agent_id"), kwargs.get("tenant_id")):
             return get_json_result(data=False, message="Make sure you have permission to access the agent.", code=RetCode.OPERATING_ERROR)
         return func(*args, **kwargs)
@@ -124,8 +126,10 @@ def _require_canvas_access_sync(func):
 
 
 def _require_canvas_access_async(func):
+    """校验画布访问权限async。"""
     @wraps(func)
     async def wrapper(*args, **kwargs):
+        """执行包装后的函数调用。"""
         agent_id = kwargs.get("agent_id")
         tenant_id = kwargs.get("tenant_id")
         if not await thread_pool_exec(UserCanvasService.accessible, agent_id, tenant_id):
@@ -136,8 +140,10 @@ def _require_canvas_access_async(func):
 
 
 def _require_canvas_owner_sync(func):
+    """校验画布所有者sync。"""
     @wraps(func)
     def wrapper(*args, **kwargs):
+        """执行包装后的函数调用。"""
         if not UserCanvasService.query(user_id=kwargs.get("tenant_id"), id=kwargs.get("agent_id")):
             return get_json_result(data=False, message="Only the owner of the agent is authorized for this operation.", code=RetCode.OPERATING_ERROR)
         return func(*args, **kwargs)
@@ -146,6 +152,7 @@ def _require_canvas_owner_sync(func):
 
 
 def _is_truthy(value):
+    """判断是否满足truthy。"""
     if isinstance(value, bool):
         return value
     if isinstance(value, int):
@@ -156,6 +163,7 @@ def _is_truthy(value):
 
 
 def _allow_anonymous_webhook(security_cfg: dict) -> bool:
+    """处理allow匿名访问Webhook。"""
     if not isinstance(security_cfg, dict):
         return False
     return _is_truthy(security_cfg.get("allow_anonymous"))
@@ -195,6 +203,7 @@ def _normalize_agent_reference_entry(reference):
 
 
 def _normalize_agent_reference_chunk(chunk):
+    """规范化智能体引用分块。"""
     if not isinstance(chunk, dict):
         return {
             "id": chunk,
@@ -218,6 +227,7 @@ def _normalize_agent_reference_chunk(chunk):
 
 
 def _normalize_agent_session(conv):
+    """规范化智能体会话。"""
     conv["message"] = conv.get("message", [])
     for info in conv["message"]:
         if "prompt" in info:
@@ -253,6 +263,7 @@ def _normalize_agent_session(conv):
 
 
 def _agent_session_list_result(data, total):
+    """处理智能体会话listresult。"""
     return jsonify({"code": RetCode.SUCCESS, "message": "success", "data": data, "total": total})
 
 
@@ -273,7 +284,9 @@ async def _run_workflow_session(
     stream,
     chat_template_kwargs=None,
 ):
+    """运行workflow会话。"""
     async def commit_runtime_replica():
+        """提交运行时副本。"""
         commit_ok = CanvasReplicaService.commit_after_run(
             canvas_id=agent_id,
             tenant_id=str(tenant_id),
@@ -316,6 +329,7 @@ async def _run_workflow_session(
         run_kwargs["chat_template_kwargs"] = chat_template_kwargs
 
     async def persist_workflow_session():
+        """持久化workflow会话。"""
         if not final_ans:
             return
         workflow_conv["message"].append(
@@ -335,6 +349,7 @@ async def _run_workflow_session(
     if stream:
 
         async def sse():
+            """推送SSE 事件。"""
             nonlocal full_content, reference, final_ans, trace_items, structured_output
             done_sent = False
             try:
@@ -460,6 +475,7 @@ async def _run_workflow_session(
 @add_tenant_id_to_kwargs
 @_require_canvas_access_sync
 def list_agent_sessions(agent_id, tenant_id):
+    """列出智能体会话列表。"""
     session_id = request.args.get("id")
     user_id = request.args.get("user_id")
     page_number = int(request.args.get("page", 1))
@@ -501,6 +517,7 @@ def list_agent_sessions(agent_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_async
 async def create_agent_session(agent_id, tenant_id):
+    """创建智能体会话。"""
     from agent.canvas import Canvas
 
     req = await get_request_json()
@@ -542,6 +559,7 @@ async def create_agent_session(agent_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_sync
 def get_agent_session(agent_id, session_id, tenant_id):
+    """获取智能体会话。"""
     exists, conv = API4ConversationService.get_by_id(session_id)
     if not exists or conv.dialog_id != agent_id:
         return get_data_error_result(message="Session not found!")
@@ -554,6 +572,7 @@ def get_agent_session(agent_id, session_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_sync
 def delete_agent_session_item(agent_id, session_id, tenant_id):
+    """删除智能体会话item。"""
     exists, conv = API4ConversationService.get_by_id(session_id)
     if not exists or conv.dialog_id != agent_id:
         return get_data_error_result(message="Session not found!")
@@ -565,6 +584,7 @@ def delete_agent_session_item(agent_id, session_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_async
 async def delete_agent_session(tenant_id, agent_id):
+    """删除智能体会话。"""
     errors = []
     success_count = 0
     req = await get_request_json()
@@ -617,6 +637,7 @@ async def delete_agent_session(tenant_id, agent_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def download_agent_file(tenant_id):
+    """下载智能体文件。"""
     id = request.args.get("id")
     logging.info("Agent file download requested: tenant_id=%s file_id=%s", tenant_id, id)
     blob = await thread_pool_exec(FileService.get_blob, tenant_id, id)
@@ -625,6 +646,7 @@ async def download_agent_file(tenant_id):
 
 async def _iter_session_completion_events(tenant_id, agent_id, req, return_trace):
     # 流式与非流式会话补全共用同一套事件解析与 trace 注入逻辑。
+    """迭代返回会话补全事件流。"""
     trace_items = []
     async for answer in agent_completion(tenant_id=tenant_id, agent_id=agent_id, **req):
         if isinstance(answer, str):
@@ -681,6 +703,7 @@ async def _iter_session_completion_events(tenant_id, agent_id, req, return_trace
 @manager.route("/agents/templates", methods=["GET"])  # noqa: F821
 @login_required
 def list_agent_template():
+    """列出智能体模板。"""
     return get_json_result(data=[item.to_dict() for item in CanvasTemplateService.get_all()])
 
 
@@ -688,6 +711,7 @@ def list_agent_template():
 @manager.route("/agents/prompts", methods=["GET"])  # noqa: F821
 @login_required
 def prompts():
+    """列出提示词列表。"""
     from rag.prompts.generator import (
         ANALYZE_TASK_SYSTEM,
         ANALYZE_TASK_USER,
@@ -711,6 +735,7 @@ def prompts():
 @login_required
 @add_tenant_id_to_kwargs
 def list_agents(tenant_id):
+    """列出智能体列表。"""
     keywords = request.args.get("keywords", "")
     canvas_category = request.args.get("canvas_category")
     canvas_type = request.args.get("canvas_type")
@@ -778,6 +803,7 @@ def list_agent_tags(tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def update_agent_tags(tenant_id, canvas_id):
+    """更新智能体tags。"""
     if not UserCanvasService.accessible(canvas_id, tenant_id):
         logging.info(
             "update_agent_tags denied tenant=%s canvas_id=%s reason=no_permission",
@@ -821,6 +847,7 @@ async def update_agent_tags(tenant_id, canvas_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def create_agent(tenant_id):
+    """创建智能体。"""
     req = {k: v for k, v in (await get_request_json()).items() if v is not None}
     req["canvas_type"] = req.get("canvas_type", "")
     req["user_id"] = tenant_id
@@ -890,6 +917,7 @@ async def create_agent(tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_async
 async def upload_agent_file(agent_id, tenant_id):
+    """上传智能体文件。"""
     files = await request.files
     file_objs = files.getlist("file") if files and files.get("file") else []
     logging.info(
@@ -919,6 +947,7 @@ async def upload_agent_file(agent_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_sync
 def get_agent_component_input_form(agent_id, component_id, tenant_id):
+    """获取智能体组件输入表单。"""
     try:
         from agent.canvas import Canvas
 
@@ -938,6 +967,7 @@ def get_agent_component_input_form(agent_id, component_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_async
 async def debug_agent_component(agent_id, component_id, tenant_id):
+    """处理debug智能体组件。"""
     req = await get_request_json()
     try:
         from agent.canvas import Canvas
@@ -976,6 +1006,7 @@ async def debug_agent_component(agent_id, component_id, tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 def get_agent(agent_id, tenant_id):
+    """获取智能体。"""
     if not UserCanvasService.accessible(agent_id, tenant_id):
         return get_data_error_result(message="canvas not found.")
 
@@ -1021,6 +1052,7 @@ def get_agent(agent_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_sync
 def list_agent_versions(agent_id, tenant_id):
+    """列出智能体版本列表。"""
     try:
         versions = sorted(
             [item.to_dict() for item in UserCanvasVersionService.list_by_canvas_id(agent_id)],
@@ -1037,6 +1069,7 @@ def list_agent_versions(agent_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_sync
 def get_agent_version(agent_id, version_id, tenant_id):
+    """获取智能体版本。"""
     try:
         exists, version = UserCanvasVersionService.get_by_id(version_id)
         if not exists or not version or str(version.user_canvas_id) != str(agent_id):
@@ -1052,6 +1085,7 @@ def get_agent_version(agent_id, version_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_async
 async def get_agent_logs(agent_id, message_id, tenant_id):
+    """获取智能体logs。"""
     try:
         from rag.utils.redis_conn import REDIS_CONN
 
@@ -1072,6 +1106,7 @@ async def get_agent_logs(agent_id, message_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_owner_sync
 def delete_agent(agent_id, tenant_id):
+    """删除智能体。"""
     UserCanvasService.delete_by_id(agent_id)
     return get_json_result(data=True)
 
@@ -1082,6 +1117,7 @@ def delete_agent(agent_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_async
 async def update_agent(agent_id, tenant_id):
+    """更新智能体。"""
     req = {k: v for k, v in (await get_request_json()).items() if v is not None}
     req["canvas_type"] = req.get("canvas_type", "")
     req["release"] = bool(req.get("release", ""))
@@ -1137,6 +1173,7 @@ async def update_agent(agent_id, tenant_id):
 @add_tenant_id_to_kwargs
 @_require_canvas_access_async
 async def reset_agent(agent_id, tenant_id):
+    """重置智能体。"""
     try:
         from agent.canvas import Canvas
 
@@ -1169,6 +1206,7 @@ async def reset_agent(agent_id, tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def rerun_agent(tenant_id):
+    """重新运行智能体。"""
     from rag.nlp import search
 
     req = await get_request_json()
@@ -1215,6 +1253,7 @@ async def rerun_agent(tenant_id):
 @validate_request("db_type", "database", "username", "host", "port", "password")
 @login_required
 async def test_db_connection():
+    """测试数据库connection。"""
     req = await get_request_json()
     try:
         safe_host = assert_host_is_safe(req["host"])
@@ -1364,6 +1403,7 @@ async def agent_chat_completion(tenant_id, agent_id=None):
     # 返回模式：
     # - 常规模式：输出内部 agent 事件。
     # - openai-compatible 模式：把同一执行过程重塑为类似 OpenAI 的线协议格式。
+    """处理智能体对话补全。"""
     req = await get_request_json()
     agent_id = agent_id or req.get("agent_id")
     openai_compatible = bool(req.get("openai-compatible", False))
@@ -1647,6 +1687,7 @@ async def agent_chat_completion(tenant_id, agent_id=None):
     if req.get("stream", False):
 
         async def generate():
+            """生成结果内容。"""
             emitted = False
             async for ans in _iter_session_completion_events(tenant_id, agent_id, req, return_trace):
                 emitted = True
@@ -1732,6 +1773,7 @@ async def agent_chat_completion(tenant_id, agent_id=None):
 # POST/GET/PUT/PATCH/DELETE/HEAD /api/v1/agents/<agent_id>/webhook - 智能体 Webhook 入口（外部触发工作流）
 @manager.route("/agents/<agent_id>/webhook", methods=["POST", "GET", "PUT", "PATCH", "DELETE", "HEAD"])  # noqa: F821
 async def webhook(agent_id: str):
+    """处理Webhook。"""
     return await _webhook_impl(agent_id, is_test=False)
 
 
@@ -1739,6 +1781,7 @@ async def webhook(agent_id: str):
 @login_required
 @add_tenant_id_to_kwargs
 async def webhook_test(agent_id: str, tenant_id: str):
+    """处理Webhooktest。"""
     if not UserCanvasService.query(user_id=tenant_id, id=agent_id):
         logging.warning(
             "Webhook test denied: owner check failed agent_id=%s tenant_id=%s method=%s",
@@ -1751,6 +1794,7 @@ async def webhook_test(agent_id: str, tenant_id: str):
 
 
 async def _webhook_impl(agent_id: str, is_test: bool):
+    """处理Webhookimpl。"""
     start_ts = time.time()
 
     # 1. 按 agent_id 取出画布
@@ -2253,6 +2297,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
     response_cfg = webhook_cfg.get("response", {})
 
     def append_webhook_trace(agent_id: str, start_ts: float, event: dict, ttl=600):
+        """追加Webhook追踪。"""
         from rag.utils.redis_conn import REDIS_CONN
 
         key = f"webhook-trace-{agent_id}-logs"
@@ -2279,6 +2324,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
         body_tpl = response_cfg.get("body_template", "")
 
         def parse_body(body: str):
+            """解析请求体。"""
             if not body:
                 return None, "application/json"
 
@@ -2296,6 +2342,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
         )
 
         async def background_run():
+            """后台执行run。"""
             try:
                 async for ans in canvas.run(query="", user_id=cvs.user_id, webhook_payload=clean_request):
                     if is_test:
@@ -2348,6 +2395,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
     else:
 
         async def sse():
+            """推送SSE 事件。"""
             nonlocal canvas
             contents: list[str] = []
             status = 200
@@ -2420,6 +2468,7 @@ async def _webhook_impl(agent_id: str, is_test: bool):
 @manager.route("/agents/<agent_id>/webhook/logs", methods=["GET"])  # noqa: F821
 @login_required
 async def webhook_trace(agent_id: str):
+    """处理Webhook追踪。"""
     exists, cvs = UserCanvasService.get_by_id(agent_id)
     if not exists or str(cvs.user_id) != str(current_user.id):
         return get_data_error_result(
@@ -2427,6 +2476,7 @@ async def webhook_trace(agent_id: str):
         )
 
     def encode_webhook_id(start_ts: str) -> str:
+        """编码Webhookid。"""
         WEBHOOK_ID_SECRET = "webhook_id_secret"
         sig = hmac.new(
             WEBHOOK_ID_SECRET.encode("utf-8"),
@@ -2436,6 +2486,7 @@ async def webhook_trace(agent_id: str):
         return base64.urlsafe_b64encode(sig).decode("utf-8").rstrip("=")
 
     def decode_webhook_id(enc_id: str, webhooks: dict) -> str | None:
+        """解码Webhookid。"""
         for ts in webhooks.keys():
             if encode_webhook_id(ts) == enc_id:
                 return ts
@@ -2532,6 +2583,7 @@ async def webhook_trace(agent_id: str):
 
 
 def _attachment_request_metadata():
+    """处理附件请求元数据。"""
     ext = request.args.get("ext")
     mime_type = request.args.get("mime_type")
     filename = request.args.get("filename")
@@ -2544,6 +2596,7 @@ def _attachment_request_metadata():
 
 
 async def _stream_agent_attachment(tenant_id, attachment_id, *, inline: bool):
+    """流式返回智能体附件。"""
     attachment_id = attachment_id or request.view_args.get("attachment_id")
     content_type, ext, filename = _attachment_request_metadata()
     data = await thread_pool_exec(settings.STORAGE_IMPL.get, tenant_id, attachment_id)

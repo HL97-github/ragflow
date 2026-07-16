@@ -1,5 +1,23 @@
 """
-Elasticsearch 8+ Client for RAGFlow data migration.
+================================================================================
+面向 RAGFlow 迁移场景的 Elasticsearch 8+ 客户端封装。
+================================================================================
+
+【这个文件是干什么的？】
+  面向 RAGFlow 迁移场景的 Elasticsearch 8+ 客户端封装。
+  该模块对常用 ES 操作做了轻量包装，便于迁移流程统一访问索引、文档、Mapping、聚合与分页读取能力。
+  文件重点服务于把 Elasticsearch 中的数据与 Schema 迁移到 OceanBase 的命令行工具，而不是提供完整通用的 ES SDK 抽象。
+  这里保留的接口以迁移所需的查询、统计、样本读取和深分页遍历为主。
+
+【在项目中的角色】
+  属于 tools 目录下的辅助脚本/工具模块。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  开发者本地运行、运维脚本或相关集成流程。
+================================================================================
 """
 
 import logging
@@ -11,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 class ESClient:
-    """Elasticsearch client wrapper for RAGFlow migration operations."""
+    """封装 RAGFlow 迁移所需的 Elasticsearch 操作。"""
 
     def __init__(
         self,
@@ -24,25 +42,25 @@ class ESClient:
         verify_certs: bool = True,
     ):
         """
-        Initialize ES client.
+        初始化 ES 客户端。
 
         Args:
-            host: ES host address
-            port: ES port
-            username: Basic auth username
-            password: Basic auth password
-            api_key: API key for authentication
-            use_ssl: Whether to use SSL
-            verify_certs: Whether to verify SSL certificates
+            host: ES 主机地址。
+            port: ES 端口。
+            username: Basic Auth 用户名。
+            password: Basic Auth 密码。
+            api_key: 用于认证的 API Key。
+            use_ssl: 是否使用 SSL。
+            verify_certs: 是否校验证书。
         """
         self.host = host
         self.port = port
 
-        # Build connection URL
+        # 组装连接 URL。
         scheme = "https" if use_ssl else "http"
         url = f"{scheme}://{host}:{port}"
 
-        # Build connection arguments
+        # 组装连接参数。
         conn_args: dict[str, Any] = {
             "hosts": [url],
             "verify_certs": verify_certs,
@@ -57,72 +75,68 @@ class ESClient:
         logger.info(f"Connected to Elasticsearch at {url}")
 
     def health_check(self) -> dict[str, Any]:
-        """Check cluster health."""
+        """检查集群健康状态。"""
         return self.client.cluster.health().body
 
     def get_cluster_info(self) -> dict[str, Any]:
-        """Get cluster information."""
+        """获取集群信息。"""
         return self.client.info().body
 
     def list_indices(self, pattern: str = "*") -> list[str]:
-        """List all indices matching pattern."""
+        """列出匹配指定模式的全部索引。"""
         response = self.client.indices.get(index=pattern)
         return list(response.keys())
 
     def list_ragflow_indices(self) -> list[str]:
         """
-        List all RAGFlow-related indices.
-
-        Returns indices matching patterns:
-        - ragflow_* (document chunks)
-        - ragflow_doc_meta_* (document metadata)
+        列出全部 RAGFlow 相关索引。
 
         Returns:
-            List of RAGFlow index names
+            按名称排序后的 RAGFlow 索引列表。
         """
         try:
-            # Get all ragflow_* indices
+            # 获取全部 `ragflow_*` 索引。
             ragflow_indices = self.list_indices("ragflow_*")
             return sorted(ragflow_indices)
         except Exception:
-            # If no indices match, return empty list
+            # 没有匹配索引时返回空列表。
             return []
 
     def get_index_mapping(self, index_name: str) -> dict[str, Any]:
         """
-        Get index mapping.
+        获取索引 Mapping。
 
         Args:
-            index_name: Name of the index
+            index_name: 索引名称。
 
         Returns:
-            Index mapping dictionary
+            索引 Mapping 字典。
         """
         response = self.client.indices.get_mapping(index=index_name)
         return response[index_name]["mappings"]
 
     def get_index_settings(self, index_name: str) -> dict[str, Any]:
-        """Get index settings."""
+        """获取索引配置。"""
         response = self.client.indices.get_settings(index=index_name)
         return response[index_name]["settings"]
 
     def count_documents(self, index_name: str) -> int:
-        """Count documents in an index."""
+        """统计索引中的文档数量。"""
         response = self.client.count(index=index_name)
         return response["count"]
 
     def count_documents_with_filter(self, index_name: str, filters: dict[str, Any]) -> int:
         """
-        Count documents with filter conditions.
+        按过滤条件统计文档数量。
 
         Args:
-            index_name: Index name
-            filters: Filter conditions (e.g., {"kb_id": "xxx"})
+            index_name: 索引名称。
+            filters: 过滤条件，例如 `{"kb_id": "xxx"}`。
 
         Returns:
-            Document count
+            匹配文档数。
         """
-        # Build bool query with filters
+        # 按过滤条件组装 bool 查询。
         must_clauses = []
         for field, value in filters.items():
             if isinstance(value, list):
@@ -142,15 +156,15 @@ class ESClient:
         size: int = 10000,
     ) -> dict[str, Any]:
         """
-        Aggregate field values (like getting all unique kb_ids).
+        聚合字段取值，例如获取全部唯一的 `kb_id`。
 
         Args:
-            index_name: Index name
-            field: Field to aggregate
-            size: Max number of buckets
+            index_name: 索引名称。
+            field: 需要聚合的字段。
+            size: 返回桶的最大数量。
 
         Returns:
-            Aggregation result with buckets
+            包含聚合桶的结果字典。
         """
         response = self.client.search(
             index=index_name,
@@ -174,19 +188,16 @@ class ESClient:
         sort_field: str = "_doc",
     ) -> Iterator[list[dict[str, Any]]]:
         """
-        Scroll through all documents in an index using search_after (ES 8+).
-
-        This is the recommended approach for ES 8+ instead of scroll API.
-        Uses search_after for efficient deep pagination.
+        使用 `search_after` 遍历索引中的全部文档。
 
         Args:
-            index_name: Name of the index
-            batch_size: Number of documents per batch
-            query: Optional query filter
-            sort_field: Field to sort by (default: _doc for efficiency)
+            index_name: 索引名称。
+            batch_size: 每批文档数量。
+            query: 可选查询过滤条件。
+            sort_field: 排序字段，默认使用 `_doc` 以提升效率。
 
         Yields:
-            Batches of documents
+            按批次返回的文档列表。
         """
         search_body: dict[str, Any] = {
             "size": batch_size,
@@ -198,12 +209,12 @@ class ESClient:
         else:
             search_body["query"] = {"match_all": {}}
 
-        # Initial search
+        # 首次查询。
         response = self.client.search(index=index_name, body=search_body)
         hits = response["hits"]["hits"]
 
         while hits:
-            # Extract documents with _id
+            # 提取带 `_id` 的文档内容。
             documents = []
             for hit in hits:
                 doc = hit["_source"].copy()
@@ -214,11 +225,11 @@ class ESClient:
 
             yield documents
 
-            # Check if there are more results
+            # 判断是否还有更多结果。
             if len(hits) < batch_size:
                 break
 
-            # Get search_after value from last hit
+            # 取最后一条记录的 `search_after` 游标。
             search_after = hits[-1]["sort"]
             search_body["search_after"] = search_after
 
@@ -226,7 +237,7 @@ class ESClient:
             hits = response["hits"]["hits"]
 
     def get_document(self, index_name: str, doc_id: str) -> dict[str, Any] | None:
-        """Get a single document by ID."""
+        """按文档 ID 获取单条记录。"""
         try:
             response = self.client.get(index=index_name, id=doc_id)
             doc = response["_source"].copy()
@@ -242,12 +253,12 @@ class ESClient:
         query: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
-        Get sample documents from an index.
+        从索引中读取示例文档。
 
         Args:
-            index_name: Index name
-            size: Number of samples
-            query: Optional query filter
+            index_name: 索引名称。
+            size: 示例条数。
+            query: 可选查询过滤条件。
         """
         search_body = {"query": query if query else {"match_all": {}}, "size": size}
 
@@ -265,7 +276,7 @@ class ESClient:
         size: int = 1000,
         query: dict[str, Any] | None = None,
     ) -> list[str]:
-        """Get list of document IDs."""
+        """获取文档 ID 列表。"""
         search_body = {
             "query": query if query else {"match_all": {}},
             "size": size,
@@ -276,6 +287,6 @@ class ESClient:
         return [hit["_id"] for hit in response["hits"]["hits"]]
 
     def close(self):
-        """Close the ES client connection."""
+        """关闭 ES 客户端连接。"""
         self.client.close()
         logger.info("Elasticsearch connection closed")

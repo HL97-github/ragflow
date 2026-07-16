@@ -1,14 +1,23 @@
-"""Research Agent — inner tool-calling loop for high/ultra modes.
+"""
+================================================================================
+功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用…
+================================================================================
 
-Native tool-calling: a chat model deep-copied from ``tools.chat_mdl`` is bound
-(via ``bind_tools``) to the phase-gated tool schemas plus ``think_tool`` /
-``generate_report``, and a lightweight session routes each tool call to the
-harness pipeline. Binding onto a *copy* keeps the shared ``tools.chat_mdl``
-(used by the other graph nodes) free of any tool schema.
+【这个文件是干什么的？】
+  功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用与证据组织流程。
+  核心流程：主要流程围绕工作流计划、执行策略、工具注册与上下文汇总展开。
+  关键对象：关键对象通常包括 `agent` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
 
-Models without native tool-calling fall back to prompt-based tool selection:
-the tools are described in the prompt and the model emits ``<tool_call>`` JSON
-that the loop parses.
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 import json
@@ -33,15 +42,10 @@ _LOG = logging.getLogger(__name__)
 
 
 class ResearchToolSession:
-    """ToolCallSession adapter routing native tool calls to the harness pipeline.
-
-    - regular tools run through :func:`execute_with_fallback`;
-    - ``think_tool`` is a no-op reasoning step that just lets the loop continue;
-    - ``generate_report`` is *captured* (not executed) so the agent loop can
-      return its structured arguments as the claim result.
-    """
+    """封装 research、工具、session 相关能力，作为当前模块的核心对象之一。"""
 
     def __init__(self, pipeline: Pipeline, phase: str):
+        """初始化 `ResearchToolSession` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self.pipeline = pipeline
         self.phase = phase
         self.report: dict | None = None
@@ -50,6 +54,7 @@ class ResearchToolSession:
         self._seen_evidence_ids: set[int] = set()
 
     async def tool_call_async(self, name: str, arguments: dict, request_timeout: float | int = 300):
+        """处理 `tool_call_async` 的内部逻辑，围绕 工具、call、async 完成当前步骤需要的转换或编排。"""
         arguments = arguments or {}
         if name == "generate_report":
             self.report = self._normalize_report(arguments)
@@ -63,6 +68,7 @@ class ResearchToolSession:
         return _fmt_tool_result(result)
 
     def _normalize_report(self, report: dict) -> dict:
+        """规范化报告相关内容，服务当前模块的内部流程。"""
         normalized = dict(report)
         evidence_ids = []
         for eid in normalized.get("evidence_ids") or []:
@@ -78,6 +84,7 @@ class ResearchToolSession:
         return normalized
 
     def _record_evidence_ids(self, chunks: list[dict]) -> None:
+        """处理 `_record_evidence_ids` 的内部逻辑，围绕 record、证据、标识 完成当前步骤需要的转换或编排。"""
         all_chunks = self.pipeline.tools.kbinfos.get("chunks", [])
         index_by_key = {}
         for idx, chunk in enumerate(all_chunks):
@@ -94,11 +101,12 @@ class ResearchToolSession:
 
 
 def _chunk_key(chunk: dict) -> object:
+    """处理 `_chunk_key` 的内部逻辑，围绕 分块、key 完成当前步骤需要的转换或编排。"""
     return chunk.get("chunk_id") or chunk.get("id") or id(chunk)
 
 
 def _build_tool_schemas(gated_defs: list[dict]) -> list[dict]:
-    """Phase-gated schemas (minus harness-only ``x_*`` keys) + the control tools."""
+    """构建工具、schemas相关内容，服务当前模块的内部流程。"""
     schemas: list[dict] = []
     for d in gated_defs:
         schemas.append({k: v for k, v in d.items() if not k.startswith("x_")})
@@ -115,7 +123,7 @@ async def research_agent_loop(
     mode: ExecutionStrategy,
     compilation_map: dict,
 ) -> dict:
-    """Inner loop for a single claim — native tool-calling with a text fallback."""
+    """处理 `research_agent_loop` 的内部逻辑，围绕 research、agent、loop 完成当前步骤需要的转换或编排。"""
     phase = determine_current_phase(context)
     phase_config = SEARCH_PHASES.get(phase, {})
     gated_defs = get_gated_tools(
@@ -125,7 +133,7 @@ async def research_agent_loop(
         context=context,
     )
 
-    # Deep-copy so binding tools never leaks onto the shared chat model.
+    # 说明：Deep-copy so binding tools never leaks onto the shared chat model.
     agent_mdl = deepcopy(tools.chat_mdl)
     if getattr(agent_mdl, "is_tools", False):
         return await _research_native(claim, agent_mdl, pipeline, phase, phase_config, gated_defs, mode)
@@ -143,11 +151,11 @@ async def _research_native(
     gated_defs: list[dict],
     mode: ExecutionStrategy,
 ) -> dict:
-    """Bind tools onto ``agent_mdl`` and let its native tool loop drive research."""
+    """处理 `_research_native` 的内部逻辑，围绕 research、native 完成当前步骤需要的转换或编排。"""
     schemas = _build_tool_schemas(gated_defs)
     session = ResearchToolSession(pipeline, phase)
     agent_mdl.bind_tools(session, schemas)
-    # Bound the model's internal tool loop to the mode's agent-cycle budget.
+    # 说明：Bound the model's internal tool loop to the mode's agent-cycle budget.
     if hasattr(agent_mdl, "mdl") and hasattr(agent_mdl.mdl, "max_rounds"):
         agent_mdl.mdl.max_rounds = max(1, mode.max_agent_cycles)
 
@@ -170,8 +178,8 @@ async def _research_native(
     if session.report is not None:
         return session.report
 
-    # The model finished without calling generate_report — synthesize a report
-    # from its final free-text turn so the claim still yields something usable.
+    # 说明：The model finished without calling generate_report — synthesize a report
+    # 说明：from its final free-text turn so the claim still yields something usable.
     _LOG.info("research_agent(native): no generate_report call; using final text as report")
     return {
         "report": (final_text or "").strip(),
@@ -192,7 +200,7 @@ async def _research_text(
     gated_defs: list[dict],
     mode: ExecutionStrategy,
 ) -> dict:
-    """Fallback: prompt-based tool selection for models without native tools."""
+    """处理 `_research_text` 的内部逻辑，围绕 research、文本 完成当前步骤需要的转换或编排。"""
     system = RESEARCH_AGENT_TEXT_PROMPT.format(
         claim_description=claim.description,
         phase=phase,
@@ -234,7 +242,7 @@ async def _research_text(
 
 
 def _parse_tool_call(text: str) -> dict | None:
-    """Parse tool call from LLM response text (text-fallback path)."""
+    """解析工具、call相关内容，服务当前模块的内部流程。"""
     m = re.search(r"<tool_call>(.*?)</tool_call>", text, re.DOTALL)
     if m:
         try:
@@ -267,7 +275,7 @@ async def execute_with_fallback(
     phase: str,
     **kwargs,
 ) -> ToolResult:
-    """Execute tool; if empty, fall back along phase priority."""
+    """处理 `execute_with_fallback` 的内部逻辑，围绕 execute、with、fallback 完成当前步骤需要的转换或编排。"""
     result = await pipeline.execute(tool_name, **kwargs)
 
     if result.chunks or result.error:
@@ -296,7 +304,7 @@ async def _force_generate_report(
     tools,
     claim_id: str,
 ) -> dict:
-    """Force generate report when max cycles reached (text-fallback path)."""
+    """处理 `_force_generate_report` 的内部逻辑，围绕 force、generate、报告 完成当前步骤需要的转换或编排。"""
     try:
         ans = await tools.chat_mdl.async_chat(
             "",
@@ -322,6 +330,7 @@ async def _force_generate_report(
 
 
 def _fmt_tool_list(defs: list[dict]) -> str:
+    """处理 `_fmt_tool_list` 的内部逻辑，围绕 fmt、工具、list 完成当前步骤需要的转换或编排。"""
     lines = []
     for d in defs:
         func = d.get("function", d)
@@ -336,6 +345,7 @@ def _fmt_tool_list(defs: list[dict]) -> str:
 
 
 def _fmt_tool_result(result: ToolResult) -> str:
+    """处理 `_fmt_tool_result` 的内部逻辑，围绕 fmt、工具、result 完成当前步骤需要的转换或编排。"""
     if result.error:
         return f"[tool error] {result.error}"
     chunks = result.chunks[:3]

@@ -15,17 +15,27 @@
 #
 
 """
-Sandbox providers package.
+================================================================================
+Sandbox providers 包入口（集中导出所有执行后端）
+================================================================================
 
-This package contains:
-- base.py: Base interface for all sandbox providers
-- manager.py: Provider manager for managing active provider
-- self_managed.py: Self-managed provider implementation (wraps existing executor_manager)
-- aliyun_codeinterpreter.py: Aliyun Code Interpreter provider implementation
-  Official Documentation: https://help.aliyun.com/zh/functioncompute/fc/sandbox-sandbox-code-interepreter
-- e2b.py: E2B provider implementation
-- local.py: Local process provider implementation
-- ssh.py: Remote SSH provider implementation
+【这个文件是干什么的？】
+  统一导出 Sandbox provider 相关的抽象、管理器和具体实现，外部模块只需从
+  `agent.sandbox.providers` import，即可拿到当前支持的执行后端类型。
+
+【在项目中的角色】
+  - 它是 provider 子包的门面文件，减少调用方对内部文件布局的直接依赖。
+  - 它把“本地执行、E2B、SSH、自托管、阿里云”等后端收敛到同一个命名空间下。
+
+【几个初学者需要知道的概念】
+  - provider 可以理解为“代码执行后端适配器”，负责把统一接口翻译成具体平台调用。
+  - `__all__` 用来声明这个包对外公开导出的符号。
+  - 这里不负责执行代码，只负责组织导入关系。
+
+【谁调用它？】
+  - `agent/sandbox/client.py`
+  - 需要枚举或实例化 provider 的其他模块与测试
+================================================================================
 """
 
 from .base import SandboxProvider, SandboxInstance, ExecutionResult, SandboxProviderConfigError

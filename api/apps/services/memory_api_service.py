@@ -168,6 +168,7 @@ async def update_memory(memory_id: str, new_memory_setting: dict):
     current_memory = _require_memory_access(memory_id)
 
     def _normalize_memory_type(value):
+        """规范化记忆type。"""
         if value is None:
             return []
         if isinstance(value, int):
@@ -177,6 +178,7 @@ async def update_memory(memory_id: str, new_memory_setting: dict):
         return sorted(str(value).strip().lower().split(","))
 
     def _normalize_str(value):
+        """规范化str。"""
         if value is None:
             return ""
         return str(value).strip()

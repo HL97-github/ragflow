@@ -2,8 +2,25 @@
 # Licensed under the MIT License
 
 """
-Reference:
- - [graphrag](https://github.com/microsoft/graphrag)
+================================================================================
+功能概述：负责通用 GraphRAG 流程中的抽取、索引、社区或提示词能力。
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责通用 GraphRAG 流程中的抽取、索引、社区或提示词能力。
+  核心流程：主要流程围绕知识图谱抽取、图后处理、社区报告或对应提示词展开。
+  关键对象：关键对象通常包括 `graph_extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 import re
@@ -25,14 +42,14 @@ DEFAULT_COMPLETION_DELIMITER = "<|COMPLETE|>"
 
 @dataclass
 class GraphExtractionResult:
-    """Unipartite graph extraction result class definition."""
+    """封装 图结构、extraction、result 相关能力，作为当前模块的核心对象之一。"""
 
     output: nx.Graph
     source_docs: dict[Any, Any]
 
 
 class GraphExtractor(Extractor):
-    """Unipartite graph extractor class definition."""
+    """封装 图结构、extractor 相关能力，作为当前模块的核心对象之一。"""
 
     _join_descriptions: bool
     _tuple_delimiter_key: str
@@ -62,9 +79,10 @@ class GraphExtractor(Extractor):
         max_gleanings: int | None = None,
         on_error: ErrorHandlerFn | None = None,
     ):
+        """初始化 `GraphExtractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         super().__init__(llm_invoker, language, entity_types)
         """Init method definition."""
-        # TODO: streamline construction
+        # 说明：TODO: streamline construction
         self._llm = llm_invoker
         self._join_descriptions = join_descriptions
         self._input_text_key = input_text_key or "input_text"
@@ -77,13 +95,13 @@ class GraphExtractor(Extractor):
         self._on_error = on_error or (lambda _e, _s, _d: None)
         self.prompt_token_count = num_tokens_from_string(self._extraction_prompt)
 
-        # Construct the looping arguments
+        # 说明：Construct the looping arguments
         encoding = tiktoken.get_encoding("cl100k_base")
         yes = encoding.encode("YES")
         no = encoding.encode("NO")
         self._loop_args = {"logit_bias": {yes[0]: 100, no[0]: 100}, "max_tokens": 1}
 
-        # Wire defaults into the prompt variables
+        # 说明：Wire defaults into the prompt variables
         self._prompt_variables = {
             self._tuple_delimiter_key: DEFAULT_TUPLE_DELIMITER,
             self._record_delimiter_key: DEFAULT_RECORD_DELIMITER,
@@ -92,6 +110,7 @@ class GraphExtractor(Extractor):
         }
 
     async def _process_single_content(self, chunk_key_dp: tuple[str, str], chunk_seq: int, num_chunks: int, out_results, task_id=""):
+        """处理single、content相关内容，服务当前模块的内部流程。"""
         token_count = 0
         chunk_key = chunk_key_dp[0]
         content = chunk_key_dp[1]
@@ -107,7 +126,7 @@ class GraphExtractor(Extractor):
         results = response or ""
         history = [{"role": "system", "content": hint_prompt}, {"role": "user", "content": response}]
 
-        # Repeat to ensure we maximize entity count
+        # 说明：Repeat to ensure we maximize entity count
         for i in range(self._max_gleanings):
             history.append({"role": "user", "content": CONTINUE_PROMPT})
             async with chat_limiter:
@@ -115,7 +134,7 @@ class GraphExtractor(Extractor):
             token_count += num_tokens_from_string("\n".join([m["content"] for m in history]) + response)
             results += response or ""
 
-            # if this is the final glean, don't bother updating the continuation flag
+            # 说明：if this is the final glean, don't bother updating the continuation flag
             if i >= self._max_gleanings - 1:
                 break
             history.append({"role": "assistant", "content": response})

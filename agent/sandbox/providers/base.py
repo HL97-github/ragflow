@@ -15,10 +15,28 @@
 #
 
 """
-Base interface for sandbox providers.
+================================================================================
+Sandbox provider 抽象基类（统一不同执行后端的接口）
+================================================================================
 
-Each sandbox provider (self-managed, SaaS) implements this interface
-to provide code execution capabilities.
+【这个文件是干什么的？】
+  定义所有 Sandbox provider 都必须遵守的公共接口，以及执行实例、执行结果、
+  配置错误等基础数据结构。
+
+【在项目中的角色】
+  - 它是 provider 体系的“契约层”，上层客户端只依赖这里定义的统一能力。
+  - 无论底层接本地进程、E2B、SSH 还是阿里云，都要实现这里的抽象方法。
+
+【几个初学者需要知道的概念】
+  - `ABC` / `@abstractmethod` 表示抽象基类和抽象方法，子类必须实现。
+  - `dataclass` 适合承载结构化数据，省去样板构造代码。
+  - `ExecutionResult` 是统一结果对象，避免每个 provider 返回各自风格的数据。
+
+【谁调用它？】
+  - `agent/sandbox/providers/*.py` 中的各个具体 provider
+  - `agent/sandbox/client.py`
+  - `agent/sandbox/tests/test_providers.py`
+================================================================================
 """
 
 from abc import ABC, abstractmethod
@@ -27,145 +45,147 @@ from typing import Dict, Any, Optional, List
 
 
 class SandboxProviderConfigError(Exception):
-    """Raised when the selected provider is explicitly configured but unusable."""
+    """当用户明确选择了某个 provider，但配置不可用时抛出。"""
 
 
 @dataclass
 class SandboxInstance:
-    """Represents a sandbox execution instance"""
+    """表示一次 Sandbox 执行实例。"""
 
     instance_id: str
     provider: str
-    status: str  # running, stopped, error
+    status: str  # 常见状态：running / stopped / error
     metadata: Dict[str, Any]
 
     def __post_init__(self):
+        """处理 `__post_init__` 相关逻辑。"""
         if self.metadata is None:
             self.metadata = {}
 
 
 @dataclass
 class ExecutionResult:
-    """Result of code execution in a sandbox"""
+    """表示一次 Sandbox 代码执行结果。"""
 
     stdout: str
     stderr: str
     exit_code: int
-    execution_time: float  # in seconds
+    execution_time: float  # 执行耗时，单位秒
     metadata: Dict[str, Any]
 
     def __post_init__(self):
+        """处理 `__post_init__` 相关逻辑。"""
         if self.metadata is None:
             self.metadata = {}
 
 
 class SandboxProvider(ABC):
     """
-    Base interface for all sandbox providers.
+    所有 Sandbox provider 的统一抽象接口。
 
-    Each provider implementation (self-managed, Aliyun OpenSandbox, E2B, etc.)
-    must implement these methods to provide code execution capabilities.
+    每个具体实现（如自托管、阿里云、E2B、SSH、本地）都要实现这里的方法，
+    才能被上层以一致方式调用。
     """
 
     @abstractmethod
     def initialize(self, config: Dict[str, Any]) -> bool:
         """
-        Initialize the provider with configuration.
+        使用配置初始化 provider。
 
         Args:
-            config: Provider-specific configuration dictionary
+            config: provider 自己关心的配置字典
 
         Returns:
-            True if initialization successful, False otherwise
+            初始化成功返回 True，否则返回 False
         """
         pass
 
     @abstractmethod
     def create_instance(self, template: str = "python") -> SandboxInstance:
         """
-        Create a new sandbox instance.
+        创建一个新的 Sandbox 实例。
 
         Args:
-            template: Programming language/template for the instance
-                     (e.g., "python", "nodejs", "bash")
+            template: 实例使用的语言/模板
+                     （例如 `"python"`、`"nodejs"`、`"bash"`）
 
         Returns:
-            SandboxInstance object representing the created instance
+            代表该实例的 `SandboxInstance`
 
         Raises:
-            RuntimeError: If instance creation fails
+            RuntimeError: 创建实例失败时抛出
         """
         pass
 
     @abstractmethod
     def execute_code(self, instance_id: str, code: str, language: str, timeout: int = 10, arguments: Optional[Dict[str, Any]] = None) -> ExecutionResult:
         """
-        Execute code in a sandbox instance.
+        在指定 Sandbox 实例中执行代码。
 
         Args:
-            instance_id: ID of the sandbox instance
-            code: Source code to execute
-            language: Programming language (python, javascript, etc.)
-            timeout: Maximum execution time in seconds
-            arguments: Optional arguments dict to pass to main() function
+            instance_id: Sandbox 实例 ID
+            code: 要执行的源码
+            language: 编程语言（如 python、javascript）
+            timeout: 最大执行秒数
+            arguments: 传给 `main()` 的可选参数字典
 
         Returns:
-            ExecutionResult containing stdout, stderr, exit_code, and metadata
+            包含 stdout、stderr、exit_code、metadata 的 `ExecutionResult`
 
         Raises:
-            RuntimeError: If execution fails
-            TimeoutError: If execution exceeds timeout
+            RuntimeError: 执行失败时抛出
+            TimeoutError: 执行超时抛出
         """
         pass
 
     @abstractmethod
     def destroy_instance(self, instance_id: str) -> bool:
         """
-        Destroy a sandbox instance.
+        销毁一个 Sandbox 实例。
 
         Args:
-            instance_id: ID of the instance to destroy
+            instance_id: 要销毁的实例 ID
 
         Returns:
-            True if destruction successful, False otherwise
+            销毁成功返回 True，否则返回 False
 
         Raises:
-            RuntimeError: If destruction fails
+            RuntimeError: 销毁失败时抛出
         """
         pass
 
     @abstractmethod
     def health_check(self) -> bool:
         """
-        Check if the provider is healthy and accessible.
+        检查 provider 是否健康、是否可访问。
 
         Returns:
-            True if provider is healthy, False otherwise
+            provider 健康时返回 True，否则返回 False
         """
         pass
 
     @abstractmethod
     def get_supported_languages(self) -> List[str]:
         """
-        Get list of supported programming languages.
+        返回当前 provider 支持的语言列表。
 
         Returns:
-            List of language identifiers (e.g., ["python", "javascript", "go"])
+            语言标识列表（例如 `["python", "javascript", "go"]`）
         """
         pass
 
     @staticmethod
     def get_config_schema() -> Dict[str, Dict]:
         """
-        Return configuration schema for this provider.
+        返回当前 provider 的配置 schema。
 
-        The schema defines what configuration fields are required/optional,
-        their types, validation rules, and UI labels.
+        这个 schema 用来描述哪些字段必填、字段类型是什么、校验范围是什么，
+        以及管理界面该如何展示它们。
 
         Returns:
-            Dictionary mapping field names to their schema definitions.
+            以字段名为键、字段 schema 为值的字典。
 
-        Example:
+        示例：
             {
                 "endpoint": {
                     "type": "string",
@@ -186,26 +206,25 @@ class SandboxProvider(ABC):
 
     def validate_config(self, config: Dict[str, Any]) -> tuple[bool, Optional[str]]:
         """
-        Validate provider-specific configuration.
+        校验 provider 自己的配置。
 
-        This method allows providers to implement custom validation logic beyond
-        the basic schema validation. Override this method to add provider-specific
-        checks like URL format validation, API key format validation, etc.
+        当基础 schema 校验不够时，子类可以覆写这里，补充 URL、密钥格式、
+        端口范围等 provider 特有的检查逻辑。
 
         Args:
-            config: Configuration dictionary to validate
+            config: 要校验的配置字典
 
         Returns:
-            Tuple of (is_valid, error_message):
-                - is_valid: True if configuration is valid, False otherwise
-                - error_message: Error message if invalid, None if valid
+            `(is_valid, error_message)` 二元组：
+                - `is_valid`: 配置合法时为 True，否则为 False
+                - `error_message`: 配置不合法时给出错误消息，合法则为 None
 
-        Example:
+        示例：
             >>> def validate_config(self, config):
             >>>     endpoint = config.get("endpoint", "")
             >>>     if not endpoint.startswith(("http://", "https://")):
             >>>         return False, "Endpoint must start with http:// or https://"
             >>>     return True, None
         """
-        # Default implementation: no custom validation
+        # 默认实现：不额外做 provider 特有校验。
         return True, None

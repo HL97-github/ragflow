@@ -60,10 +60,13 @@ _live_channels: dict[str, "WhatsAppChannel"] = {}
 
 
 def _default_gateway_base_url() -> str:
+
+    """处理defaultgateway基础URL。"""
     return "http://127.0.0.1:3005"
 
 
 def get_runtime_snapshot(account_id: str) -> dict[str, Any] | None:
+    """获取运行时snapshot。"""
     channel = _live_channels.get(account_id)
     if channel is None:
         return None
@@ -74,6 +77,7 @@ class WhatsAppChannel(Channel):
     channel_id = "whatsapp"
 
     def __init__(self, account: WhatsAppAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
@@ -92,19 +96,24 @@ class WhatsAppChannel(Channel):
         self._seen_message_ids: dict[str, float] = {}
 
     def _session_key(self) -> str:
+        """处理会话密钥。"""
         value = str(self.account.session_key or "").strip()
         return value or WHATSAPP_DEFAULT_SESSION_KEY
 
     def _gateway_base_url(self) -> str:
+
+        """处理gateway基础URL。"""
         return str(self.account.gateway_base_url or "").strip().rstrip("/")
 
     def _gateway_url(self, path: str) -> str:
+        """处理gatewayURL。"""
         base_url = self._gateway_base_url()
         if not base_url:
             raise ValueError("WhatsApp gateway_base_url is required")
         return f"{base_url}/{path.lstrip('/')}"
 
     def _events_ws_url(self) -> str:
+        """处理事件流wsURL。"""
         base_url = self._gateway_base_url()
         if not base_url:
             raise ValueError("WhatsApp gateway_base_url is required")
@@ -117,6 +126,7 @@ class WhatsAppChannel(Channel):
         return f"{ws_base}/whatsapp/{self._session_key()}/events/ws?after={self._event_cursor}"
 
     def _gateway_headers(self) -> dict[str, str]:
+        """处理gatewayheaders。"""
         token = str(self.account.gateway_token or "").strip()
         if not token:
             return {}
@@ -125,6 +135,7 @@ class WhatsAppChannel(Channel):
         return {"Authorization": f"Bearer {token}"}
 
     async def _ensure_http_session(self) -> aiohttp.ClientSession:
+        """确保http会话。"""
         if self._http_session is not None and not self._http_session.closed:
             return self._http_session
         timeout = aiohttp.ClientTimeout(total=max(int(self.account.timeout_secs), 1))
@@ -137,6 +148,7 @@ class WhatsAppChannel(Channel):
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """处理请求JSON。"""
         session = await self._ensure_http_session()
         url = self._gateway_url(path)
         async with session.request(
@@ -164,6 +176,7 @@ class WhatsAppChannel(Channel):
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """处理请求JSONwithretry。"""
         deadline = time.time() + WHATSAPP_GATEWAY_START_RETRY_SECS
         last_error: Exception | None = None
         while time.time() < deadline and not self._stop_event.is_set():
@@ -177,6 +190,7 @@ class WhatsAppChannel(Channel):
         return await self._request_json(method, path, payload)
 
     async def start(self) -> None:
+        """处理start。"""
         async with self._lifecycle_lock:
             if self._task and not self._task.done():
                 return
@@ -186,6 +200,7 @@ class WhatsAppChannel(Channel):
             LOGGER.info("[whatsapp:%s] starting gateway client", self.account_id)
 
     async def stop(self) -> None:
+        """处理stop。"""
         async with self._lifecycle_lock:
             self._stop_event.set()
             task = self._task
@@ -223,6 +238,7 @@ class WhatsAppChannel(Channel):
             self._seen_message_ids.clear()
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         if not message.chat_id:
             LOGGER.error("[whatsapp:%s] missing chat_id; cannot send", self.account_id)
             return
@@ -255,6 +271,7 @@ class WhatsAppChannel(Channel):
             LOGGER.error("[whatsapp:%s] send failed", self.account_id, exc_info=True)
 
     async def _run(self) -> None:
+        """运行相关数据。"""
         self._status = "connecting"
         self._last_error = ""
         try:
@@ -292,6 +309,7 @@ class WhatsAppChannel(Channel):
             self._last_snapshot_at = time.time()
 
     def _apply_snapshot(self, snapshot: dict[str, Any]) -> None:
+        """处理applysnapshot。"""
         self._last_snapshot_at = time.time()
         self._status = str(snapshot.get("status") or "connecting")
         self._last_error = str(snapshot.get("last_error") or "")
@@ -304,6 +322,7 @@ class WhatsAppChannel(Channel):
             self._last_error = ""
 
     async def _run_events_ws(self) -> None:
+        """运行事件流ws。"""
         session = await self._ensure_http_session()
         url = self._events_ws_url()
         async with session.ws_connect(url, headers=self._gateway_headers(), heartbeat=None) as ws:
@@ -315,6 +334,7 @@ class WhatsAppChannel(Channel):
             LOGGER.warning("[whatsapp:%s] events websocket closed", self.account_id)
 
     async def _handle_ws_payload(self, payload: str) -> None:
+        """处理handlewspayload。"""
         try:
             obj = json.loads(payload)
         except json.JSONDecodeError:
@@ -335,6 +355,7 @@ class WhatsAppChannel(Channel):
             return
 
     async def _handle_event_item(self, item: dict[str, Any]) -> None:
+        """处理handle事件item。"""
         seq = int(item.get("seq") or 0)
         if seq > self._event_cursor:
             self._event_cursor = seq
@@ -366,15 +387,19 @@ class WhatsAppChannel(Channel):
         await self._dispatch(incoming)
 
     def _is_seen_message(self, message_id: str) -> bool:
+
+        """判断是否满足seen消息。"""
         return message_id in self._seen_message_ids
 
     def _prune_seen_message_ids(self) -> None:
+        """处理pruneseen消息ids。"""
         cutoff = time.time() - WHATSAPP_MESSAGE_TTL_SECS
         stale = [key for key, ts in self._seen_message_ids.items() if ts < cutoff]
         for key in stale:
             self._seen_message_ids.pop(key, None)
 
     def get_status_snapshot(self) -> dict[str, Any]:
+        """获取状态snapshot。"""
         return {
             "account_id": self.account_id,
             "session_key": self._session_key(),
@@ -391,6 +416,7 @@ class WhatsAppChannel(Channel):
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     gateway_base_url = str(cfg.get("gateway_base_url") or cfg.get("gateway_url") or cfg.get("control_url") or _default_gateway_base_url())
     gateway_token = str(cfg.get("gateway_token") or cfg.get("token") or "")
     session_key = str(cfg.get("session_key") or cfg.get("session_id") or account_id)

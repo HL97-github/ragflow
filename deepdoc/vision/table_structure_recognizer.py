@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+表格结构识别器实现模块
+================================================================================
+
+【这个文件是干什么的？】
+  实现表格结构识别能力，把模型输出的表格行、列、表头、跨单元格等元素整理成可渲染或可描述的结构化结果。
+
+【在项目中的角色】
+  - 位于 DeepDoc 视觉识别层，负责表格结构推理后的边界修正、语义重建和文本描述生成。
+  - 同时承担 ONNX 与昇腾两类后端的统一封装。
+
+【几个初学者需要知道的概念】
+  - 表格结构识别输出的是表格元素框，真正可读的 HTML 还要结合 OCR 文本进一步重建。
+  - 行列对齐、跨单元格合并和表头推断是本模块最关键的规则逻辑。
+
+【谁调用它？】
+  - 上层 PDF 解析器、调试脚本和服务端 `TSRAdapter` 都会调用这里。
+  - 需要把表格结构转成 HTML 或自然语言描述的逻辑也会继续复用本模块。
+================================================================================
+"""
+
 import logging
 import os
 import re
@@ -28,6 +50,7 @@ from .recognizer import Recognizer
 
 
 class TableStructureRecognizer(Recognizer):
+    """表格结构识别器，负责输出并重建表格结构元素。"""
     labels = [
         "table",
         "table column",
@@ -38,6 +61,7 @@ class TableStructureRecognizer(Recognizer):
     ]
 
     def __init__(self):
+        """初始化表格结构识别器，优先加载本地模型，失败时回退到 HuggingFace 下载。"""
         try:
             super().__init__(self.labels, "tsr", os.path.join(get_project_base_directory(), "rag/res/deepdoc"))
         except Exception:
@@ -51,6 +75,7 @@ class TableStructureRecognizer(Recognizer):
             )
 
     def __call__(self, images, thr=0.2):
+        """执行表格结构识别，并对行列边界做规则化修正。"""
         table_structure_recognizer_type = os.getenv("TABLE_STRUCTURE_RECOGNIZER_TYPE", "onnx").lower()
         if table_structure_recognizer_type not in ["onnx", "ascend"]:
             raise RuntimeError("Unsupported table structure recognizer type.")
@@ -58,12 +83,12 @@ class TableStructureRecognizer(Recognizer):
         if table_structure_recognizer_type == "onnx":
             logging.debug("Using Onnx table structure recognizer")
             tbls = super().__call__(images, thr)
-        else:  # ascend
+        else:  # 使用昇腾后端
             logging.debug("Using Ascend table structure recognizer")
             tbls = self._run_ascend_tsr(images, thr)
 
         res = []
-        # align left&right for rows, align top&bottom for columns
+        # 对行元素对齐左右边界，对列元素对齐上下边界
         for tbl in tbls:
             lts = [
                 {
@@ -111,6 +136,7 @@ class TableStructureRecognizer(Recognizer):
 
     @staticmethod
     def is_caption(bx):
+        """判断给定文本块是否更像表格或图片标题。"""
         patt = [
             r"[图表]+[ 0-9:：]{2,}",
             r"(?i)Fig\.?\s*\d+",
@@ -123,6 +149,7 @@ class TableStructureRecognizer(Recognizer):
 
     @staticmethod
     def blockType(b):
+        """按文本内容特征把块分类为日期、数字、英文、长文本等类型。"""
         patt = [
             ("^(20|19)[0-9]{2}[年/-][0-9]{1,2}[月/-][0-9]{1,2}日*$", "Dt"),
             (r"^(20|19)[0-9]{2}年$", "Dt"),
@@ -154,6 +181,7 @@ class TableStructureRecognizer(Recognizer):
 
     @staticmethod
     def construct_table(boxes, is_english=False, html=True, **kwargs):
+        """根据 OCR 文本块与结构元素重建表格内容，并输出 HTML 或文本描述。"""
         cap = ""
         i = 0
         while i < len(boxes):
@@ -176,14 +204,14 @@ class TableStructureRecognizer(Recognizer):
         rowh = [b["R_bott"] - b["R_top"] for b in boxes if "R" in b]
         rowh = np.min(rowh) if rowh else 0
         boxes = Recognizer.sort_R_firstly(boxes, rowh / 2)
-        # for b in boxes:print(b)
+        # 调试时可逐个打印文本框内容
         boxes[0]["rn"] = 0
         rows = [[boxes[0]]]
         btm = boxes[0]["bottom"]
         for b in boxes[1:]:
             b["rn"] = len(rows) - 1
             lst_r = rows[-1]
-            if lst_r[-1].get("R", "") != b.get("R", "") or (b["top"] >= btm - 3 and lst_r[-1].get("R", "-1") != b.get("R", "-2")):  # new row
+            if lst_r[-1].get("R", "") != b.get("R", "") or (b["top"] >= btm - 3 and lst_r[-1].get("R", "-1") != b.get("R", "-2")):  # 识别为新的一行
                 btm = b["bottom"]
                 b["rn"] += 1
                 rows.append([b])
@@ -206,7 +234,7 @@ class TableStructureRecognizer(Recognizer):
             lst_c = cols[-1]
             if (int(b.get("C", "1")) - int(lst_c[-1].get("C", "1")) == 1 and b["page_number"] == lst_c[-1]["page_number"]) or (
                 b["x0"] >= right and lst_c[-1].get("C", "-1") != b.get("C", "-2")
-            ):  # new col
+            ):  # 识别为新的一列
                 right = b["x1"]
                 b["cn"] += 1
                 cols.append([b])
@@ -219,7 +247,7 @@ class TableStructureRecognizer(Recognizer):
             tbl[b["rn"]][b["cn"]].append(b)
 
         if len(rows) >= 4:
-            # remove single in column
+            # 清理只出现一次的孤立列
             j = 0
             while j < len(tbl[0]):
                 e, ii = 0, 0
@@ -239,7 +267,7 @@ class TableStructureRecognizer(Recognizer):
                     continue
                 bx = tbl[ii][j][0]
                 logging.debug("Relocate column single: " + bx["text"])
-                # j column only has one value
+                # 当前第 j 列只有一个单元格值
                 left, right = 100000, 100000
                 if j > 0 and not f:
                     for i in range(len(tbl)):
@@ -277,7 +305,7 @@ class TableStructureRecognizer(Recognizer):
         assert len(cols) == len(tbl[0]), "Column NO. miss matched: %d vs %d" % (len(cols), len(tbl[0]))
 
         if len(cols) >= 4:
-            # remove single in row
+            # 清理只出现一次的孤立行
             i = 0
             while i < len(tbl):
                 e, jj = 0, 0
@@ -298,7 +326,7 @@ class TableStructureRecognizer(Recognizer):
 
                 bx = tbl[i][jj][0]
                 logging.debug("Relocate row single: " + bx["text"])
-                # i row only has one value
+                # 当前第 i 行只有一个单元格值
                 up, down = 100000, 100000
                 if i > 0 and not f:
                     for j in range(len(tbl[i - 1])):
@@ -332,7 +360,7 @@ class TableStructureRecognizer(Recognizer):
                     tbl.pop(i)
                 rows.pop(i)
 
-        # which rows are headers
+        # 判断哪些行应视为表头
         hdset = set([])
         for i in range(len(tbl)):
             cnt, h = 0, 0
@@ -354,7 +382,8 @@ class TableStructureRecognizer(Recognizer):
 
     @staticmethod
     def __html_table(cap, hdset, tbl):
-        # constrcut HTML
+        # 构造 HTML 表格
+        """把重建后的二维表结构渲染成 HTML 表格。"""
         html = "<table>"
         if cap:
             html += f"<caption>{cap}</caption>"
@@ -398,7 +427,8 @@ class TableStructureRecognizer(Recognizer):
 
     @staticmethod
     def __desc_table(cap, hdr_rowno, tbl, is_english):
-        # get text of every column in header row to become header text
+        # 抽取表头行中各列的文本，作为后续字段名
+        """把重建后的二维表结构转换为自然语言描述。"""
         clmno = len(tbl[0])
         rowno = len(tbl)
         headers = {}
@@ -448,6 +478,7 @@ class TableStructureRecognizer(Recognizer):
             rtxt = []
 
             def append(delimer):
+                """把当前行文本按给定分隔符拼接后写入 `row_txt`，并在文本较短时尽量与上一行合并。"""
                 nonlocal rtxt, row_txt
                 rtxt = delimer.join(rtxt)
                 if row_txt and len(row_txt[-1]) + len(rtxt) < 64:
@@ -498,7 +529,8 @@ class TableStructureRecognizer(Recognizer):
 
     @staticmethod
     def __cal_spans(boxes, rows, cols, tbl, html=True):
-        # caculate span
+        # 计算跨行跨列范围
+        """计算跨行跨列关系，并把跨单元格信息回写到表格结构中。"""
         clft = [np.mean([c.get("C_left", c["x0"]) for c in cln]) for cln in cols]
         crgt = [np.mean([c.get("C_right", c["x1"]) for c in cln]) for cln in cols]
         rtop = [np.mean([c.get("R_top", c["top"]) for c in row]) for row in rows]
@@ -508,7 +540,7 @@ class TableStructureRecognizer(Recognizer):
                 continue
             b["colspan"] = [b["cn"]]
             b["rowspan"] = [b["rn"]]
-            # col span
+            # 计算列跨度
             for j in range(0, len(clft)):
                 if j == b["cn"]:
                     continue
@@ -517,7 +549,7 @@ class TableStructureRecognizer(Recognizer):
                 if crgt[j] - (crgt[j] - clft[j]) / 2 > b["H_right"]:
                     continue
                 b["colspan"].append(j)
-            # row span
+            # 计算行跨度
             for j in range(0, len(rtop)):
                 if j == b["rn"]:
                     continue
@@ -528,11 +560,12 @@ class TableStructureRecognizer(Recognizer):
                 b["rowspan"].append(j)
 
         def join(arr):
+            """把单元格数组中的文本拼接为连续字符串。"""
             if not arr:
                 return ""
             return "".join([t["text"] for t in arr])
 
-        # rm the spaning cells
+        # 移除被跨单元格覆盖的冗余单元格
         for i in range(len(tbl)):
             for j, arr in enumerate(tbl[i]):
                 if not arr:
@@ -579,6 +612,7 @@ class TableStructureRecognizer(Recognizer):
         return tbl
 
     def _run_ascend_tsr(self, image_list, thr=0.2, batch_size=16):
+        """使用昇腾推理会话执行表格结构识别。"""
         import math
 
         from ais_bench.infer.interface import InferSession

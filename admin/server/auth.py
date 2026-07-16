@@ -1,17 +1,35 @@
+"""
+================================================================================
+管理端登录鉴权
+================================================================================
+
+【这个文件是干什么的？】
+  负责管理端管理员登录、请求鉴权、默认管理员初始化，以及管理员租户的补建。
+【在项目中的角色】
+  - 为 `routes.py` 提供登录校验与管理员权限校验装饰器
+  - 将 JWT/访问令牌 与数据库用户记录关联起来
+  - 确保系统首次启动时至少存在一个可用管理员
+【几个初学者需要知道的概念】
+  - `request_loader`：`flask_login` 按请求动态加载当前用户的钩子
+  - access token：这里持久化到数据库，用来识别登录后的管理员
+  - 装饰器：给路由函数统一加上鉴权或权限判断逻辑
+【谁调用它？】
+  - `admin_server.py` 在服务启动时调用初始化函数
+  - `routes.py` 中的登录接口和受保护接口
+================================================================================
+"""
 #
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  采用 Apache License 2.0 许可证（下称“许可证”）；
+#  除非遵守该许可证，否则你不能使用此文件。
+#  你可以在以下地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，本软件按“原样”分发，
+#  不附带任何明示或暗示担保或条件。
+#  许可证中关于权限和限制的具体语言同样适用于此文件。
 #
 
 
@@ -37,17 +55,33 @@ from common import settings
 
 
 def setup_auth(login_manager):
+    """
+    配置 Flask-Login 的按请求加载用户逻辑。
+
+    关键参数：
+        login_manager: Flask 登录管理器实例，用来注册 `request_loader`。
+    返回：
+        无。函数通过内部装饰器把鉴权钩子挂到 `login_manager` 上。
+    """
     @login_manager.request_loader
     def load_user(web_request):
-        # Authorization header contains JWT-encoded access token
-        # First decode JWT to get the UUID, then query database
+        """
+        从请求头中解析管理员用户。
+
+        关键参数：
+            web_request: 当前 Flask 请求对象，用于读取 `Authorization` 请求头。
+        返回：
+            匹配到的用户对象；如果令牌缺失、无效或数据库中不存在，则返回 `None`。
+        """
+        # Authorization 请求头中保存的是经过 JWT 封装的访问令牌。
+        # 这里先解码拿到 UUID，再去数据库查询对应用户。
         from itsdangerous.url_safe import URLSafeTimedSerializer as Serializer
         from common import settings
 
         authorization = web_request.headers.get("Authorization")
         if authorization:
             try:
-                # Strip "Bearer " prefix if present
+                # 如果存在 `Bearer ` 前缀，先去掉前缀。
                 jwt_token = authorization
                 if jwt_token.startswith("Bearer "):
                     jwt_token = jwt_token[7:]
@@ -57,7 +91,7 @@ def setup_auth(login_manager):
                     logging.warning("Authentication attempt with empty JWT token")
                     return None
 
-                # Decode JWT to get the UUID access_token
+                # 解码 JWT，取出其中保存的 UUID access_token。
                 jwt = Serializer(secret_key=settings.get_secret_key())
                 access_token = str(jwt.loads(jwt_token))
 
@@ -65,7 +99,7 @@ def setup_auth(login_manager):
                     logging.warning("Authentication attempt with empty access token after JWT decode")
                     return None
 
-                # Access tokens stored in database are UUIDs (32 hex characters)
+                # 数据库中的 access_token 使用 UUID，通常至少包含 32 个十六进制字符。
                 if len(access_token) < 32:
                     logging.warning(f"Authentication attempt with invalid token format: {len(access_token)} chars")
                     return None
@@ -86,7 +120,17 @@ def setup_auth(login_manager):
 
 
 def init_default_admin():
-    # Verify that at least one active admin user exists. If not, create a default one.
+    """
+    初始化默认管理员账号。
+
+    做什么：
+        检查数据库中是否存在可用管理员；若不存在，则创建默认管理员并补建默认租户。
+    关键参数：
+        无。
+    返回：
+        无；如果初始化失败或系统中没有激活状态的管理员，会抛出异常。
+    """
+    # 先确认系统中至少存在一个激活态管理员；如果没有，就创建默认管理员。
     users = UserService.query(is_superuser=True)
     if not users:
         default_admin = {
@@ -113,6 +157,15 @@ def init_default_admin():
 
 
 def add_tenant_for_admin(user_info: dict, role: str):
+    """
+    为管理员补建默认租户与租户成员关系。
+
+    关键参数：
+        user_info: 管理员用户信息字典，至少需要包含 `id`、`nickname`、`email`。
+        role: 管理员在该租户中的角色，例如 `OWNER`。
+    返回：
+        无；会直接把租户与用户-租户关系写入数据库。
+    """
 
     tenant = {
         "id": user_info["id"],
@@ -134,8 +187,25 @@ def add_tenant_for_admin(user_info: dict, role: str):
 
 
 def check_admin_auth(func):
+    """
+    校验当前登录用户是否具备管理员权限。
+
+    关键参数：
+        func: 被装饰的原始函数，通常是管理端路由处理函数。
+    返回：
+        一个包装后的函数；校验通过时执行原函数，否则抛出鉴权异常。
+    """
     @wraps(func)
     def wrapper(*args, **kwargs):
+        """
+        在执行路由前检查用户存在性、管理员身份与激活状态。
+
+        关键参数：
+            *args: 透传给原函数的位置参数。
+            **kwargs: 透传给原函数的关键字参数。
+        返回：
+            原函数的执行结果。
+        """
         user = UserService.filter_by_id(current_user.id)
         if not user:
             raise UserNotFoundError(current_user.email)
@@ -151,8 +221,13 @@ def check_admin_auth(func):
 
 def login_admin(email: str, password: str):
     """
-    :param email: admin email
-    :param password: string before decrypt (RSA encrypted + base64 encoded)
+    管理员登录并生成新的访问令牌。
+
+    关键参数：
+        email: 管理员邮箱。
+        password: 前端传入的加密密码字符串，格式为 RSA 加密后再做 base64 编码。
+    返回：
+        一个标准响应对象，包含用户信息、认证令牌和欢迎消息。
     """
     users = UserService.query(email=email)
     if not users:
@@ -178,6 +253,17 @@ def login_admin(email: str, password: str):
 
 
 def check_admin(username: str, password: str):
+    """
+    校验基础认证中的管理员用户名和密码。
+
+    做什么：
+        在未初始化管理员时补建默认管理员，然后用用户名密码校验是否可以通过管理端基础认证。
+    关键参数：
+        username: 管理员用户名，这里实际使用邮箱。
+        password: 已解密后的密码明文。
+    返回：
+        认证成功返回 `True`，否则返回 `False`。
+    """
     users = UserService.query(email=username)
     if not users:
         logging.info(f"Username: {username} is not registered!")
@@ -201,8 +287,25 @@ def check_admin(username: str, password: str):
 
 
 def login_verify(f):
+    """
+    为接口添加基础认证校验。
+
+    关键参数：
+        f: 被装饰的路由函数。
+    返回：
+        一个包装函数；认证通过时执行原函数，否则直接返回错误响应。
+    """
     @wraps(f)
     def decorated(*args, **kwargs):
+        """
+        从 `Authorization` 中读取用户名密码，并校验管理员身份。
+
+        关键参数：
+            *args: 透传给原路由函数的位置参数。
+            **kwargs: 透传给原路由函数的关键字参数。
+        返回：
+            认证失败时返回 HTTP 响应；认证成功时返回原路由函数的结果。
+        """
         auth = request.authorization
         if not auth or "username" not in auth.parameters or "password" not in auth.parameters:
             return jsonify({"code": 401, "message": "Authentication required", "data": None}), 200

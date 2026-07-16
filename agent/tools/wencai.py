@@ -13,23 +13,39 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+问财选股工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件预留了对同花顺问财能力的封装，用于按自然语言条件做股票、基金等金融品类筛选。
+【在项目中的角色】
+它是金融决策辅助工具的一部分，定位是把“自然语言条件选股”能力接入 Agent。
+【几个初学者需要知道的概念】
+- `query_type` 控制筛选对象是股票、基金还是其他金融品种。
+- 当前实现里真正的问财调用被注释掉了，更多像一个占位接入点。
+- 输出会尽量转成 Markdown 表格便于阅读。
+【谁调用它？】
+通常由金融分析 Agent、选股工作流，或后续接入真实问财 SDK/接口后由 LLM 自动调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
 from abc import ABC
 import pandas as pd
-# import pywencai
 
 from agent.tools.base import ToolParamBase, ToolMeta, ToolBase
 from common.connection_utils import timeout
 
 
 class WenCaiParam(ToolParamBase):
-    """
-    Define the WenCai component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "iwencai",
             "description": """
@@ -44,18 +60,22 @@ fund selection platform: through AI technology, is committed to providing excell
         self.query_type = "stock"
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_positive_integer(self.top_n, "Top N")
         self.check_valid_value(self.query_type, "Query type", ["stock", "zhishu", "fund", "hkstock", "usstock", "threeboard", "conbond", "insurance", "futures", "lccp", "foreign_exchange"])
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}}
 
 
 class WenCai(ToolBase, ABC):
+    """实现 `WenCai` 相关功能。"""
     component_name = "WenCai"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("WenCai processing"):
             return
 
@@ -70,7 +90,6 @@ class WenCai(ToolBase, ABC):
 
             try:
                 wencai_res = []
-                # res = pywencai.get(query=kwargs["query"], query_type=self._param.query_type, perpage=self._param.top_n)
                 res = []
                 if self.check_if_canceled("WenCai processing"):
                     return
@@ -113,4 +132,5 @@ class WenCai(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Pulling live financial data for `{}`.".format(self.get_input().get("query", "-_-!"))

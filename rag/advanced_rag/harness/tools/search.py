@@ -1,4 +1,24 @@
-"""Search tools: hybrid, vector, BM25, web, structured."""
+"""
+================================================================================
+功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用与证据组织流程。
+  核心流程：主要流程围绕工作流计划、执行策略、工具注册与上下文汇总展开。
+  关键对象：关键对象通常包括 `search` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
 
 import logging
 import re
@@ -8,15 +28,15 @@ from common import settings
 _LOG = logging.getLogger(__name__)
 
 
-# Sentence terminators: Chinese 。！？；, English ! ? ;, newline, and a
-# digit-guarded English period (so "3.14" / "v1.2" don't split).
+# 说明：Sentence terminators: Chinese 。！？；, English ! ? ;, newline, and a
+# 说明：digit-guarded English period (so "3.14" / "v1.2" don't split).
 _SENT_END = re.compile(r"[。！？；!?;]+|(?<!\d)\.(?!\d)")
 
-# Table blocks are kept ATOMIC — never split by sentence terminators — so a
-# whole table counts as one "sentence" for keyword matching / narrowing.
+# 说明：Table blocks are kept ATOMIC — never split by sentence terminators — so a
+# 说明：whole table counts as one "sentence" for keyword matching / narrowing.
 _HTML_TABLE = re.compile(r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL)
-# Markdown table: a header row with a pipe, a separator row of dashes/colons/
-# pipes, then zero+ body rows with a pipe.
+# 说明：Markdown table: a header row with a pipe, a separator row of dashes/colons/
+# 说明：pipes, then zero+ body rows with a pipe.
 _MD_TABLE = re.compile(
     r"^[ \t]*\|?[^\n]*\|[^\n]*\r?\n"
     r"[ \t]*\|?[ \t]*:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?[ \t]*\r?\n"
@@ -26,7 +46,7 @@ _MD_TABLE = re.compile(
 
 
 def _protected_spans(text: str) -> list[tuple[int, int]]:
-    """Non-overlapping ``(start, end)`` spans of table blocks, in order."""
+    """处理 `_protected_spans` 的内部逻辑，围绕 protected、spans 完成当前步骤需要的转换或编排。"""
     spans = [(m.start(), m.end()) for m in _HTML_TABLE.finditer(text)]
     spans += [(m.start(), m.end()) for m in _MD_TABLE.finditer(text)]
     spans.sort()
@@ -41,7 +61,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _split_plain(text: str) -> list[str]:
-    """Terminator-based sentence split, keeping each terminator attached."""
+    """处理 `_split_plain` 的内部逻辑，围绕 split、plain 完成当前步骤需要的转换或编排。"""
     sents: list[str] = []
     start = 0
     for m in _SENT_END.finditer(text):
@@ -58,11 +78,7 @@ def _split_plain(text: str) -> list[str]:
 
 
 def _split_sentences(text: str) -> list[str]:
-    """Split ``text`` into sentences, keeping each terminator attached.
-
-    Table blocks — HTML ``<table>...</table>`` and markdown tables — are treated
-    as a single atomic sentence and are never split internally.
-    """
+    """处理 `_split_sentences` 的内部逻辑，围绕 split、sentences 完成当前步骤需要的转换或编排。"""
     if not text:
         return []
     spans = _protected_spans(text)
@@ -84,10 +100,7 @@ def _split_sentences(text: str) -> list[str]:
 
 
 def _narrow_content(content: str, kwds: list[str]) -> str | None:
-    """Return ``content`` narrowed to keyword sentences +/- 1 neighbour.
-
-    Returns ``None`` when no keyword occurs anywhere in ``content``.
-    """
+    """处理 `_narrow_content` 的内部逻辑，围绕 narrow、content 完成当前步骤需要的转换或编排。"""
     sents = _split_sentences(content)
     if not sents:
         return None
@@ -109,6 +122,7 @@ def _narrow_content(content: str, kwds: list[str]) -> str | None:
 
 
 def _highlight_keywords(text: str, kwds: list[str]) -> str:
+    """处理 `_highlight_keywords` 的内部逻辑，围绕 highlight、keywords 完成当前步骤需要的转换或编排。"""
     terms = sorted({kw for kw in kwds if kw}, key=len, reverse=True)
     if not terms:
         return text
@@ -117,12 +131,7 @@ def _highlight_keywords(text: str, kwds: list[str]) -> str:
 
 
 def _narrow_by_keywords(chunks: list[dict], keywords: str) -> list[dict]:
-    """Narrow each chunk to its keyword-bearing sentences (+/- 1 neighbour) and
-    drop keyword-less chunks.
-
-    Keywords are the comma-separated terms (with close synonyms) produced by
-    ``formalize``; matching is case-insensitive substring.
-    """
+    """处理 `_narrow_by_keywords` 的内部逻辑，围绕 narrow、by、keywords 完成当前步骤需要的转换或编排。"""
     kwds = [k.strip().lower() for k in (keywords or "").split(",") if k.strip()]
     if not kwds or not chunks:
         return chunks
@@ -151,6 +160,7 @@ def _narrow_by_keywords(chunks: list[dict], keywords: str) -> list[dict]:
 
 
 def _normalize(kbinfos: dict, tenant_ids: list[str] | str | None) -> dict:
+    """处理 `_normalize` 的内部逻辑，围绕 normalize 完成当前步骤需要的转换或编排。"""
     if not kbinfos:
         return {"chunks": [], "doc_aggs": []}
     if not tenant_ids:
@@ -166,13 +176,14 @@ def _normalize(kbinfos: dict, tenant_ids: list[str] | str | None) -> dict:
 
 
 async def hybrid_search(tools, query: str, kb_ids: list[str] | None = None, top_n: int = 12, doc_scope: list[str] | None = None, keywords: str = "") -> dict:
+    """处理 `hybrid_search` 的内部逻辑，围绕 hybrid、检索 完成当前步骤需要的转换或编排。"""
     if not tools.kb_ids and not kb_ids:
         return {"chunks": [], "doc_aggs": []}
     target_ids = kb_ids or tools.kb_ids
     _LOG.info(f"[Hybrid search]: {query} -> {keywords}")
 
-    # Query expansion: append the formalized-question keywords + close synonyms
-    # so hybrid/BM25 retrieval gets extra recall signal.
+    # 说明：Query expansion: append the formalized-question keywords + close synonyms
+    # 说明：so hybrid/BM25 retrieval gets extra recall signal.
     effective_query = f"{query} {keywords}".strip() if keywords else query
 
     embd_mdl = tools.embed_mdl
@@ -200,6 +211,7 @@ async def hybrid_search(tools, query: str, kb_ids: list[str] | None = None, top_
 
 
 async def vector_search(tools, query: str, kb_ids: list[str] | None = None, top_n: int = 12, keywords: str = "") -> dict:
+    """处理 `vector_search` 的内部逻辑，围绕 vector、检索 完成当前步骤需要的转换或编排。"""
     if not tools.embed_mdl:
         _LOG.warning("vector_search: no embed_mdl available")
         return {"chunks": [], "doc_aggs": []}
@@ -227,6 +239,7 @@ async def vector_search(tools, query: str, kb_ids: list[str] | None = None, top_
 
 
 async def bm25_search(tools, query: str, kb_ids: list[str] | None = None, top_n: int = 12, keywords: str = "") -> dict:
+    """处理 `bm25_search` 的内部逻辑，围绕 bm25、检索 完成当前步骤需要的转换或编排。"""
     _LOG.info(f"[BM25 search]: {query} -> {keywords}")
     target_ids = kb_ids or tools.kb_ids
     effective_query = f"{query} {keywords}".strip() if keywords else query
@@ -250,6 +263,7 @@ async def bm25_search(tools, query: str, kb_ids: list[str] | None = None, top_n:
 
 
 async def web_search(tools, query: str, keywords: str = "") -> dict:
+    """处理 `web_search` 的内部逻辑，围绕 web、检索 完成当前步骤需要的转换或编排。"""
     if not tools.has_web():
         return {"chunks": [], "doc_aggs": []}
 
@@ -266,6 +280,7 @@ async def web_search(tools, query: str, keywords: str = "") -> dict:
 
 
 async def structured_query(tools, question: str, kb_ids: list[str] | None = None) -> dict:
+    """处理 `structured_query` 的内部逻辑，围绕 structured、查询 完成当前步骤需要的转换或编排。"""
     _LOG.info(f"[Structured search]: {question}")
     sql_kbs = [kb for kb in tools.sql_kbs if kb_ids is None or kb.id in kb_ids]
     if not sql_kbs:

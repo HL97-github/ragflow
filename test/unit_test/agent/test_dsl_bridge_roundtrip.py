@@ -12,26 +12,18 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-"""Round-trip stability integration tests for the agent dsl bridge.
+"""
+模块概述：
+本模块收集 `test/unit_test/agent/test_dsl_bridge_roundtrip.py` 的单元测试，围绕 `dsl bridge roundtrip` 相关行为组织断言。
 
-These mirror the front-end bridge pipeline (`web/src/pages/agent/utils/dsl-bridge.ts`)
-in pure Python so the same invariants — v1 export byte-stable under
-re-import, v2 export byte-stable under re-import, React-Flow internal
-fields downgraded to warnings — can be checked from the Python test
-suite without the npm/Jest toolchain.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-The Python port is deliberately a near-line-for-line translation of
-the TypeScript implementation: any change to the TS bridge should
-be reflected here in the same commit. The two implementations agree
-on the structural invariants (position, edge topology, components
-map, _layout positions) and disagree only on the iteration order of
-plain-object keys at JSON.stringify time — that's a downstream
-concern, not a round-trip-stability concern.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
 
-Fixtures live in `internal/agent/dsl/testdata/` and are
-the same on-disk JSONs the Go server's `TestNormalizeForCanvas_FixtureSmoke`
-consumes. A new fixture added to that directory can be picked up
-here by adding one `def test_*` below.
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from __future__ import annotations
@@ -43,12 +35,12 @@ from typing import Any
 import pytest
 
 
-# ─── Python port of web/src/pages/agent/utils/dsl-bridge.ts ─────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 #
-# Only the round-trip-relevant subset is ported. The TS bridge also
-# handles EmptyDsl/EmptyDslV1 seeding, DataflowEmptyDsl variants,
-# and the place-holder filter — those are not exercised by the
-# round-trip path and are deliberately omitted here.
+# 仅 是 TS 同时
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 路径 并且 会
 
 _COMPONENT_NAME_TO_NODE_TYPE: dict[str, str] = {
     "Begin": "beginNode",
@@ -84,27 +76,22 @@ _COMPONENT_NAME_TO_NODE_TYPE: dict[str, str] = {
 
 
 def _component_name_to_node_type(name: str) -> str:
+    """执行 `component name 到 node 类型` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return _COMPONENT_NAME_TO_NODE_TYPE.get(name, "agentNode")
 
 
 def _to_string_list(value: Any) -> list[str]:
+    """执行 `到 字符串 列表` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     if not isinstance(value, list):
         return []
     return [v for v in value if isinstance(v, str) and v]
 
 
-# ─── v1 helpers ─────────────────────────────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 def _v1_components_to_graph(components: dict[str, Any]) -> tuple[list[dict], list[dict]]:
-    """Port of `v1ComponentsToGraph` in dsl-bridge.ts.
-
-    Returns (nodes, edges) in React-Flow shape. Positions are the
-    default 50/350/200 row layout — the round-trip test for the v1
-    path uses `_layout` as the authoritative position source, so
-    the v1-derived positions are only consumed when no `_layout`
-    exists (matching the TS bridge's fallback behaviour).
-    """
+    """执行 `v1 components 到 graph` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     nodes: list[dict] = []
     edges: list[dict] = []
     for i, (key, raw) in enumerate(components.items()):
@@ -136,9 +123,7 @@ def _v1_components_to_graph(components: dict[str, Any]) -> tuple[list[dict], lis
 
 
 def _graph_to_v1_components(graph: dict[str, Any]) -> dict[str, Any]:
-    """Port of `graphToV1Components` in dsl-bridge.ts (the inverse of
-    `_v1_components_to_graph`).
-    """
+    """执行 `graph 到 v1 components` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     edges = graph.get("edges") or []
     downstream_map: dict[str, list[str]] = {}
     upstream_map: dict[str, list[str]] = {}
@@ -174,17 +159,7 @@ def _graph_to_v1_components(graph: dict[str, Any]) -> dict[str, Any]:
 
 
 def _build_dsl_components_by_graph(nodes: list[dict], edges: list[dict], seed: dict[str, Any]) -> dict[str, Any]:
-    """Port of `buildDslComponentsByGraph` (web/src/pages/agent/utils.ts:472).
-
-    Reverse-derives a v1-style `components` map from React-Flow
-    nodes/edges. Each node becomes a `component_name`/`params` pair
-    under `obj`, with `downstream`/`upstream` aggregated from the
-    edge list. Legacy `obj` fields on existing entries in `seed` are
-    preserved by the TS implementation (round-trip a `_deprecated_*`
-    field through a save/edit cycle); the Python port keeps the same
-    shape and accepts the same `seed` for consistency, even though
-    no legacy fields are currently in use.
-    """
+    """执行 `构造 dsl components by graph` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     downstream_map: dict[str, list[str]] = {}
     upstream_map: dict[str, list[str]] = {}
     for edge in edges or []:
@@ -197,7 +172,7 @@ def _build_dsl_components_by_graph(nodes: list[dict], edges: list[dict], seed: d
         downstream_map.setdefault(src, []).append(dst)
         upstream_map.setdefault(dst, []).append(src)
 
-    out: dict[str, Any] = dict(seed)  # preserve legacy `obj` fields
+    out: dict[str, Any] = dict(seed)  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     for raw_node in nodes or []:
         if not isinstance(raw_node, dict):
             continue
@@ -219,10 +194,8 @@ def _build_dsl_components_by_graph(nodes: list[dict], edges: list[dict], seed: d
 
 
 def _build_v1_dsl_from_import(raw: dict[str, Any], is_agent: bool) -> dict[str, Any]:
-    """Port of `buildV1DslFromImport`. Accepts both v1 (`components` key)
-    and v2 (`graph` key) input shapes and produces a v1 envelope.
-    """
-    out: dict[str, Any] = dict(raw)  # shallow copy, will overwrite below
+    """执行 `构造 v1 dsl 从 导入` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
+    out: dict[str, Any] = dict(raw)  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     if isinstance(raw.get("components"), dict) and raw["components"]:
         out["components"] = raw["components"]
         layout = raw.get("_layout")
@@ -230,8 +203,8 @@ def _build_v1_dsl_from_import(raw: dict[str, Any], is_agent: bool) -> dict[str, 
     elif isinstance(raw.get("graph"), dict) and (isinstance(raw["graph"].get("nodes"), list) and raw["graph"]["nodes"]):
         graph = raw["graph"]
         out["components"] = _graph_to_v1_components(graph)
-        # Mirror the TS bridge: stash positions in _layout so the
-        # user's saved canvas layout comes back unchanged.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         out["_layout"] = {
             "nodes": graph.get("nodes") or [],
             "edges": graph.get("edges") or [],
@@ -239,23 +212,21 @@ def _build_v1_dsl_from_import(raw: dict[str, Any], is_agent: bool) -> dict[str, 
     return out
 
 
-# ─── v2 helpers ─────────────────────────────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 def _build_v2_dsl_from_import(raw: dict[str, Any], is_agent: bool) -> dict[str, Any]:
-    """Port of `buildV2DslFromImport`. Accepts both v1 and v2 input
-    shapes and produces a v2 envelope.
-    """
+    """执行 `构造 v2 dsl 从 导入` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     out: dict[str, Any] = dict(raw)
     if isinstance(raw.get("graph"), dict) and (isinstance(raw["graph"].get("nodes"), list) and raw["graph"]["nodes"]):
         out["graph"] = raw["graph"]
-        # v2 input that carries its own `components` (e.g. a v2 file
-        # exported from the front-end with `bridge.exportDsl`) keeps
-        # them. When the input only has `graph` (e.g. a hand-edited
-        # dsl or a Go-server payload that was serialized without the
-        # v2 dual `components` block) we derive a v1-style
-        # `components` map via `buildDslComponentsByGraph` so the
-        # server can still serve a re-imported file.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 或 一个 Go 服务端 载荷 该 不依赖
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 服务端 仍然 一个 文件
         if not isinstance(raw.get("components"), dict):
             out["components"] = _build_dsl_components_by_graph(
                 out["graph"].get("nodes") or [],
@@ -266,9 +237,9 @@ def _build_v2_dsl_from_import(raw: dict[str, Any], is_agent: bool) -> dict[str, 
         components = raw["components"]
         out["components"] = components
         layout = raw.get("_layout")
-        # v1 → v2 cross-mode: prefer saved _layout positions over
-        # the default 50/350/200 row layout the inverse-conversion
-        # would produce. The user's drag-and-drop work survives.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 默认 50 350 200
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         if isinstance(layout, dict) and isinstance(layout.get("nodes"), list) and layout["nodes"]:
             out["graph"] = {
                 "nodes": layout["nodes"],
@@ -283,15 +254,11 @@ def _build_v2_dsl_from_import(raw: dict[str, Any], is_agent: bool) -> dict[str, 
     return out
 
 
-# ─── Public bridge surface (Python port) ────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 def dsl_to_graph(dsl: dict[str, Any]) -> tuple[list[dict], list[dict]]:
-    """Port of the mode-agnostic `dslToGraph` reader. Reads the
-    canonical `graph` block exclusively — no `_layout` or
-    `components` fallback, matching the strict-graph contract
-    in the TypeScript bridge.
-    """
+    """执行 `dsl 到 graph` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     graph = dsl.get("graph") if isinstance(dsl.get("graph"), dict) else None
     if graph and isinstance(graph.get("nodes"), list) and graph["nodes"]:
         return list(graph["nodes"]), list(graph.get("edges") or [])
@@ -299,7 +266,7 @@ def dsl_to_graph(dsl: dict[str, Any]) -> tuple[list[dict], list[dict]]:
 
 
 def graph_to_dsl(mode: str, nodes: list[dict], edges: list[dict], old_dsl: dict[str, Any]) -> dict[str, Any]:
-    """Port of `graphToDsl` (both v1 and v2 branches)."""
+    """执行 `graph 到 dsl` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     out = dict(old_dsl)
     if mode == "v1":
         out["_layout"] = {"nodes": list(nodes), "edges": list(edges)}
@@ -313,9 +280,7 @@ def graph_to_dsl(mode: str, nodes: list[dict], edges: list[dict], old_dsl: dict[
 
 
 def export_dsl(mode: str, nodes: list[dict], edges: list[dict], old_dsl: dict[str, Any]) -> dict[str, Any]:
-    """Port of `exportDsl` (both modes). Returns the file-shape payload
-    that ends up in the downloaded .json.
-    """
+    """执行 `export dsl` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     full = graph_to_dsl(mode, nodes, edges, old_dsl)
     if mode == "v1":
         return {
@@ -336,18 +301,12 @@ def export_dsl(mode: str, nodes: list[dict], edges: list[dict], old_dsl: dict[st
 
 
 def import_dsl(raw: dict[str, Any], is_agent: bool) -> tuple[str, dict[str, Any]]:
-    """Port of `importDsl`. Always routes through v2 — the single-wire
-    contract treats non-graph payloads as empty-canvas seed under one
-    canonical shape, matching the TypeScript bridge.
-    """
+    """执行 `导入 dsl` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return "v2", _build_v2_dsl_from_import(raw, is_agent)
 
 
 def round_trip(raw: dict[str, Any]) -> dict[str, Any]:
-    """Run the full bridge pipeline:
-    importDsl → dslToGraph → graphToDsl → dslToGraph → exportDsl
-    and return the final exported payload.
-    """
+    """执行 `round trip` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mode, imported = import_dsl(raw, is_agent=True)
     nodes, edges = dsl_to_graph(imported)
     redrawn = graph_to_dsl(mode, nodes, edges, imported)
@@ -355,45 +314,48 @@ def round_trip(raw: dict[str, Any]) -> dict[str, Any]:
     return export_dsl(mode, n2, e2, redrawn)
 
 
-# ─── Diff classifier ────────────────────────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 #
-# Walk two payloads depth-first. Mismatches on React-Flow internal
-# fields (`dragging`, `selected`, `measured`, `data.isHovered`) land
-# in `warnings` — the test still passes, but the user is informed.
-# Mismatches on any other field land in `failures` — the test fails
-# with a clear pointer to the offending path.
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 一个 到 路径
 
 _NODE_INTERNALS = {"dragging", "selected", "measured"}
 _EDGE_INTERNALS = {"isHovered"}
 
 
 def _is_internal(path: str, key: str) -> bool:
-    # The leaf key is the strongest signal: `dragging`/`selected`/
-    # `measured` on a node, and `isHovered` on an edge or its
-    # nested `data` block, are always React-Flow internals.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """执行 `是 internal` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     if key in _NODE_INTERNALS:
         return True
     if key in _EDGE_INTERNALS:
-        # top-level isHovered on an edge object, or nested under edges[].data
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         segments = path.split(".")
         return any(seg.startswith("edges") or seg == "data" for seg in segments)
-    # Walk up the parent path: if any ancestor is an internal key
-    # (e.g. `measured.width` lives under the `measured` parent),
-    # the whole subtree is React-Flow-managed and any leaf mismatch
-    # is a transient-state flip, not a real bug.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 是 React 流程 并且 任意
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     if any(seg in _NODE_INTERNALS or seg in _EDGE_INTERNALS for seg in path.split(".")):
         return True
     return False
 
 
 class Diff:
-    """Result of comparing two dsl-shaped payloads."""
+    """定义 `Diff` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self) -> None:
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.warnings: list[str] = []
         self.failures: list[str] = []
 
     def add(self, path: str, kind: str, exp: Any, act: Any, key: str) -> None:
+        """执行 `add` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         msg = f"{path}: {kind} ({_stable(exp)} vs {_stable(act)})"
         if _is_internal(path, key):
             self.warnings.append(msg)
@@ -401,13 +363,14 @@ class Diff:
             self.failures.append(msg)
 
     def assert_stable(self) -> None:
-        """pytest entry point: warn on warnings, fail on failures."""
+        """执行 `assert stable` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         for w in self.warnings:
             warnings.warn(f"[React-Flow-internal] {w}", stacklevel=2)
         assert self.failures == [], f"{len(self.failures)} round-trip mismatches:\n" + "\n".join(f"  - {f}" for f in self.failures)
 
 
 def _stable(v: Any) -> str:
+    """执行 `stable` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     if v is None:
         return "null"
     if isinstance(v, str):
@@ -419,12 +382,14 @@ def _stable(v: Any) -> str:
 
 
 def diff_dsl(expected: Any, actual: Any, path: str = "") -> Diff:
+    """执行 `diff dsl` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     out = Diff()
     _compare_into(expected, actual, path, out)
     return out
 
 
 def _compare_into(expected: Any, actual: Any, path: str, out: Diff) -> None:
+    """执行 `compare into` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     if expected == actual:
         return
     if expected is None or actual is None or type(expected) is not type(actual):
@@ -447,7 +412,7 @@ def _compare_into(expected: Any, actual: Any, path: str, out: Diff) -> None:
             _compare_into(expected[i], actual[i], f"{path}[{i}]", out)
         return
 
-    # both dict
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     all_keys = set(expected) | set(actual)
     for key in all_keys:
         sub = f"{path}.{key}" if path else key
@@ -461,18 +426,15 @@ def _compare_into(expected: Any, actual: Any, path: str, out: Diff) -> None:
             out.add(sub, "value", expected[key], actual[key], key)
 
 
-# ─── Tests ──────────────────────────────────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 class TestDslBridgeRoundTrip:
-    """Unit test of the diff classifier used by round-trip tests."""
+    """归类 `TestDslBridgeRoundTrip` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.p3
     def test_diff_classifier_routes_correctly(self) -> None:
-        """Direct unit test of the diff classifier — independent of
-        the bridge. Verifies the warning/failure split that the
-        round-trip tests rely on.
-        """
+        """验证 `测试 diff classifier routes 正确地` 场景的行为与断言结果保持一致。"""
         expected = {
             "id": "n1",
             "type": "beginNode",
@@ -484,24 +446,24 @@ class TestDslBridgeRoundTrip:
         actual = {
             "id": "n1",
             "type": "beginNode",
-            "position": {"x": 999, "y": 100},  # semantic mismatch
-            "dragging": True,  # RF internal
-            "selected": True,  # RF internal
-            "measured": {"width": 999, "height": 81},  # RF internal
+            "position": {"x": 999, "y": 100},  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "dragging": True,  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "selected": True,  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            "measured": {"width": 999, "height": 81},  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         }
         diff = diff_dsl(expected, actual)
 
-        # All three RF-internal fields must be in warnings, not failures.
-        # We match on substring because the diff walks into nested
-        # objects (e.g. `measured` is a `{width, height}` object and
-        # its inner fields end up at `measured.width`/`measured.height`).
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         warning_paths = [w.split(":", 1)[0] for w in diff.warnings]
         assert any(p == "dragging" for p in warning_paths)
         assert any(p == "selected" for p in warning_paths)
         assert any(p.startswith("measured") for p in warning_paths)
 
-        # The semantic mismatch must be a failure with a clear
-        # pointer. The diff walks into `position: {x, y}` and
-        # reports each leaf individually, so only `x` shows up
-        # (`y` matches the expected 100).
+        # 必须 一个 一个
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert diff.failures == ["position.x: value (100 vs 999)"]

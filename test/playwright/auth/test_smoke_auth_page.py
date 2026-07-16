@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖认证页面基础可用性的 Playwright 冒烟用例。
+
+核心对象：
+    包含分步操作函数与最终测试函数，用于覆盖认证相关交互流程。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import pytest
 
 from test.playwright.helpers.flow_context import FlowContext
@@ -5,6 +19,7 @@ from test.playwright.helpers.flow_steps import flow_params, require
 
 
 def step_01_open_login(ctx: FlowContext, step, snap):
+    """执行步骤：打开登录页。"""
     page = ctx.page
     with step("navigate to login page"):
         response = page.goto(ctx.smoke_login_url, wait_until="domcontentloaded")
@@ -13,6 +28,7 @@ def step_01_open_login(ctx: FlowContext, step, snap):
 
 
 def step_02_validate_page(ctx: FlowContext, step, snap):
+    """执行步骤：validate、页面。"""
     require(ctx.state, "smoke_opened")
     page = ctx.page
     response = ctx.state.get("smoke_response")
@@ -51,6 +67,7 @@ STEPS = [
 @pytest.mark.auth
 @pytest.mark.parametrize("step_fn", flow_params(STEPS))
 def test_auth_page_smoke_flow(step_fn, flow_page, flow_state, base_url, smoke_login_url, step, snap):
+    """验证认证页面冒烟检查。"""
     ctx = FlowContext(
         page=flow_page,
         state=flow_state,
@@ -62,6 +79,7 @@ def test_auth_page_smoke_flow(step_fn, flow_page, flow_state, base_url, smoke_lo
 
 
 def _format_diag(page, response, reason: str) -> str:
+    """格式化格式化、diag。"""
     status = response.status if response is not None else "<no response>"
     content_type = ""
     if response is not None:

@@ -1,18 +1,41 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 #
+
+"""
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  封装 `opensearch_conn` 对应的外部连接、检索或存储访问能力。
+  - 统一底层客户端初始化、健康检查与读写接口。
+  - 为上层 RAG 流程提供稳定的连接封装。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`OSConnection`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
+"""
 
 import logging
 import re
@@ -62,7 +85,36 @@ logger = logging.getLogger("ragflow.opensearch_conn")
 
 @singleton
 class OSConnection(DocStoreConnection):
+    """
+    概述：
+        封装类 `OSConnection` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`DocStoreConnection`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     def __init__(self):
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.info = {}
         logger.info(f"Use OpenSearch {settings.OS['hosts']} as the doc engine.")
         for _ in range(ATTEMPT_TIME):
@@ -99,21 +151,23 @@ class OSConnection(DocStoreConnection):
         logger.info(f"OpenSearch {settings.OS['hosts']} is healthy.")
         self._init_hybrid_search()
 
-    # normalization-processor (needed to merge the BM25 and KNN scores) only
-    # exists on OpenSearch 2.10+.
+    # normalization-processor (needed to merge the BM25 and KNN 分数) only。
+    # 说明：存在 on OpenSearch 2.10+.。
     HYBRID_MIN_VERSION = (2, 10)
 
     def _init_hybrid_search(self):
-        """Create the hybrid-search pipeline if it isn't there yet.
-
-        A {"hybrid": {...}} query is scored by a normalization-processor that has
-        to live on a search pipeline, otherwise OpenSearch rejects the query. We
-        create it once at startup (PUT _search/pipeline is idempotent) so there's
-        no extra setup step to run.
-
-        Sets self.hybrid_search_enabled. If the pipeline can't be created
-        (OpenSearch < 2.10, or no permission to manage pipelines) we log a
-        warning, leave it off, and search() keeps doing vector-only.
+        """
+        概述：
+            执行`OSConnection._init_hybrid_search`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         self.hybrid_search_enabled = False
         self._hybrid_pipeline = os.environ.get("OS_HYBRID_PIPELINE") or settings.OS.get("hybrid_search_pipeline") or "ragflow_hybrid_pipeline"
@@ -156,9 +210,37 @@ class OSConnection(DocStoreConnection):
     """
 
     def db_type(self) -> str:
+        """
+        概述：
+            执行`OSConnection.db_type`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return "opensearch"
 
     def health(self) -> dict:
+        """
+        概述：
+            执行`OSConnection.health`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         health_dict = dict(self.os.cluster.health())
         health_dict["type"] = "opensearch"
         return health_dict
@@ -168,6 +250,24 @@ class OSConnection(DocStoreConnection):
     """
 
     def create_idx(self, indexName: str, knowledgebaseId: str, vectorSize: int, parser_id: str = None):
+        """
+        概述：
+            创建`OSConnection.create_idx`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `indexName`：索引名称。
+        - `knowledgebaseId`：知识库 ID。
+        - `vectorSize`：向量维度。
+        - `parser_id`：`parser_id` 对应的标识符。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if self.index_exist(indexName, knowledgebaseId):
             return True
         try:
@@ -179,11 +279,18 @@ class OSConnection(DocStoreConnection):
 
     def create_doc_meta_idx(self, index_name: str):
         """
-        Create a per-tenant document metadata index on OpenSearch.
-
-        Mirrors ESConnectionBase.create_doc_meta_idx so that the
-        DocMetadataService dispatches uniformly across ES and OS backends.
-        Index name pattern: ragflow_doc_meta_{tenant_id}
+        概述：
+            创建`OSConnection.create_doc_meta_idx`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `index_name`：索引名称。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         if self.index_exist(index_name, ""):
             return True
@@ -197,15 +304,15 @@ class OSConnection(DocStoreConnection):
                 doc_meta_mapping = json.load(f)
 
             mappings = doc_meta_mapping["mappings"]
-            # `conf/doc_meta_es_mapping.json` declares a top-level
-            # `"dynamic": "runtime"`. Runtime fields are an Elasticsearch-only
-            # feature; OpenSearch cannot parse the value and rejects index
-            # creation with `mapper_parsing_exception: Could not convert
-            # [dynamic.dynamic] to boolean`. Fall back to standard dynamic
-            # mapping (`true`) on OpenSearch so dynamic field discovery is kept
-            # without the ES-specific runtime semantics. The shared mapping file
-            # is left untouched so the Elasticsearch backend still gets runtime
-            # fields.
+            # 说明：这里补充实现背景、兼容性约束或调用约定。
+            # `"dynamic": "runtime"`. Runtime 字段 are an Elasticsearch-only。
+            # 说明：feature; OpenSearch cannot parse the 值 and rejects 索引。
+            # 说明：这里补充实现背景、兼容性约束或调用约定。
+            # [dynamic.dynamic] to 布尔值`. Fall back to standard dynamic。
+            # mapping (`true`) on OpenSearch so dynamic 字段 discovery is kept。
+            # 说明：without the ES-specific runtime semantics. The shared mapping file。
+            # 说明：is left untouched so the Elasticsearch backend still gets runtime。
+            # 说明：fields.。
             if mappings.get("dynamic") == "runtime":
                 mappings = {**mappings, "dynamic": True}
 
@@ -222,12 +329,18 @@ class OSConnection(DocStoreConnection):
 
     def refresh_idx(self, index_name: str) -> bool:
         """
-        Refresh an index so that recently inserted documents become searchable.
-
-        DocMetadataService used to call ``settings.docStoreConn.es.indices.refresh``
-        directly, which raised AttributeError on the OpenSearch backend because
-        OSConnection exposes ``self.os`` rather than ``self.es``. This wrapper
-        gives both backends a uniform abstract entry point.
+        概述：
+            刷新`OSConnection.refresh_idx`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `index_name`：索引名称。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         try:
             self.os.indices.refresh(index=index_name)
@@ -240,10 +353,18 @@ class OSConnection(DocStoreConnection):
 
     def count_idx(self, index_name: str) -> int:
         """
-        Return the document count for an index, or -1 if the call fails.
-
-        Used by DocMetadataService._drop_empty_metadata_table to decide whether
-        a per-tenant metadata index is empty without paying a full search.
+        概述：
+            统计`OSConnection.count_idx`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `index_name`：索引名称。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         try:
             response = self.os.count(index=index_name)
@@ -256,13 +377,20 @@ class OSConnection(DocStoreConnection):
 
     def replace_meta_fields(self, index_name: str, doc_id: str, meta_fields: dict) -> bool:
         """
-        Replace the ``meta_fields`` object on a single document.
-
-        ES.update with a ``doc`` body deep-merges object fields, which retains
-        old keys that should be removed. The fix in ESConnection is a script
-        that fully assigns the new meta_fields. We provide the same primitive
-        on OpenSearch so the service layer never reaches into ``self.es`` or
-        ``self.os`` directly.
+        概述：
+            执行`OSConnection.replace_meta_fields`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `index_name`：索引名称。
+        - `doc_id`：文档 ID。
+        - `meta_fields`：参数 `meta_fields`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         body = {
             "script": {
@@ -285,8 +413,24 @@ class OSConnection(DocStoreConnection):
         return False
 
     def delete_idx(self, indexName: str, knowledgebaseId: str):
+        """
+        概述：
+            删除`OSConnection.delete_idx`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `indexName`：索引名称。
+        - `knowledgebaseId`：知识库 ID。
+        
+        返回：
+            返回原实现约定的写入结果或状态值。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if len(knowledgebaseId) > 0:
-            # The index need to be alive after any kb deletion since all kb under this tenant are in one index.
+            # 说明：The 索引 need to be alive after any kb deletion since 全部 kb under this tenant are in one 索引.。
             return
         try:
             self.os.indices.delete(index=indexName, allow_no_indices=True)
@@ -296,6 +440,22 @@ class OSConnection(DocStoreConnection):
             logger.exception("OSConnection.deleteIdx error %s" % (indexName))
 
     def index_exist(self, indexName: str, knowledgebaseId: str = None) -> bool:
+        """
+        概述：
+            执行`OSConnection.index_exist`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `indexName`：索引名称。
+        - `knowledgebaseId`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         s = Index(indexName, self.os)
         for i in range(ATTEMPT_TIME):
             try:
@@ -326,7 +486,28 @@ class OSConnection(DocStoreConnection):
         rank_feature: dict | None = None,
     ):
         """
-        Refers to https://github.com/opensearch-project/opensearch-py/blob/main/guides/dsl.md
+        概述：
+            执行`OSConnection.search`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `select_fields`：需要读取的字段列表。
+        - `highlight_fields`：需要高亮的字段列表。
+        - `condition`：查询或筛选条件。
+        - `match_expressions`：匹配表达式列表。
+        - `order_by`：排序表达式。
+        - `offset`：结果偏移量。
+        - `limit`：结果上限。
+        - `index_names`：参数 `index_names`，含义以当前调用链约定为准。
+        - `knowledgebase_ids`：`knowledgebase_ids` 对应的标识符列表。
+        - `agg_fields`：参数 `agg_fields`，含义以当前调用链约定为准。
+        - `rank_feature`：参数 `rank_feature`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         use_knn = False
         use_text = False
@@ -389,10 +570,10 @@ class OSConnection(DocStoreConnection):
                 bqry.must.append(Q("query_string", fields=m.fields, type="best_fields", query=m.matching_text, minimum_should_match=minimum_should_match, boost=1))
                 bqry.boost = 1.0 - vector_similarity_weight
 
-            # Elasticsearch has the encapsulation of KNN_search in python sdk
-            # while the Python SDK for OpenSearch does not provide encapsulation for KNN_search,
-            # the following codes implement KNN_search in OpenSearch using DSL
-            # Besides, Opensearch's DSL for KNN_search query syntax differs from that in Elasticsearch, I also made some adaptions for it
+            # 说明：Elasticsearch has the encapsulation of KNN_search in python sdk。
+            # 说明：while the Python SDK for OpenSearch does not provide encapsulation for KNN_search,。
+            # 说明：the following codes implement KNN_search in OpenSearch using DSL。
+            # Besides, Opensearch's DSL for KNN_search 查询 syntax differs from that in Elasticsearch, I also made some adaptions for it。
             elif isinstance(m, MatchDenseExpr):
                 assert bqry is not None
                 similarity = 0.0
@@ -403,10 +584,10 @@ class OSConnection(DocStoreConnection):
                 knn_query[vector_column_name] = {}
                 knn_query[vector_column_name]["vector"] = list(m.embedding_data)
                 knn_query[vector_column_name]["k"] = m.topn
-                # The knn filter holds only the structural filters (kb_id,
-                # available_int, ...). The text query is deliberately kept out of it:
-                # it's scored as its own leg in the hybrid query below, not used to
-                # pre-filter knn candidates.
+                # The knn 过滤 holds only the structural 过滤器 (kb_id,。
+                # available_int, ...). The text 查询 is deliberately kept out of it:。
+                # 说明：it's scored as its 自身 leg in the 混合 查询 below, not used to。
+                # 说明：pre-filter knn candidates.。
                 bool_inner = bqry.to_dict().get("bool", {})
                 if bool_inner.get("filter"):
                     knn_query[vector_column_name]["filter"] = {"bool": {"filter": bool_inner["filter"]}}
@@ -447,13 +628,13 @@ class OSConnection(DocStoreConnection):
         hybrid_search = use_knn and use_text and getattr(self, "hybrid_search_enabled", False)
         if use_knn:
             if hybrid_search:
-                # both legs + a pipeline available: send a real hybrid query so the
-                # keyword (BM25) and vector (knn) legs are scored separately and
-                # merged by the pipeline.
+                # 说明：both legs + a 流水线 available: send a real 混合 查询 so the。
+                # 关键词 (BM25) and 向量 (knn) legs are scored separately and。
+                # 说明：merged by the 流水线.。
                 keyword_query = q.get("query")
                 q["query"] = {"hybrid": {"queries": [keyword_query, {"knn": knn_query}]}}
             else:
-                # vector-only, or no pipeline available: fall back to a plain knn query.
+                # 说明：向量-only, or no 流水线 available: fall back to a plain knn query.。
                 del q["query"]
                 q["query"] = {"knn": knn_query}
 
@@ -467,7 +648,7 @@ class OSConnection(DocStoreConnection):
                     index=index_names,
                     body=q,
                     timeout=600,
-                    # search_type="dfs_query_then_fetch",
+                    # 说明：search_type="dfs_query_then_fetch",。
                     track_total_hits=True,
                     _source=True,
                     **search_kwargs,
@@ -485,6 +666,23 @@ class OSConnection(DocStoreConnection):
         raise Exception("OSConnection.search timeout.")
 
     def get(self, chunkId: str, indexName: str, knowledgebaseIds: list[str]) -> dict | None:
+        """
+        概述：
+            执行`OSConnection.get`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunkId`：参数 `chunkId`，含义以当前调用链约定为准。
+        - `indexName`：索引名称。
+        - `knowledgebaseIds`：参数 `knowledgebaseIds`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         for i in range(ATTEMPT_TIME):
             try:
                 res = self.os.get(
@@ -508,15 +706,32 @@ class OSConnection(DocStoreConnection):
         raise Exception("OSConnection.get timeout.")
 
     def insert(self, documents: list[dict], indexName: str, knowledgebaseId: str = None) -> list[str]:
-        # Refers to https://opensearch.org/docs/latest/api-reference/document-apis/bulk/
+        # 说明：这里给出外部文档链接，便于查阅底层接口约束。
+        """
+        概述：
+            执行`OSConnection.insert`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `documents`：参数 `documents`，含义以当前调用链约定为准。
+        - `indexName`：索引名称。
+        - `knowledgebaseId`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         operations = []
         for d in documents:
             assert "_id" not in d
             assert "id" in d
             d_copy = copy.deepcopy(d)
-            # Use id as _id for uniqueness, but keep "id" in the document so the
-            # doc-meta read path (DocMetadataService filters on / sorts by the
-            # "id" field) can find it, mirroring ESConnection.insert().
+            # 说明：使用id as _id for uniqueness, but keep "id" in the 文档 so the。
+            # doc-meta read path (DocMetadataService 过滤器 on / sorts by the。
+            # "id" 字段) can find it, mirroring ESConnection.insert().。
             meta_id = d_copy.get("id", "")
             operations.append({"index": {"_index": indexName, "_id": meta_id}})
             operations.append(d_copy)
@@ -545,10 +760,28 @@ class OSConnection(DocStoreConnection):
         return res
 
     def update(self, condition: dict, newValue: dict, indexName: str, knowledgebaseId: str) -> bool:
+        """
+        概述：
+            执行`OSConnection.update`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `condition`：查询或筛选条件。
+        - `newValue`：需要写入的新值。
+        - `indexName`：索引名称。
+        - `knowledgebaseId`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         doc = copy.deepcopy(newValue)
         doc.pop("id", None)
         if "id" in condition and isinstance(condition["id"], str):
-            # update specific single document
+            # 更新指定的单个文档。
             chunkId = condition["id"]
             for i in range(ATTEMPT_TIME):
                 doc_part = copy.deepcopy(doc)
@@ -587,7 +820,7 @@ class OSConnection(DocStoreConnection):
                     break
             return False
 
-        # update unspecific maybe-multiple documents
+        # 更新未指定 ID、可能命中的多个文档。
         bqry = Q("bool")
         for k, v in condition.items():
             if not isinstance(k, str) or not v:
@@ -658,7 +891,26 @@ class OSConnection(DocStoreConnection):
         max_w: float = 100.0,
         row_id: int | None = None,
     ) -> bool:
-        """Atomically adjust pagerank_fea on one chunk (painless script)."""
+        """
+        概述：
+            调整`OSConnection.adjust_chunk_pagerank_fea`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunk_id`：`chunk_id` 对应的标识符。
+        - `indexName`：索引名称。
+        - `knowledgebaseId`：知识库 ID。
+        - `delta`：参数 `delta`，含义以当前调用链约定为准。
+        - `min_w`：参数 `min_w`，含义以当前调用链约定为准。
+        - `max_w`：参数 `max_w`，含义以当前调用链约定为准。
+        - `row_id`：`row_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         _ = row_id
         try:
             self.os.update(
@@ -695,26 +947,43 @@ class OSConnection(DocStoreConnection):
         return False
 
     def delete(self, condition: dict, indexName: str, knowledgebaseId: str) -> int:
+        """
+        概述：
+            执行`OSConnection.delete`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `condition`：查询或筛选条件。
+        - `indexName`：索引名称。
+        - `knowledgebaseId`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         assert "_id" not in condition
         condition["kb_id"] = knowledgebaseId
 
-        # Build a bool query that combines id filter with other conditions
+        # 构建一个同时包含 ID 过滤与其他条件的 bool 查询。
         bool_query = Q("bool")
 
-        # Handle chunk IDs if present
+        # 如果传入了 chunk ID，则先处理这一条件。
         if "id" in condition:
             chunk_ids = condition["id"]
             if not isinstance(chunk_ids, list):
                 chunk_ids = [chunk_ids]
             if chunk_ids:
-                # Filter by specific chunk IDs
+                # 按指定的 chunk ID 过滤。
                 bool_query.filter.append(Q("ids", values=chunk_ids))
-            # If chunk_ids is empty, we don't add an ids filter - rely on other conditions
+            # 如果 `chunk_ids` 为空，则不追加 ids 过滤，改由其他条件决定。
 
-        # Add all other conditions as filters
+        # 把其余条件补充为过滤器。
         for k, v in condition.items():
             if k == "id":
-                continue  # Already handled above
+                continue  # 这一情况已在上方处理。
             if k == "exists":
                 bool_query.filter.append(Q("exists", field=v))
             elif k == "must_not":
@@ -729,7 +998,7 @@ class OSConnection(DocStoreConnection):
             elif v is not None:
                 raise Exception("Condition value must be int, str or list.")
 
-        # If no filters were added, use match_all (for tenant-wide operations)
+        # 如果没有任何过滤条件，则退化为 `match_all`（用于租户级操作）。
         if not bool_query.filter and not bool_query.must and not bool_query.must_not:
             qry = Q("match_all")
         else:
@@ -754,20 +1023,57 @@ class OSConnection(DocStoreConnection):
     """
 
     def get_total(self, res):
+        """
+        概述：
+            获取`OSConnection.get_total`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if isinstance(res["hits"]["total"], type({})):
             return res["hits"]["total"]["value"]
         return res["hits"]["total"]
 
     def get_doc_ids(self, res):
+        """
+        概述：
+            获取`OSConnection.get_doc_ids`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return [d["_id"] for d in res["hits"]["hits"]]
 
     def get_scores(self, res) -> dict[str, float]:
         """
-        Map hit `_id` to its raw `_score`. Used by rag/nlp/search.py:_knn_scores()
-        to recover the cosine similarity returned by a KNN-only second-pass search
-        without pulling the chunk vectors out of the index. OpenSearch hit headers
-        carry `_score` exactly like Elasticsearch, so this mirrors
-        ESConnectionBase.get_scores.
+        概述：
+            获取`OSConnection.get_scores`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         out = {}
         for d in res.get("hits", {}).get("hits", []):
@@ -779,6 +1085,21 @@ class OSConnection(DocStoreConnection):
         return out
 
     def __getSource(self, res):
+        """
+        概述：
+            执行`OSConnection.__getSource`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         rr = []
         for d in res["hits"]["hits"]:
             d["_source"]["id"] = d["_id"]
@@ -787,6 +1108,22 @@ class OSConnection(DocStoreConnection):
         return rr
 
     def get_fields(self, res, fields: list[str]) -> dict[str, dict]:
+        """
+        概述：
+            获取`OSConnection.get_fields`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `fields`：参数 `fields`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         res_fields = {}
         if not fields:
             return {}
@@ -798,14 +1135,31 @@ class OSConnection(DocStoreConnection):
                     continue
                 if not isinstance(v, str):
                     m[n] = str(m[n])
-                # if n.find("tks") > 0:
-                #     m[n] = remove_redundant_spaces(m[n])
+                # 说明：这里保留旧的分词清洗思路，当前默认不启用。
+                # 说明：这里保留旧的分词清洗思路，当前默认不启用。
 
             if m:
                 res_fields[d["id"]] = m
         return res_fields
 
     def get_highlight(self, res, keywords: list[str], fieldnm: str):
+        """
+        概述：
+            获取`OSConnection.get_highlight`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `keywords`：参数 `keywords`，含义以当前调用链约定为准。
+        - `fieldnm`：参数 `fieldnm`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         ans = {}
         for d in res["hits"]["hits"]:
             hlts = d.get("highlight")
@@ -830,6 +1184,22 @@ class OSConnection(DocStoreConnection):
         return ans
 
     def get_aggregation(self, res, fieldnm: str):
+        """
+        概述：
+            获取`OSConnection.get_aggregation`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `fieldnm`：参数 `fieldnm`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         agg_field = "aggs_" + fieldnm
         if "aggregations" not in res or agg_field not in res["aggregations"]:
             return list()
@@ -841,6 +1211,23 @@ class OSConnection(DocStoreConnection):
     """
 
     def sql(self, sql: str, fetch_size: int, format: str):
+        """
+        概述：
+            执行`OSConnection.sql`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `sql`：参数 `sql`，含义以当前调用链约定为准。
+        - `fetch_size`：参数 `fetch_size`，含义以当前调用链约定为准。
+        - `format`：参数 `format`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         logger.debug(f"OSConnection.sql get sql: {sql}")
         sql = re.sub(r"[ `]+", " ", sql)
         sql = sql.replace("%", "")

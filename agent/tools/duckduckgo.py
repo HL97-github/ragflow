@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+DuckDuckGo 搜索工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装 DuckDuckGo 的网页搜索与新闻搜索能力，用于获取外部检索结果。
+【在项目中的角色】
+它是通用搜索工具之一，适合隐私友好、无需复杂配置的在线检索场景。
+【几个初学者需要知道的概念】
+- DuckDuckGo 可以返回通用网页结果或新闻结果。
+- 工具把原始搜索结果统一整理成内部引用格式。
+- `top_n` 控制最多取回多少条结果。
+【谁调用它？】
+通常由搜索型 Agent、RAG 补充检索流程，或 LLM 在需要联网搜索时自动调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -23,11 +41,10 @@ from common.connection_utils import timeout
 
 
 class DuckDuckGoParam(ToolParamBase):
-    """
-    Define the DuckDuckGo component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "duckduckgo_search",
             "description": "DuckDuckGo is a search engine focused on privacy. It offers search capabilities for web pages, images, and provides translation services. DuckDuckGo also features a private AI chat interface, providing users with an AI assistant that prioritizes data protection.",
@@ -52,18 +69,22 @@ class DuckDuckGoParam(ToolParamBase):
         self.channel = "text"
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_positive_integer(self.top_n, "Top N")
         self.check_valid_value(self.channel, "Web Search or News", ["text", "news"])
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}, "channel": {"name": "Channel", "type": "options", "value": "general", "options": ["general", "news"]}}
 
 
 class DuckDuckGo(ToolBase, ABC):
+    """实现 `DuckDuckGo` 相关功能。"""
     component_name = "DuckDuckGo"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("DuckDuckGo processing"):
             return
 
@@ -82,7 +103,7 @@ class DuckDuckGo(ToolBase, ABC):
                         if self.check_if_canceled("DuckDuckGo processing"):
                             return
 
-                        # {'title': '', 'href': '', 'body': ''}
+                        # 返回项大致包含：{'title': '', 'href': '', 'body': ''}
                         duck_res = ddgs.text(kwargs["query"], max_results=self._param.top_n)
 
                         if self.check_if_canceled("DuckDuckGo processing"):
@@ -96,7 +117,7 @@ class DuckDuckGo(ToolBase, ABC):
                         if self.check_if_canceled("DuckDuckGo processing"):
                             return
 
-                        # {'date': '', 'title': '', 'body': '', 'url': '', 'image': '', 'source': ''}
+                        # 新闻结果大致包含：{'date': '', 'title': '', 'body': '', 'url': '', 'image': '', 'source': ''}
                         duck_res = ddgs.news(kwargs["query"], max_results=self._param.top_n)
 
                         if self.check_if_canceled("DuckDuckGo processing"):
@@ -120,6 +141,7 @@ class DuckDuckGo(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return """
 Keywords: {}
 Looking for the most relevant articles.

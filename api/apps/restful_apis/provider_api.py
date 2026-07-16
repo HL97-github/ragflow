@@ -483,35 +483,7 @@ async def verify_provider_api_key(provider_id_or_name: str = None):
 @login_required
 @add_tenant_id_to_kwargs
 def list_provider_instances(tenant_id: str = None, provider_id_or_name: str = None):
-    """
-    List provider instances.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-    responses:
-      200:
-        description: List of provider instances.
-        schema:
-          type: object
-          properties:
-            data:
-              type: array
-              items:
-                type: object
-    """
+    """列出供应商instances。"""
     try:
         success, result = provider_api_service.list_provider_instances(tenant_id, provider_id_or_name)
         if success:
@@ -527,35 +499,7 @@ def list_provider_instances(tenant_id: str = None, provider_id_or_name: str = No
 @login_required
 @add_tenant_id_to_kwargs
 def show_provider_instance(tenant_id: str = None, provider_id_or_name: str = None, instance_id_or_name: str = None):
-    """
-    Show a provider instance.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-    responses:
-      200:
-        description: Instance details.
-        schema:
-          type: object
-    """
+    """处理show供应商instance。"""
     try:
         success, result = provider_api_service.show_provider_instance(tenant_id, provider_id_or_name, instance_id_or_name)
         if success:
@@ -571,81 +515,7 @@ def show_provider_instance(tenant_id: str = None, provider_id_or_name: str = Non
 @login_required
 @add_tenant_id_to_kwargs
 async def update_provider_instance(tenant_id: str = None, provider_id_or_name: str = None, instance_id_or_name: str = None):
-    """
-    Update a provider instance.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-      - in: body
-        name: body
-        description: Instance update parameters.
-        required: true
-        schema:
-          type: object
-          required:
-            - instance_name
-            - api_key
-            - base_url
-            - region
-            - model_info
-          properties:
-            instance_name:
-              type: string
-              description: Instance name.
-            api_key:
-              type: string
-              description: API key.
-            base_url:
-              type: string
-              description: Base URL.
-            region:
-              type: string
-              description: Region.
-            model_info:
-              type: array
-              description: List of models to configure for this instance.
-              items:
-                type: object
-                properties:
-                  model_type:
-                    type: array
-                    description: Model types.
-                  model_name:
-                    type: string
-                    description: Model name.
-                  max_tokens:
-                    type: integer
-                    description: Max tokens.
-                  extra:
-                    type: object
-                    description: Extra model info (e.g. is_tools).
-            verify:
-              type: boolean
-              description: Verify api_key and base_url, default true
-    responses:
-      200:
-        description: Instance updated successfully.
-        schema:
-          type: object
-    """
+    """更新供应商instance。"""
     data = await request.get_json()
     if not provider_id_or_name:
         return get_error_argument_result(message="provider_id_or_name is required")
@@ -680,44 +550,7 @@ async def update_provider_instance(tenant_id: str = None, provider_id_or_name: s
 @login_required
 @add_tenant_id_to_kwargs
 async def drop_provider_instances(tenant_id: str = None, provider_id_or_name: str = None):
-    """
-    Drop provider instances.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-      - in: body
-        name: body
-        description: Instance deletion parameters.
-        required: true
-        schema:
-          type: object
-          required:
-            - instances
-          properties:
-            instances:
-              type: array
-              items:
-                type: string
-              description: List of instance IDs or names to drop.
-    responses:
-      200:
-        description: Instances dropped successfully.
-        schema:
-          type: object
-    """
+    """处理drop供应商instances。"""
     data = await request.get_json()
     if not data or "instances" not in data:
         return get_error_argument_result(message="instances is required")
@@ -741,45 +574,7 @@ async def drop_provider_instances(tenant_id: str = None, provider_id_or_name: st
 @login_required
 @add_tenant_id_to_kwargs
 def list_instance_models(tenant_id: str = None, provider_id_or_name: str = None, instance_id_or_name: str = None):
-    """
-    List models for a provider instance.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: query
-        name: supported
-        type: string
-        required: false
-        description: "If 'true', list only supported models."
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-    responses:
-      200:
-        description: List of models.
-        schema:
-          type: object
-          properties:
-            data:
-              type: array
-              items:
-                type: object
-    """
+    """列出instance模型列表。"""
     supported_only = request.args.get("supported", "").lower() == "true"
     try:
         success, result = provider_api_service.list_instance_models(tenant_id, provider_id_or_name, instance_id_or_name, supported_only)
@@ -796,46 +591,7 @@ def list_instance_models(tenant_id: str = None, provider_id_or_name: str = None,
 @login_required
 @add_tenant_id_to_kwargs
 async def update_instance_models(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str):
-    """
-    Batch update model_type for models in instance.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-      - in: body
-        name: body
-        description: Model details.
-        required: true
-        schema:
-          type: object
-          required:
-            - model_name
-            - model_type
-          properties:
-            model_name:
-              type: list of string
-              description: Model name.
-            model_type:
-              type: list of string
-              description: Model type.
-    """
+    """更新instance模型列表。"""
     data = await request.get_json()
     if not data or "model_name" not in data or "model_type" not in data:
         return get_error_argument_result(message="model_name and model_type are required")
@@ -856,55 +612,7 @@ async def update_instance_models(tenant_id: str, provider_id_or_name: str, insta
 @login_required
 @add_tenant_id_to_kwargs
 async def add_model_to_instance(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str):
-    """
-    Add a model to an instance.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-      - in: body
-        name: body
-        description: Model details.
-        required: true
-        schema:
-          type: object
-          required:
-            - model_name
-            - model_type
-          properties:
-            model_name:
-              type: string
-              description: Model name.
-            model_type:
-              type: string
-              description: Model type.
-            max_tokens:
-              type: integer
-              description: Maximum number of tokens.
-            extra:
-              type: object
-              description: Extra model details.
-    responses:
-      200:
-        description: Model added successfully.
-    """
+    """新增模型toinstance。"""
     data = await request.get_json()
     if not data or "model_name" not in data or "model_type" not in data:
         return get_error_argument_result(message="model_name and model_type are required")
@@ -929,46 +637,7 @@ async def add_model_to_instance(tenant_id: str, provider_id_or_name: str, instan
 @login_required
 @add_tenant_id_to_kwargs
 async def delete_models_from_instance(tenant_id: str, provider_id_or_name: str, instance_id_or_name: str):
-    """
-    Delete models from an instance.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-      - in: body
-        name: body
-        description: Model details.
-        required: true
-        schema:
-          type: object
-          required:
-            - model_name
-            - model_type
-          properties:
-            model_name:
-              type: list of string
-              description: Model name.
-    responses:
-      200:
-        description: Model deleted successfully.
-    """
+    """删除模型列表frominstance。"""
     data = await request.get_json()
     if not data or "model_name" not in data:
         return get_error_argument_result(message="model_name is required")
@@ -988,60 +657,7 @@ async def delete_models_from_instance(tenant_id: str, provider_id_or_name: str, 
 @login_required
 @add_tenant_id_to_kwargs
 async def alter_model(tenant_id: str = None, provider_id_or_name: str = None, instance_id_or_name: str = None, model_name: str = None):
-    """
-    Alter a model's status, max_tokens, model_type, or extra fields.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: path
-        name: model_name
-        type: string
-        required: true
-        description: Model name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-      - in: body
-        name: body
-        description: Model update parameters.
-        required: true
-        schema:
-          type: object
-          properties:
-            status:
-              type: string
-              enum: ["active", "inactive"]
-              description: Model status.
-            max_tokens:
-              type: integer
-              description: Maximum number of tokens.
-            model_type:
-              type: string
-              description: Model type (e.g. "chat", "embedding").
-            extra:
-              type: object
-              description: Additional model configuration.
-    responses:
-      200:
-        description: Model updated.
-        schema:
-          type: object
-    """
+    """处理alter模型。"""
     data = await request.get_json()
     if not data or not any(k in data for k in ("status", "max_tokens", "model_type", "extra")):
         return get_error_argument_result(message="At least one of status, max_tokens, model_type, or extra is required.")
@@ -1065,58 +681,7 @@ async def alter_model(tenant_id: str = None, provider_id_or_name: str = None, in
 @login_required
 @add_tenant_id_to_kwargs
 async def chat_to_model(tenant_id: str = None, provider_id_or_name: str = None, instance_id_or_name: str = None, model_name: str = None):
-    """
-    Chat to a model.
-    ---
-    tags:
-      - Providers
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: provider_id_or_name
-        type: string
-        required: true
-        description: Provider ID or name.
-      - in: path
-        name: instance_id_or_name
-        type: string
-        required: true
-        description: Instance ID or name.
-      - in: path
-        name: model_name
-        type: string
-        required: true
-        description: Model name.
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-      - in: body
-        name: body
-        description: Chat request.
-        required: true
-        schema:
-          type: object
-          required:
-            - message
-          properties:
-            message:
-              type: string
-              description: Chat message.
-            stream:
-              type: boolean
-              description: Whether to stream the response.
-            thinking:
-              type: boolean
-              description: Whether to enable thinking/reasoning.
-    responses:
-      200:
-        description: Chat response.
-        schema:
-          type: object
-    """
+    """处理对话to模型。"""
     data = await request.get_json()
     if not data or "message" not in data:
         return get_error_argument_result(message="message is required")
@@ -1137,6 +702,7 @@ async def chat_to_model(tenant_id: str = None, provider_id_or_name: str = None, 
             llm = result["llm"]
 
             async def generate():
+                """生成结果内容。"""
                 async for chunk in llm.async_chat_streamly(
                     None,
                     [{"role": "user", "content": message}],

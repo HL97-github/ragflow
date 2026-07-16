@@ -23,13 +23,19 @@
   REST 重构后路径/方法变了，但仍有客户端打旧地址。本文件把「旧路由」注册上，
   内部直接调用对应的新版 restful_apis 处理函数，避免老集成立刻挂掉。
 
-【两套 Blueprint 前缀】
+【在项目中的角色】
+  - 位于 API 路由兼容层，专门承接旧路径并转发到新的 REST 或页面实现。
+
+【几个初学者需要知道的概念】
   - manager           → 挂到 /api/v1   （大部分旧 REST）
   - legacy_v1_manager → 挂到 /v1       （极少数历史路径，如 /v1/system/healthz）
 
-【阅读建议】
   每条路由上方有「旧路径 → 新路径」中文注释；函数体内一般只做转发 + deprecation 日志。
   启动时由 api/apps/__init__.py 调用 register_backward_compat_routes(app)。
+
+【谁调用它？】
+  - `api/apps/__init__.py` 会在应用启动时调用 `register_backward_compat_routes(app)` 注册这些兼容路由。
+  - 老版本客户端命中旧 URL 时，最终会间接走到本文件里的转发逻辑。
 ================================================================================
 """
 """

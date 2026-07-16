@@ -12,6 +12,30 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  分词与向量化节点逻辑。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import random
 import re
@@ -35,25 +59,43 @@ from common.misc_utils import thread_pool_exec
 
 
 class TokenizerParam(ProcessParamBase):
+    """
+    定义 TokenizerParam 的参数集合与校验约束。
+    """
     def __init__(self):
+        """
+        初始化TokenizerParam并准备运行所需状态。
+        """
         super().__init__()
         self.search_method = ["full_text", "embedding"]
         self.filename_embd_weight = 0.1
         self.fields = ["text"]
 
     def check(self):
+        """
+        校验当前参数配置是否合法。
+        """
         for v in self.search_method:
             self.check_valid_value(v.lower(), "Chunk method abnormal.", ["full_text", "embedding"])
 
     def get_input_form(self) -> dict[str, dict]:
+        """
+        返回当前组件的输入表单定义。
+        """
         return {}
 
 
 class Tokenizer(ProcessBase):
+    """
+    封装 分词器 相关的处理逻辑。
+    """
     component_name = "Tokenizer"
 
     async def _embedding(self, name, chunks):
-        # Tokenization may legitimately produce zero chunks; embedding should be a no-op.
+        # 分词结果为空是合法情况，此时嵌入阶段应当直接空操作。
+        """
+        处理embedding。
+        """
         if not chunks:
             return [], 0
 
@@ -98,6 +140,9 @@ class Tokenizer(ProcessBase):
 
         @timeout(60)
         def batch_encode(txts):
+            """
+            批量编码文本并写回向量结果。
+            """
             nonlocal embedding_model
             return embedding_model.encode([truncate(c, embedding_model.max_length - 10) for c in txts])
 
@@ -125,6 +170,9 @@ class Tokenizer(ProcessBase):
         return chunks, token_count
 
     async def _invoke(self, **kwargs):
+        """
+        执行当前组件的内部处理流程。
+        """
         try:
             chunks = kwargs.get("chunks")
             if chunks is not None:
@@ -139,7 +187,7 @@ class Tokenizer(ProcessBase):
         parts = sum(["full_text" in self._param.search_method, "embedding" in self._param.search_method])
         if "full_text" in self._param.search_method:
             self.callback(random.randint(1, 5) / 100.0, "Start to tokenize.")
-            # Branch on the declared upstream format so an empty chunk list stays on the chunk path.
+            # 按照声明的上游格式分支处理，避免空 chunk 列表误落到其他路径。
             if from_upstream.output_format == "chunks":
                 chunks = from_upstream.chunks or []
                 for i, ck in enumerate(chunks):
@@ -180,7 +228,7 @@ class Tokenizer(ProcessBase):
                     ck["content_sm_ltks"] = rag_tokenizer.fine_grained_tokenize(ck["content_ltks"])
                 chunks = [ck]
             else:
-                # Empty JSON payloads are valid and should remain empty downstream.
+                # 空 JSON 载荷同样是合法结果，下游应继续保持为空。
                 chunks = from_upstream.json_result or []
                 for i, ck in enumerate(chunks):
                     ck["title_tks"] = rag_tokenizer.tokenize(re.sub(r"\.[a-zA-Z]+$", "", from_upstream.name))

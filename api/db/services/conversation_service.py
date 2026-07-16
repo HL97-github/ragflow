@@ -22,14 +22,14 @@
 【这个文件是干什么的？】
   Chat 会话 Conversation 表：消息历史读写。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  conversation / dialog 接口
-
-【阅读建议】
+【几个初学者需要知道的概念】
   ConversationService
+
+【谁调用它？】
+  conversation / dialog 接口
 ================================================================================
 """
 import hashlib
@@ -57,6 +57,7 @@ class ConversationService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_list(cls, dialog_id, page_number, items_per_page, orderby, desc, id, name, user_id=None):
+        """获取list。"""
         sessions = cls.model.select().where(cls.model.dialog_id == dialog_id)
         if id:
             sessions = sessions.where(cls.model.id == id)
@@ -77,15 +78,7 @@ class ConversationService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_or_create_for_channel(cls, dialog_id, channel_id, chat_id, name=None):
-        """Find or create the conversation backing one channel end-user chat.
-
-        A chat_channel is bound to a dialog; each end-user chat on that channel
-        keeps its own conversation history. The conversation is identified by a
-        deterministic id derived from (dialog_id, channel_id, chat_id) so
-        history persists across restarts without a back-reference column on the
-        conversation, while still separating histories when the channel is
-        re-bound to a different dialog.
-        """
+        """获取orcreatefor渠道。"""
         # 使用 SHA-256 代替 MD5：CodeQL 会将 MD5 标记为弱
         # 敏感数据哈希原语。这里的哈希仅用于
         # 推导确定性的 conversation id（并非用于
@@ -190,6 +183,7 @@ class ConversationService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_conversation_by_dialog_ids(cls, dialog_ids):
+        """获取all会话by对话配置ids。"""
         sessions = cls.model.select().where(cls.model.dialog_id.in_(dialog_ids))
         sessions.order_by(cls.model.create_time.asc())
         offset, limit = 0, 100
@@ -205,6 +199,7 @@ class ConversationService(CommonService):
 
 
 def structure_answer(conv, ans, message_id, session_id):
+    """处理structureanswer。"""
     reference = ans["reference"]
     if not isinstance(reference, dict):
         reference = {}
@@ -249,6 +244,7 @@ def structure_answer(conv, ans, message_id, session_id):
 
 
 async def async_completion(tenant_id, chat_id, question, name="New session", session_id=None, stream=True, **kwargs):
+    """处理async补全。"""
     assert name, "`name` can not be empty."
     dia = DialogService.query(id=chat_id, tenant_id=tenant_id, status=StatusEnum.VALID.value)
     assert dia, "You do not own the chat."
@@ -327,6 +323,7 @@ async def async_completion(tenant_id, chat_id, question, name="New session", ses
 
 
 async def async_iframe_completion(dialog_id, question, session_id=None, stream=True, tenant_id=None, **kwargs):
+    """处理asynciframe补全。"""
     if tenant_id:
         exists, dia = DialogService.get_by_id(dialog_id)
         if not exists or getattr(dia, "tenant_id", None) != tenant_id or str(getattr(dia, "status", "")) != StatusEnum.VALID.value:

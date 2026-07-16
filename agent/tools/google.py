@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Google 搜索工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件通过 SerpApi 封装 Google 搜索能力，让 Agent 可以获取网页搜索结果。
+【在项目中的角色】
+它是通用互联网搜索工具之一，适合需要更广覆盖搜索来源的场景。
+【几个初学者需要知道的概念】
+- 这里并不是直接爬 Google，而是通过第三方搜索 API 获取结果。
+- `country` 和 `language` 会影响搜索结果地域与语言。
+- 返回结果会被标准化成内部 chunk/reference 结构。
+【谁调用它？】
+通常由联网问答 Agent、研究辅助流程，或 LLM tool calling 在需要网页搜索时调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -23,11 +41,10 @@ from common.connection_utils import timeout
 
 
 class GoogleParam(ToolParamBase):
-    """
-    Define the Google component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "google_search",
             "description": """Search the world's information, including webpages, images, videos and more. Google has many special features to help you find exactly what you're looking ...""",
@@ -60,6 +77,7 @@ class GoogleParam(ToolParamBase):
         self.language = "en"
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_empty(self.api_key, "SerpApi API key")
         self.check_valid_value(
             self.country,
@@ -471,14 +489,17 @@ class GoogleParam(ToolParamBase):
         )
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"q": {"name": "Query", "type": "line"}, "start": {"name": "From", "type": "integer", "value": 0}, "num": {"name": "Limit", "type": "integer", "value": 12}}
 
 
 class Google(ToolBase, ABC):
+    """实现 `Google` 相关功能。"""
     component_name = "Google"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("Google processing"):
             return
 
@@ -521,6 +542,7 @@ class Google(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return """
 Keywords: {}
 Looking for the most relevant articles.

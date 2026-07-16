@@ -14,15 +14,17 @@
 #  limitations under the License.
 #
 """
-Tests for the query OSConnection.search() builds for hybrid search.
+模块概述：
+本模块收集 `test/unit_test/rag/utils/test_opensearch_hybrid_search.py` 的单元测试，围绕 `opensearch hybrid search` 相关行为组织断言。
 
-#10747: when a query had both a text and a vector leg, the text leg got dropped
-(del q["query"]; q["query"] = {"knn": ...}) and only survived as a knn filter,
-so hybrid search on OpenSearch was effectively vector-only. The Elasticsearch
-backend doesn't have this problem.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-These check the request body/params for each text/vector combination with the
-client mocked, so no cluster is needed.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from __future__ import annotations
@@ -34,12 +36,13 @@ from unittest.mock import MagicMock
 import pytest
 
 
-# Importing OSConnection touches opensearchpy at module load, so guard for
-# environments where the package isn't installed.
+# 中文学习注释：这里先做导入隔离或依赖打桩，避免测试拉起真实重依赖。
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 opensearchpy = pytest.importorskip("opensearchpy")
 
 
 def _install_module(name: str, **attrs) -> types.ModuleType:
+    """执行 `install 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = sys.modules.get(name)
     if mod is None:
         mod = types.ModuleType(name)
@@ -51,12 +54,7 @@ def _install_module(name: str, **attrs) -> types.ModuleType:
 
 
 def _install_module_stubs() -> None:
-    """Replace the heavy modules opensearch_conn imports at load time.
-
-    ``rag.utils.opensearch_conn`` imports ``common.settings`` (which pulls every
-    storage backend) and ``rag.nlp`` at module load. We stub just those so the
-    real ``OSConnection`` class can be imported without a live environment.
-    """
+    """执行 `install 模块 stubs` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     _install_module(
         "common.settings",
         OS={"hosts": "stub", "username": "u", "password": "p"},
@@ -83,13 +81,7 @@ from common.doc_store.doc_store_base import (  # noqa: E402
 
 
 def _resolve_os_connection_class():
-    """Return the real OSConnection class.
-
-    ``@singleton`` wraps the class in a closure that returns a cached instance
-    on call, so ``opensearch_conn.OSConnection`` at module scope is a function,
-    not a type. Unwrap it so we can ``__new__`` an instance directly and bypass
-    the network-dependent ``__init__``.
-    """
+    """执行 `resolve os connection class` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     from rag.utils import opensearch_conn
 
     candidate = opensearch_conn.OSConnection
@@ -104,7 +96,7 @@ def _resolve_os_connection_class():
 
 
 def _make_os_connection(hybrid_search_enabled: bool = True):
-    """Build an OSConnection without invoking its real ``__init__``."""
+    """构造 `make os connection` 所需的测试数据或替身对象，便于复用场景搭建。"""
     cls = _resolve_os_connection_class()
     conn = cls.__new__(cls)
     conn.os = MagicMock()
@@ -119,10 +111,12 @@ def _make_os_connection(hybrid_search_enabled: bool = True):
 
 
 def _text_expr():
+    """执行 `文本 expr` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return MatchTextExpr(fields=["content_ltks"], matching_text="what is kubernetes", topn=10, extra_options={})
 
 
 def _dense_expr():
+    """执行 `dense expr` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return MatchDenseExpr(
         vector_column_name="q_1024_vec",
         embedding_data=[0.1] * 8,
@@ -134,11 +128,12 @@ def _dense_expr():
 
 
 def _fusion_expr():
+    """执行 `fusion expr` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return FusionExpr(method="weighted_sum", topn=5, fusion_params={"weights": "0.5,0.5"})
 
 
 def _call_search(conn, match_expressions):
-    """Call search() and return (body, params) handed to the OpenSearch client."""
+    """执行 `调用 search` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     conn.search(
         select_fields=["content_ltks"],
         highlight_fields=[],
@@ -155,8 +150,9 @@ def _call_search(conn, match_expressions):
 
 
 class TestHybridSearchDSL:
+    """归类 `TestHybridSearchDSL` 相关的测试场景，便于集中阅读断言意图。"""
     def test_hybrid_query_structure(self):
-        """text + vector must produce a {"hybrid": {"queries": [bool, {"knn": ...}]}}."""
+        """验证 `测试 hybrid 查询 structure` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         body, _ = _call_search(conn, [_text_expr(), _dense_expr(), _fusion_expr()])
 
@@ -168,6 +164,7 @@ class TestHybridSearchDSL:
         assert "knn" in knn_q, "second hybrid leg must be the knn query"
 
     def test_hybrid_passes_search_pipeline_param(self):
+        """验证 `测试 hybrid passes search pipeline param` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         _, params = _call_search(conn, [_text_expr(), _dense_expr(), _fusion_expr()])
 
@@ -175,7 +172,7 @@ class TestHybridSearchDSL:
         assert params.get("search_pipeline") == "ragflow_hybrid_pipeline"
 
     def test_knn_only_query_structure(self):
-        """vector only must stay a pure knn query with no pipeline param."""
+        """验证 `测试 knn 仅 查询 structure` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         body, params = _call_search(conn, [_dense_expr()])
 
@@ -184,7 +181,7 @@ class TestHybridSearchDSL:
         assert params is None, "knn-only must not pass a search_pipeline"
 
     def test_text_only_query_structure(self):
-        """text only must stay a bool query with no knn/hybrid and no pipeline."""
+        """验证 `测试 文本 仅 查询 structure` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         body, params = _call_search(conn, [_text_expr()])
 
@@ -193,8 +190,7 @@ class TestHybridSearchDSL:
         assert params is None, "text-only must not pass a search_pipeline"
 
     def test_knn_filter_excludes_text_must_clause(self):
-        """The KNN pre-filter must carry only filter conditions, never the
-        text query_string must-clause (the root cause of #10747)."""
+        """验证 `测试 knn filter excludes 文本 必须 clause` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         body, _ = _call_search(conn, [_text_expr(), _dense_expr(), _fusion_expr()])
 
@@ -204,9 +200,7 @@ class TestHybridSearchDSL:
         assert "query_string" not in str(knn_filter), "knn filter must not include the text query_string clause"
 
     def test_falls_back_to_knn_when_pipeline_unavailable(self):
-        """When the normalization pipeline could not be provisioned (e.g. cluster
-        < 2.10 or insufficient privileges), a text+vector query must degrade to a
-        pure knn query rather than reference a non-existent pipeline."""
+        """验证 `测试 falls back 到 knn when pipeline unavailable` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection(hybrid_search_enabled=False)
         body, params = _call_search(conn, [_text_expr(), _dense_expr(), _fusion_expr()])
 

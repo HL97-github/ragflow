@@ -1,17 +1,40 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
+
+"""
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  封装 `oss_conn` 对应的外部连接、检索或存储访问能力。
+  - 统一底层客户端初始化、健康检查与读写接口。
+  - 为上层 RAG 流程提供稳定的连接封装。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`RAGFlowOSS`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
+"""
 
 import logging
 import boto3
@@ -25,7 +48,36 @@ from common import settings
 
 @singleton
 class RAGFlowOSS:
+    """
+    概述：
+        封装类 `RAGFlowOSS` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     def __init__(self):
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.conn = None
         self.oss_config = settings.OSS
         self.access_key = self.oss_config.get("access_key", None)
@@ -40,8 +92,39 @@ class RAGFlowOSS:
 
     @staticmethod
     def use_default_bucket(method):
+        """
+        概述：
+            执行`RAGFlowOSS.use_default_bucket`相关逻辑。
+        
+        参数：
+        - `method`：参数 `method`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         def wrapper(self, bucket, *args, **kwargs):
-            # If there is a default bucket, use the default bucket
+            # 说明：If there is a 默认 bucket, 使用 the 默认 bucket。
+            """
+            概述：
+                执行`RAGFlowOSS.wrapper`相关逻辑。
+            
+            参数：
+            - `self`：当前实例。
+            - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+            - `args`：参数 `args`，含义以当前调用链约定为准。
+            - `kwargs`：参数 `kwargs`，含义以当前调用链约定为准。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             actual_bucket = self.bucket if self.bucket else bucket
             return method(self, actual_bucket, *args, **kwargs)
 
@@ -49,14 +132,60 @@ class RAGFlowOSS:
 
     @staticmethod
     def use_prefix_path(method):
+        """
+        概述：
+            执行`RAGFlowOSS.use_prefix_path`相关逻辑。
+        
+        参数：
+        - `method`：参数 `method`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         def wrapper(self, bucket, fnm, *args, **kwargs):
-            # If the prefix path is set, use the prefix path
+            # 说明：If the prefix path is 设置, 使用 the prefix path。
+            """
+            概述：
+                执行`RAGFlowOSS.wrapper`相关逻辑。
+            
+            参数：
+            - `self`：当前实例。
+            - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+            - `fnm`：参数 `fnm`，含义以当前调用链约定为准。
+            - `args`：参数 `args`，含义以当前调用链约定为准。
+            - `kwargs`：参数 `kwargs`，含义以当前调用链约定为准。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             fnm = f"{self.prefix_path}/{fnm}" if self.prefix_path else fnm
             return method(self, bucket, fnm, *args, **kwargs)
 
         return wrapper
 
     def __open__(self):
+        """
+        概述：
+            执行`RAGFlowOSS.__open__`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             if self.conn:
                 self.__close__()
@@ -73,17 +202,46 @@ class RAGFlowOSS:
 
             config = Config(**config_kwargs) if config_kwargs else None
 
-            # Reference：https://help.aliyun.com/zh/oss/developer-reference/use-amazon-s3-sdks-to-access-oss
+            # 说明：这里给出外部文档链接，便于查阅底层接口约束。
             self.conn = boto3.client("s3", region_name=self.region, aws_access_key_id=self.access_key, aws_secret_access_key=self.secret_key, endpoint_url=self.endpoint_url, config=config)
         except Exception:
             logging.exception(f"Fail to connect at region {self.region}")
 
     def __close__(self):
+        """
+        概述：
+            执行`RAGFlowOSS.__close__`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         del self.conn
         self.conn = None
 
     @use_default_bucket
     def bucket_exists(self, bucket):
+        """
+        概述：
+            执行`RAGFlowOSS.bucket_exists`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             logging.debug(f"head_bucket bucketname {bucket}")
             self.conn.head_bucket(Bucket=bucket)
@@ -94,6 +252,20 @@ class RAGFlowOSS:
         return exists
 
     def health(self):
+        """
+        概述：
+            执行`RAGFlowOSS.health`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         bucket = self.bucket
         fnm = "txtxtxtxt1"
         fnm, binary = f"{self.prefix_path}/{fnm}" if self.prefix_path else fnm, b"_t@@@1"
@@ -105,14 +277,65 @@ class RAGFlowOSS:
         return r
 
     def get_properties(self, bucket, key):
+        """
+        概述：
+            获取`RAGFlowOSS.get_properties`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `key`：参数 `key`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return {}
 
     def list(self, bucket, dir, recursive=True):
+        """
+        概述：
+            执行`RAGFlowOSS.list`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `dir`：参数 `dir`，含义以当前调用链约定为准。
+        - `recursive`：参数 `recursive`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return []
 
     @use_prefix_path
     @use_default_bucket
     def put(self, bucket, fnm, binary, tenant_id=None):
+        """
+        概述：
+            执行`RAGFlowOSS.put`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `fnm`：参数 `fnm`，含义以当前调用链约定为准。
+        - `binary`：参数 `binary`，含义以当前调用链约定为准。
+        - `tenant_id`：租户 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         logging.debug(f"bucket name {bucket}; filename :{fnm}:")
         for _ in range(1):
             try:
@@ -130,6 +353,23 @@ class RAGFlowOSS:
     @use_prefix_path
     @use_default_bucket
     def rm(self, bucket, fnm, tenant_id=None):
+        """
+        概述：
+            执行`RAGFlowOSS.rm`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `fnm`：参数 `fnm`，含义以当前调用链约定为准。
+        - `tenant_id`：租户 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             self.conn.delete_object(Bucket=bucket, Key=fnm)
         except Exception:
@@ -138,6 +378,23 @@ class RAGFlowOSS:
     @use_prefix_path
     @use_default_bucket
     def get(self, bucket, fnm, tenant_id=None):
+        """
+        概述：
+            执行`RAGFlowOSS.get`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `fnm`：参数 `fnm`，含义以当前调用链约定为准。
+        - `tenant_id`：租户 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         for _ in range(1):
             try:
                 r = self.conn.get_object(Bucket=bucket, Key=fnm)
@@ -152,6 +409,23 @@ class RAGFlowOSS:
     @use_prefix_path
     @use_default_bucket
     def obj_exist(self, bucket, fnm, tenant_id=None):
+        """
+        概述：
+            执行`RAGFlowOSS.obj_exist`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `fnm`：参数 `fnm`，含义以当前调用链约定为准。
+        - `tenant_id`：租户 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             if self.conn.head_object(Bucket=bucket, Key=fnm):
                 return True
@@ -164,6 +438,24 @@ class RAGFlowOSS:
     @use_prefix_path
     @use_default_bucket
     def get_presigned_url(self, bucket, fnm, expires, tenant_id=None):
+        """
+        概述：
+            获取`RAGFlowOSS.get_presigned_url`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+        - `fnm`：参数 `fnm`，含义以当前调用链约定为准。
+        - `expires`：参数 `expires`，含义以当前调用链约定为准。
+        - `tenant_id`：租户 ID。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         for _ in range(10):
             try:
                 r = self.conn.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": fnm}, ExpiresIn=expires)

@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/deepdoc/parser/test_excel_parser.py` 的单元测试，围绕 `excel parser` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import importlib.util
 import os
 import sys
@@ -22,14 +36,15 @@ from unittest import mock
 
 import pytest
 
-# Import RAGFlowExcelParser directly by file path to avoid triggering
-# deepdoc/parser/__init__.py and rag.nlp, which pull in heavy dependencies.
+# 导入 RAGFlowExcelParser 文件 路径 到
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 for _m in ["pandas", "rag.nlp", "rag.utils", "rag.utils.lazy_image"]:
     if _m not in sys.modules:
         sys.modules[_m] = mock.MagicMock()
 
 
 def _find_project_root(marker="pyproject.toml"):
+    """执行 `find project root` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     d = os.path.dirname(os.path.abspath(__file__))
     while d != os.path.dirname(d):
         if os.path.exists(os.path.join(d, marker)):
@@ -51,6 +66,7 @@ RAGFlowExcelParser = _mod.RAGFlowExcelParser
 
 
 def _make_xlsx(n_data_rows):
+    """构造 `make xlsx` 所需的测试数据或替身对象，便于复用场景搭建。"""
     from openpyxl import Workbook
 
     wb = Workbook()
@@ -65,12 +81,14 @@ def _make_xlsx(n_data_rows):
 
 
 def _chunk_has_no_data_cells(chunk):
+    """执行 `分块 has 没有 数据 cells` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return "<td>" not in chunk and "<td></td>" not in chunk
 
 
 @pytest.mark.p2
 def test_exact_multiple_does_not_emit_header_only_chunk():
-    # 12 data rows with chunk_rows=12 (the value rag/app/naive.py uses).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 exact multiple 会 不 emit header 仅 分块` 场景的行为与断言结果保持一致。"""
     chunks = RAGFlowExcelParser().html(_make_xlsx(12), chunk_rows=12)
     assert len(chunks) == 1
     assert all(not _chunk_has_no_data_cells(c) for c in chunks)
@@ -78,7 +96,8 @@ def test_exact_multiple_does_not_emit_header_only_chunk():
 
 @pytest.mark.p2
 def test_multiple_of_chunk_rows_splits_without_spurious_chunk():
-    # 24 data rows with chunk_rows=12 -> exactly 2 data chunks, no trailing header-only chunk.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 multiple 的 分块 rows splits 不依赖 spurious 分块` 场景的行为与断言结果保持一致。"""
     chunks = RAGFlowExcelParser().html(_make_xlsx(24), chunk_rows=12)
     assert len(chunks) == 2
     assert all(not _chunk_has_no_data_cells(c) for c in chunks)
@@ -86,13 +105,15 @@ def test_multiple_of_chunk_rows_splits_without_spurious_chunk():
 
 @pytest.mark.p2
 def test_non_multiple_unchanged():
-    # 13 data rows with chunk_rows=12 -> 2 chunks (12 + 1).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 non multiple unchanged` 场景的行为与断言结果保持一致。"""
     chunks = RAGFlowExcelParser().html(_make_xlsx(13), chunk_rows=12)
     assert len(chunks) == 2
     assert all(not _chunk_has_no_data_cells(c) for c in chunks)
 
 
 def _make_xlsx_with_values(header, row):
+    """构造 `make xlsx with values` 所需的测试数据或替身对象，便于复用场景搭建。"""
     from openpyxl import Workbook
 
     wb = Workbook()
@@ -107,9 +128,10 @@ def _make_xlsx_with_values(header, row):
 
 @pytest.mark.p2
 def test_call_keeps_zero_valued_cells():
-    # __call__ produces the text used for indexing. A numeric 0 (and 0.0 / False)
-    # is real data, not an empty cell, so it must survive. The header is only
-    # emitted alongside a kept value, so a dropped 0 also loses its "stock" label.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 调用 keeps zero valued cells` 场景的行为与断言结果保持一致。"""
     lines = RAGFlowExcelParser()(_make_xlsx_with_values(["name", "stock"], ["widget", 0]))
     joined = " ".join(lines)
     assert "stock" in joined and "0" in joined, lines
@@ -117,7 +139,8 @@ def test_call_keeps_zero_valued_cells():
 
 @pytest.mark.p2
 def test_call_skips_truly_empty_cells():
-    # None / empty-string cells carry no value and should still be skipped.
+    # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
+    """验证 `测试 调用 skips truly empty cells` 场景的行为与断言结果保持一致。"""
     lines = RAGFlowExcelParser()(_make_xlsx_with_values(["name", "note"], ["widget", None]))
     joined = " ".join(lines)
     assert "note" not in joined, lines

@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+模块概述：
+本模块收集 `test/unit_test/api/db/services/test_document_service_metadata_paging.py` 的单元测试，围绕 `document 服务 metadata paging` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import warnings
 from types import SimpleNamespace
 
@@ -33,42 +47,56 @@ from api.db.services import document_service
 
 
 class _FakeOrderField:
+    """提供 `FakeOrderField` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def desc(self):
+        """执行 `desc` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
     def asc(self):
+        """执行 `asc` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
 
 class _FakeField:
+    """提供 `FakeField` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __eq__(self, other):
+        """执行 `eq` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
     def in_(self, other):
+        """执行 `在` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
     def not_in(self, other):
+        """执行 `不 在` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
 
 class _FakeQuery:
+    """提供 `FakeQuery` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, docs):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._all = list(docs)
         self._current = list(docs)
 
     def join(self, *args, **kwargs):
+        """执行 `join` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
     def where(self, *args, **kwargs):
+        """执行 `where` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
     def order_by(self, *args, **kwargs):
+        """执行 `顺序 by` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
     def count(self):
+        """执行 `计数` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return len(self._all)
 
     def paginate(self, page, page_size):
+        """执行 `paginate` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if page and page_size:
             start = (page - 1) * page_size
             end = start + page_size
@@ -76,11 +104,13 @@ class _FakeQuery:
         return self
 
     def dicts(self):
+        """执行 `dicts` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return list(self._current)
 
 
 @pytest.fixture
 def metadata_calls(monkeypatch):
+    """执行 `metadata 调用次数` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     sample_docs = [
         {"id": "doc-1"},
         {"id": "doc-2"},
@@ -112,6 +142,7 @@ def metadata_calls(monkeypatch):
     calls = []
 
     def _fake_get_metadata_for_documents(cls, doc_ids, kb_id):
+        """提供 `伪造 get metadata 用于 文档` 的测试替身逻辑，减少外部依赖干扰。"""
         calls.append((doc_ids, kb_id))
         return {doc_id: {"source_url": f"url-{doc_id}"} for doc_id in (doc_ids or [])}
 
@@ -126,6 +157,7 @@ def metadata_calls(monkeypatch):
 
 @pytest.mark.p2
 def test_get_list_fetches_metadata_for_page_document_ids(metadata_calls):
+    """验证 `测试 get 列表 拉取 metadata 用于 页 document ids` 场景的行为与断言结果保持一致。"""
     docs, count = document_service.DocumentService.get_list(
         "kb-1",
         1,
@@ -145,6 +177,7 @@ def test_get_list_fetches_metadata_for_page_document_ids(metadata_calls):
 
 @pytest.mark.p2
 def test_get_by_kb_id_fetches_metadata_for_page_document_ids(metadata_calls):
+    """验证 `测试 get by kb id 拉取 metadata 用于 页 document ids` 场景的行为与断言结果保持一致。"""
     docs, count = document_service.DocumentService.get_by_kb_id(
         "kb-1",
         2,
@@ -166,7 +199,9 @@ def test_get_by_kb_id_fetches_metadata_for_page_document_ids(metadata_calls):
 
 @pytest.mark.p2
 def test_get_by_kb_id_return_empty_metadata_keeps_dataset_wide_lookup(metadata_calls, monkeypatch):
+    """验证 `测试 get by kb id 返回 empty metadata keeps dataset wide lookup` 场景的行为与断言结果保持一致。"""
     def _fake_get_metadata_for_documents(cls, doc_ids, kb_id):
+        """提供 `伪造 get metadata 用于 文档` 的测试替身逻辑，减少外部依赖干扰。"""
         metadata_calls.append((doc_ids, kb_id))
         return {"doc-1": {"source_url": "url-doc-1"}} if doc_ids is None else {}
 

@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖知识库创建、上传、解析与删除文件的端到端用例。
+
+核心对象：
+    包含端到端步骤函数、共享状态写入以及最终流程断言。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import base64
 import json
 import re
@@ -27,12 +41,14 @@ RESULT_TIMEOUT_MS = 15000
 
 
 def make_test_png(path: Path) -> Path:
+    """生成一个最小 PNG 文件，供上传流程使用。"""
     png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBAp6X6QAAAABJRU5ErkJggg=="
     path.write_bytes(base64.b64decode(png_b64))
     return path
 
 
 def extract_dataset_id_from_url(url: str) -> str:
+    """从知识库详情地址中提取知识库 ID。"""
     match = re.search(r"/(?:datasets|dataset/dataset)/([^/?#]+)", url or "")
     if not match:
         raise AssertionError(f"Unable to parse dataset id from url={url!r}")
@@ -40,6 +56,7 @@ def extract_dataset_id_from_url(url: str) -> str:
 
 
 def set_switch_state(page, test_id: str, desired_checked: bool) -> None:
+    """把指定开关调整为目标勾选状态。"""
     switch = page.get_by_test_id(test_id).first
     expect(switch).to_be_visible(timeout=RESULT_TIMEOUT_MS)
     switch.scroll_into_view_if_needed()
@@ -55,6 +72,7 @@ def set_switch_state(page, test_id: str, desired_checked: bool) -> None:
 
 
 def set_number_input(page, test_id: str, value: str | int | float) -> None:
+    """为数字输入框写入目标值。"""
     number_input = page.get_by_test_id(test_id).first
     expect(number_input).to_be_visible(timeout=RESULT_TIMEOUT_MS)
     number_input.scroll_into_view_if_needed()
@@ -75,6 +93,7 @@ def select_combobox_option(
     trigger_test_id: str,
     preferred_text: str | None = None,
 ) -> str:
+    """在组合框中按文本或值选择目标选项。"""
     trigger = page.get_by_test_id(trigger_test_id).first
     expect(trigger).to_be_visible(timeout=RESULT_TIMEOUT_MS)
     trigger.scroll_into_view_if_needed()
@@ -89,6 +108,7 @@ def select_combobox_option(
     expect(options.first).to_be_visible(timeout=RESULT_TIMEOUT_MS)
 
     def click_option(option) -> None:
+        """尝试点击命中的候选选项。"""
         option.scroll_into_view_if_needed()
         try:
             option.click()
@@ -133,6 +153,7 @@ def select_ragflow_option(
     trigger_test_id: str,
     preferred_text: str | None = None,
 ) -> str:
+    """从 RAGFlow 风格选项列表中选择目标值。"""
     trigger = page.get_by_test_id(trigger_test_id).first
     expect(trigger).to_be_visible(timeout=RESULT_TIMEOUT_MS)
     trigger.scroll_into_view_if_needed()
@@ -178,6 +199,7 @@ def select_ragflow_option(
 
 
 def get_request_json_payload(response) -> dict:
+    """解析网络响应所对应请求中的 JSON 载荷。"""
     payload = None
     request = response.request
     try:
@@ -213,6 +235,7 @@ def step_01_login(
     tmp_path,
     ensure_dataset_ready,
 ):
+    """执行步骤：登录。"""
     repo_root = Path(__file__).resolve().parents[3]
     file_paths = [
         repo_root / "test/benchmark/test_docs/Doc1.pdf",
@@ -251,6 +274,7 @@ def step_02_open_datasets(
     tmp_path,
     ensure_dataset_ready,
 ):
+    """执行步骤：打开知识库列表。"""
     require(flow_state, "logged_in")
     page = flow_page
     with step("open datasets"):
@@ -279,6 +303,7 @@ def step_03_create_dataset(
     tmp_path,
     ensure_dataset_ready,
 ):
+    """执行步骤：创建知识库。"""
     require(flow_state, "logged_in")
     page = flow_page
     with step("open create dataset modal"):
@@ -371,6 +396,7 @@ def step_04_set_dataset_settings(
     tmp_path,
     ensure_dataset_ready,
 ):
+    """执行步骤：设置知识库参数。"""
     require(flow_state, "dataset_name", "dataset_id")
     page = flow_page
     dataset_id = flow_state["dataset_id"]
@@ -545,6 +571,7 @@ def step_05_upload_files(
     tmp_path,
     ensure_dataset_ready,
 ):
+    """执行步骤：上传文件。"""
     require(flow_state, "dataset_name", "dataset_settings_done", "file_paths")
     page = flow_page
     file_paths = [Path(path) for path in flow_state["file_paths"]]
@@ -600,6 +627,7 @@ def step_06_wait_parse_success(
     tmp_path,
     ensure_dataset_ready,
 ):
+    """执行步骤：等待解析成功。"""
     require(flow_state, "uploads_done", "filenames")
     page = flow_page
     parse_timeout_ms = RESULT_TIMEOUT_MS * 8
@@ -623,6 +651,7 @@ def step_07_delete_one_file(
     tmp_path,
     ensure_dataset_ready,
 ):
+    """执行步骤：删除一个文件。"""
     require(flow_state, "parse_complete", "filenames")
     page = flow_page
     delete_filename = "Doc3.pdf"
@@ -663,6 +692,7 @@ def test_dataset_upload_parse_and_delete_flow(
     seeded_user_credentials,
     tmp_path,
 ):
+    """验证知识库上传解析与删除流程。"""
     step_fn(
         flow_page,
         flow_state,

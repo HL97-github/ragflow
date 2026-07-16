@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/llm/test_chat_model_thinking_policy.py` 的单元测试，围绕 `聊天 model thinking policy` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import pytest
 
 from rag.llm import SupportedLiteLLMProvider
@@ -23,6 +37,7 @@ pytestmark = pytest.mark.p1
 
 
 def test_qwen3_uses_system_disabled_default():
+    """验证 `测试 qwen3 使用 系统 disabled 默认` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "qwen3-plus",
         backend="base",
@@ -35,6 +50,7 @@ def test_qwen3_uses_system_disabled_default():
 
 
 def test_qwen3_can_enable_thinking_explicitly():
+    """验证 `测试 qwen3 can enable thinking explicitly` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "qwen3-plus",
         backend="base",
@@ -51,6 +67,7 @@ def test_qwen3_can_enable_thinking_explicitly():
     [SupportedLiteLLMProvider.Tongyi_Qianwen, SupportedLiteLLMProvider.Dashscope],
 )
 def test_qwen3_litellm_provider_uses_provider_field(provider):
+    """验证 `测试 qwen3 litellm 提供方 使用 提供方 field` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "qwen3-max",
         backend="litellm",
@@ -64,6 +81,7 @@ def test_qwen3_litellm_provider_uses_provider_field(provider):
 
 
 def test_kimi_thinking_maps_to_moonshot_payload():
+    """验证 `测试 kimi thinking maps 到 moonshot 载荷` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "kimi-k2.6-preview",
         backend="litellm",
@@ -78,6 +96,7 @@ def test_kimi_thinking_maps_to_moonshot_payload():
 
 
 def test_moonshot_explicit_thinking_does_not_require_exact_kimi_model_name():
+    """验证 `测试 moonshot explicit thinking 会 不 require exact kimi model name` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "kimi-latest",
         backend="litellm",
@@ -91,6 +110,7 @@ def test_moonshot_explicit_thinking_does_not_require_exact_kimi_model_name():
 
 
 def test_kimi_keeps_provider_default_when_unspecified():
+    """验证 `测试 kimi keeps 提供方 默认 when unspecified` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "kimi-k2.5-preview",
         backend="litellm",
@@ -109,6 +129,7 @@ def test_kimi_keeps_provider_default_when_unspecified():
 
 
 def test_glm_keeps_provider_default_when_unspecified():
+    """验证 `测试 glm keeps 提供方 默认 when unspecified` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "glm-4.7",
         backend="litellm",
@@ -122,6 +143,7 @@ def test_glm_keeps_provider_default_when_unspecified():
 
 
 def test_glm_thinking_maps_to_zhipu_payload():
+    """验证 `测试 glm thinking maps 到 zhipu 载荷` 场景的行为与断言结果保持一致。"""
     gen_conf, kwargs = _apply_model_family_policies(
         "glm-4.7",
         backend="litellm",
@@ -135,6 +157,7 @@ def test_glm_thinking_maps_to_zhipu_payload():
 
 
 def test_litellm_provider_body_fields_move_to_extra_body_before_drop_params():
+    """验证 `测试 litellm 提供方 主体 fields move 到 extra 主体 之前 drop params` 场景的行为与断言结果保持一致。"""
     completion_args = {
         "model": "kimi-latest",
         "messages": [],
@@ -150,6 +173,7 @@ def test_litellm_provider_body_fields_move_to_extra_body_before_drop_params():
 
 
 def test_litellm_provider_body_fields_preserve_existing_extra_body():
+    """验证 `测试 litellm 提供方 主体 fields 保留 existing extra 主体` 场景的行为与断言结果保持一致。"""
     completion_args = {
         "model": "qwen3-max",
         "messages": [],

@@ -1,15 +1,31 @@
+"""
+================================================================================
+管理端数据模型占位文件
+================================================================================
+
+【这个文件是干什么的？】
+  目前这是一个预留文件，用于未来放置管理端专属的数据模型定义。
+【在项目中的角色】
+  - 作为 `admin/server/` 内部的数据结构扩展入口
+  - 当前没有实际模型实现，但保留模块位置方便后续演进
+【几个初学者需要知道的概念】
+  - 占位模块：先把模块路径固定下来，后续再补充具体实现
+  - 数据模型：通常用于定义接口返回结构或业务对象结构
+【谁调用它？】
+  - 当前仓库中暂无直接调用者
+  - 后续若增加管理端专属模型，会由路由层或服务层使用
+================================================================================
+"""
 #
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  采用 Apache License 2.0 许可证（下称“许可证”）；
+#  除非遵守该许可证，否则你不能使用此文件。
+#  你可以在以下地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，本软件按“原样”分发，
+#  不附带任何明示或暗示担保或条件。
+#  许可证中关于权限和限制的具体语言同样适用于此文件。
 #

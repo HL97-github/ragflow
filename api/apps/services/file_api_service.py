@@ -288,6 +288,7 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
             return False
 
     def _delete_single_file(file) -> int:
+        """删除single文件。"""
         try:
             if file.location:
                 settings.STORAGE_IMPL.rm(file.parent_id, file.location)
@@ -348,6 +349,7 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
         return False, None
 
     def _delete_folder_recursive(folder, tenant_id) -> int:
+        """删除folderrecursive。"""
         deleted = 0
         current_space_name = None
         is_space_folder = folder.source_type == "skill_space"
@@ -405,6 +407,7 @@ async def delete_files(uid: str, file_ids: list, auth_header: str = ""):
         return deleted
 
     def _rm_sync():
+        """处理rmsync。"""
         nonlocal success_count
         for file_id in file_ids:
             e, file = FileService.get_by_id(file_id)
@@ -482,6 +485,7 @@ async def move_files(uid: str, src_file_ids: list, dest_file_id: str = None, new
                 return False, "Cannot move a folder into its own subfolder."
 
     def _move_entry_recursive(source_file_entry, dest_folder_entry, override_name=None):
+        """移动entryrecursive。"""
         effective_name = override_name or source_file_entry.name
 
         if source_file_entry.type == FileType.FOLDER.value:
@@ -541,12 +545,14 @@ async def move_files(uid: str, src_file_ids: list, dest_file_id: str = None, new
             _rename_linked_documents(source_file_entry.id, override_name)
 
     def _rename_linked_documents(file_id, name):
+        """处理renamelinked文档列表。"""
         informs = File2DocumentService.get_by_file_id(file_id)
         for inform in informs:
             if not DocumentService.update_by_id(inform.document_id, {"name": name}):
                 raise RuntimeError("Database error (Document rename)!")
 
     def _move_or_rename_sync():
+        """移动orrenamesync。"""
         if dest_folder:
             for file in files:
                 _move_entry_recursive(file, dest_folder, override_name=new_name)

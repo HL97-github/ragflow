@@ -61,6 +61,7 @@ from rag.utils.redis_conn import REDIS_CONN
 # GET /api/v1/system/ping - 存活探测（返回 pong）
 @manager.route("/system/ping", methods=["GET"])  # noqa: F821
 async def ping():
+    """处理ping。"""
     return "pong", 200
 
 
@@ -201,26 +202,7 @@ def status():
 @manager.route("/system/oceanbase/status", methods=["GET"])  # noqa: F821
 @login_required
 def oceanbase_status():
-    """
-    Get OceanBase health status and performance metrics.
-    ---
-    tags:
-      - System
-    security:
-      - ApiKeyAuth: []
-    responses:
-      200:
-        description: OceanBase status retrieved successfully.
-        schema:
-          type: object
-          properties:
-            status:
-              type: string
-              description: Status (alive/timeout).
-            message:
-              type: object
-              description: Detailed status information including health and performance metrics.
-    """
+    """处理oceanbase状态。"""
     try:
         status_info = get_oceanbase_status()
         return get_json_result(data=status_info)
@@ -231,21 +213,7 @@ def oceanbase_status():
 # GET /api/v1/system/config - 获取公开系统配置（注册开关等）
 @manager.route("/system/config", methods=["GET"])  # noqa: F821
 def get_config():
-    """
-    Get system configuration.
-    ---
-    tags:
-        - System
-    responses:
-        200:
-            description: Return system configuration
-            schema:
-                type: object
-                properties:
-                    registerEnable:
-                        type: integer 0 means disabled, 1 means enabled
-                        description: Whether user registration is enabled
-    """
+    """获取配置。"""
     return get_json_result(
         data={
             "registerEnabled": settings.REGISTER_ENABLED,
@@ -257,6 +225,7 @@ def get_config():
 # GET /api/v1/system/healthz - Kubernetes 风格健康检查
 @manager.route("/system/healthz", methods=["GET"])  # noqa: F821
 def healthz():
+    """处理healthz。"""
     result, all_ok = run_health_checks()
     return jsonify(result), (200 if all_ok else 500)
 
@@ -265,34 +234,7 @@ def healthz():
 @manager.route("/system/tokens", methods=["GET"])  # noqa: F821
 @login_required
 def token_list():
-    """
-    List all API tokens for the current user.
-    ---
-    tags:
-      - API Tokens
-    security:
-      - ApiKeyAuth: []
-    responses:
-      200:
-        description: List of API tokens.
-        schema:
-          type: object
-          properties:
-            tokens:
-              type: array
-              items:
-                type: object
-                properties:
-                  token:
-                    type: string
-                    description: The API token.
-                  name:
-                    type: string
-                    description: Name of the token.
-                  create_time:
-                    type: string
-                    description: Token creation time.
-    """
+    """处理令牌list。"""
     try:
         tenants = UserTenantService.query(user_id=current_user.id)
         if not tenants:
@@ -314,29 +256,7 @@ def token_list():
 @manager.route("/system/tokens", methods=["POST"])  # noqa: F821
 @login_required
 def new_token():
-    """
-    Generate a new API token.
-    ---
-    tags:
-      - API Tokens
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: query
-        name: name
-        type: string
-        required: false
-        description: Name of the token.
-    responses:
-      200:
-        description: Token generated successfully.
-        schema:
-          type: object
-          properties:
-            token:
-              type: string
-              description: The generated API token.
-    """
+    """处理new令牌。"""
     try:
         tenants = UserTenantService.query(user_id=current_user.id)
         if not tenants:
@@ -365,29 +285,7 @@ def new_token():
 @manager.route("/system/tokens/<token>", methods=["DELETE"])  # noqa: F821
 @login_required
 def rm(token):
-    """
-    Remove an API token.
-    ---
-    tags:
-      - API Tokens
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: token
-        type: string
-        required: true
-        description: The API token to remove.
-    responses:
-      200:
-        description: Token removed successfully.
-        schema:
-          type: object
-          properties:
-            success:
-              type: boolean
-              description: Deletion status.
-    """
+    """处理rm。"""
     try:
         tenants = UserTenantService.query(user_id=current_user.id)
         if not tenants:
@@ -404,15 +302,7 @@ def rm(token):
 @manager.route("/system/config/log", methods=["GET"])  # noqa: F821
 @login_required
 async def get_logger_levels():
-    """
-    Get current log levels for all packages.
-    ---
-    tags:
-        - System
-    responses:
-        200:
-            description: Return current log levels
-    """
+    """获取loggerlevels。"""
     return get_json_result(data=get_log_levels())
 
 
@@ -420,28 +310,7 @@ async def get_logger_levels():
 @manager.route("/system/config/log", methods=["PUT"])  # noqa: F821
 @login_required
 async def set_logger_level():
-    """
-    Set log level for a package.
-    ---
-    tags:
-        - System
-    parameters:
-        - in: body
-          name: body
-          required: true
-          schema:
-            type: object
-            properties:
-                pkg_name:
-                    type: string
-                    description: Package name (e.g., "rag.utils.es_conn")
-                level:
-                    type: string
-                    description: Log level (DEBUG, INFO, WARNING, ERROR)
-    responses:
-        200:
-            description: Log level updated successfully
-    """
+    """设置loggerlevel。"""
     from quart import request
 
     data = await request.get_json()

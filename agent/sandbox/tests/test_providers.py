@@ -15,7 +15,27 @@
 #
 
 """
-Unit tests for sandbox provider abstraction layer.
+================================================================================
+Sandbox provider 抽象层单元测试（验证接口、数据结构与自托管实现）
+================================================================================
+
+【这个文件是干什么的？】
+  用单元测试覆盖 Sandbox provider 抽象层的基础行为，包括数据类、管理器，以及
+  自托管 provider 的初始化、执行、健康检查与语言归一化等逻辑。
+
+【在项目中的角色】
+  - 它是 provider 体系最基础的一层回归保护。
+  - 这里大量使用 mock，目标是验证“接口契约与结果映射”是否正确，而不是联调真实服务。
+
+【几个初学者需要知道的概念】
+  - mock 测试适合隔离外部依赖，例如 HTTP 请求。
+  - `SandboxProvider` 是抽象接口，`SelfManagedProvider` 是一个具体实现。
+  - 这里测试的重点是“返回什么、如何映射”，不是容器是否真实启动。
+
+【谁调用它？】
+  - `pytest`
+  - 修改 provider 抽象层或自托管实现的开发者
+================================================================================
 """
 
 import pytest
@@ -28,10 +48,10 @@ from agent.sandbox.providers.self_managed import SelfManagedProvider
 
 
 class TestSandboxDataclasses:
-    """Test sandbox dataclasses."""
+    """测试 Sandbox 相关数据类。"""
 
     def test_sandbox_instance_creation(self):
-        """Test SandboxInstance dataclass creation."""
+        """测试 `sandbox_instance_creation` 场景。"""
         instance = SandboxInstance(instance_id="test-123", provider="self_managed", status="running", metadata={"language": "python"})
 
         assert instance.instance_id == "test-123"
@@ -40,13 +60,13 @@ class TestSandboxDataclasses:
         assert instance.metadata == {"language": "python"}
 
     def test_sandbox_instance_default_metadata(self):
-        """Test SandboxInstance with None metadata."""
+        """测试 `sandbox_instance_default_metadata` 场景。"""
         instance = SandboxInstance(instance_id="test-123", provider="self_managed", status="running", metadata=None)
 
         assert instance.metadata == {}
 
     def test_execution_result_creation(self):
-        """Test ExecutionResult dataclass creation."""
+        """测试 `execution_result_creation` 场景。"""
         result = ExecutionResult(stdout="Hello, World!", stderr="", exit_code=0, execution_time=1.5, metadata={"status": "success"})
 
         assert result.stdout == "Hello, World!"
@@ -56,17 +76,17 @@ class TestSandboxDataclasses:
         assert result.metadata == {"status": "success"}
 
     def test_execution_result_default_metadata(self):
-        """Test ExecutionResult with None metadata."""
+        """测试 `execution_result_default_metadata` 场景。"""
         result = ExecutionResult(stdout="output", stderr="error", exit_code=1, execution_time=0.5, metadata=None)
 
         assert result.metadata == {}
 
 
 class TestProviderManager:
-    """Test ProviderManager functionality."""
+    """测试 `ProviderManager` 的基本行为。"""
 
     def test_manager_initialization(self):
-        """Test ProviderManager initialization."""
+        """测试 `manager_initialization` 场景。"""
         manager = ProviderManager()
 
         assert manager.current_provider is None
@@ -74,7 +94,7 @@ class TestProviderManager:
         assert not manager.is_configured()
 
     def test_set_provider(self):
-        """Test setting a provider."""
+        """测试 `set_provider` 场景。"""
         manager = ProviderManager()
         mock_provider = Mock(spec=SandboxProvider)
 
@@ -85,7 +105,7 @@ class TestProviderManager:
         assert manager.is_configured()
 
     def test_get_provider(self):
-        """Test getting the current provider."""
+        """测试 `get_provider` 场景。"""
         manager = ProviderManager()
         mock_provider = Mock(spec=SandboxProvider)
 
@@ -94,7 +114,7 @@ class TestProviderManager:
         assert manager.get_provider() == mock_provider
 
     def test_get_provider_name(self):
-        """Test getting the current provider name."""
+        """测试 `get_provider_name` 场景。"""
         manager = ProviderManager()
         mock_provider = Mock(spec=SandboxProvider)
 
@@ -103,7 +123,7 @@ class TestProviderManager:
         assert manager.get_provider_name() == "self_managed"
 
     def test_get_provider_when_not_set(self):
-        """Test getting provider when none is set."""
+        """测试 `get_provider_when_not_set` 场景。"""
         manager = ProviderManager()
 
         assert manager.get_provider() is None
@@ -111,10 +131,10 @@ class TestProviderManager:
 
 
 class TestSelfManagedProvider:
-    """Test SelfManagedProvider implementation."""
+    """测试 `SelfManagedProvider` 的核心实现。"""
 
     def test_provider_initialization(self):
-        """Test provider initialization."""
+        """测试 `provider_initialization` 场景。"""
         provider = SelfManagedProvider()
 
         assert provider.endpoint == "http://localhost:9385"
@@ -125,7 +145,7 @@ class TestSelfManagedProvider:
 
     @patch("requests.get")
     def test_initialize_success(self, mock_get):
-        """Test successful initialization."""
+        """测试 `initialize_success` 场景。"""
         mock_response = Mock()
         mock_response.status_code = 200
         mock_get.return_value = mock_response
@@ -143,7 +163,7 @@ class TestSelfManagedProvider:
 
     @patch("requests.get")
     def test_initialize_failure(self, mock_get):
-        """Test initialization failure."""
+        """测试 `initialize_failure` 场景。"""
         mock_get.side_effect = Exception("Connection error")
 
         provider = SelfManagedProvider()
@@ -153,7 +173,7 @@ class TestSelfManagedProvider:
         assert not provider._initialized
 
     def test_initialize_default_config(self):
-        """Test initialization with default config."""
+        """测试 `initialize_default_config` 场景。"""
         with patch("requests.get") as mock_get:
             mock_response = Mock()
             mock_response.status_code = 200
@@ -167,7 +187,7 @@ class TestSelfManagedProvider:
             assert provider.timeout == 30
 
     def test_create_instance_python(self):
-        """Test creating a Python instance."""
+        """测试 `create_instance_python` 场景。"""
         provider = SelfManagedProvider()
         provider._initialized = True
 
@@ -177,10 +197,10 @@ class TestSelfManagedProvider:
         assert instance.status == "running"
         assert instance.metadata["language"] == "python"
         assert instance.metadata["endpoint"] == "http://localhost:9385"
-        assert len(instance.instance_id) > 0  # Verify instance_id exists
+        assert len(instance.instance_id) > 0  # 确认已经生成逻辑实例 ID。
 
     def test_create_instance_nodejs(self):
-        """Test creating a Node.js instance."""
+        """测试 `create_instance_nodejs` 场景。"""
         provider = SelfManagedProvider()
         provider._initialized = True
 
@@ -189,7 +209,7 @@ class TestSelfManagedProvider:
         assert instance.metadata["language"] == "nodejs"
 
     def test_create_instance_not_initialized(self):
-        """Test creating instance when provider not initialized."""
+        """测试 `create_instance_not_initialized` 场景。"""
         provider = SelfManagedProvider()
 
         with pytest.raises(RuntimeError, match="Provider not initialized"):
@@ -197,7 +217,7 @@ class TestSelfManagedProvider:
 
     @patch("requests.post")
     def test_execute_code_success(self, mock_post):
-        """Test successful code execution."""
+        """测试 `execute_code_success` 场景。"""
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {"status": "success", "stdout": '{"result": 42}', "stderr": "", "exit_code": 0, "time_used_ms": 100.0, "memory_used_kb": 1024.0}
@@ -217,7 +237,7 @@ class TestSelfManagedProvider:
 
     @patch("requests.post")
     def test_execute_code_maps_structured_result_into_metadata(self, mock_post):
-        """Test successful code execution with structured result envelope."""
+        """测试 `execute_code_maps_structured_result_into_metadata` 场景。"""
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
@@ -247,7 +267,7 @@ class TestSelfManagedProvider:
 
     @patch("requests.post")
     def test_execute_code_timeout(self, mock_post):
-        """Test code execution timeout."""
+        """测试 `execute_code_timeout` 场景。"""
         mock_post.side_effect = requests.Timeout()
 
         provider = SelfManagedProvider()
@@ -258,7 +278,7 @@ class TestSelfManagedProvider:
 
     @patch("requests.post")
     def test_execute_code_http_error(self, mock_post):
-        """Test code execution with HTTP error."""
+        """测试 `execute_code_http_error` 场景。"""
         mock_response = Mock()
         mock_response.status_code = 500
         mock_response.text = "Internal Server Error"
@@ -271,25 +291,25 @@ class TestSelfManagedProvider:
             provider.execute_code(instance_id="test-123", code="invalid code", language="python")
 
     def test_execute_code_not_initialized(self):
-        """Test executing code when provider not initialized."""
+        """测试 `execute_code_not_initialized` 场景。"""
         provider = SelfManagedProvider()
 
         with pytest.raises(RuntimeError, match="Provider not initialized"):
             provider.execute_code(instance_id="test-123", code="print('hello')", language="python")
 
     def test_destroy_instance(self):
-        """Test destroying an instance (no-op for self-managed)."""
+        """测试 `destroy_instance` 场景。"""
         provider = SelfManagedProvider()
         provider._initialized = True
 
-        # For self-managed, destroy_instance is a no-op
+        # 自托管 provider 的 destroy 只是逻辑层回收，不真正直接销毁容器。
         result = provider.destroy_instance("test-123")
 
         assert result is True
 
     @patch("requests.get")
     def test_health_check_success(self, mock_get):
-        """Test successful health check."""
+        """测试 `health_check_success` 场景。"""
         mock_response = Mock()
         mock_response.status_code = 200
         mock_get.return_value = mock_response
@@ -303,7 +323,7 @@ class TestSelfManagedProvider:
 
     @patch("requests.get")
     def test_health_check_failure(self, mock_get):
-        """Test health check failure."""
+        """测试 `health_check_failure` 场景。"""
         mock_get.side_effect = Exception("Connection error")
 
         provider = SelfManagedProvider()
@@ -313,7 +333,7 @@ class TestSelfManagedProvider:
         assert result is False
 
     def test_get_supported_languages(self):
-        """Test getting supported languages."""
+        """测试 `get_supported_languages` 场景。"""
         provider = SelfManagedProvider()
 
         languages = provider.get_supported_languages()
@@ -323,7 +343,7 @@ class TestSelfManagedProvider:
         assert "javascript" in languages
 
     def test_get_config_schema(self):
-        """Test getting configuration schema."""
+        """测试 `get_config_schema` 场景。"""
         schema = SelfManagedProvider.get_config_schema()
 
         assert "endpoint" in schema
@@ -342,7 +362,7 @@ class TestSelfManagedProvider:
         assert schema["pool_size"]["type"] == "integer"
 
     def test_normalize_language_python(self):
-        """Test normalizing Python language identifier."""
+        """测试 `normalize_language_python` 场景。"""
         provider = SelfManagedProvider()
 
         assert provider._normalize_language("python") == "python"
@@ -351,7 +371,7 @@ class TestSelfManagedProvider:
         assert provider._normalize_language("Python3") == "python"
 
     def test_normalize_language_javascript(self):
-        """Test normalizing JavaScript language identifier."""
+        """测试 `normalize_language_javascript` 场景。"""
         provider = SelfManagedProvider()
 
         assert provider._normalize_language("javascript") == "nodejs"
@@ -360,7 +380,7 @@ class TestSelfManagedProvider:
         assert provider._normalize_language("NodeJS") == "nodejs"
 
     def test_normalize_language_default(self):
-        """Test language normalization with empty/unknown input."""
+        """测试 `normalize_language_default` 场景。"""
         provider = SelfManagedProvider()
 
         assert provider._normalize_language("") == "python"
@@ -369,19 +389,19 @@ class TestSelfManagedProvider:
 
 
 class TestProviderInterface:
-    """Test that providers correctly implement the interface."""
+    """测试具体 provider 是否正确实现了统一接口。"""
 
     def test_self_managed_provider_is_abstract(self):
-        """Test that SelfManagedProvider is a SandboxProvider."""
+        """测试 `self_managed_provider_is_abstract` 场景。"""
         provider = SelfManagedProvider()
 
         assert isinstance(provider, SandboxProvider)
 
     def test_self_managed_provider_has_abstract_methods(self):
-        """Test that SelfManagedProvider implements all abstract methods."""
+        """测试 `self_managed_provider_has_abstract_methods` 场景。"""
         provider = SelfManagedProvider()
 
-        # Check all abstract methods are implemented
+        # 确认抽象接口要求的方法都已实现。
         assert hasattr(provider, "initialize")
         assert callable(provider.initialize)
 

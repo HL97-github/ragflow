@@ -1,5 +1,23 @@
 """
-Tests for progress tracking and resume capability.
+================================================================================
+迁移进度跟踪与断点续传测试模块。
+================================================================================
+
+【这个文件是干什么的？】
+  迁移进度跟踪与断点续传测试模块。
+  该模块覆盖 `MigrationProgress` 与 `ProgressManager` 的默认值、状态流转、文件持久化和恢复逻辑。
+  测试目标是一个把 Elasticsearch 数据与 Schema 迁移到 OceanBase 的命令行工具中的进度子系统。
+  文件中的测试仅验证进度相关行为，不涉及真实数据库迁移。
+
+【在项目中的角色】
+  属于 tools 目录下的辅助脚本/工具模块。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  开发者本地运行、运维脚本或相关集成流程。
+================================================================================
 """
 
 import json
@@ -12,10 +30,10 @@ from es_ob_migration.progress import MigrationProgress, ProgressManager
 
 
 class TestMigrationProgress:
-    """Test MigrationProgress dataclass."""
+    """验证 `MigrationProgress` 数据类的行为。"""
 
     def test_create_basic_progress(self):
-        """Test creating a basic progress object."""
+        """验证可以创建基础进度对象。"""
         progress = MigrationProgress(
             es_index="ragflow_test",
             ob_table="ragflow_test",
@@ -30,7 +48,7 @@ class TestMigrationProgress:
         assert progress.updated_at != ""
 
     def test_create_progress_with_counts(self):
-        """Test creating progress with document counts."""
+        """验证创建时可携带文档计数信息。"""
         progress = MigrationProgress(
             es_index="ragflow_test",
             ob_table="ragflow_test",
@@ -42,7 +60,7 @@ class TestMigrationProgress:
         assert progress.migrated_documents == 500
 
     def test_progress_default_values(self):
-        """Test default values."""
+        """验证默认字段取值。"""
         progress = MigrationProgress(
             es_index="test_index",
             ob_table="test_table",
@@ -57,7 +75,7 @@ class TestMigrationProgress:
         assert progress.indexes_created is False
 
     def test_progress_status_values(self):
-        """Test various status values."""
+        """验证多种状态值都能被正确保存。"""
         for status in ["pending", "running", "completed", "failed", "paused"]:
             progress = MigrationProgress(
                 es_index="test",
@@ -68,32 +86,32 @@ class TestMigrationProgress:
 
 
 class TestProgressManager:
-    """Test ProgressManager class."""
+    """验证 `ProgressManager` 的持久化与恢复行为。"""
 
     @pytest.fixture
     def temp_dir(self):
-        """Create a temporary directory for tests."""
+        """为测试创建临时目录。"""
         with tempfile.TemporaryDirectory() as tmpdir:
             yield tmpdir
 
     @pytest.fixture
     def manager(self, temp_dir):
-        """Create a ProgressManager with temp directory."""
+        """基于临时目录创建 `ProgressManager`。"""
         return ProgressManager(progress_dir=temp_dir)
 
     def test_create_progress_manager(self, temp_dir):
-        """Test creating a progress manager."""
+        """验证可以创建进度管理器。"""
         manager = ProgressManager(progress_dir=temp_dir)
         assert manager.progress_dir.exists()
 
     def test_create_progress_manager_creates_dir(self, temp_dir):
-        """Test that progress manager creates directory."""
+        """验证进度管理器会自动创建目录。"""
         new_dir = os.path.join(temp_dir, "new_progress")
         ProgressManager(progress_dir=new_dir)
         assert Path(new_dir).exists()
 
     def test_create_progress(self, manager):
-        """Test creating new progress."""
+        """验证可以创建新的进度记录。"""
         progress = manager.create_progress(
             es_index="ragflow_abc123",
             ob_table="ragflow_abc123",
@@ -106,8 +124,8 @@ class TestProgressManager:
         assert progress.status == "running"
 
     def test_save_and_load_progress(self, manager):
-        """Test saving and loading progress."""
-        # Create and save
+        """验证进度可被保存并重新加载。"""
+        # 先创建并保存进度。
         progress = manager.create_progress(
             es_index="ragflow_test",
             ob_table="ragflow_test",
@@ -117,7 +135,7 @@ class TestProgressManager:
         progress.last_sort_values = ["doc_250", 1234567890]
         manager.save_progress(progress)
 
-        # Load
+        # 再重新加载进度。
         loaded = manager.load_progress("ragflow_test", "ragflow_test")
 
         assert loaded is not None
@@ -127,37 +145,37 @@ class TestProgressManager:
         assert loaded.last_sort_values == ["doc_250", 1234567890]
 
     def test_load_nonexistent_progress(self, manager):
-        """Test loading progress that doesn't exist."""
+        """验证加载不存在的进度时返回空值。"""
         loaded = manager.load_progress("nonexistent", "nonexistent")
         assert loaded is None
 
     def test_delete_progress(self, manager):
-        """Test deleting progress."""
-        # Create progress
+        """验证可以删除进度文件。"""
+        # 先创建进度记录。
         manager.create_progress(
             es_index="ragflow_delete_test",
             ob_table="ragflow_delete_test",
             total_documents=100,
         )
 
-        # Verify it exists
+        # 先确认文件存在。
         assert manager.load_progress("ragflow_delete_test", "ragflow_delete_test") is not None
 
-        # Delete
+        # 执行删除。
         manager.delete_progress("ragflow_delete_test", "ragflow_delete_test")
 
-        # Verify it's gone
+        # 再确认文件已经消失。
         assert manager.load_progress("ragflow_delete_test", "ragflow_delete_test") is None
 
     def test_update_progress(self, manager):
-        """Test updating progress."""
+        """验证可以更新进度内容。"""
         progress = manager.create_progress(
             es_index="ragflow_update",
             ob_table="ragflow_update",
             total_documents=1000,
         )
 
-        # Update
+        # 更新进度数据。
         manager.update_progress(
             progress,
             migrated_count=100,
@@ -170,21 +188,21 @@ class TestProgressManager:
         assert progress.last_batch_ids == ["id1", "id2", "id3"]
 
     def test_update_progress_multiple_batches(self, manager):
-        """Test updating progress multiple times."""
+        """验证多批次更新会累计迁移数量。"""
         progress = manager.create_progress(
             es_index="ragflow_multi",
             ob_table="ragflow_multi",
             total_documents=1000,
         )
 
-        # Update multiple times
+        # 连续多次更新。
         for i in range(1, 11):
             manager.update_progress(progress, migrated_count=100)
 
         assert progress.migrated_documents == 1000
 
     def test_mark_completed(self, manager):
-        """Test marking migration as completed."""
+        """验证可以把迁移标记为完成。"""
         progress = manager.create_progress(
             es_index="ragflow_complete",
             ob_table="ragflow_complete",
@@ -197,7 +215,7 @@ class TestProgressManager:
         assert progress.status == "completed"
 
     def test_mark_failed(self, manager):
-        """Test marking migration as failed."""
+        """验证可以把迁移标记为失败。"""
         progress = manager.create_progress(
             es_index="ragflow_fail",
             ob_table="ragflow_fail",
@@ -210,7 +228,7 @@ class TestProgressManager:
         assert progress.error_message == "Connection timeout"
 
     def test_mark_paused(self, manager):
-        """Test marking migration as paused."""
+        """验证可以把迁移标记为暂停。"""
         progress = manager.create_progress(
             es_index="ragflow_pause",
             ob_table="ragflow_pause",
@@ -223,7 +241,7 @@ class TestProgressManager:
         assert progress.status == "paused"
 
     def test_can_resume_running(self, manager):
-        """Test can_resume for running migration."""
+        """验证运行中的迁移允许续传。"""
         manager.create_progress(
             es_index="ragflow_resume_running",
             ob_table="ragflow_resume_running",
@@ -233,7 +251,7 @@ class TestProgressManager:
         assert manager.can_resume("ragflow_resume_running", "ragflow_resume_running") is True
 
     def test_can_resume_paused(self, manager):
-        """Test can_resume for paused migration."""
+        """验证暂停的迁移允许续传。"""
         progress = manager.create_progress(
             es_index="ragflow_resume_paused",
             ob_table="ragflow_resume_paused",
@@ -244,7 +262,7 @@ class TestProgressManager:
         assert manager.can_resume("ragflow_resume_paused", "ragflow_resume_paused") is True
 
     def test_can_resume_completed(self, manager):
-        """Test can_resume for completed migration."""
+        """验证已完成迁移不允许续传。"""
         progress = manager.create_progress(
             es_index="ragflow_resume_complete",
             ob_table="ragflow_resume_complete",
@@ -253,15 +271,15 @@ class TestProgressManager:
         progress.migrated_documents = 100
         manager.mark_completed(progress)
 
-        # Completed migrations should not be resumed
+        # 已完成的迁移不应允许继续恢复。
         assert manager.can_resume("ragflow_resume_complete", "ragflow_resume_complete") is False
 
     def test_can_resume_nonexistent(self, manager):
-        """Test can_resume for nonexistent migration."""
+        """验证不存在的迁移不能续传。"""
         assert manager.can_resume("nonexistent", "nonexistent") is False
 
     def test_get_resume_info(self, manager):
-        """Test getting resume information."""
+        """验证可以读取恢复迁移所需信息。"""
         progress = manager.create_progress(
             es_index="ragflow_info",
             ob_table="ragflow_info",
@@ -284,12 +302,12 @@ class TestProgressManager:
         assert info["status"] == "running"
 
     def test_get_resume_info_nonexistent(self, manager):
-        """Test getting resume info for nonexistent migration."""
+        """验证不存在迁移时恢复信息为空。"""
         info = manager.get_resume_info("nonexistent", "nonexistent")
         assert info is None
 
     def test_progress_file_path(self, manager):
-        """Test progress file naming."""
+        """验证进度文件命名规则。"""
         manager.create_progress(
             es_index="ragflow_abc123",
             ob_table="ragflow_abc123",
@@ -300,7 +318,7 @@ class TestProgressManager:
         assert expected_file.exists()
 
     def test_progress_file_content(self, manager):
-        """Test progress file JSON content."""
+        """验证进度文件 JSON 内容。"""
         progress = manager.create_progress(
             es_index="ragflow_json",
             ob_table="ragflow_json",
@@ -309,7 +327,7 @@ class TestProgressManager:
         progress.migrated_documents = 50
         manager.save_progress(progress)
 
-        # Read file directly
+        # 直接读取生成的进度文件。
         progress_file = manager.progress_dir / "ragflow_json_to_ragflow_json.json"
         with open(progress_file) as f:
             data = json.load(f)

@@ -54,10 +54,13 @@ class QQBotAccount:
 
 
 def _msg_seq() -> int:
+
+    """处理msgseq。"""
     return int((time.time() * 1000) % 65535) or random.randint(1, 65535)
 
 
 def _normalize_target(chat_id: str) -> tuple[str, str]:
+    """规范化target。"""
     raw = (chat_id or "").strip()
     if raw.startswith("qqbot:"):
         raw = raw[len("qqbot:") :]
@@ -73,6 +76,7 @@ def _normalize_target(chat_id: str) -> tuple[str, str]:
 
 
 def _incoming_chat_id(chat_type: str, peer_id: str) -> str:
+    """处理incoming对话id。"""
     if chat_type == "group":
         return f"qqbot:group:{peer_id}"
     if chat_type == "channel":
@@ -86,6 +90,7 @@ class QQBotChannel(Channel):
     channel_id = "qqbot"
 
     def __init__(self, account: QQBotAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
@@ -99,6 +104,7 @@ class QQBotChannel(Channel):
         self._ws_session: Optional[aiohttp.ClientSession] = None
 
     async def start(self) -> None:
+        """处理start。"""
         if self._ws_thread and self._ws_thread.is_alive():
             return
         self._stop_event.clear()
@@ -111,6 +117,7 @@ class QQBotChannel(Channel):
         LOGGER.info("[qqbot:%s] starting gateway client", self.account_id)
 
     async def stop(self) -> None:
+        """处理stop。"""
         self._stop_event.set()
         if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()
@@ -129,6 +136,7 @@ class QQBotChannel(Channel):
         self._ws_thread = None
 
     def _run_ws_thread(self) -> None:
+        """运行wsthread。"""
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         self._ws_loop = loop
@@ -144,6 +152,7 @@ class QQBotChannel(Channel):
             self._ws_loop = None
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         if not message.chat_id:
             LOGGER.error("[qqbot:%s] missing chat_id; cannot send", self.account_id)
             return
@@ -181,6 +190,7 @@ class QQBotChannel(Channel):
             LOGGER.error("[qqbot:%s] send failed", self.account_id, exc_info=True)
 
     async def _run(self) -> None:
+        """运行相关数据。"""
         while not self._stop_event.is_set():
             try:
                 token = await self._get_access_token()
@@ -200,6 +210,7 @@ class QQBotChannel(Channel):
                 await asyncio.sleep(3)
 
     async def _run_ws_session(self, ws: aiohttp.ClientWebSocketResponse, token: str) -> None:
+        """运行ws会话。"""
         heartbeat_interval = 30
         try:
             async for msg in ws:
@@ -223,6 +234,7 @@ class QQBotChannel(Channel):
         token: str,
         heartbeat_interval: int,
     ) -> None:
+        """处理handlewspayload。"""
         if not payload:
             return
         try:
@@ -282,6 +294,7 @@ class QQBotChannel(Channel):
         asyncio.create_task(self._dispatch(incoming))
 
     async def _heartbeat_loop(self, ws: aiohttp.ClientWebSocketResponse, interval_ms: int) -> None:
+        """处理heartbeatloop。"""
         delay = max(interval_ms / 1000.0, 1.0)
         try:
             while not self._stop_event.is_set() and not ws.closed:
@@ -293,6 +306,7 @@ class QQBotChannel(Channel):
             LOGGER.error("[qqbot:%s] heartbeat failed", self.account_id, exc_info=True)
 
     async def _send_identify_or_resume(self, ws: aiohttp.ClientWebSocketResponse, token: str) -> None:
+        """发送identifyorresume。"""
         if self._session_id and self._seq is not None:
             await ws.send_json(
                 {
@@ -317,6 +331,7 @@ class QQBotChannel(Channel):
         )
 
     def _normalize_incoming_event(self, event_type: str, data: Any) -> Optional[IncomingMessage]:
+        """规范化incoming事件。"""
         if not isinstance(data, dict):
             return None
 
@@ -391,6 +406,7 @@ class QQBotChannel(Channel):
         return None
 
     async def _get_access_token(self) -> str:
+        """获取访问权限令牌。"""
         body = {"appId": self.account.app_id, "clientSecret": self.account.client_secret}
         data = await self._request_json(
             None,
@@ -406,6 +422,7 @@ class QQBotChannel(Channel):
         return str(token)
 
     async def _get_gateway_url(self, access_token: str) -> str:
+        """获取gatewayURL。"""
         data = await self._request_json(access_token, "GET", "/gateway")
         url = data.get("url")
         if not url:
@@ -421,6 +438,7 @@ class QQBotChannel(Channel):
         auth: bool = True,
         absolute_url: bool = False,
     ) -> dict[str, Any]:
+        """处理请求JSON。"""
         headers = {"Content-Type": "application/json"}
         if auth and access_token:
             headers["Authorization"] = f"QQBot {access_token}"
@@ -438,6 +456,7 @@ class QQBotChannel(Channel):
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     app_id = cfg.get("app_id")
     client_secret = cfg.get("client_secret")
     if not app_id or not client_secret:

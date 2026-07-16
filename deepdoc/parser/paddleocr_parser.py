@@ -12,6 +12,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+PaddleOCR 解析适配模块
+================================================================================
+
+【这个文件是干什么的？】
+  调用 PaddleOCR 异步作业接口解析 PDF 或图片，并转换为 RAGFlow 所需的文本分段、表格和位置标签。
+
+【在项目中的角色】
+  - 位于 DeepDoc 解析层，负责把远端 OCR 服务结果适配成统一的解析输出。
+  - 同时封装算法配置、请求载荷构建、轮询、结果聚合和页面裁剪辅助逻辑。
+
+【几个初学者需要知道的概念】
+  - 远端接口会异步返回 JSONL 或 Markdown 结果，本模块负责等待任务完成并做结果清洗。
+  - 字段命名、位置标签和算法参数格式都与下游耦合，不能把注释写成可任意调整。
+
+【谁调用它？】
+  - 上层解析链路会创建 `PaddleOCRParser` 并调用 `check_installation()`、`parse_pdf()` 或 `parse_image()`。
+  - 调用方也会通过这里的配置结构选择不同 PaddleOCR 算法版本。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import json
@@ -38,6 +60,7 @@ try:
 except Exception:
 
     class RAGFlowPdfParser:
+        """本地缺少真实 `RAGFlowPdfParser` 时使用的占位基类，便于适配器模块在导入失败时仍可加载。"""
         pass
 
 
@@ -71,10 +94,12 @@ _MARKDOWN_IMAGE_PATTERN = re.compile(
 
 
 def _remove_images_from_markdown(markdown: str) -> str:
+    """移除 Markdown 文本中的图片标签。"""
     return _MARKDOWN_IMAGE_PATTERN.sub("", markdown)
 
 
 def _normalize_bbox(bbox: list[Any] | tuple[Any, ...]) -> tuple[float, float, float, float]:
+    """规范化边界框顺序并返回统一坐标。"""
     if len(bbox) < 4:
         return 0.0, 0.0, 0.0, 0.0
 
@@ -88,7 +113,7 @@ def _normalize_bbox(bbox: list[Any] | tuple[Any, ...]) -> tuple[float, float, fl
 
 @dataclass
 class PaddleOCRVLConfig:
-    """Configuration for PaddleOCR-VL algorithm."""
+    """封装 PaddleOCR-VL 相关算法配置。"""
 
     use_doc_orientation_classify: Optional[bool] = False
     use_doc_unwarping: Optional[bool] = False
@@ -119,7 +144,7 @@ class PaddleOCRVLConfig:
 
 @dataclass
 class PaddleOCRConfig:
-    """Main configuration for PaddleOCR parser."""
+    """封装 PaddleOCR 解析请求的主配置。"""
 
     base_url: str = "https://paddleocr.aistudio-app.com"
     access_token: Optional[str] = None
@@ -133,18 +158,18 @@ class PaddleOCRConfig:
 
     @classmethod
     def from_dict(cls, config: Optional[dict[str, Any]]) -> "PaddleOCRConfig":
-        """Create configuration from dictionary."""
+        """从字典构建 PaddleOCR 配置对象。"""
         if not config:
             return cls()
 
         cfg = config.copy()
         algorithm = cfg.get("algorithm", "PaddleOCR-VL")
 
-        # Validate algorithm
+        # 校验算法名称是否合法。
         if algorithm not in SUPPORTED_PADDLEOCR_ALGORITHMS:
             raise ValueError(f"Unsupported algorithm: {algorithm}")
 
-        # Extract algorithm-specific configuration
+        # 提取算法专属配置。
         algorithm_config: dict[str, Any] = {}
         if algorithm in SUPPORTED_PADDLEOCR_ALGORITHMS:
             algorithm_config = asdict(PaddleOCRVLConfig())
@@ -152,10 +177,10 @@ class PaddleOCRConfig:
         if isinstance(algorithm_config_user, dict):
             algorithm_config.update({k: v for k, v in algorithm_config_user.items() if v is not None})
 
-        # Remove processed keys
+        # 移除已经处理过的键。
         cfg.pop("algorithm_config", None)
 
-        # Prepare initialization arguments
+        # 组装初始化参数。
         field_names = {field.name for field in fields(cls)}
         init_kwargs: dict[str, Any] = {}
 
@@ -169,7 +194,7 @@ class PaddleOCRConfig:
 
     @classmethod
     def from_kwargs(cls, **kwargs: Any) -> "PaddleOCRConfig":
-        """Create configuration from keyword arguments."""
+        """从关键字参数构建 PaddleOCR 配置对象。"""
         return cls.from_dict(kwargs)
 
 
@@ -177,7 +202,7 @@ _DEFAULT_BASE_URL = "https://paddleocr.aistudio-app.com"
 
 
 class PaddleOCRParser(RAGFlowPdfParser):
-    """Parser for PDF documents using PaddleOCR API."""
+    """封装 PaddleOCR 文档与图片解析流程。"""
 
     _ZOOMIN = 2
 
@@ -230,7 +255,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         *,
         request_timeout: int = 600,
     ):
-        """Initialize PaddleOCR parser."""
+        """初始化 PaddleOCR 解析器基础配置。"""
         self.outlines = []
         self.base_url = base_url.rstrip("/") if base_url else os.getenv("PADDLEOCR_BASE_URL", _DEFAULT_BASE_URL)
         self.access_token = access_token or os.getenv("PADDLEOCR_ACCESS_TOKEN")
@@ -238,16 +263,16 @@ class PaddleOCRParser(RAGFlowPdfParser):
         self.request_timeout = request_timeout
         self.logger = logging.getLogger(self.__class__.__name__)
 
-        # Force PDF file type
+        # 固定文件类型为 PDF。
         self.file_type = 0
 
-        # Initialize page images for cropping
+        # 初始化页面图像缓存，供裁剪逻辑使用。
         self.page_images: list[Image.Image] = []
         self.page_from = 0
 
-    # Public methods
+    # 公共方法。
     def check_installation(self) -> tuple[bool, str]:
-        """Check if the parser is properly installed and configured."""
+        """检查 PaddleOCR 访问令牌是否已配置。"""
         if not self.access_token:
             return False, "[PaddleOCR] Access token not configured"
 
@@ -271,7 +296,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         algorithm_config: Optional[dict[str, Any]] = None,
         **kwargs: Any,
     ) -> ParseResult:
-        """Parse PDF document using PaddleOCR API."""
+        """调用 PaddleOCR API 解析 PDF 文档。"""
         self.outlines = extract_pdf_outlines(binary if binary is not None else filepath)
         config_dict = {
             "base_url": base_url if base_url is not None else self.base_url,
@@ -290,7 +315,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         if algorithm_config is not None:
             config_dict["algorithm_config"] = algorithm_config
 
-        # Forward any extra kwargs that match PaddleOCRConfig fields
+        # 透传与 `PaddleOCRConfig` 字段同名的额外参数。
         config_field_names = {f.name for f in fields(PaddleOCRConfig)}
         config_dict.update({k: v for k, v in kwargs.items() if k in config_field_names and v is not None})
 
@@ -299,20 +324,20 @@ class PaddleOCRParser(RAGFlowPdfParser):
         if not cfg.base_url:
             raise RuntimeError("[PaddleOCR] Base URL missing")
 
-        # Prepare file data and generate page images for cropping
+        # 准备文件字节内容，并生成裁剪所需的页面图像。
         data_bytes = self._prepare_file_data(filepath, binary)
 
-        # Generate page images for cropping functionality
+        # 生成供裁剪功能使用的页面图像。
         input_source = filepath if binary is None else binary
         try:
             self.__images__(input_source, callback=callback)
         except Exception as e:
             self.logger.warning(f"[PaddleOCR] Failed to generate page images for cropping: {e}")
 
-        # Build and send request
+        # 构建并发送请求。
         result = self._send_request(data_bytes, cfg, callback)
 
-        # Process response
+        # 处理接口响应。
         sections = self._transfer_to_sections(result, algorithm=cfg.algorithm, parse_method=parse_method)
         if callback:
             callback(0.9, f"[PaddleOCR] done, sections: {len(sections)}")
@@ -340,7 +365,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         algorithm_config: Optional[dict[str, Any]] = None,
         **kwargs: Any,
     ) -> str:
-        """Parse image using PaddleOCR API. Returns extracted text."""
+        """调用 PaddleOCR API 解析图片并返回文本。"""
         self.logger.info(f"[PaddleOCR] parse_image start: {filepath}")
 
         config_dict = {
@@ -380,7 +405,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
                     if block_content.strip():
                         texts.append(block_content.strip())
 
-        # Fallback to ocrResults for models like PP-OCRv6
+        # 对 PP-OCRv6 这类模型，必要时回退到 `ocrResults`。
         if not texts:
             ocr_results = result.get("ocrResults", [])
             for ocr_result in ocr_results:
@@ -395,7 +420,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         return "\n".join(texts)
 
     def _prepare_file_data(self, filepath: str | PathLike[str], binary: BytesIO | bytes | None) -> bytes:
-        """Prepare file data for API request."""
+        """准备请求所需的二进制文件内容。"""
         source_path = Path(filepath)
 
         if binary is not None:
@@ -409,10 +434,10 @@ class PaddleOCRParser(RAGFlowPdfParser):
         return source_path.read_bytes()
 
     def _build_payload(self, data: bytes, file_type: int, config: PaddleOCRConfig) -> dict[str, Any]:
-        """Build optionalPayload for async Job API request."""
+        """构建异步作业接口所需的可选请求载荷。"""
         payload: dict[str, Any] = {}
 
-        # Add common parameters
+        # 添加通用参数。
         for param_key, param_value in [
             ("prettify_markdown", config.prettify_markdown),
             ("show_formula_number", config.show_formula_number),
@@ -422,24 +447,24 @@ class PaddleOCRParser(RAGFlowPdfParser):
                 api_param = self._COMMON_FIELD_MAPPING[param_key]
                 payload[api_param] = param_value
 
-        # Add algorithm-specific parameters
+        # 添加算法专属参数。
         algorithm_mapping = self._ALGORITHM_FIELD_MAPPINGS.get(config.algorithm, {})
         for param_key, param_value in config.algorithm_config.items():
             if param_value is not None and param_key in algorithm_mapping:
                 api_param = algorithm_mapping[param_key]
                 payload[api_param] = param_value
 
-        # Add any additional parameters
+        # 合并额外透传参数。
         if config.additional_params:
             payload.update(config.additional_params)
 
         return payload
 
     def _send_request(self, data: bytes, config: PaddleOCRConfig, callback: Optional[Callable[[float, str], None]]) -> dict[str, Any]:
-        """Send request to PaddleOCR async Job API (submit → poll → fetch)."""
+        """提交异步任务、轮询状态并拉取最终结果。"""
         optional_payload = self._build_payload(data, self.file_type, config)
 
-        # Prepare headers
+        # 准备请求头。
         headers: dict[str, str] = {"Client-Platform": "ragflow"}
         if config.access_token:
             headers["Authorization"] = f"Bearer {config.access_token}"
@@ -448,6 +473,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         deadline = time.monotonic() + config.request_timeout
 
         def _remaining() -> float:
+            """计算当前请求剩余的可用超时时间。"""
             r = deadline - time.monotonic()
             if r <= 0:
                 raise RuntimeError(f"[PaddleOCR] timed out after {config.request_timeout}s")
@@ -457,7 +483,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         if callback:
             callback(0.1, "[PaddleOCR] submitting request")
 
-        # Step 1: Submit job with file upload
+        # 第一步：上传文件并提交异步任务。
         tmp_file = None
         try:
             tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
@@ -498,7 +524,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         if callback:
             callback(0.2, f"[PaddleOCR] job submitted: {job_id}")
 
-        # Step 2: Poll until done (exponential backoff)
+        # 第二步：通过指数退避轮询任务状态直到完成。
         poll_url = f"{jobs_url}/{job_id}"
         interval = 3.0
         multiplier = 1.5
@@ -537,7 +563,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
             time.sleep(sleep_time)
             interval = min(interval * multiplier, max_interval)
 
-        # Step 3: Fetch result
+        # 第三步：拉取最终结果。
         result_data = poll_data.get("data", {})
         result_json_url = result_data.get("resultJsonUrl") or (result_data.get("resultUrl") or {}).get("jsonUrl")
         if not result_json_url:
@@ -549,7 +575,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         except Exception as exc:
             raise RuntimeError(f"[PaddleOCR] failed to fetch result: {exc}")
 
-        # Parse JSONL result
+        # 解析 JSONL 结果内容。
         jsonl_lines = result_resp.text.strip().split("\n")
         jsonl_data = []
         for line in jsonl_lines:
@@ -563,7 +589,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         if callback:
             callback(0.8, "[PaddleOCR] result received")
 
-        # Extract raw result (preserving prunedResult with bbox info)
+        # 汇总原始结果，并保留带边界框信息的 `prunedResult`。
         combined_result: dict[str, Any] = {"layoutParsingResults": [], "ocrResults": []}
         for line_obj in jsonl_data:
             result = line_obj.get("result", {})
@@ -575,13 +601,13 @@ class PaddleOCRParser(RAGFlowPdfParser):
         return combined_result
 
     def _transfer_to_sections(self, result: dict[str, Any], algorithm: AlgorithmType, parse_method: str) -> list[SectionTuple]:
-        """Convert API response to section tuples."""
+        """把 PaddleOCR 响应转换为分段结构。"""
         sections: list[SectionTuple] = []
 
         if algorithm in SUPPORTED_PADDLEOCR_ALGORITHMS:
             layout_parsing_results = result.get("layoutParsingResults", [])
 
-            # Fallback to ocrResults for models like PP-OCRv6 that only return text recognition
+            # 对 PP-OCRv6 这类模型，必要时回退到 `ocrResults`。 that only return text recognition
             if not layout_parsing_results:
                 ocr_results = result.get("ocrResults", [])
                 for page_idx, ocr_result in enumerate(ocr_results):
@@ -610,7 +636,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
                     if not block_content:
                         continue
 
-                    # Remove images
+                    # 移除图片标签内容。
                     block_content = _remove_images_from_markdown(block_content)
 
                     label = block.get("block_label", "")
@@ -629,11 +655,11 @@ class PaddleOCRParser(RAGFlowPdfParser):
         return sections
 
     def _transfer_to_tables(self, result: dict[str, Any]) -> list[TableTuple]:
-        """Convert API response to table tuples."""
+        """返回 PaddleOCR 表格结果占位结构。"""
         return []
 
     def __images__(self, fnm, page_from=0, page_to=MAXIMUM_PAGE_NUMBER, callback=None):
-        """Generate page images from PDF for cropping."""
+        """把 PDF 页面渲染为图片，供裁剪逻辑复用。"""
         self.page_from = page_from
         self.page_to = page_to
         try:
@@ -646,7 +672,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
 
     @staticmethod
     def extract_positions(txt: str):
-        """Extract position information from text tags."""
+        """从文本中的位置标签提取坐标信息。"""
         poss = []
         for tag in re.findall(r"@@[0-9-]+\t[0-9.\t]+##", txt):
             pn, left, right, top, bottom = tag.strip("#").strip("@").split("\t")
@@ -655,7 +681,7 @@ class PaddleOCRParser(RAGFlowPdfParser):
         return poss
 
     def crop(self, text: str, need_position: bool = False):
-        """Crop images from PDF based on position tags in text."""
+        """根据位置标签裁剪 PDF 页面区域。"""
         imgs = []
         poss = self.extract_positions(text)
 

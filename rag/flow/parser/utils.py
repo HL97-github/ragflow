@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  解析阶段的目录、页眉页脚与媒体增强辅助工具。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import re
 from io import BytesIO
 
@@ -29,6 +53,9 @@ from rag.nlp import is_english, random_choices, remove_contents_table
 
 
 def remove_toc(items):
+    """
+    移除toc。
+    """
     indexed = [(_item_text(item), i) for i, item in enumerate(items)]
     remove_contents_table(indexed, eng=_is_english(indexed))
     kept_indices = [i for _, i in indexed]
@@ -36,6 +63,9 @@ def remove_toc(items):
 
 
 def extract_docx_header_footer_texts(filename=None, binary=None):
+    """
+    提取标题页脚文本集。
+    """
     doc = Document(filename) if binary is None else Document(BytesIO(binary))
     texts = set()
     for section in doc.sections:
@@ -54,6 +84,9 @@ def extract_docx_header_footer_texts(filename=None, binary=None):
 
 
 def remove_header_footer_docx_sections(items, header_footer_texts):
+    """
+    移除页脚DOCX分段集。
+    """
     if not header_footer_texts:
         return items
 
@@ -68,6 +101,9 @@ def remove_header_footer_docx_sections(items, header_footer_texts):
 
 
 def remove_header_footer_html_blob(blob):
+    """
+    移除页脚HTMLblob。
+    """
     soup = BeautifulSoup(blob, "html.parser")
     for element in soup.find_all(lambda tag: tag.name in {"header", "footer"} or tag.get("role") in {"banner", "contentinfo"}):
         element.decompose()
@@ -75,6 +111,9 @@ def remove_header_footer_html_blob(blob):
 
 
 def extract_word_outlines(filename, binary=None):
+    """
+    提取目录集。
+    """
     doc = Document(filename) if binary is None else Document(BytesIO(binary))
     outlines = []
     for paragraph in doc.paragraphs:
@@ -90,6 +129,9 @@ def extract_word_outlines(filename, binary=None):
 
 
 def remove_toc_pdf(items, outlines):
+    """
+    移除PDF。
+    """
     if not outlines:
         return items
 
@@ -113,6 +155,9 @@ def remove_toc_pdf(items, outlines):
 
 
 def remove_toc_word(items, outlines):
+    """
+    移除word。
+    """
     if not outlines:
         filtered_items, _ = remove_toc(items)
         return filtered_items
@@ -145,6 +190,9 @@ def remove_toc_word(items, outlines):
 
 
 def _item_text(item):
+    """
+    处理item文本。
+    """
     if isinstance(item, str):
         return item
     if isinstance(item, dict):
@@ -153,6 +201,9 @@ def _item_text(item):
 
 
 def _is_english(indexed):
+    """
+    判断英文是否满足条件。
+    """
     texts = [text for text, _ in indexed if text]
     if not texts:
         return False
@@ -165,6 +216,9 @@ def enhance_media_sections_with_vision(
     vlm_conf=None,
     callback=None,
 ):
+    """
+    处理enhance媒体分段集with视觉。
+    """
     if not sections or not tenant_id:
         return sections
 
@@ -196,11 +250,11 @@ def enhance_media_sections_with_vision(
         if not parsed:
             continue
 
-        # VisionFigureParser returns [((image, text_or_text_list), positions), ...].
+        # VisionFigureParser 的返回结构是 [((image, text_or_text_list), positions), ...]。
         first_result = parsed[0]
-        # first_result[0] is the (image, parsed_text) tuple.
+        # 其中 first_result[0] 就是 (image, parsed_text) 元组。
         image_and_text = first_result[0]
-        # image_and_text[1] is the parsed text content.
+        # 而 image_and_text[1] 表示解析得到的文本内容。
         parsed_text = str(image_and_text[1] or "").strip()
 
         if parsed_text:

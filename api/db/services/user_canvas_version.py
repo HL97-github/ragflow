@@ -22,15 +22,15 @@
   管理用户画布（Agent / DataFlow）的 DSL 快照：保存、对比、发布保护、
   清理过多未发布版本。同一份 DSL 重复保存会更新最新快照而不是狂插新行。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层，对应表 user_canvas_version。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  重点看 save_or_replace_latest（写路径核心）和 delete_all_versions（保留已发布 + 限制未发布数量）。
+
+【谁调用它？】
   - canvas 相关 API（保存画布、发布、回滚）
   - user_account_service 删除用户时清理版本
-
-【阅读建议】
-  重点看 save_or_replace_latest（写路径核心）和 delete_all_versions（保留已发布 + 限制未发布数量）。
 ================================================================================
 """
 

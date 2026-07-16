@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+统一注册聊天、视觉、Embedding、重排、TTS、OCR 等模型工厂映射。
+
+=====
+【在项目中的角色】
+它是 LLM 子系统的总入口，负责把分散在各文件里的 provider 类收拢成可按名称索引的注册表。
+
+=====
+【几个初学者需要知道的概念】
+1. 模型工厂映射可以把配置中的字符串名称转换成具体实现类。
+2. 不同模型类型虽然协议不同，但注册方式可以统一。
+3. 包入口在这里承担了“发现并登记 provider”的职责。
+
+=====
+【谁调用它？】
+模型配置解析、LLMBundle、后台管理接口以及需要动态实例化模型的所有流程都会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -13,7 +32,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-#  AFTER UPDATING THIS FILE, PLEASE ENSURE THAT docs/references/supported_models.mdx IS ALSO UPDATED for consistency!
+# 更新这个文件后，也要同步检查 `docs/references/supported_models.mdx`，保持文档一致。
 #
 
 import importlib
@@ -23,6 +42,17 @@ from enum import StrEnum
 
 
 class SupportedLiteLLMProvider(StrEnum):
+    """
+    做什么：
+    - 对接 `SupportedLiteLLMProvider` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     Tongyi_Qianwen = "Tongyi-Qianwen"
     Dashscope = "Dashscope"
     Bedrock = "Bedrock"

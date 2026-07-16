@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+功能概述：负责高级索引中的知识编译能力，是 Wiki、结构化编译或数据导航流程…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责高级索引中的知识编译能力，是 Wiki、结构化编译或数据导航流程的一部分。
+  核心流程：主要流程围绕抽取、归并、规划、写作、图重建或索引导航展开。
+  关键对象：关键对象通常包括 `mind_map_extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 import asyncio
 import logging
 import collections
@@ -32,12 +54,13 @@ from common.token_utils import num_tokens_from_string
 
 @dataclass
 class MindMapResult:
-    """Unipartite Mind Graph result class definition."""
+    """封装 mind、映射、result 相关能力，作为当前模块的核心对象之一。"""
 
     output: dict
 
 
 class MindMapExtractor(Extractor):
+    """封装 mind、映射、extractor 相关能力，作为当前模块的核心对象之一。"""
     _input_text_key: str
     _mind_map_prompt: str
     _on_error: ErrorHandlerFn
@@ -49,15 +72,18 @@ class MindMapExtractor(Extractor):
         input_text_key: str | None = None,
         on_error: ErrorHandlerFn | None = None,
     ):
+        """初始化 `MindMapExtractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self._llm = llm_invoker
         self._input_text_key = input_text_key or "input_text"
         self._mind_map_prompt = prompt or MIND_MAP_EXTRACTION_PROMPT
         self._on_error = on_error or (lambda _e, _s, _d: None)
 
     def _key(self, k):
+        """处理 `_key` 的内部逻辑，围绕 key 完成当前步骤需要的转换或编排。"""
         return re.sub(r"\*+", "", k)
 
     def _be_children(self, obj: dict, keyset: set):
+        """处理 `_be_children` 的内部逻辑，围绕 be、children 完成当前步骤需要的转换或编排。"""
         if isinstance(obj, str):
             obj = [obj]
         if isinstance(obj, list):
@@ -73,7 +99,7 @@ class MindMapExtractor(Extractor):
         return arr
 
     async def __call__(self, sections: list[str], prompt_variables: dict[str, Any] | None = None) -> MindMapResult:
-        """Call method definition."""
+        """执行 `MindMapExtractor` 的主入口逻辑，并返回本轮处理结果。"""
         if prompt_variables is None:
             prompt_variables = {}
 
@@ -115,6 +141,7 @@ class MindMapExtractor(Extractor):
         return MindMapResult(output=merge_json)
 
     def _merge(self, d1, d2):
+        """处理 `_merge` 的内部逻辑，围绕 merge 完成当前步骤需要的转换或编排。"""
         for k in d1:
             if k in d2:
                 if isinstance(d1[k], dict) and isinstance(d2[k], dict):
@@ -129,6 +156,7 @@ class MindMapExtractor(Extractor):
         return d2
 
     def _list_to_kv(self, data):
+        """处理 `_list_to_kv` 的内部逻辑，围绕 list、to、kv 完成当前步骤需要的转换或编排。"""
         for key, value in data.items():
             if isinstance(value, dict):
                 self._list_to_kv(value)
@@ -143,6 +171,7 @@ class MindMapExtractor(Extractor):
         return data
 
     def _todict(self, layer: collections.OrderedDict):
+        """处理 `_todict` 的内部逻辑，围绕 todict 完成当前步骤需要的转换或编排。"""
         to_ret = layer
         if isinstance(layer, collections.OrderedDict):
             to_ret = dict(layer)
@@ -156,6 +185,7 @@ class MindMapExtractor(Extractor):
         return self._list_to_kv(to_ret)
 
     async def _process_document(self, text: str, prompt_variables: dict[str, str], out_res) -> str:
+        """处理document相关内容，服务当前模块的内部流程。"""
         variables = {
             **prompt_variables,
             self._input_text_key: text,

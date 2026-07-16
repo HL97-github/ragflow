@@ -191,6 +191,7 @@ async def get_login_channels():
 # GET /api/v1/auth/login/<channel> - 跳转 OAuth 登录
 @manager.route("/auth/login/<channel>", methods=["GET"])  # noqa: F821
 async def oauth_login(channel):
+    """处理OAuthlogin。"""
     channel_config = settings.OAUTH_CONFIG.get(channel)
     if not channel_config:
         raise ValueError(f"Invalid channel name: {channel}")

@@ -1,6 +1,28 @@
 # Copyright (c) 2024 Microsoft Corporation.
 # Licensed under the MIT License
 
+"""
+================================================================================
+功能概述：负责 GraphRAG 相关的通用能力，实现图谱抽取、检索、消歧或持…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责 GraphRAG 相关的通用能力，实现图谱抽取、检索、消歧或持久化环节的一部分。
+  核心流程：主要流程围绕图数据组织、检索增强与阶段状态管理展开。
+  关键对象：关键对象通常包括 `utils` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 from common.misc_utils import thread_pool_exec
 
 """
@@ -41,26 +63,17 @@ ErrorHandlerFn = Callable[[BaseException | None, str | None, dict | None], None]
 
 chat_limiter = LoopLocalSemaphore(int(os.environ.get("MAX_CONCURRENT_CHATS", 10)))
 
-# Doc-store insert batching for GraphRAG subgraph/node/edge/community_report
-# chunks.  Defaults (64 docs per batch, up to 4 batches in flight) mirror the
-# regular ingest pipeline in document_service.py while still keeping the total
-# number of simultaneous requests to ES/Infinity bounded.  Override with
-# GRAPHRAG_INSERT_BULK_SIZE and GRAPHRAG_INSERT_CONCURRENCY.
+# 为 GraphRAG 子图、节点、边和社区报告做文档存储批量写入控制
+# 说明：chunks. Defaults (64 docs per batch, up to 4 batches in flight) mirror the
+# 说明：regular ingest pipeline in document_service.py while still keeping the total
+# 说明：number of simultaneous requests to ES/Infinity bounded. Override with
+# 说明：GRAPHRAG_INSERT_BULK_SIZE and GRAPHRAG_INSERT_CONCURRENCY.
 _INSERT_BULK_SIZE = max(1, int(os.environ.get("GRAPHRAG_INSERT_BULK_SIZE", 64)))
 _INSERT_CONCURRENCY = max(1, int(os.environ.get("GRAPHRAG_INSERT_CONCURRENCY", 4)))
 
 
 async def insert_chunks_bounded(chunks, tenant_id, kb_id, *, callback=None, label="Insert chunks"):
-    """Insert ``chunks`` into the doc store in batches with bounded concurrency and retries.
-
-    Batch size is controlled by ``GRAPHRAG_INSERT_BULK_SIZE`` (default 64) and
-    the number of batches in flight by ``GRAPHRAG_INSERT_CONCURRENCY``
-    (default 4).  Each batch has the same retry / timeout behaviour as the
-    previous hand-rolled loop (3 attempts, exponential backoff).
-
-    Raises the first unrecoverable error; other in-flight batches are then
-    cancelled by ``asyncio.gather``.
-    """
+    """处理 `insert_chunks_bounded` 的内部逻辑，围绕 insert、分块、bounded 完成当前步骤需要的转换或编排。"""
     if not chunks:
         return
     enable_timeout_assertion = os.environ.get("ENABLE_TIMEOUT_ASSERTION")
@@ -70,6 +83,7 @@ async def insert_chunks_bounded(chunks, tenant_id, kb_id, *, callback=None, labe
     progress_lock = asyncio.Lock()
 
     async def _one(offset: int) -> None:
+        """处理 `_one` 的内部逻辑，围绕 one 完成当前步骤需要的转换或编排。"""
         batch = chunks[offset : offset + _INSERT_BULK_SIZE]
         timeout_s = 3 if enable_timeout_assertion else 30000000
         max_retries = 3
@@ -116,6 +130,7 @@ async def insert_chunks_bounded(chunks, tenant_id, kb_id, *, callback=None, labe
 
 @dataclasses.dataclass
 class GraphChange:
+    """封装 图结构、change 相关能力，作为当前模块的核心对象之一。"""
     removed_nodes: Set[str] = dataclasses.field(default_factory=set)
     added_updated_nodes: Set[str] = dataclasses.field(default_factory=set)
     removed_edges: Set[Tuple[str, str]] = dataclasses.field(default_factory=set)
@@ -123,7 +138,7 @@ class GraphChange:
 
 
 def perform_variable_replacements(input: str, history: list[dict] | None = None, variables: dict | None = None) -> str:
-    """Perform variable replacements on the input string and in a chat log."""
+    """处理 `perform_variable_replacements` 的内部逻辑，围绕 perform、variable、replacements 完成当前步骤需要的转换或编排。"""
     if history is None:
         history = []
     if variables is None:
@@ -131,6 +146,7 @@ def perform_variable_replacements(input: str, history: list[dict] | None = None,
     result = input
 
     def replace_all(input: str) -> str:
+        """处理 `replace_all` 的内部逻辑，围绕 replace、all 完成当前步骤需要的转换或编排。"""
         result = input
         for k, v in variables.items():
             result = result.replace(f"{{{k}}}", str(v))
@@ -145,8 +161,8 @@ def perform_variable_replacements(input: str, history: list[dict] | None = None,
 
 
 def clean_str(input: Any) -> str:
-    """Clean an input string by removing HTML escapes, control characters, and other unwanted characters."""
-    # If we get non-string input, just give it back
+    """处理 `clean_str` 的内部逻辑，围绕 clean、str 完成当前步骤需要的转换或编排。"""
+    # 如果拿到的不是字符串，就原样返回。
     if not isinstance(input, str):
         return input
 
@@ -156,7 +172,7 @@ def clean_str(input: Any) -> str:
 
 
 def dict_has_keys_with_types(data: dict, expected_fields: list[tuple[str, type]]) -> bool:
-    """Return True if the given dictionary has the given keys with the given types."""
+    """处理 `dict_has_keys_with_types` 的内部逻辑，围绕 dict、has、keys、with 完成当前步骤需要的转换或编排。"""
     for field, field_type in expected_fields:
         if field not in data:
             return False
@@ -168,7 +184,7 @@ def dict_has_keys_with_types(data: dict, expected_fields: list[tuple[str, type]]
 
 
 def get_llm_cache(llmnm, txt, history, genconf):
-    """Return a cached LLM completion for the given model/text/history/config, or None on miss."""
+    """获取模型、缓存相关信息，供当前流程继续使用。"""
     hasher = xxhash.xxh64()
     hasher.update((str(llmnm) + str(txt) + str(history) + str(genconf)).encode("utf-8"))
 
@@ -180,7 +196,7 @@ def get_llm_cache(llmnm, txt, history, genconf):
 
 
 def set_llm_cache(llmnm, txt, v, history, genconf):
-    """Store an LLM completion *v* in Redis keyed by a hash of model/text/history/config."""
+    """设置模型、缓存相关数据，保持当前流程状态与存储结果一致。"""
     hasher = xxhash.xxh64()
     hasher.update((str(llmnm) + str(txt) + str(history) + str(genconf)).encode("utf-8"))
     k = hasher.hexdigest()
@@ -188,7 +204,7 @@ def set_llm_cache(llmnm, txt, v, history, genconf):
 
 
 def get_embed_cache(llmnm, txt):
-    """Return a cached embedding vector (numpy array) for *llmnm*/*txt*, or None on miss."""
+    """获取向量、缓存相关信息，供当前流程继续使用。"""
     hasher = xxhash.xxh64()
     hasher.update(str(llmnm).encode("utf-8"))
     hasher.update(str(txt).encode("utf-8"))
@@ -201,7 +217,7 @@ def get_embed_cache(llmnm, txt):
 
 
 def set_embed_cache(llmnm, txt, arr):
-    """Store embedding *arr* in Redis for the given model name and input text."""
+    """设置向量、缓存相关数据，保持当前流程状态与存储结果一致。"""
     hasher = xxhash.xxh64()
     hasher.update(str(llmnm).encode("utf-8"))
     hasher.update(str(txt).encode("utf-8"))
@@ -212,11 +228,7 @@ def set_embed_cache(llmnm, txt, arr):
 
 
 def _batch_embed_cache_misses(llmnm: str, keys: list) -> "list[bool]":
-    """Return a boolean miss-mask for *keys* using a single MGET round-trip.
-
-    Avoids per-item REDIS_CONN.get() calls (which would block the event loop
-    when called from an async context) by issuing one batched MGET instead.
-    """
+    """处理 `_batch_embed_cache_misses` 的内部逻辑，围绕 批次、向量、缓存、misses 完成当前步骤需要的转换或编排。"""
     if not keys:
         return []
     hashes = []
@@ -229,17 +241,13 @@ def _batch_embed_cache_misses(llmnm: str, keys: list) -> "list[bool]":
 
 
 def _write_embed_cache_batch(llmnm: str, keys: list, embeddings) -> None:
-    """Write a batch of embeddings to the Redis embed cache synchronously.
-
-    Intended for use with thread_pool_exec so that the synchronous Redis SET
-    calls do not block the event loop.
-    """
+    """写入向量、缓存、批次相关内容，服务当前模块的内部流程。"""
     for key, ebd in zip(keys, embeddings):
         set_embed_cache(llmnm, key, ebd)
 
 
 def get_tags_from_cache(kb_ids):
-    """Return cached tag data for the given kb_ids from Redis, or None on miss."""
+    """获取tags、from、缓存相关信息，供当前流程继续使用。"""
     hasher = xxhash.xxh64()
     hasher.update(str(kb_ids).encode("utf-8"))
 
@@ -251,7 +259,7 @@ def get_tags_from_cache(kb_ids):
 
 
 def set_tags_to_cache(kb_ids, tags):
-    """Persist tag data for *kb_ids* in Redis."""
+    """设置tags、to、缓存相关数据，保持当前流程状态与存储结果一致。"""
     hasher = xxhash.xxh64()
     hasher.update(str(kb_ids).encode("utf-8"))
 
@@ -260,11 +268,10 @@ def set_tags_to_cache(kb_ids, tags):
 
 
 def tidy_graph(graph: nx.Graph, callback, check_attribute: bool = True):
-    """
-    Ensure all nodes and edges in the graph have some essential attribute.
-    """
+    """处理 `tidy_graph` 的内部逻辑，围绕 tidy、图结构 完成当前步骤需要的转换或编排。"""
 
     def is_valid_item(node_attrs: dict) -> bool:
+        """判断 valid、item 是否满足当前流程约束，并返回对应结论。"""
         valid_node = True
         for attr in ["description", "source_id"]:
             if attr not in node_attrs:
@@ -296,7 +303,7 @@ def tidy_graph(graph: nx.Graph, callback, check_attribute: bool = True):
 
 
 def get_from_to(node1, node2):
-    """Return a canonical (lesser, greater) node pair for consistent undirected edge keying."""
+    """获取from、to相关信息，供当前流程继续使用。"""
     if node1 < node2:
         return (node1, node2)
     else:
@@ -304,7 +311,7 @@ def get_from_to(node1, node2):
 
 
 def graph_merge(g1: nx.Graph, g2: nx.Graph, change: GraphChange):
-    """Merge graph g2 into g1 in place."""
+    """处理 `graph_merge` 的内部逻辑，围绕 图结构、merge 完成当前步骤需要的转换或编排。"""
     for node_name, attr in g2.nodes(data=True):
         change.added_updated_nodes.add(node_name)
         if not g1.has_node(node_name):
@@ -312,7 +319,7 @@ def graph_merge(g1: nx.Graph, g2: nx.Graph, change: GraphChange):
             continue
         node = g1.nodes[node_name]
         node["description"] += GRAPH_FIELD_SEP + attr["description"]
-        # A node's source_id indicates which chunks it came from.
+        # 节点的 `source_id` 用来标记它来自哪些分块。
         node["source_id"] += attr["source_id"]
 
     for source, target, attr in g2.edges(data=True):
@@ -324,12 +331,12 @@ def graph_merge(g1: nx.Graph, g2: nx.Graph, change: GraphChange):
         edge["weight"] += attr.get("weight", 0)
         edge["description"] += GRAPH_FIELD_SEP + attr["description"]
         edge["keywords"] += attr["keywords"]
-        # A edge's source_id indicates which chunks it came from.
+        # 边的 `source_id` 用来标记它来自哪些分块。
         edge["source_id"] += attr["source_id"]
 
     for node_degree in g1.degree:
         g1.nodes[str(node_degree[0])]["rank"] = int(node_degree[1])
-    # A graph's source_id indicates which documents it came from.
+    # 图的 `source_id` 用来标记它来自哪些文档。
     if "source_id" not in g1.graph:
         g1.graph["source_id"] = []
     g1.graph["source_id"] += g2.graph.get("source_id", [])
@@ -337,7 +344,7 @@ def graph_merge(g1: nx.Graph, g2: nx.Graph, change: GraphChange):
 
 
 def compute_args_hash(*args):
-    """Return a hex MD5 digest of the string representation of *args* (used as a cache key)."""
+    """计算args、哈希相关内容，服务当前模块的内部流程。"""
     return md5(str(args).encode()).hexdigest()
 
 
@@ -345,10 +352,10 @@ def handle_single_entity_extraction(
     record_attributes: list[str],
     chunk_key: str,
 ):
-    """Parse one entity record from LLM output and return a node-attribute dict, or None."""
+    """处理 `handle_single_entity_extraction` 的内部逻辑，围绕 handle、single、实体、extraction 完成当前步骤需要的转换或编排。"""
     if len(record_attributes) < 4 or record_attributes[0] != '"entity"':
         return None
-    # add this record as a node in the G
+    # 把当前记录作为节点加入图中
     entity_name = clean_str(record_attributes[1].upper())
     if not entity_name.strip():
         return None
@@ -364,10 +371,10 @@ def handle_single_entity_extraction(
 
 
 def handle_single_relationship_extraction(record_attributes: list[str], chunk_key: str):
-    """Parse one relationship record from LLM output and return an edge-attribute dict, or None."""
+    """处理 `handle_single_relationship_extraction` 的内部逻辑，围绕 handle、single、relationship、extraction 完成当前步骤需要的转换或编排。"""
     if len(record_attributes) < 5 or record_attributes[0] != '"relationship"':
         return None
-    # add this record as edge
+    # 把当前记录作为边加入图中
     source = clean_str(record_attributes[1].upper())
     target = clean_str(record_attributes[2].upper())
     edge_description = clean_str(record_attributes[3])
@@ -388,13 +395,13 @@ def handle_single_relationship_extraction(record_attributes: list[str], chunk_ke
 
 
 def pack_user_ass_to_openai_messages(*args: str):
-    """Interleave *args* as alternating user/assistant messages in OpenAI chat format."""
+    """处理 `pack_user_ass_to_openai_messages` 的内部逻辑，围绕 pack、user、ass、to 完成当前步骤需要的转换或编排。"""
     roles = ["user", "assistant"]
     return [{"role": roles[i % 2], "content": content} for i, content in enumerate(args)]
 
 
 def split_string_by_multi_markers(content: str, markers: list[str]) -> list[str]:
-    """Split a string by multiple markers"""
+    """处理 `split_string_by_multi_markers` 的内部逻辑，围绕 split、string、by、multi 完成当前步骤需要的转换或编排。"""
     if not markers:
         return [content]
     results = re.split("|".join(re.escape(marker) for marker in markers), content)
@@ -402,17 +409,17 @@ def split_string_by_multi_markers(content: str, markers: list[str]) -> list[str]
 
 
 def is_float_regex(value):
-    """Return True if *value* is a string representation of a float or integer."""
+    """判断 float、regex 是否满足当前流程约束，并返回对应结论。"""
     return bool(re.match(r"^[-+]?[0-9]*\.?[0-9]+$", value))
 
 
 def chunk_id(chunk):
-    """Return a deterministic hex ID for *chunk* derived from its content and kb_id."""
+    """处理 `chunk_id` 的内部逻辑，围绕 分块、标识 完成当前步骤需要的转换或编排。"""
     return xxhash.xxh64((chunk["content_with_weight"] + chunk["kb_id"]).encode("utf-8")).hexdigest()
 
 
 async def graph_node_to_chunk(kb_id, embd_mdl, ent_name, meta, chunks, nhop_neighbors=None):
-    """Convert a graph node (entity) to an embeddable chunk and append it to *chunks*."""
+    """处理 `graph_node_to_chunk` 的内部逻辑，围绕 图结构、节点、to、分块 完成当前步骤需要的转换或编排。"""
     global chat_limiter
     enable_timeout_assertion = os.environ.get("ENABLE_TIMEOUT_ASSERTION")
     chunk = {
@@ -425,9 +432,9 @@ async def graph_node_to_chunk(kb_id, embd_mdl, ent_name, meta, chunks, nhop_neig
         "content_with_weight": json.dumps(meta, ensure_ascii=False),
         "content_ltks": rag_tokenizer.tokenize(meta["description"]),
         "source_id": meta["source_id"],
-        # pagerank drives the P(E|Q) = pagerank * sim ranking in KGSearch; the
-        # n-hop neighbour paths feed its relation-enrichment step.  Both are read
-        # back as `rank_flt` / `n_hop_with_weight` in rag/graphrag/search.py.
+        # 说明：pagerank drives the P(E|Q) = pagerank * sim ranking in KGSearch; the
+        # 说明：n-hop neighbour paths feed its relation-enrichment step. Both are read
+        # 说明：back as `rank_flt` / `n_hop_with_weight` in rag/graphrag/search.py.
         "rank_flt": float(meta.get("pagerank", 0) or 0),
         "n_hop_with_weight": json.dumps(nhop_neighbors or [], ensure_ascii=False),
         "kb_id": kb_id,
@@ -448,7 +455,7 @@ async def graph_node_to_chunk(kb_id, embd_mdl, ent_name, meta, chunks, nhop_neig
 
 @timeout(3, 3)
 async def get_relation(tenant_id, kb_id, from_ent_name, to_ent_name, size=1):
-    """Retrieve edge metadata between entity names from the document store."""
+    """获取关系相关信息，供当前流程继续使用。"""
     ents = from_ent_name
     if isinstance(ents, str):
         ents = [from_ent_name]
@@ -470,7 +477,7 @@ async def get_relation(tenant_id, kb_id, from_ent_name, to_ent_name, size=1):
 
 
 async def graph_edge_to_chunk(kb_id, embd_mdl, from_ent_name, to_ent_name, meta, chunks):
-    """Convert a graph edge (relation) to an embeddable chunk and append it to *chunks*."""
+    """处理 `graph_edge_to_chunk` 的内部逻辑，围绕 图结构、边、to、分块 完成当前步骤需要的转换或编排。"""
     enable_timeout_assertion = os.environ.get("ENABLE_TIMEOUT_ASSERTION")
     chunk = {
         "id": get_uuid(),
@@ -500,8 +507,8 @@ async def graph_edge_to_chunk(kb_id, embd_mdl, from_ent_name, to_ent_name, meta,
 
 
 async def does_graph_contains(tenant_id, kb_id, doc_id):
-    """Return True if *doc_id* is recorded as a source document in the stored graph for *kb_id*."""
-    # Get doc_ids of graph
+    """处理 `does_graph_contains` 的内部逻辑，围绕 does、图结构、contains 完成当前步骤需要的转换或编排。"""
+    # 获取图中关联的文档 ID
     fields = ["source_id"]
     condition = {
         "knowledge_graph_kwd": ["graph"],
@@ -516,7 +523,7 @@ async def does_graph_contains(tenant_id, kb_id, doc_id):
 
 
 async def get_graph_doc_ids(tenant_id, kb_id) -> list[str]:
-    """Return the list of document IDs referenced by the stored graph for *kb_id*."""
+    """获取图结构、文档、标识相关信息，供当前流程继续使用。"""
     conds = {"fields": ["source_id"], "removed_kwd": "N", "size": 1, "knowledge_graph_kwd": ["graph"]}
     res = await settings.retriever.search(conds, search.index_name(tenant_id), [kb_id])
     doc_ids = []
@@ -528,7 +535,7 @@ async def get_graph_doc_ids(tenant_id, kb_id) -> list[str]:
 
 
 async def get_graph(tenant_id, kb_id, exclude_rebuild=None):
-    """Load the knowledge-graph for *kb_id* from the document store, rebuilding if marked removed."""
+    """获取图结构相关信息，供当前流程继续使用。"""
     conds = {"fields": ["content_with_weight", "removed_kwd", "source_id"], "size": 1, "knowledge_graph_kwd": ["graph"]}
     res = await settings.retriever.search(conds, search.index_name(tenant_id), [kb_id])
     if not res.total == 0:
@@ -548,19 +555,14 @@ async def get_graph(tenant_id, kb_id, exclude_rebuild=None):
 
 
 async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, change: GraphChange, callback):
-    """Persist a knowledge-graph snapshot to the document store.
-
-    Converts *graph* nodes and edges to embedding chunks, pre-warms the Redis
-    embed cache for all cache-miss entities/relations in bulk before spawning
-    per-item tasks, then atomically replaces the old graph chunks in the store.
-    """
+    """设置图结构相关数据，保持当前流程状态与存储结果一致。"""
     global chat_limiter
     start = asyncio.get_running_loop().time()
 
-    # Build all new chunks first (graph, subgraphs, node/edge embeddings) before
-    # deleting anything.  This ensures that if embedding generation or any other
-    # step crashes, the old graph and per-doc subgraph checkpoints remain intact
-    # so the pipeline can resume without re-running earlier phases.
+    # 说明：Build all new chunks first (graph, subgraphs, node/edge embeddings) before
+    # 说明：deleting anything. This ensures that if embedding generation or any other
+    # 说明：step crashes, the old graph and per-doc subgraph checkpoints remain intact
+    # 说明：so the pipeline can resume without re-running earlier phases.
     chunks = [
         {
             "id": get_uuid(),
@@ -573,7 +575,7 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
         }
     ]
 
-    # generate updated subgraphs
+    # 生成更新后的子图
     for source in graph.graph["source_id"]:
         subgraph = graph.subgraph([n for n in graph.nodes if source in graph.nodes[n]["source_id"]]).copy()
         subgraph.graph["source_id"] = [source]
@@ -591,10 +593,10 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
             }
         )
 
-    # ── batch pre-warm entity embeddings ───────────────────────────────────────
-    # Without this, set_graph spawns one asyncio task per entity, each calling
-    # embd_mdl.encode([single_name]).  For 17 k+ nodes that is 17 k round-trips.
-    # Pre-warming the cache here collapses N calls to ceil(N/_INSERT_BULK_SIZE).
+    # 说明：── batch pre-warm entity embeddings ───────────────────────────────────────
+    # 说明：Without this, set_graph spawns one asyncio task per entity, each calling
+    # 说明：embd_mdl.encode([single_name]). For 17 k+ nodes that is 17 k round-trips.
+    # 说明：Pre-warming the cache here collapses N calls to ceil(N/_INSERT_BULK_SIZE).
     _node_list = list(change.added_updated_nodes)
     _node_misses = await thread_pool_exec(_batch_embed_cache_misses, embd_mdl.llm_name, _node_list)
     _uncached_node_names = [n for n, miss in zip(_node_list, _node_misses) if miss]
@@ -622,7 +624,7 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
             )
         if callback:
             callback(msg=f"Batch-embedded {len(_uncached_node_names)} entity names ({(len(_uncached_node_names) + _INSERT_BULK_SIZE - 1) // _INSERT_BULK_SIZE} batches of {_INSERT_BULK_SIZE}).")
-    # ── end batch pre-warm ──────────────────────────────────────────────────────
+    # 说明：── end batch pre-warm ──────────────────────────────────────────────────────
 
     tasks = []
     for ii, node in enumerate(change.added_updated_nodes):
@@ -640,10 +642,10 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
 
-    # ── batch pre-warm edge embeddings ─────────────────────────────────────────
-    # Mirror of the node pre-warm above for relation chunks.
-    # Cache key  = "A->B"  (matches graph_edge_to_chunk lookup key)
-    # Encoded text = "A->B: <description>"  (matches graph_edge_to_chunk encode text)
+    # 说明：── batch pre-warm edge embeddings ─────────────────────────────────────────
+    # 说明：Mirror of the node pre-warm above for relation chunks.
+    # Cache key = "A -> B" (matches graph_edge_to_chunk lookup key)
+    # Encoded text = "A -> B: <description>" (matches graph_edge_to_chunk encode text)
     _all_edge_data = [(_fn, _tn, graph.get_edge_data(_fn, _tn)) for _fn, _tn in change.added_updated_edges]
     _all_edge_data = [(f, t, a) for f, t, a in _all_edge_data if a]
     _edge_lookup_keys = [f"{f}->{t}" for f, t, _ in _all_edge_data]
@@ -676,7 +678,7 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
             )
         if callback:
             callback(msg=f"Batch-embedded {len(_uncached_edge_items)} edge descriptions ({(len(_uncached_edge_items) + _INSERT_BULK_SIZE - 1) // _INSERT_BULK_SIZE} batches of {_INSERT_BULK_SIZE}).")
-    # ── end batch pre-warm ──────────────────────────────────────────────────────
+    # 说明：── end batch pre-warm ──────────────────────────────────────────────────────
 
     tasks = []
     for ii, (from_node, to_node) in enumerate(change.added_updated_edges):
@@ -700,9 +702,9 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
         callback(msg=f"set_graph converted graph change to {len(chunks)} chunks in {now - start:.2f}s.")
     start = now
 
-    # All new chunks are ready.  Now delete old data and insert the new data.
-    # Deleting only after chunks are built ensures that a crash during embedding
-    # generation above does not destroy the old graph/subgraph checkpoints.
+    # 所有新分块准备完成后，再删除旧数据并写入新数据。
+    # 说明：Deleting only after chunks are built ensures that a crash during embedding
+    # 说明：generation above does not destroy the old graph/subgraph checkpoints.
     await thread_pool_exec(settings.docStoreConn.delete, {"knowledge_graph_kwd": ["graph", "subgraph"]}, search.index_name(tenant_id), kb_id)
 
     if change.removed_nodes:
@@ -715,6 +717,7 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
     if change.removed_edges:
 
         async def del_edges(from_node, to_node):
+            """处理 `del_edges` 的内部逻辑，围绕 del、边 完成当前步骤需要的转换或编排。"""
             max_retries = 3
             for attempt in range(max_retries):
                 try:
@@ -756,9 +759,10 @@ async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, chang
 
 
 def is_continuous_subsequence(subseq, seq):
-    """Return True if *subseq* appears as a contiguous sub-path within tuple *seq*."""
+    """判断 continuous、subsequence 是否满足当前流程约束，并返回对应结论。"""
 
     def find_all_indexes(tup, value):
+        """查找all、indexes相关信息，供当前流程继续使用。"""
         indexes = []
         start = 0
         while True:
@@ -779,7 +783,7 @@ def is_continuous_subsequence(subseq, seq):
 
 
 def merge_tuples(list1, list2):
-    """Extend each path tuple in *list1* by matching continuations found in *list2*."""
+    """合并tuples相关内容，服务当前模块的内部流程。"""
     result = []
     for tup in list1:
         last_element = tup[-1]
@@ -801,14 +805,7 @@ def merge_tuples(list1, list2):
 
 
 def n_neighbor(graph: nx.Graph, node, n_hop: int = 2):
-    """Enumerate paths of up to ``n_hop`` edges starting at ``node`` together
-    with the edge weight along each step.
-
-    Returns a list of ``{"path": (n0, n1, ...), "weights": [w0, w1, ...]}``
-    dicts (``len(weights) == len(path) - 1``).  This is the structure consumed
-    by :class:`rag.graphrag.search.KGSearch` for n-hop relation enrichment and
-    is stored per entity chunk as ``n_hop_with_weight``.
-    """
+    """处理 `n_neighbor` 的内部逻辑，围绕 n、neighbor 完成当前步骤需要的转换或编排。"""
     source_edge = list(graph.edges(node))
     if not source_edge:
         return []
@@ -836,7 +833,7 @@ def n_neighbor(graph: nx.Graph, node, n_hop: int = 2):
 
 
 async def get_entity_type2samples(idxnms, kb_ids: list):
-    """Return a mapping of entity type → sample entity names fetched from the document store."""
+    """获取实体、type2samples相关信息，供当前流程继续使用。"""
     es_res = await settings.retriever.search({"knowledge_graph_kwd": "ty2ents", "kb_id": kb_ids, "size": 10000, "fields": ["content_with_weight"]}, idxnms, kb_ids)
 
     res = defaultdict(list)
@@ -855,7 +852,7 @@ async def get_entity_type2samples(idxnms, kb_ids: list):
 
 
 def flat_uniq_list(arr, key):
-    """Flatten and deduplicate the values at *key* across a list of dicts."""
+    """处理 `flat_uniq_list` 的内部逻辑，围绕 flat、uniq、list 完成当前步骤需要的转换或编排。"""
     res = []
     for a in arr:
         a = a[key]
@@ -867,13 +864,13 @@ def flat_uniq_list(arr, key):
 
 
 async def rebuild_graph(tenant_id, kb_id, exclude_rebuild=None):
-    """Reconstruct the full knowledge-graph for *kb_id* from its stored subgraph chunks."""
+    """重建图结构相关内容，服务当前模块的内部流程。"""
     graph = nx.Graph()
     flds = ["knowledge_graph_kwd", "content_with_weight", "source_id"]
     bs = 256
     for i in range(0, 1024 * bs, bs):
         es_res = await thread_pool_exec(settings.docStoreConn.search, flds, [], {"kb_id": kb_id, "knowledge_graph_kwd": ["subgraph"]}, [], OrderByExpr(), i, bs, search.index_name(tenant_id), [kb_id])
-        # tot = settings.docStoreConn.get_total(es_res)
+        # 说明：tot = settings.docStoreConn.get_total(es_res)
         es_res = settings.docStoreConn.get_fields(es_res, flds)
 
         if len(es_res) == 0:

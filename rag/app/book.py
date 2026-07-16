@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  书籍文档的章节化切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import re
 from io import BytesIO
@@ -32,7 +56,13 @@ from rag.utils.lazy_image import LazyImage
 
 
 class Pdf(PdfParser):
+    """
+    封装 book 模块中的 Pdf 解析与切分行为。
+    """
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None):
+        """
+        执行Pdf的核心处理流程。
+        """
         from timeit import default_timer as timer
 
         start = timer()
@@ -62,9 +92,7 @@ class Pdf(PdfParser):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Supported file formats are docx, pdf, txt.
-    Since a book is long and not all the parts are useful, if it's a PDF,
-    please set up the page ranges for every book in order eliminate negative effects and save elapsed computing time.
+    按当前策略解析输入并产出分块结果。
     """
     parser_config = kwargs.get("parser_config", {"chunk_token_num": 512, "delimiter": "\n!?。；！？", "layout_recognize": "DeepDOC"})
     doc = {"docnm_kwd": filename, "title_tks": rag_tokenizer.tokenize(re.sub(r"\.[a-zA-Z]+$", "", filename))}
@@ -74,7 +102,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
     if re.search(r"\.docx$", filename, re.IGNORECASE):
         callback(0.1, "Start to parse.")
         doc_parser = naive.Docx()
-        # TODO: table of contents need to be removed
+        # TODO：这里仍需移除目录内容
         main_sections = doc_parser(filename, binary=binary, from_page=from_page, to_page=to_page)
 
         sections = []
@@ -165,7 +193,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
         sections = [(pr[0], "@" + pr[1]) if len(pr) == 2 else (pr[0], "") for pr in sections]
         chunks = naive_merge(sections, parser_config.get("chunk_token_num", 256), parser_config.get("delimiter", "\n。；！？"))
 
-    # is it English
+    # 判断是否为英文
     # is_english(random_choices([t for t, _ in sections], k=218))
     eng = lang.lower() == "english"
 
@@ -183,6 +211,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], from_page=1, to_page=10, callback=dummy)

@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/prompts/test_generator_message_fit_in.py` 的单元测试，围绕 `generator message fit 在` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import importlib.util
 import sys
 from pathlib import Path
@@ -22,16 +36,20 @@ import pytest
 
 
 class _CharEncoder:
+    """定义 `CharEncoder` 相关的测试辅助类型，服务当前单元测试。"""
     @staticmethod
     def encode(text):
+        """执行 `encode` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return list(text)
 
     @staticmethod
     def decode(tokens):
+        """执行 `decode` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return "".join(tokens)
 
 
 def _load_generator_module(monkeypatch):
+    """执行 `加载 generator 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     repo_root = Path(__file__).resolve().parents[4]
 
     json_repair = ModuleType("json_repair")
@@ -80,6 +98,7 @@ def _load_generator_module(monkeypatch):
 
 @pytest.mark.p1
 def test_message_fit_in_truncates_user_message_by_system_token_budget(monkeypatch):
+    """验证 `测试 message fit 在 truncates user message by 系统 token budget` 场景的行为与断言结果保持一致。"""
     generator = _load_generator_module(monkeypatch)
     monkeypatch.setattr(generator, "num_tokens_from_string", lambda text: len(text))
     monkeypatch.setattr(generator, "encoder", _CharEncoder())
@@ -98,6 +117,7 @@ def test_message_fit_in_truncates_user_message_by_system_token_budget(monkeypatc
 
 @pytest.mark.p1
 def test_message_fit_in_handles_zero_token_messages(monkeypatch):
+    """验证 `测试 message fit 在 handles zero token messages` 场景的行为与断言结果保持一致。"""
     generator = _load_generator_module(monkeypatch)
     monkeypatch.setattr(generator, "num_tokens_from_string", lambda _text: 0)
     monkeypatch.setattr(generator, "encoder", _CharEncoder())
@@ -115,6 +135,7 @@ def test_message_fit_in_handles_zero_token_messages(monkeypatch):
 
 @pytest.mark.p1
 def test_message_fit_in_clamps_negative_slice_lengths(monkeypatch):
+    """验证 `测试 message fit 在 clamps negative slice lengths` 场景的行为与断言结果保持一致。"""
     generator = _load_generator_module(monkeypatch)
     monkeypatch.setattr(generator, "num_tokens_from_string", lambda text: len(text))
     monkeypatch.setattr(generator, "encoder", _CharEncoder())
@@ -133,6 +154,7 @@ def test_message_fit_in_clamps_negative_slice_lengths(monkeypatch):
 
 @pytest.mark.p1
 def test_message_fit_in_clamps_dominant_last_message_to_budget(monkeypatch):
+    """验证 `测试 message fit 在 clamps dominant last message 到 budget` 场景的行为与断言结果保持一致。"""
     generator = _load_generator_module(monkeypatch)
     monkeypatch.setattr(generator, "num_tokens_from_string", lambda text: len(text))
     monkeypatch.setattr(generator, "encoder", _CharEncoder())
@@ -151,6 +173,7 @@ def test_message_fit_in_clamps_dominant_last_message_to_budget(monkeypatch):
 
 @pytest.mark.p1
 def test_message_fit_in_zero_budget_preserves_non_empty_messages(monkeypatch):
+    """验证 `测试 message fit 在 zero budget preserves non empty messages` 场景的行为与断言结果保持一致。"""
     generator = _load_generator_module(monkeypatch)
     monkeypatch.setattr(generator, "num_tokens_from_string", lambda text: len(text))
     monkeypatch.setattr(generator, "encoder", _CharEncoder())

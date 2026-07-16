@@ -14,48 +14,73 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/graphrag/test_checkpoints.py` 的单元测试，围绕 `checkpoints` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import pytest
 
 from rag.graphrag import checkpoints
 
 
 class _FakeRedisClient:
+    """提供 `FakeRedisClient` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, conn):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.conn = conn
         self.expirations = {}
         self.scan_counts = []
 
     def expire(self, key, ttl):
+        """执行 `expire` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.expirations[key] = ttl
         return True
 
     def pipeline(self, transaction=True):
+        """执行 `pipeline` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         assert transaction is True
         return _FakeRedisPipeline(self.conn)
 
     def sscan_iter(self, key, count=None):
+        """执行 `sscan iter` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.scan_counts.append((key, count))
         yield from self.conn.sets.get(key, set())
 
 
 class _FakeRedisPipeline:
+    """提供 `FakeRedisPipeline` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, conn):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.conn = conn
         self.commands = []
 
     def set(self, key, value, ex=None):
+        """执行 `set` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.commands.append(("set", key, value, ex))
         return self
 
     def sadd(self, key, member):
+        """执行 `sadd` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.commands.append(("sadd", key, member))
         return self
 
     def expire(self, key, ttl):
+        """执行 `expire` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.commands.append(("expire", key, ttl))
         return self
 
     def execute(self):
+        """执行 `execute` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if self.conn.fail_pipeline:
             raise RuntimeError("redis transaction failed")
         for command in self.commands:
@@ -72,7 +97,9 @@ class _FakeRedisPipeline:
 
 
 class _FakeRedisConn:
+    """提供 `FakeRedisConn` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.values = {}
         self.sets = {}
         self.REDIS = _FakeRedisClient(self)
@@ -80,9 +107,11 @@ class _FakeRedisConn:
         self.fail_pipeline = False
 
     def get(self, key):
+        """执行 `get` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self.values.get(key)
 
     def set(self, key, value, exp=3600):
+        """执行 `set` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if self.fail_set:
             return False
         self.values[key] = value
@@ -90,13 +119,16 @@ class _FakeRedisConn:
         return True
 
     def sadd(self, key, member):
+        """执行 `sadd` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.sets.setdefault(key, set()).add(member)
         return True
 
     def smembers(self, key):
+        """执行 `smembers` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         raise AssertionError("checkpoint code must use sscan_iter instead of smembers")
 
     def delete(self, key):
+        """执行 `delete` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.values.pop(key, None)
         self.sets.pop(key, None)
         return True
@@ -104,6 +136,7 @@ class _FakeRedisConn:
 
 @pytest.fixture
 def fake_redis(monkeypatch):
+    """提供 `伪造 redis` 的测试替身逻辑，减少外部依赖干扰。"""
     fake = _FakeRedisConn()
     monkeypatch.setattr(checkpoints, "REDIS_CONN", fake)
     return fake
@@ -111,6 +144,7 @@ def fake_redis(monkeypatch):
 
 @pytest.mark.p1
 def test_checkpoint_keys_are_stable():
+    """验证 `测试 checkpoint keys 会 stable` 场景的行为与断言结果保持一致。"""
     first = checkpoints.community_checkpoint_key("1", "2", ["B", "A"])
     second = checkpoints.community_checkpoint_key("1", "2", ["A", "B"])
     assert first == second
@@ -126,6 +160,7 @@ def test_checkpoint_keys_are_stable():
 @pytest.mark.p1
 @pytest.mark.asyncio
 async def test_load_checkpoints_reads_redis_index(fake_redis, monkeypatch):
+    """验证 `测试 加载 checkpoints reads redis index` 场景的行为与断言结果保持一致。"""
     await checkpoints.save_checkpoint("tenant-1", "kb-1", checkpoints.COMMUNITY_CHECKPOINT, "k1", {"value": 1})
     await checkpoints.save_checkpoint("tenant-1", "kb-1", checkpoints.COMMUNITY_CHECKPOINT, "k2", {"value": 2})
     await checkpoints.save_checkpoint("tenant-1", "kb-2", checkpoints.COMMUNITY_CHECKPOINT, "k3", {"value": 3})
@@ -133,6 +168,7 @@ async def test_load_checkpoints_reads_redis_index(fake_redis, monkeypatch):
     thread_pool_calls = []
 
     async def _fake_thread_pool_exec(func, *args, **kwargs):
+        """提供 `伪造 thread pool exec` 的测试替身逻辑，减少外部依赖干扰。"""
         thread_pool_calls.append((func, args, kwargs))
         return func(*args, **kwargs)
 
@@ -157,6 +193,7 @@ async def test_load_checkpoints_reads_redis_index(fake_redis, monkeypatch):
 @pytest.mark.p2
 @pytest.mark.asyncio
 async def test_save_checkpoint_degrades_on_redis_failure(fake_redis):
+    """验证 `测试 save checkpoint degrades on redis failure` 场景的行为与断言结果保持一致。"""
     fake_redis.fail_pipeline = True
 
     saved = await checkpoints.save_checkpoint("tenant-1", "kb-1", checkpoints.RESOLUTION_CHECKPOINT, "key-1", {"ok": True})
@@ -169,6 +206,7 @@ async def test_save_checkpoint_degrades_on_redis_failure(fake_redis):
 @pytest.mark.p2
 @pytest.mark.asyncio
 async def test_cleanup_checkpoints_deletes_redis_stage_keys(fake_redis):
+    """验证 `测试 清理 checkpoints deletes redis stage keys` 场景的行为与断言结果保持一致。"""
     await checkpoints.save_checkpoint("tenant-1", "kb-1", checkpoints.RESOLUTION_CHECKPOINT, "k1", {"value": 1})
     await checkpoints.save_checkpoint("tenant-1", "kb-1", checkpoints.RESOLUTION_CHECKPOINT, "k2", {"value": 2})
     await checkpoints.save_checkpoint("tenant-1", "kb-1", checkpoints.COMMUNITY_CHECKPOINT, "k3", {"value": 3})

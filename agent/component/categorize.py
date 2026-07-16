@@ -13,6 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Categorize 分类路由组件
+================================================================================
+
+【这个文件是干什么的？】
+  定义 `Categorize` 节点。它使用 LLM 把用户问题归类到某一个类别，然后把流程路由到
+  该类别对应的下游节点。
+
+【在项目中的角色】
+  - 它是 Agent Canvas 里的“语义分流器”。
+  - 常用于意图识别、任务分派、多技能入口选择等场景。
+
+【几个初学者需要知道的概念】
+  - `category_description` 中不仅有类别名，还有类别说明、示例和目标节点。
+  - 组件最终会输出 `_next`，Canvas 会据此决定接下来走哪条分支。
+
+【谁调用它？】
+  - `agent.canvas.Canvas` 在运行到分类节点时调用。
+================================================================================
+"""
 import asyncio
 import logging
 import os
@@ -29,10 +50,11 @@ from rag.llm.chat_model import ERROR_PREFIX
 
 class CategorizeParam(LLMParam):
     """
-    Define the categorize component parameters.
+    Categorize 组件的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         self.category_description = {}
         self.query = "sys.query"
@@ -40,6 +62,7 @@ class CategorizeParam(LLMParam):
         self.update_prompt()
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         if not isinstance(self.message_history_window_size, int) or self.message_history_window_size < 0:
             raise ValueError("[Categorize] Message window size cannot be negative")
         self.check_empty(self.category_description, "[Categorize] Category examples")
@@ -50,9 +73,11 @@ class CategorizeParam(LLMParam):
                 raise ValueError(f"[Categorize] 'To' of category {k} can not be empty!")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"type": "line", "name": "Query"}}
 
     def update_prompt(self):
+        """更新`prompt`。"""
         cate_lines = []
         for c, desc in self.category_description.items():
             for line in desc.get("examples", []):
@@ -88,9 +113,11 @@ Here's description of each category:
 
 
 class Categorize(LLM, ABC):
+    """借助 LLM 做单标签分类，并把结果映射到下游节点。"""
     component_name = "Categorize"
 
     def get_input_elements(self) -> dict[str, dict]:
+        """获取`input elements`。"""
         query_key = self._param.query or "sys.query"
         elements = self.get_input_elements_from_text(f"{{{query_key}}}")
         if not elements:
@@ -99,6 +126,7 @@ class Categorize(LLM, ABC):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     async def _invoke_async(self, **kwargs):
+        """执行`async`。"""
         if self.check_if_canceled("Categorize processing"):
             return
 
@@ -134,7 +162,7 @@ class Categorize(LLM, ABC):
         if self.check_if_canceled("Categorize processing"):
             return
 
-        # Count the number of times each category appears in the answer.
+        # 统计回答中各类别名出现的次数，选择命中次数最多的类别。
         category_counts = {}
         for c in self._param.category_description.keys():
             count = ans.lower().count(c.lower())
@@ -151,7 +179,9 @@ class Categorize(LLM, ABC):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         return asyncio.run(self._invoke_async(**kwargs))
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Which should it falls into {}? ...".format(",".join([f"`{c}`" for c, _ in self._param.category_description.items()]))

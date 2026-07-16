@@ -14,19 +14,26 @@
 #  limitations under the License.
 #
 
-"""LangGraph agentic-search graph — 4 nodes.
+"""
+================================================================================
+功能概述：负责高级 RAG 相关能力，实现代理式检索、结构化查询或思考日志中的…
+================================================================================
 
-Architecture:
+【这个文件是干什么的？】
+  功能概述：负责高级 RAG 相关能力，实现代理式检索、结构化查询或思考日志中的一个环节。
+  核心流程：主要流程围绕问题拆解、检索编排、结果整合与中间状态记录展开。
+  关键对象：关键对象通常包括 `agentic_rag_graph` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
 
-    formalize_question → route → planner → orchestrator_loop → formalize_answer
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
 
-The ``orchestrator_loop`` node internally dispatches to one of three execution
-strategies based on the thinking mode:
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
 
-    low:    direct_search         — single hybrid search, no decomposition
-    medium: decompose_and_search  — decompose → parallel search → sufficiency
-    high:   agentic_research      — two-level loop (orchestrator + research agent)
-    ultra:  deep_research         — same as high + dynamic claim expansion + replan
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 from __future__ import annotations
@@ -44,6 +51,7 @@ _LOG = logging.getLogger(__name__)
 
 
 def _snip(value: Any, limit: int = 240) -> str:
+    """截断``相关内容，服务当前模块的内部流程。"""
     try:
         s = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     except Exception:
@@ -55,30 +63,32 @@ def _snip(value: Any, limit: int = 240) -> str:
 
 
 class AgenticState(TypedDict, total=False):
+    """封装 agentic、state 相关能力，作为当前模块的核心对象之一。"""
     messages: list
     question: str
-    keywords: str  # search keywords + close synonyms for the formalized question
-    seed_chunks: list  # preliminary hybrid_search chunks used to ground the plan
-    route: dict  # RouteDecision serialized
-    plan: dict  # WorkflowPlan serialized
-    claims: list  # ClaimTarget[] serialized
-    kbinfos: dict  # accumulated chunks & doc_aggs
-    verdict: dict  # SufficiencyVerdict serialized
+    keywords: str  # 说明：search keywords + close synonyms for the formalized question
+    seed_chunks: list  # 说明：preliminary hybrid_search chunks used to ground the plan
+    route: dict  # 说明：RouteDecision serialized
+    plan: dict  # 说明：WorkflowPlan serialized
+    claims: list  # 说明：ClaimTarget[] serialized
+    kbinfos: dict  # 说明：accumulated chunks & doc_aggs
+    verdict: dict  # 说明：SufficiencyVerdict serialized
     partial_answer: bool
     abstain: bool
     empty_result: bool
     final_answer: str
     loop: int
-    feedback: str  # replanning feedback
+    feedback: str  # 说明：replanning feedback
 
 
-# ── Think tag helpers ──
+# 说明：── Think tag helpers ──
 
 _THINK_OPEN = "<think>"
 _THINK_CLOSE = "</think>"
 
 
 def _partial_tag_tail(s: str, tag: str) -> int:
+    """处理 `_partial_tag_tail` 的内部逻辑，围绕 partial、tag、tail 完成当前步骤需要的转换或编排。"""
     for k in range(min(len(s), len(tag) - 1), 0, -1):
         if s.endswith(tag[:k]):
             return k
@@ -86,7 +96,7 @@ def _partial_tag_tail(s: str, tag: str) -> int:
 
 
 async def _strip_think_stream(stream):
-    """Strip <think>...</think> spans from a token stream."""
+    """清理think、stream相关内容，服务当前模块的内部流程。"""
     buf = ""
     in_think = False
     async for token in stream:
@@ -126,15 +136,11 @@ async def _strip_think_stream(stream):
         yield buf
 
 
-# ── Graph construction ──
+# 说明：── Graph construction ──
 
 
 def _merge_result_into_kbinfos(tools, result: dict) -> None:
-    """Merge a search result's chunks/doc_aggs into ``tools.kbinfos``, deduped.
-
-    Mirrors the orchestrators' merge so seed evidence and orchestrator evidence
-    share one deduplicated pool.
-    """
+    """合并result、into、kbinfos相关内容，服务当前模块的内部流程。"""
     if not result or not result.get("chunks"):
         return
     kb = tools.kbinfos
@@ -154,11 +160,12 @@ def _merge_result_into_kbinfos(tools, result: dict) -> None:
 
 
 def build_agentic_graph(tools, token_queue: asyncio.Queue, gen_conf: dict | None = None):
-    """Compile the 4-node agentic-search graph."""
+    """构建agentic、图结构相关内容，服务当前模块的内部流程。"""
     answer_conf = dict(gen_conf) if gen_conf else {"temperature": 0.3}
 
-    # ── Node: formalize_question ──
+    # 说明：── Node: formalize_question ──
     async def formalize_question(state: AgenticState) -> dict:
+        """处理 `formalize_question` 的内部逻辑，围绕 formalize、question 完成当前步骤需要的转换或编排。"""
         msgs = state.get("messages") or []
         _LOG.info("[formalize_question] IN | %d msg(s)", len(msgs))
         q, kw = await tools.formalize(msgs)
@@ -174,21 +181,16 @@ def build_agentic_graph(tools, token_queue: asyncio.Queue, gen_conf: dict | None
             "abstain": False,
         }
 
-    # ── Node: route ──
+    # 说明：── Node: route ──
     async def route(state: AgenticState) -> dict:
+        """路由``相关内容，服务当前模块的内部流程。"""
         from rag.advanced_rag.harness.route import route_node
 
         return await route_node(state, tools)
 
-    # ── Node: pre_search ──
+    # 说明：── Node: pre_search ──
     async def pre_search(state: AgenticState) -> dict:
-        """Preliminary hybrid_search to ground the planner's decomposition.
-
-        Only runs for decomposition modes (direct/low mode retrieves in
-        orchestrator_loop anyway, so we skip the duplicate search). The result
-        is narrowed by keywords inside ``hybrid_search`` and merged into the
-        shared citation pool so it also enriches the final answer.
-        """
+        """处理 `pre_search` 的内部逻辑，围绕 pre、检索 完成当前步骤需要的转换或编排。"""
         route = state.get("route")
         if not route or not getattr(route, "requires_decomposition", False):
             _LOG.info("[pre_search] SKIP | direct/low mode (no decomposition)")
@@ -210,20 +212,23 @@ def build_agentic_graph(tools, token_queue: asyncio.Queue, gen_conf: dict | None
         _LOG.info("[pre_search] OUT | %d seed chunk(s), kbinfos now %d", len(chunks), len(tools.kbinfos.get("chunks", [])))
         return {"seed_chunks": chunks}
 
-    # ── Node: planner ──
+    # 说明：── Node: planner ──
     async def planner(state: AgenticState) -> dict:
+        """处理 `planner` 的内部逻辑，围绕 planner 完成当前步骤需要的转换或编排。"""
         from rag.advanced_rag.harness.planner import planner_node
 
         return await planner_node(state, tools)
 
-    # ── Node: orchestrator_loop ──
+    # 说明：── Node: orchestrator_loop ──
     async def orchestrator_loop(state: AgenticState) -> dict:
+        """处理 `orchestrator_loop` 的内部逻辑，围绕 orchestrator、loop 完成当前步骤需要的转换或编排。"""
         from rag.advanced_rag.harness.orchestrator import orchestrator_loop as _run
 
         return await _run(state, tools)
 
-    # ── Node: formalize_answer ──
+    # 说明：── Node: formalize_answer ──
     async def formalize_answer(state: AgenticState) -> dict:
+        """处理 `formalize_answer` 的内部逻辑，围绕 formalize、answer 完成当前步骤需要的转换或编排。"""
         kbinfos = state.get("kbinfos") or {"chunks": [], "doc_aggs": []}
         question = state.get("question") or ""
         partial = state.get("partial_answer", False)
@@ -234,23 +239,23 @@ def build_agentic_graph(tools, token_queue: asyncio.Queue, gen_conf: dict | None
 
         tools.kbinfos = kbinfos
 
-        # Abstain
+        # 说明：Abstain
         if abstain:
             msg = "I cannot answer this question based on the available information."
             token_queue.put_nowait(msg)
             return {"final_answer": msg}
 
-        # Empty result
+        # 说明：Empty result
         if empty_result or not kbinfos["chunks"]:
             msg = "I don't have enough information based on the available sources."
             token_queue.put_nowait(msg)
             return {"final_answer": msg}
 
-        # Build evidence
+        # 说明：Build evidence
         evidence = kb_prompt(kbinfos, tools.chat_mdl.max_length)
         parts = [f"Question:\n{question}\n"]
 
-        # Include pre_summary from agent results if available
+        # 说明：Include pre_summary from agent results if available
         pre_summary = kbinfos.get("pre_summary")
         if pre_summary:
             parts.append(f"Research Summary:\n{pre_summary}\n")
@@ -279,7 +284,7 @@ def build_agentic_graph(tools, token_queue: asyncio.Queue, gen_conf: dict | None
 
         return {"final_answer": ""}
 
-    # ── Build graph ──
+    # 说明：── Build graph ──
     g = StateGraph(AgenticState)
     g.add_node("formalize_question", formalize_question)
     g.add_node("route", route)
@@ -299,11 +304,11 @@ def build_agentic_graph(tools, token_queue: asyncio.Queue, gen_conf: dict | None
     return g.compile()
 
 
-# ── Runner ──
+# 说明：── Runner ──
 
 
 async def run_agentic_rag(tools, messages: list, max_loops: int = 3, gen_conf: dict | None = None):
-    """Drive the agentic-search graph, yielding answer-token strings."""
+    """处理 `run_agentic_rag` 的内部逻辑，围绕 run、agentic、RAG 完成当前步骤需要的转换或编排。"""
     _LOG.info("[agentic-rag] RUN START | %d message(s), max_loops=%d", len(messages or []), max_loops)
 
     token_queue: asyncio.Queue = asyncio.Queue()
@@ -312,6 +317,7 @@ async def run_agentic_rag(tools, messages: list, max_loops: int = 3, gen_conf: d
     holder: dict[str, Any] = {}
 
     async def _drive():
+        """处理 `_drive` 的内部逻辑，围绕 drive 完成当前步骤需要的转换或编排。"""
         try:
             holder["state"] = await graph.ainvoke(
                 {"messages": messages},

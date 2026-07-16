@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+LLM 组件与提示词装配
+================================================================================
+
+【这个文件是干什么的？】
+  定义基础 LLM 组件：负责收集画布变量、拼装 system prompt 和消息历史、选择模型、
+  处理流式输出、结构化输出以及引用注入。
+
+【在项目中的角色】
+  - 它是 `Agent`、`Categorize` 等依赖大模型能力的组件基座。
+  - 在 Canvas 中承担“把当前上下文转成一次模型调用”的核心职责。
+
+【几个初学者需要知道的概念】
+  - `sys_prompt` 是 system prompt，控制模型行为。
+  - `prompts` 是消息模板，会和历史对话、文件内容、引用信息一起组装。
+  - 流式输出时，这个组件会返回一个生成器，后续由 `Message` 节点消费。
+
+【谁调用它？】
+  - `agent.component.agent_with_tools.Agent`
+  - `agent.component.categorize.Categorize`
+  - 直接在画布中配置为 `LLM` 的节点
+================================================================================
+"""
 import asyncio
 import json
 import logging
@@ -33,10 +57,11 @@ from rag.prompts.generator import tool_call_summary, message_fit_in, citation_pr
 
 class LLMParam(ComponentParamBase):
     """
-    Define the LLM component parameters.
+    LLM 组件的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         self.llm_id = ""
         self.sys_prompt = ""
@@ -51,6 +76,7 @@ class LLMParam(ComponentParamBase):
         self.visual_files_var = None
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_decimal_float(float(self.temperature), "[Agent] Temperature")
         self.check_decimal_float(float(self.presence_penalty), "[Agent] Presence penalty")
         self.check_decimal_float(float(self.frequency_penalty), "[Agent] Frequency penalty")
@@ -60,9 +86,11 @@ class LLMParam(ComponentParamBase):
         self.check_empty(self.prompts, "[Agent] User prompt")
 
     def gen_conf(self):
+        """处理 `gen_conf` 相关逻辑。"""
         conf = {}
 
         def get_attr(nm):
+            """获取`attr`。"""
             try:
                 return getattr(self, nm)
             except Exception:
@@ -84,9 +112,11 @@ class LLMParam(ComponentParamBase):
 
 
 class LLM(ComponentBase):
+    """基础大模型节点，负责把画布上下文转换为一次或多次模型调用。"""
     component_name = "LLM"
 
     def __init__(self, canvas, component_id, param: ComponentParamBase):
+        """初始化实例并准备运行所需状态。"""
         super().__init__(canvas, component_id, param)
         model_types = resolve_model_type(self._canvas.get_tenant_id(), self._param.llm_id)
         model_type = "chat" if "chat" in model_types else model_types[0]
@@ -95,12 +125,14 @@ class LLM(ComponentBase):
         self.imgs = []
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         res = {}
         for k, v in self.get_input_elements().items():
             res[k] = {"type": "line", "name": v["name"]}
         return res
 
     def get_input_elements(self) -> dict[str, Any]:
+        """获取`input elements`。"""
         res = self.get_input_elements_from_text(self._param.sys_prompt)
         if isinstance(self._param.prompts, str):
             self._param.prompts = [{"role": "user", "content": self._param.prompts}]
@@ -110,12 +142,15 @@ class LLM(ComponentBase):
         return res
 
     def set_debug_inputs(self, inputs: dict[str, dict]):
+        """设置`debug inputs`。"""
         self._param.debug_inputs = inputs
 
     def add2system_prompt(self, txt):
+        """处理 `add2system_prompt` 相关逻辑。"""
         self._param.sys_prompt += txt
 
     def _sys_prompt_and_msg(self, msg, args):
+        """处理 `_sys_prompt_and_msg` 相关逻辑。"""
         if isinstance(self._param.prompts, str):
             self._param.prompts = [{"role": "user", "content": self._param.prompts}]
         history_size = len(msg)
@@ -130,14 +165,17 @@ class LLM(ComponentBase):
 
     @staticmethod
     def effective_context_length(max_length) -> int:
+        """处理 `effective_context_length` 相关逻辑。"""
         return max_length or 8192
 
     @classmethod
     def context_fit_budget(cls, max_length) -> int:
+        """处理 `context_fit_budget` 相关逻辑。"""
         return int(cls.effective_context_length(max_length) * 0.97)
 
     @staticmethod
     def validate_fitted_messages(msg_fit: list[dict]) -> str | None:
+        """校验`fitted messages`。"""
         if len(msg_fit) < 2:
             return "**ERROR**: message_fit_in produced insufficient messages for LLM"
         last = msg_fit[-1]
@@ -147,6 +185,7 @@ class LLM(ComponentBase):
 
     @classmethod
     def fit_messages(cls, system_prompt: str, msg: list[dict], max_length) -> tuple[list[dict], str | None]:
+        """处理 `fit_messages` 相关逻辑。"""
         _, msg_fit = message_fit_in(
             [{"role": "system", "content": system_prompt}, *deepcopy(msg)],
             cls.context_fit_budget(max_length),
@@ -155,9 +194,11 @@ class LLM(ComponentBase):
 
     @staticmethod
     def _extract_data_images(value) -> list[str]:
+        """处理 `_extract_data_images` 相关逻辑。"""
         imgs = []
 
         def walk(v):
+            """处理 `walk` 相关逻辑。"""
             if v is None:
                 return
             if isinstance(v, str):
@@ -181,6 +222,7 @@ class LLM(ComponentBase):
 
     @staticmethod
     def _uniq_images(images: list[str]) -> list[str]:
+        """处理 `_uniq_images` 相关逻辑。"""
         seen = set()
         uniq = []
         for img in images:
@@ -196,6 +238,7 @@ class LLM(ComponentBase):
 
     @classmethod
     def _remove_data_images(cls, value):
+        """移除`data images`。"""
         if value is None:
             return None
 
@@ -252,6 +295,7 @@ class LLM(ComponentBase):
         return value
 
     def _collect_sys_files(self) -> tuple[list[str], list[str]]:
+        """处理 `_collect_sys_files` 相关逻辑。"""
         files = self._canvas.globals.get("sys.files") or []
         if not files:
             logging.debug("[LLM] sys.files empty; skipping attachment injection")
@@ -288,6 +332,7 @@ class LLM(ComponentBase):
         return text_parts, image_data_uris
 
     def _prepare_prompt_variables(self):
+        """处理 `_prepare_prompt_variables` 相关逻辑。"""
         self.imgs = []
         if self._param.visual_files_var:
             visual_val = self._canvas.get_variable_value(self._param.visual_files_var)
@@ -357,6 +402,7 @@ class LLM(ComponentBase):
         return sys_prompt, msg, user_defined_prompt
 
     def _extract_prompts(self, sys_prompt):
+        """处理 `_extract_prompts` 相关逻辑。"""
         pts = {}
         for tag in ["TASK_ANALYSIS", "PLAN_GENERATION", "REFLECTION", "CONTEXT_SUMMARY", "CONTEXT_RANKING", "CITATION_GUIDELINES"]:
             r = re.search(rf"<{tag}>(.*?)</{tag}>", sys_prompt, flags=re.DOTALL | re.IGNORECASE)
@@ -367,11 +413,13 @@ class LLM(ComponentBase):
         return pts, sys_prompt
 
     async def _generate_async(self, msg: list[dict], **kwargs) -> str:
+        """处理 `_generate_async` 相关逻辑。"""
         if not self.imgs:
             return await self.chat_mdl.async_chat(msg[0]["content"], msg[1:], self._param.gen_conf(), **kwargs)
         return await self.chat_mdl.async_chat(msg[0]["content"], msg[1:], self._param.gen_conf(), images=self.imgs, **kwargs)
 
     async def _generate_streamly(self, msg: list[dict], **kwargs) -> AsyncGenerator[str, None]:
+        """处理 `_generate_streamly` 相关逻辑。"""
         stream_kwargs = {"images": self.imgs} if self.imgs else {}
         stream_kwargs.update(kwargs)
         stream = self.chat_mdl.async_chat_streamly_delta(msg[0]["content"], msg[1:], self._param.gen_conf(), **stream_kwargs)
@@ -379,6 +427,7 @@ class LLM(ComponentBase):
             yield value
 
     async def _stream_output_async(self, prompt, msg):
+        """处理 `_stream_output_async` 相关逻辑。"""
         msg_fit, fit_error = self.fit_messages(prompt, msg, self.chat_mdl.max_length)
         if fit_error:
             logging.error("LLM streaming prompt fit error: %s", fit_error)
@@ -414,10 +463,12 @@ class LLM(ComponentBase):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     async def _invoke_async(self, **kwargs):
+        """执行`async`。"""
         if self.check_if_canceled("LLM processing"):
             return
 
         def clean_formated_answer(ans: str) -> str:
+            """清理`formated answer`。"""
             ans = re.sub(r"^.*</think>", "", ans, flags=re.DOTALL)
             ans = re.sub(r"^.*```json", "", ans, flags=re.DOTALL)
             return re.sub(r"```\n*$", "", ans, flags=re.DOTALL)
@@ -493,14 +544,16 @@ class LLM(ComponentBase):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         return asyncio.run(self._invoke_async(**kwargs))
 
     def _get_chat_template_kwargs(self) -> dict[str, Any]:
+        """获取`chat template kwargs`。"""
         chat_template_kwargs = self._canvas.globals.get("sys.chat_template_kwargs")
         if chat_template_kwargs is None:
             return {}
 
-        # The API should pass this as a JSON object, but accept a JSON string for compatibility.
+        # API 理论上应直接传 JSON 对象；这里兼容传入 JSON 字符串的旧调用方式。
         if isinstance(chat_template_kwargs, str):
             try:
                 chat_template_kwargs = json_repair.loads(chat_template_kwargs)
@@ -514,10 +567,12 @@ class LLM(ComponentBase):
         return {"chat_template_kwargs": chat_template_kwargs}
 
     async def add_memory(self, user: str, assist: str, func_name: str, params: dict, results: str, user_defined_prompt: dict = {}):
+        """添加`memory`。"""
         summ = await tool_call_summary(self.chat_mdl, func_name, params, results, user_defined_prompt)
         logging.info(f"[MEMORY]: {summ}")
         self._canvas.add_memory(user, assist, summ)
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         _, msg, _ = self._prepare_prompt_variables()
         return "⌛Give me a moment—starting from: \n\n" + re.sub(r"(User's query:|[\\]+)", "", msg[-1]["content"], flags=re.DOTALL) + "\n\nI’ll figure out our best next move."

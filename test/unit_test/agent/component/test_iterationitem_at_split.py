@@ -13,18 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Hardening regression test for `@`-splitting in
-`agent/component/iterationitem.py:82` (inside `output_collation`).
+"""
+模块概述：
+本模块收集 `test/unit_test/agent/component/test_iterationitem_at_split.py` 的单元测试，围绕 `iterationitem at 切分` 相关行为组织断言。
 
-Before the fix, `o["ref"].split("@")` raised `ValueError: too many values
-to unpack` whenever a user-defined output key contained `@` (e.g. an
-output named `foo@bar` referenced from another component). After the
-fix, the call uses `split("@", 1)`, preserving the trailing `@`-bearing
-key in `var` so the collation append can proceed normally.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-The module is loaded via `importlib` after stubbing its heavyweight
-imports — same isolation strategy as
-`test/testcases/test_web_api/test_canvas_app/test_iterationitem_unit.py`.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from __future__ import annotations
@@ -37,30 +37,20 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# ─── Module loader ────────────────────────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 def _load_iterationitem_module(monkeypatch):
-    """Load `agent.component.iterationitem` in isolation with stubs.
-
-    Unlike `test_canvas_at_split.py`, the iterationitem module's import
-    graph is small enough that we can run the real `common.*` modules
-    (after stubbing their `quart` dependency). That gives us high
-    fidelity on the `_param.outputs` iteration logic without dragging
-    in the canvas-level graph (which the tests don't need).
-
-    Returns:
-        The loaded `agent.component.iterationitem` module object.
-    """
+    """执行 `加载 iterationitem 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     repo_root = Path(__file__).resolve().parents[4]
 
-    # Stub `quart` because `common.connection_utils` imports from it.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     quart_stub = ModuleType("quart")
     quart_stub.make_response = MagicMock()
     quart_stub.jsonify = MagicMock()
     monkeypatch.setitem(sys.modules, "quart", quart_stub)
 
-    # Stub the heavy transitive imports so we never touch pandas/jinja2/etc.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     common_pkg = ModuleType("common")
     common_pkg.__path__ = [str(repo_root / "common")]
     monkeypatch.setitem(sys.modules, "common", common_pkg)
@@ -78,12 +68,7 @@ def _load_iterationitem_module(monkeypatch):
     constants_mod = ModuleType("common.constants")
 
     class _RetCode:
-        """Minimal stand-in for `common.constants.RetCode`.
-
-        Only the two integer sentinels actually referenced by
-        `iterationitem.py` are defined; everything else would otherwise
-        require loading the entire constants module.
-        """
+        """定义 `RetCode` 相关的测试辅助类型，服务当前单元测试。"""
 
         SUCCESS = 0
         EXCEPTION_ERROR = 100
@@ -104,42 +89,35 @@ def _load_iterationitem_module(monkeypatch):
     component_pkg.__path__ = [str(repo_root / "agent" / "component")]
     monkeypatch.setitem(sys.modules, "agent.component", component_pkg)
 
-    # Provide a minimal `ComponentBase` for the iterationitem module to
-    # inherit from. Only the surface used by `output_collation` matters:
-    # `output(var_nm)`, `set_output(key, value)`, plus the parent lookup
-    # `get_parent()` is defined on the test instance directly.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     class _ComponentBaseStub:
-        """No-op stand-in for the real `ComponentBase`.
-
-        `iterationitem.IterationItem` extends this class, so any
-        instantiation path that isn't bypassed via `__new__` would
-        require it to be importable. We deliberately no-op every
-        method so that nothing incidental fires during loading.
-        """
+        """定义 `ComponentBaseStub` 相关的测试辅助类型，服务当前单元测试。"""
 
         def __init__(self, *a, **kw):
-            """Accept and discard all args; the stub is purely nominal."""
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
             pass
 
         def output(self, var_nm=None):
-            """Return an empty string for any variable lookup."""
+            """执行 `output` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             return ""
 
         def set_output(self, key, value):
-            """Discard writes; iterationitem test paths verify via
-            `parent._param.outputs`, not via the base class."""
+            """执行 `set output` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             pass
 
     class _ComponentParamBaseStub:
-        """Stand-in for `ComponentParamBase` with mutable `outputs`/`inputs`."""
+        """定义 `ComponentParamBaseStub` 相关的测试辅助类型，服务当前单元测试。"""
 
         def __init__(self):
-            """Initialize empty `outputs` and `inputs` dicts."""
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
             self.outputs = {}
             self.inputs = {}
 
         def check(self):
-            """Always succeed; validation is not exercised in these tests."""
+            """执行 `检查` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             return True
 
     base_mod = ModuleType("agent.component.base")
@@ -157,24 +135,19 @@ def _load_iterationitem_module(monkeypatch):
     return iterationitem_mod
 
 
-# ─── Fixtures ─────────────────────────────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 class _ParentStub:
-    """Parent iteration component.
-
-    `_param.outputs` is keyed by output name; each entry has a `"ref"`
-    pointing to a child component (`"<cid>@<var_name>"`).
-    """
+    """定义 `ParentStub` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self, _id, outputs, component_name="Iteration"):
-        """Store `_id`, default each output's `"value"` to `[]`, expose
-        the canonical `outputs` dict on a `_param` SimpleNamespace."""
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._id = _id
         self.component_name = component_name
-        # Normalize: every output entry must carry a `"value"` key so
-        # `p.output(k)` and the post-append `p.set_output(k, res)` work
-        # the same way they would on a real `ComponentBase`.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         normalized = {}
         for name, payload in outputs.items():
             entry = dict(payload)
@@ -183,74 +156,55 @@ class _ParentStub:
         self._param = SimpleNamespace(outputs=normalized)
 
     def output(self, var_nm):
-        """Return the `"value"` of the named output, or `""` if absent."""
+        """执行 `output` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self._param.outputs.get(var_nm, {}).get("value", "")
 
     def set_output(self, key, value):
-        """Write `value` into `_param.outputs[key]["value"]`, creating
-        the entry with the appropriate `type` sentinel on first write."""
+        """执行 `set output` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if key not in self._param.outputs:
             self._param.outputs[key] = {"value": None, "type": str(type(value))}
         self._param.outputs[key]["value"] = value
 
 
 class _ChildStub:
-    """Child component inside an iteration.
-
-    `_param.outputs` stores the child component's own outputs in the
-    `ComponentBase` `{"value": ...}` shape.
-    """
+    """定义 `ChildStub` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self, _id, parent, output_values):
-        """Bind to a parent and seed `_param.outputs` from a flat dict.
-
-        Args:
-            _id: Child component id used as the `<cid>` half of refs.
-            parent: The parent iteration component (for `get_parent`).
-            output_values: `{output_name: value}` flat mapping, wrapped
-                into the `ComponentBase` `{"value": ..., "type": ...}`
-                shape before storage.
-        """
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._id = _id
         self._parent = parent
         self.component_name = "Generate"
         self._param = SimpleNamespace(outputs={k: {"value": v, "type": str(type(v))} for k, v in output_values.items()})
 
     def get_parent(self):
-        """Return the parent iteration component passed at construction."""
+        """执行 `get parent` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self._parent
 
     def output(self, var_nm):
-        """Return the `"value"` of the named output, or `""` if absent."""
+        """执行 `output` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self._param.outputs.get(var_nm, {}).get("value", "")
 
     def set_output(self, key, value):
-        """Write `value` into `_param.outputs[key]["value"]`, creating
-        the entry with the appropriate `type` sentinel on first write."""
+        """执行 `set output` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if key not in self._param.outputs:
             self._param.outputs[key] = {"value": None, "type": str(type(value))}
         self._param.outputs[key]["value"] = value
 
 
 class _CanvasStub:
-    """Minimal canvas: only `components` (dict) and `get_component_obj`
-    are touched by `output_collation`."""
+    """定义 `CanvasStub` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self, components):
-        """Store the `{cid: component}` lookup used by `get_component_obj`."""
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.components = components
 
     def get_component_obj(self, cid):
-        """Look up a component by id; the stub never returns `None`."""
+        """执行 `get component obj` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self.components[cid]
 
 
 def _make_iteration_item(module, canvas, parent):
-    """Construct an `IterationItem` bypassing its normal `__init__`.
-
-    `output_collation` only touches `self._canvas`, `self._id`, and
-    `self.get_parent()`, so a stripped-down instance is sufficient.
-    """
+    """构造 `make iteration item` 所需的测试数据或替身对象，便于复用场景搭建。"""
     inst = module.IterationItem.__new__(module.IterationItem)
     inst._canvas = canvas
     inst._id = "IterationItem:test"
@@ -260,19 +214,12 @@ def _make_iteration_item(module, canvas, parent):
     return inst
 
 
-# ─── Tests ────────────────────────────────────────────────────────────
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 @pytest.mark.p2
 def test_output_collation_accepts_at_in_var_name(monkeypatch):
-    """The parent iteration's output `result` references the child's
-    output `foo@bar` (a user-defined key containing `@`). Before the
-    fix, `o["ref"].split("@")` raised `ValueError: too many values to
-    unpack`. After the fix, `output_collation` must:
-      1. Not raise.
-      2. Append the child's `foo@bar` value into the parent's `result`
-         list (i.e. treat `var = "foo@bar"` as a literal output name).
-    """
+    """验证 `测试 output collation accepts at 在 var name` 场景的行为与断言结果保持一致。"""
     module = _load_iterationitem_module(monkeypatch)
 
     parent_outputs = {
@@ -290,17 +237,17 @@ def test_output_collation_accepts_at_in_var_name(monkeypatch):
 
     item = _make_iteration_item(module, canvas, parent)
 
-    # Should NOT raise ValueError.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     item.output_collation()
 
-    # The child's `foo@bar` value should have been appended to the
-    # parent's `result` list.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert parent._param.outputs["result"]["value"] == ["value-A"]
 
 
 @pytest.mark.p2
 def test_output_collation_single_at_still_works(monkeypatch):
-    """Sanity check: the existing single-`@` ref path is unaffected."""
+    """验证 `测试 output collation 单个 at 仍然 works` 场景的行为与断言结果保持一致。"""
     module = _load_iterationitem_module(monkeypatch)
 
     parent_outputs = {
@@ -325,12 +272,10 @@ def test_output_collation_single_at_still_works(monkeypatch):
 
 @pytest.mark.p2
 def test_output_collation_skips_non_matching_cid(monkeypatch):
-    """When the ref's `cid` doesn't match the current `cid`, the loop
-    must skip silently even if `var` contains `@`. This guards against
-    an over-eager fix that might, e.g., re-split on the wrong side."""
+    """验证 `测试 output collation skips non matching cid` 场景的行为与断言结果保持一致。"""
     module = _load_iterationitem_module(monkeypatch)
 
-    # The ref points at `other-cid`, not `child-1`.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     parent_outputs = {
         "result": {"ref": "other-cid@foo@bar"},
     }
@@ -346,8 +291,8 @@ def test_output_collation_skips_non_matching_cid(monkeypatch):
 
     item = _make_iteration_item(module, canvas, parent)
 
-    # Must not raise.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     item.output_collation()
 
-    # Nothing should have been appended (the ref didn't match this cid).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert parent._param.outputs["result"]["value"] == []

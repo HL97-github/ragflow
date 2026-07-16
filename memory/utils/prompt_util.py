@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+【这个文件是干什么的？】
+这个文件负责组装记忆抽取提示词，包括系统提示、用户提示、类型说明、输出格式和示例。
+=====
+【在项目中的角色】
+它在项目中承担提示词装配器的角色，把配置项转换成稳定的大模型输入模板。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 不同记忆类型需要不同抽取说明；2. 系统提示与用户提示通常分开构造；3. 输出格式模板可以降低 LLM 乱格式的概率。
+=====
+【谁调用它？】
+通常由记忆抽取流水线或上层调用 LLM 的逻辑使用。
+"""
+
 from typing import Optional, List
 
 from common.constants import MemoryType
@@ -20,6 +34,9 @@ from common.time_utils import current_timestamp
 
 
 class PromptAssembler:
+    """
+    负责按配置拼装记忆抽取任务所需的提示词。
+    """
     SYSTEM_BASE_TEMPLATE = """**Memory Extraction Specialist**
 You are an expert at analyzing conversations to extract structured memory.
 
@@ -112,6 +129,9 @@ You are an expert at analyzing conversations to extract structured memory.
 
     @classmethod
     def assemble_system_prompt(cls, config: dict) -> str:
+        """
+        生成完整的系统提示词。
+        """
         types_to_extract = cls._get_types_to_extract(config["memory_type"])
 
         type_instructions = cls._generate_type_instructions(types_to_extract)
@@ -132,6 +152,9 @@ You are an expert at analyzing conversations to extract structured memory.
 
     @staticmethod
     def _get_types_to_extract(requested_types: List[str]) -> List[str]:
+        """
+        从请求的类型列表中过滤出支持的记忆类型。
+        """
         types = set()
         for rt in requested_types:
             if rt in [e.name.lower() for e in MemoryType] and rt != MemoryType.RAW.name.lower():
@@ -140,18 +163,27 @@ You are an expert at analyzing conversations to extract structured memory.
 
     @classmethod
     def _generate_type_instructions(cls, types_to_extract: List[str]) -> str:
+        """
+        按目标记忆类型拼接类型说明。
+        """
         target_types = set(types_to_extract)
         instructions = [cls.TYPE_INSTRUCTIONS[mt] for mt in target_types]
         return "\n".join(instructions)
 
     @classmethod
     def _generate_output_format(cls, types_to_extract: List[str]) -> str:
+        """
+        按目标记忆类型拼接 JSON 输出格式模板。
+        """
         target_types = set(types_to_extract)
         output_parts = [cls.OUTPUT_TEMPLATES[mt] for mt in target_types]
         return ",\n".join(output_parts)
 
     @staticmethod
     def _generate_examples(types_to_extract: list[str]) -> str:
+        """
+        按目标记忆类型生成示例片段。
+        """
         examples = []
 
         if MemoryType.SEMANTIC.name.lower() in types_to_extract:
@@ -179,6 +211,9 @@ You are an expert at analyzing conversations to extract structured memory.
 
     @classmethod
     def assemble_user_prompt(cls, conversation: str, conversation_time: Optional[str] = None, current_time: Optional[str] = None) -> str:
+        """
+        生成面向当前对话内容的用户提示词。
+        """
         return cls.BASE_USER_PROMPT.format(
             conversation=conversation,
             conversation_time=conversation_time or "Not specified",
@@ -187,4 +222,7 @@ You are an expert at analyzing conversations to extract structured memory.
 
     @classmethod
     def get_raw_user_prompt(cls):
+        """
+        返回未填充变量的用户提示模板。
+        """
         return cls.BASE_USER_PROMPT

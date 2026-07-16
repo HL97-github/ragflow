@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装检索请求的组装、执行与结果整理逻辑。
+
+=====
+【在项目中的角色】
+它是 RAG 检索层的核心协调器，负责把关键词检索、向量检索、过滤条件和结果后处理串起来。
+
+=====
+【几个初学者需要知道的概念】
+1. 混合检索通常会同时结合全文匹配与向量相似度。
+2. 过滤条件、排序和高亮字段决定返回结果的可用性。
+3. 检索层不仅要返回 chunk，还要处理脏数据、分页和聚合等工程问题。
+
+=====
+【谁调用它？】
+知识检索、问答召回、任务执行器和其他需要从文档库取 chunk 的流程都会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -33,16 +52,58 @@ from common.misc_utils import thread_pool_exec
 
 
 def index_name(uid):
+    """
+    做什么：
+    - 执行 `index_name` 对应的文本处理或检索辅助逻辑。
+
+    关键参数：
+    - `uid`：参数 `uid`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     return f"ragflow_{uid}"
 
 
 class Dealer:
+    """
+    做什么：
+    - 封装检索执行、结果整理和后处理的核心流程。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, dataStore: DocStoreConnection):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `dataStore`：参数 `dataStore`，供当前函数内部逻辑使用。 类型提示为 `DocStoreConnection`。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.qryr = query.FulltextQueryer()
         self.dataStore = dataStore
 
     @dataclass
     class SearchResult:
+        """
+        做什么：
+        - 封装 `SearchResult` 相关职责，并向外提供可复用的方法集合。
+
+        关键参数：
+        - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+        - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+        返回：
+        - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+        """
         total: int
         ids: list[str]
         query_vector: list[float] | None = None
@@ -53,6 +114,19 @@ class Dealer:
         group_docs: list[list] | None = None
 
     async def get_vector(self, txt, emb_mdl, topk=10, similarity=0.1):
+        """
+        做什么：
+        - 获取 `get_vector` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `txt`：待处理的文本内容。
+        - `emb_mdl`：Embedding 模型实例。
+        - `topk`：召回或返回的候选数量上限。
+        - `similarity`：相似度阈值或相似度参数。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         qv, _ = await thread_pool_exec(emb_mdl.encode_queries, txt)
         shape = np.array(qv).shape
         if len(shape) > 1:
@@ -62,12 +136,32 @@ class Dealer:
         return MatchDenseExpr(vector_column_name, embedding_data, "float", "cosine", topk, {"similarity": similarity})
 
     async def _existing_doc_ids(self, doc_ids: list[str]) -> set[str]:
+        """
+        做什么：
+        - 执行 `_existing_doc_ids` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `doc_ids`：`doc_ids` 对应的一组标识符。 类型提示为 `list[str]`。
+
+        返回：
+        - 返回 `set[str]` 类型结果，具体内容由实现逻辑决定。
+        """
         if not doc_ids:
             return set()
 
         unique_doc_ids = list(dict.fromkeys(doc_ids))
 
         def _load():
+            """
+            做什么：
+            - 获取 `_load` 相关的数据、配置或中间结果。
+
+            关键参数：
+            - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             from api.db.services.document_service import DocumentService
 
             return {row["id"] for row in DocumentService.get_by_ids(unique_doc_ids).dicts()}
@@ -75,11 +169,21 @@ class Dealer:
         return await thread_pool_exec(_load)
 
     async def _prune_deleted_chunks(self, sres: SearchResult) -> SearchResult:
-        # Temporary safety net:
-        # Some delete paths can leave stale chunks in the doc store if the DB row
-        # is removed but the vector record is not fully cleaned up. We filter those
-        # chunks here so chat/retrieval does not surface content from deleted docs.
-        # Keep this as a fallback, not as the primary delete mechanism.
+        # 临时兜底说明：
+        # 某些删除路径可能只删掉数据库记录，却没有完全清理文档库里的旧 chunk。
+        # 如果向量记录残留，这里会把这些脏数据过滤掉。
+        # 这样聊天与检索流程就不会召回已经删除文档的内容。
+        # 这里只是兜底措施，不应该替代主删除链路。
+        """
+        做什么：
+        - 执行 `_prune_deleted_chunks` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `sres`：参数 `sres`，供当前函数内部逻辑使用。 类型提示为 `SearchResult`。
+
+        返回：
+        - 返回 `SearchResult` 类型结果，具体内容由实现逻辑决定。
+        """
         chunk_doc_ids = [chunk.get("doc_id") for chunk in sres.field.values() if chunk and chunk.get("doc_id")]
         if not chunk_doc_ids:
             return sres
@@ -119,6 +223,16 @@ class Dealer:
         )
 
     def get_filters(self, req):
+        """
+        做什么：
+        - 获取 `get_filters` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `req`：检索或模型调用的请求参数字典。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         condition = dict()
         for key, field in {"kb_ids": "kb_id", "doc_ids": "doc_id"}.items():
             if key in req and req[key] is not None:
@@ -132,6 +246,21 @@ class Dealer:
         return condition
 
     async def search(self, req, idx_names: str | list[str], kb_ids: list[str], emb_mdl=None, highlight: bool | list | None = None, rank_feature: dict | None = None):
+        """
+        做什么：
+        - 执行一次检索请求，并返回整理后的结果。
+
+        关键参数：
+        - `req`：检索或模型调用的请求参数字典。
+        - `idx_names`：索引名或索引名列表。 类型提示为 `str | list[str]`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+        - `emb_mdl`：Embedding 模型实例。
+        - `highlight`：参数 `highlight`，供当前函数内部逻辑使用。 类型提示为 `bool | list | None`。
+        - `rank_feature`：参数 `rank_feature`，供当前函数内部逻辑使用。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if highlight is None:
             highlight = False
 
@@ -198,12 +327,12 @@ class Dealer:
             else:
                 matchDense = await self.get_vector(qst, emb_mdl, topk, req.get("similarity", 0.1))
                 q_vec = matchDense.embedding_data
-                # ES path no longer fetches chunk vectors here. The clean
-                # cosine score is recovered later via a second KNN-only call
-                # in retrieval(); chunk vectors are fetched on demand for
-                # citations (see Dealer.fetch_chunk_vectors). OceanBase
-                # still relies on local rerank against chunk vectors, so
-                # keep pulling them for that backend.
+                # ES 路径这里不再顺手拉取 chunk 向量。更干净的
+                # 余弦分数会在后续单独的 KNN 查询里恢复。
+                # 在 `retrieval()` 阶段，只有确实需要时才会再取 chunk 向量。
+                # 例如做引用定位时会按需获取，见 `Dealer.fetch_chunk_vectors`。OceanBase
+                # 路径仍然依赖本地基于 chunk 向量的重排，因此
+                # 该后端仍然要继续拉取向量字段。
                 if settings.DOC_ENGINE_OCEANBASE:
                     src.append(f"q_{len(q_vec)}_vec")
 
@@ -214,7 +343,7 @@ class Dealer:
                 total = self.dataStore.get_total(res)
                 logging.debug("Dealer.search TOTAL: {}".format(total))
 
-                # If result is empty, try again with lower min_match
+                # 如果结果为空，就降低 `min_match` 再试一次。
                 if total == 0:
                     if filters.get("doc_id"):
                         res = await thread_pool_exec(self.dataStore.search, src, [], filters, [], orderBy, offset, limit, idx_names, kb_ids)
@@ -246,9 +375,34 @@ class Dealer:
 
     @staticmethod
     def trans2floats(txt):
+        """
+        做什么：
+        - 执行 `trans2floats` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `txt`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return [get_float(t) for t in txt.split("\t")]
 
     def insert_citations(self, answer, chunks, chunk_v, embd_mdl, tkweight=0.1, vtweight=0.9):
+        """
+        做什么：
+        - 执行 `insert_citations` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `answer`：参数 `answer`，供当前函数内部逻辑使用。
+        - `chunks`：文本块或知识块列表。
+        - `chunk_v`：参数 `chunk_v`，供当前函数内部逻辑使用。
+        - `embd_mdl`：参数 `embd_mdl`，供当前函数内部逻辑使用。
+        - `tkweight`：参数 `tkweight`，供当前函数内部逻辑使用。
+        - `vtweight`：参数 `vtweight`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         assert len(chunks) == len(chunk_v)
         if not chunks:
             return answer, set([])
@@ -329,6 +483,17 @@ class Dealer:
 
     def _rank_feature_scores(self, query_rfea, search_res):
         ## For rank feature(tag_fea) scores.
+        """
+        做什么：
+        - 执行 `_rank_feature_scores` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `query_rfea`：参数 `query_rfea`，供当前函数内部逻辑使用。
+        - `search_res`：参数 `search_res`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         rank_fea = []
         pageranks = []
         for chunk_id in search_res.ids:
@@ -362,10 +527,16 @@ class Dealer:
 
     async def _knn_scores(self, sres: "Dealer.SearchResult", idx_names: str | list[str], kb_ids: list[str]) -> dict[str, float]:
         """
-        Second-pass ES call that returns the cosine similarity between the
-        query embedding and each candidate chunk's embedding, filtered to the
-        chunk ids the original search already surfaced. We rely on ES to do
-        the vector math so the chunk vectors never leave the engine.
+        做什么：
+        - 执行 `_knn_scores` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `sres`：参数 `sres`，供当前函数内部逻辑使用。 类型提示为 `'Dealer.SearchResult'`。
+        - `idx_names`：索引名或索引名列表。 类型提示为 `str | list[str]`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+
+        返回：
+        - 返回 `dict[str, float]` 类型结果，具体内容由实现逻辑决定。
         """
         if not sres.ids or not sres.query_vector:
             return {}
@@ -395,10 +566,17 @@ class Dealer:
 
     async def fetch_chunk_vectors(self, chunk_ids: list[str], tenant_ids: str | list[str], kb_ids: list[str], dim: int) -> dict[str, list[float]]:
         """
-        Citation-time helper: fetch only the embedding vectors for an
-        explicit set of chunk ids. Used by callers that need to compute
-        answer-vs-chunk similarity locally (e.g. insert_citations) so the
-        main retrieval path can keep skipping vector transport.
+        做什么：
+        - 获取 `fetch_chunk_vectors` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `chunk_ids`：`chunk_ids` 对应的一组标识符。 类型提示为 `list[str]`。
+        - `tenant_ids`：`tenant_ids` 对应的一组标识符。 类型提示为 `str | list[str]`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+        - `dim`：参数 `dim`，供当前函数内部逻辑使用。 类型提示为 `int`。
+
+        返回：
+        - 返回 `dict[str, list[float]]` 类型结果，具体内容由实现逻辑决定。
         """
         if not chunk_ids:
             return {}
@@ -433,10 +611,20 @@ class Dealer:
 
     def rerank_with_knn(self, sres, query, knn_scores: dict[str, float], tkweight=0.3, vtweight=0.7, cfield="content_ltks", rank_feature: dict | None = None):
         """
-        Merge ES-side KNN cosine similarity with locally computed term
-        similarity using the user-configured weights. Replaces the older
-        local-only rerank() for the ES path, which depended on shipping
-        chunk vectors back to the application.
+        做什么：
+        - 执行 `rerank_with_knn` 对应的模型调用流程。
+
+        关键参数：
+        - `sres`：参数 `sres`，供当前函数内部逻辑使用。
+        - `query`：用户查询或检索问题。
+        - `knn_scores`：参数 `knn_scores`，供当前函数内部逻辑使用。 类型提示为 `dict[str, float]`。
+        - `tkweight`：参数 `tkweight`，供当前函数内部逻辑使用。
+        - `vtweight`：参数 `vtweight`，供当前函数内部逻辑使用。
+        - `cfield`：参数 `cfield`，供当前函数内部逻辑使用。
+        - `rank_feature`：参数 `rank_feature`，供当前函数内部逻辑使用。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         _, keywords = self.qryr.question(query)
 
@@ -459,6 +647,21 @@ class Dealer:
         return sim, tksim, vtsim
 
     def rerank(self, sres, query, tkweight=0.3, vtweight=0.7, cfield="content_ltks", rank_feature: dict | None = None):
+        """
+        做什么：
+        - 执行 `rerank` 对应的模型调用流程。
+
+        关键参数：
+        - `sres`：参数 `sres`，供当前函数内部逻辑使用。
+        - `query`：用户查询或检索问题。
+        - `tkweight`：参数 `tkweight`，供当前函数内部逻辑使用。
+        - `vtweight`：参数 `vtweight`，供当前函数内部逻辑使用。
+        - `cfield`：参数 `cfield`，供当前函数内部逻辑使用。
+        - `rank_feature`：参数 `rank_feature`，供当前函数内部逻辑使用。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         _, keywords = self.qryr.question(query)
         vector_size = len(sres.query_vector)
         vector_column = f"q_{vector_size}_vec"
@@ -492,6 +695,22 @@ class Dealer:
         return sim + rank_fea, tksim, vtsim
 
     def rerank_by_model(self, rerank_mdl, sres, query, tkweight=0.3, vtweight=0.7, cfield="content_ltks", rank_feature: dict | None = None):
+        """
+        做什么：
+        - 执行 `rerank_by_model` 对应的模型调用流程。
+
+        关键参数：
+        - `rerank_mdl`：参数 `rerank_mdl`，供当前函数内部逻辑使用。
+        - `sres`：参数 `sres`，供当前函数内部逻辑使用。
+        - `query`：用户查询或检索问题。
+        - `tkweight`：参数 `tkweight`，供当前函数内部逻辑使用。
+        - `vtweight`：参数 `vtweight`，供当前函数内部逻辑使用。
+        - `cfield`：参数 `cfield`，供当前函数内部逻辑使用。
+        - `rank_feature`：参数 `rank_feature`，供当前函数内部逻辑使用。 类型提示为 `dict | None`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         _, keywords = self.qryr.question(query)
 
         for i in sres.ids:
@@ -519,25 +738,33 @@ class Dealer:
         return tkweight * np.array(tksim) + vtweight * vtsim + rank_fea, tksim, vtsim
 
     def hybrid_similarity(self, ans_embd, ins_embd, ans, inst):
+        """
+        做什么：
+        - 融合向量相似度与词项相似度，得到混合分数。
+
+        关键参数：
+        - `ans_embd`：参数 `ans_embd`，供当前函数内部逻辑使用。
+        - `ins_embd`：参数 `ins_embd`，供当前函数内部逻辑使用。
+        - `ans`：参数 `ans`，供当前函数内部逻辑使用。
+        - `inst`：参数 `inst`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回一个或一组相似度分数。
+        """
         return self.qryr.hybrid_similarity(ans_embd, ins_embd, rag_tokenizer.tokenize(ans).split(), rag_tokenizer.tokenize(inst).split())
 
     @staticmethod
     def _rerank_window(page_size: int, top: int = 0) -> int:
-        """Candidate-window size shared by retrieval's block fetch and slice.
+        """
+        做什么：
+        - 执行 `_rerank_window` 对应的模型调用流程。
 
-        ``retrieval`` reuses this value BOTH as the backend block size and as
-        the modulus for extracting a single page from a (re)ranked block::
+        关键参数：
+        - `page_size`：参数 `page_size`，供当前函数内部逻辑使用。 类型提示为 `int`。
+        - `top`：参数 `top`，供当前函数内部逻辑使用。 类型提示为 `int`。
 
-            req["page"] = global_offset // window   # which block to fetch
-            begin       = global_offset %  window   # where the page starts
-
-        For those two to agree the window MUST be an exact multiple of
-        ``page_size``; otherwise blocks and pages drift apart and deep
-        pagination silently drops results and returns short pages.
-
-        The window targets a provider-friendly pool of ~64 candidates, bounded
-        by ``top`` when given (i.e. when an external reranker is active), and is
-        always rounded UP to a whole number of pages to preserve the invariant.
+        返回：
+        - 返回 `int` 类型结果，具体内容由实现逻辑决定。
         """
         if page_size <= 1:
             return min(30, top) if top > 0 else 30
@@ -564,6 +791,30 @@ class Dealer:
         rank_feature: dict | None = {PAGERANK_FLD: 10},
         trace_id=None,
     ):
+        """
+        做什么：
+        - 执行 `retrieval` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `question`：用户提出的问题文本。
+        - `embd_mdl`：参数 `embd_mdl`，供当前函数内部逻辑使用。
+        - `tenant_ids`：`tenant_ids` 对应的一组标识符。
+        - `kb_ids`：知识库 ID 列表。
+        - `page`：参数 `page`，供当前函数内部逻辑使用。
+        - `page_size`：参数 `page_size`，供当前函数内部逻辑使用。
+        - `similarity_threshold`：参数 `similarity_threshold`，供当前函数内部逻辑使用。
+        - `vector_similarity_weight`：参数 `vector_similarity_weight`，供当前函数内部逻辑使用。
+        - `top`：参数 `top`，供当前函数内部逻辑使用。
+        - `doc_ids`：`doc_ids` 对应的一组标识符。
+        - `aggs`：参数 `aggs`，供当前函数内部逻辑使用。
+        - `rerank_mdl`：参数 `rerank_mdl`，供当前函数内部逻辑使用。
+        - `highlight`：参数 `highlight`，供当前函数内部逻辑使用。
+        - `rank_feature`：参数 `rank_feature`，供当前函数内部逻辑使用。 类型提示为 `dict | None`。
+        - `trace_id`：`trace_id` 对应的标识符。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         ranks = {"total": 0, "chunks": [], "doc_aggs": {}}
         if not question:
             return ranks
@@ -745,6 +996,18 @@ class Dealer:
         return ranks
 
     def sql_retrieval(self, sql, fetch_size=128, format="json"):
+        """
+        做什么：
+        - 执行 `sql_retrieval` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `sql`：参数 `sql`，供当前函数内部逻辑使用。
+        - `fetch_size`：参数 `fetch_size`，供当前函数内部逻辑使用。
+        - `format`：参数 `format`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         tbl = self.dataStore.sql(sql, fetch_size, format)
         return tbl
 
@@ -759,10 +1022,22 @@ class Dealer:
         sort_by_position: bool = False,
         retrieve_all: bool = False,
     ):
-        """Return chunks for a document.
+        """
+        做什么：
+        - 执行 `chunk_list` 对应的文本处理或检索辅助逻辑。
 
-        By default, preserve the historical max_count cap. When retrieve_all is
-        True, keep paging until the doc store returns fewer rows than requested.
+        关键参数：
+        - `doc_id`：`doc_id` 对应的标识符。 类型提示为 `str`。
+        - `tenant_id`：`tenant_id` 对应的标识符。 类型提示为 `str`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+        - `max_count`：参数 `max_count`，供当前函数内部逻辑使用。
+        - `offset`：参数 `offset`，供当前函数内部逻辑使用。
+        - `fields`：参数 `fields`，供当前函数内部逻辑使用。
+        - `sort_by_position`：参数 `sort_by_position`，供当前函数内部逻辑使用。 类型提示为 `bool`。
+        - `retrieve_all`：参数 `retrieve_all`，供当前函数内部逻辑使用。 类型提示为 `bool`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         condition = {"doc_id": doc_id}
 
@@ -799,18 +1074,58 @@ class Dealer:
         return res
 
     def all_tags(self, tenant_id: str, kb_ids: list[str], S=1000):
+        """
+        做什么：
+        - 执行 `all_tags` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `tenant_id`：`tenant_id` 对应的标识符。 类型提示为 `str`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+        - `S`：参数 `S`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if not self.dataStore.index_exist(index_name(tenant_id), kb_ids[0]):
             return []
         res = self.dataStore.search([], [], {}, [], OrderByExpr(), 0, 0, index_name(tenant_id), kb_ids, ["tag_kwd"])
         return self.dataStore.get_aggregation(res, "tag_kwd")
 
     def all_tags_in_portion(self, tenant_id: str, kb_ids: list[str], S=1000):
+        """
+        做什么：
+        - 执行 `all_tags_in_portion` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `tenant_id`：`tenant_id` 对应的标识符。 类型提示为 `str`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+        - `S`：参数 `S`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.dataStore.search([], [], {}, [], OrderByExpr(), 0, 0, index_name(tenant_id), kb_ids, ["tag_kwd"])
         res = self.dataStore.get_aggregation(res, "tag_kwd")
         total = np.sum([c for _, c in res])
         return {t: (c + 1) / (total + S) for t, c in res}
 
     def tag_content(self, tenant_id: str, kb_ids: list[str], doc, all_tags, topn_tags=3, keywords_topn=30, S=1000):
+        """
+        做什么：
+        - 执行 `tag_content` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `tenant_id`：`tenant_id` 对应的标识符。 类型提示为 `str`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+        - `doc`：当前文档对象或文档元信息。
+        - `all_tags`：参数 `all_tags`，供当前函数内部逻辑使用。
+        - `topn_tags`：参数 `topn_tags`，供当前函数内部逻辑使用。
+        - `keywords_topn`：参数 `keywords_topn`，供当前函数内部逻辑使用。
+        - `S`：参数 `S`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         idx_nm = index_name(tenant_id)
         match_txt = self.qryr.paragraph(doc["title_tks"] + " " + doc["content_ltks"], doc.get("important_kwd", []), keywords_topn)
         res = self.dataStore.search([], [], {}, [match_txt], OrderByExpr(), 0, 0, idx_nm, kb_ids, ["tag_kwd"])
@@ -823,6 +1138,21 @@ class Dealer:
         return True
 
     def tag_query(self, question: str, tenant_ids: str | list[str], kb_ids: list[str], all_tags, topn_tags=3, S=1000):
+        """
+        做什么：
+        - 执行 `tag_query` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `question`：用户提出的问题文本。 类型提示为 `str`。
+        - `tenant_ids`：`tenant_ids` 对应的一组标识符。 类型提示为 `str | list[str]`。
+        - `kb_ids`：知识库 ID 列表。 类型提示为 `list[str]`。
+        - `all_tags`：参数 `all_tags`，供当前函数内部逻辑使用。
+        - `topn_tags`：参数 `topn_tags`，供当前函数内部逻辑使用。
+        - `S`：参数 `S`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(tenant_ids, str):
             idx_nms = index_name(tenant_ids)
         else:
@@ -837,6 +1167,20 @@ class Dealer:
         return {a.replace(".", "_"): max(1, c) for a, c in tag_fea}
 
     async def retrieval_by_toc(self, query: str, chunks: list[dict], tenant_ids: list[str], chat_mdl, topn: int = 6):
+        """
+        做什么：
+        - 执行 `retrieval_by_toc` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `query`：用户查询或检索问题。 类型提示为 `str`。
+        - `chunks`：文本块或知识块列表。 类型提示为 `list[dict]`。
+        - `tenant_ids`：`tenant_ids` 对应的一组标识符。 类型提示为 `list[str]`。
+        - `chat_mdl`：聊天模型实例。
+        - `topn`：返回前 N 个结果。 类型提示为 `int`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from rag.prompts.generator import relevant_chunks_with_toc  # moved from the top of the file to avoid circular import
 
         if not chunks:
@@ -900,6 +1244,17 @@ class Dealer:
         return sorted(chunks, key=lambda x: x["similarity"] * -1)[:topn]
 
     def retrieval_by_children(self, chunks: list[dict], tenant_ids: list[str]):
+        """
+        做什么：
+        - 执行 `retrieval_by_children` 对应的文本处理或检索辅助逻辑。
+
+        关键参数：
+        - `chunks`：文本块或知识块列表。 类型提示为 `list[dict]`。
+        - `tenant_ids`：`tenant_ids` 对应的一组标识符。 类型提示为 `list[str]`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if not chunks:
             return []
         idx_nms = [index_name(tid) for tid in tenant_ids]

@@ -14,6 +14,29 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+定义会话与消息资源对象，封装聊天/智能体问答请求、流式响应解析和会话更新能力
+================================================================================
+
+【这个文件是干什么的？】
+    定义会话与消息资源对象，封装聊天/智能体问答请求、流式响应解析和会话更新能力。
+
+    提供 `Session` 与 `Message` 两个类，处理聊天会话、智能体会话以及响应内容的结构化包装。
+
+【在项目中的角色】
+  - 位于 SDK 资源层，负责把某一类后端 API 能力包装成 Python 对象。
+
+【几个初学者需要知道的概念】
+    调用方通常先通过 `Chat.create_session()` 或 `Agent.create_session()` 获取 `Session`，再调用 `ask()` 发起对话。
+
+    流式模式下会逐行解析 SSE 响应；若响应内容不是合法 JSON，本模块会直接跳过该行继续处理。
+
+【谁调用它？】
+  - 主要由 `RAGFlow` 或同层资源对象实例化，再返回给 SDK 调用方继续操作。
+================================================================================
+"""
+
 import json
 import logging
 
@@ -23,7 +46,10 @@ logger = logging.getLogger(__name__)
 
 
 class Session(Base):
+    """表示聊天助手或智能体的一次对话会话。"""
+
     def __init__(self, rag, res_dict):
+        """初始化会话对象，并根据字段判断会话类型。"""
         self.id = None
         self.name = "New session"
         self.messages = [{"role": "assistant", "content": "Hi! I am your assistant, can I help you?"}]
@@ -46,38 +72,17 @@ class Session(Base):
         **kwargs,
     ):
         """
-        Ask a question to the session.
+        功能概述：
+            向当前会话发送问题，并以生成器形式返回消息对象。
 
-        Parameters
-        ----------
-        question : str
-            The user's question. May be empty when the agent is driven solely by
-            Begin component inputs.
-        stream : bool
-            If ``True``, yields ``Message`` objects as they arrive (SSE streaming).
-            If ``False``, yields a single ``Message`` with the final answer.
-        inputs : dict, optional
-            Values for variables declared on the agent's **Begin** component. Each
-            value must be a dict containing at least a ``"value"`` key, and may
-            include ``"type"``. Example::
+        参数说明：
+            `question` 为提问内容；`stream` 控制是否使用流式响应；`inputs`、`release`、`return_trace` 主要用于智能体会话。
 
-                session.ask(
-                    "",
-                    stream=False,
-                    inputs={"key1": {"type": "line", "value": "hello"}},
-                )
+        返回结果：
+            非流式模式下返回一次完整回答；流式模式下逐步产出 `Message` 对象，直到服务端结束输出。
 
-            Only meaningful for agent sessions; ignored for chat sessions.
-        release : bool, optional
-            If ``True``, run against the latest published agent version instead of
-            the editable draft. Only meaningful for agent sessions.
-        return_trace : bool, optional
-            If ``True``, include execution trace information in the response.
-            Only meaningful for agent sessions.
-        **kwargs
-            Additional fields forwarded verbatim to the completion endpoint
-            (e.g. ``session_id``, ``files``, ``user_id``, ``custom_header``).
-            See the HTTP API reference for the full list.
+        注意事项：
+            `inputs` 需遵循 Begin 组件变量结构；当响应中出现非 JSON 行时会自动跳过，不影响后续解析。
         """
         if inputs is not None:
             kwargs["inputs"] = inputs
@@ -106,19 +111,19 @@ class Session(Base):
         if stream:
             for line in res.iter_lines(decode_unicode=True):
                 if not line:
-                    continue  # Skip empty lines
+                    continue  # 跳过空白行。
                 line = line.strip()
                 if line.startswith("data:"):
                     content = line[len("data:") :].strip()
                     if content == "[DONE]":
-                        break  # End of stream
+                        break  # 流式输出已结束。
                 else:
                     content = line
 
                 try:
                     json_data = json.loads(content)
                 except json.JSONDecodeError:
-                    continue  # Skip lines that are not valid JSON
+                    continue  # 跳过无法解析为 JSON 的行。
 
                 event = json_data.get("event", None)
                 if event and event != "message":
@@ -138,6 +143,7 @@ class Session(Base):
             yield self._structure_answer(json_data["data"])
 
     def _structure_answer(self, json_data):
+        """将响应字典转换为统一的 `Message` 对象。"""
         answer = ""
         if self.__session_type == "agent":
             answer = json_data["data"]["content"]
@@ -152,12 +158,14 @@ class Session(Base):
         return message
 
     def _ask_chat(self, question: str, stream: bool, **kwargs):
+        """向聊天助手会话发送问答请求。"""
         json_data = {"question": question, "stream": stream, "session_id": self.id}
         json_data.update(kwargs)
         res = self.post(f"/chats/{self.chat_id}/completions", json_data, stream=stream)
         return res
 
     def _ask_agent(self, question: str, stream: bool, **kwargs):
+        """向智能体会话发送问答请求。"""
         json_data = {
             "agent_id": self.agent_id,
             "query": question,
@@ -170,6 +178,7 @@ class Session(Base):
         return res
 
     def update(self, update_message):
+        """更新聊天会话的可编辑字段。"""
         res = self.patch(f"/chats/{self.chat_id}/sessions/{self.id}", update_message)
         res = res.json()
         if res.get("code") != 0:
@@ -177,7 +186,10 @@ class Session(Base):
 
 
 class Message(Base):
+    """表示一次回答中的单条消息。"""
+
     def __init__(self, rag, res_dict):
+        """初始化消息对象并填充默认属性。"""
         self.content = "Hi! I am your assistant, can I help you?"
         self.reference = None
         self.role = "assistant"

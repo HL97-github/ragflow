@@ -63,12 +63,17 @@ class Channel(ABC):
     account_id: str
 
     def __init__(self) -> None:
+
+        """初始化实例。"""
         self._handler: Optional[MessageHandler] = None
 
     def set_message_handler(self, handler: MessageHandler) -> None:
+
+        """设置消息handler。"""
         self._handler = handler
 
     async def _dispatch(self, message: IncomingMessage) -> None:
+        """处理dispatch。"""
         if self._handler is None:
             return
         try:
@@ -77,10 +82,16 @@ class Channel(ABC):
             LOGGER.error("[%s:%s] handler error", self.channel_id, self.account_id, exc_info=True)
 
     @abstractmethod
-    async def start(self) -> None: ...
+    async def start(self) -> None:
+        """处理start。"""
+        ...
 
     @abstractmethod
-    async def stop(self) -> None: ...
+    async def stop(self) -> None:
+        """处理stop。"""
+        ...
 
     @abstractmethod
-    async def send(self, message: OutgoingMessage) -> None: ...
+    async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
+        ...

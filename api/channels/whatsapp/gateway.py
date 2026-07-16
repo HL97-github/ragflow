@@ -40,6 +40,7 @@ _deps_install_warned = False
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
+    """处理envflag。"""
     raw = os.getenv(name)
     if raw is None:
         return default
@@ -47,6 +48,7 @@ def _env_flag(name: str, default: bool = False) -> bool:
 
 
 def _default_gateway_command() -> list[str]:
+    """处理defaultgatewaycommand。"""
     raw = os.getenv("WHATSAPP_GATEWAY_COMMAND", "").strip()
     if raw:
         return shlex.split(raw)
@@ -58,6 +60,8 @@ def _default_gateway_command() -> list[str]:
 
 
 def _gateway_dir() -> Path:
+
+    """处理gatewaydir。"""
     return Path(__file__).resolve().parent / "gateway-node"
 
 
@@ -70,12 +74,14 @@ class WhatsAppGatewayConfig:
 
 class WhatsAppGatewayRuntime:
     def __init__(self) -> None:
+        """初始化实例。"""
         self._process: Optional[asyncio.subprocess.Process] = None
         self._lock = asyncio.Lock()
         self._install_lock = asyncio.Lock()
         self._sync_generation = 0
 
     def _config(self) -> WhatsAppGatewayConfig:
+        """处理配置。"""
         workdir = os.getenv("WHATSAPP_GATEWAY_WORKDIR", "").strip()
         return WhatsAppGatewayConfig(
             command=_default_gateway_command(),
@@ -84,9 +90,12 @@ class WhatsAppGatewayRuntime:
         )
 
     def is_running(self) -> bool:
+
+        """判断是否满足running。"""
         return bool(self._process and self._process.returncode is None)
 
     async def sync(self, enabled: bool) -> None:
+        """同步相关数据。"""
         cfg = self._config()
         should_run = bool(enabled and cfg.enabled and cfg.command)
         async with self._lock:
@@ -109,6 +118,7 @@ class WhatsAppGatewayRuntime:
             await self._start_locked(cfg)
 
     async def _ensure_dependencies(self, cfg: WhatsAppGatewayConfig) -> None:
+        """确保dependencies。"""
         global _deps_install_warned
         if not _env_flag("WHATSAPP_GATEWAY_AUTO_INSTALL", True):
             return
@@ -150,6 +160,7 @@ class WhatsAppGatewayRuntime:
             _deps_install_warned = False
 
     async def _start_locked(self, cfg: WhatsAppGatewayConfig) -> None:
+        """处理startlocked。"""
         global _missing_command_warned
         if self.is_running():
             return
@@ -170,6 +181,7 @@ class WhatsAppGatewayRuntime:
         )
 
     async def _stop_locked(self) -> None:
+        """处理stoplocked。"""
         proc = self._process
         if proc is None:
             return
@@ -193,4 +205,6 @@ _gateway_runtime = WhatsAppGatewayRuntime()
 
 
 async def sync_whatsapp_gateway(enabled: bool) -> None:
+
+    """同步whatsappgateway。"""
     await _gateway_runtime.sync(enabled)

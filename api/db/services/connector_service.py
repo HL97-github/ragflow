@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   第三方数据源 Connector、与知识库绑定、同步日志。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  connector_app
-
-【阅读建议】
+【几个初学者需要知道的概念】
   ConnectorService、SyncLogsService
+
+【谁调用它？】
+  connector_app
 ================================================================================
 """
 
@@ -62,6 +62,7 @@ class ConnectorService(CommonService):
 
     @classmethod
     def cancel_tasks(cls, connector_id):
+        """处理cancel任务列表。"""
         e, conn = cls.get_by_id(connector_id)
         if not e:
             return
@@ -114,6 +115,7 @@ class ConnectorService(CommonService):
 
     @classmethod
     def schedule_tasks(cls, connector_id):
+        """处理schedule任务列表。"""
         e, conn = cls.get_by_id(connector_id)
         if not e:
             return
@@ -149,11 +151,13 @@ class ConnectorService(CommonService):
 
     @classmethod
     def list(cls, tenant_id):
+        """列出相关数据。"""
         fields = [cls.model.id, cls.model.name, cls.model.source, cls.model.status]
         return list(cls.model.select(*fields).where(cls.model.tenant_id == tenant_id).dicts())
 
     @classmethod
     def rebuild(cls, kb_id: str, connector_id: str, tenant_id: str):
+        """处理rebuild。"""
         from api.db.services.file_service import FileService
 
         e, conn = cls.get_by_id(connector_id)
@@ -177,6 +181,7 @@ class ConnectorService(CommonService):
         file_list,
         delete_batch_size: int = 100,
     ):
+        """处理cleanupstale文档列表for任务。"""
         from api.db.services.file_service import FileService
 
         if not Connector2KbService.query(connector_id=connector_id, kb_id=kb_id):
@@ -231,6 +236,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def list_sync_tasks(cls, connector_id=None, page_number=None, items_per_page=15) -> Tuple[List[dict], int]:
+        """列出sync任务列表。"""
         fields = [
             cls.model.id,
             cls.model.connector_id,
@@ -277,6 +283,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def list_due_sync_tasks(cls) -> List[dict]:
+        """列出duesync任务列表。"""
         return cls._list_due_tasks_for_freq(
             ConnectorTaskType.SYNC,
             "refresh_freq",
@@ -284,6 +291,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def list_due_prune_tasks(cls) -> List[dict]:
+        """列出dueprune任务列表。"""
         tasks = cls._list_due_tasks_for_freq(
             ConnectorTaskType.PRUNE,
             "prune_freq",
@@ -298,6 +306,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def _list_due_tasks_for_freq(cls, task_type: str, freq_field: str) -> List[dict]:
+        """列出due任务列表forfreq。"""
         fields = [
             cls.model.id,
             cls.model.connector_id,
@@ -351,11 +360,13 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def start(cls, id, connector_id):
+        """处理start。"""
         cls.update_by_id(id, {"status": TaskStatus.RUNNING, "time_started": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
         ConnectorService.update_by_id(connector_id, {"status": TaskStatus.RUNNING})
 
     @classmethod
     def done(cls, id, connector_id):
+        """处理done。"""
         cls.update_by_id(id, {"status": TaskStatus.DONE})
         ConnectorService.update_by_id(connector_id, {"status": TaskStatus.DONE})
 
@@ -369,6 +380,7 @@ class SyncLogsService(CommonService):
         total_docs_indexed=0,
         task_type=ConnectorTaskType.SYNC,
     ):
+        """处理schedule。"""
         try:
             if cls.model.select().where(cls.model.kb_id == kb_id, cls.model.connector_id == connector_id).count() > 100:
                 rm_ids = [m.id for m in cls.model.select(cls.model.id).where(cls.model.kb_id == kb_id, cls.model.connector_id == connector_id).order_by(cls.model.update_time.asc()).limit(70)]
@@ -419,6 +431,7 @@ class SyncLogsService(CommonService):
     @classmethod
     def increase_docs(cls, id, max_update, doc_num, err_msg="", error_count=0):
         # 保持同步计数单调递增。
+        """处理increasedocs。"""
         cls.model.update(
             new_docs_indexed=cls.model.new_docs_indexed + doc_num,
             total_docs_indexed=cls.model.total_docs_indexed + doc_num,
@@ -432,6 +445,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def increase_removed_docs(cls, id, removed_count, err_msg="", error_count=0):
+        """处理increaseremoveddocs。"""
         cls.model.update(
             docs_removed_from_index=cls.model.docs_removed_from_index + removed_count,
             error_msg=cls.model.error_msg + err_msg,
@@ -442,6 +456,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def duplicate_and_parse(cls, kb, docs, tenant_id, src, auto_parse=True):
+        """处理duplicateandparse。"""
         from api.db.services.file_service import FileService
 
         if not docs:
@@ -454,6 +469,8 @@ class SyncLogsService(CommonService):
             fingerprint: Optional[str] = None
 
             def read(self) -> bytes:
+
+                """处理read。"""
                 return self.blob
 
         errs = []
@@ -493,6 +510,7 @@ class SyncLogsService(CommonService):
 
     @classmethod
     def get_latest_task(cls, connector_id, kb_id, task_type=None):
+        """获取latest任务。"""
         query = cls.model.select().where(cls.model.connector_id == connector_id, cls.model.kb_id == kb_id)
         if task_type is not None:
             query = query.where(cls.model.task_type == task_type)
@@ -506,6 +524,7 @@ class Connector2KbService(CommonService):
 
     @classmethod
     def link_connectors(cls, kb_id: str, connectors: list[dict], tenant_id: str):
+        """处理link连接器列表。"""
         arr = cls.query(kb_id=kb_id)
         old_conn_ids = [a.connector_id for a in arr]
         connector_ids = []
@@ -540,5 +559,6 @@ class Connector2KbService(CommonService):
 
     @classmethod
     def list_connectors(cls, kb_id):
+        """列出连接器列表。"""
         fields = [Connector.id, Connector.source, Connector.name, cls.model.auto_parse, Connector.status]
         return list(cls.model.select(*fields).join(Connector, on=(cls.model.connector_id == Connector.id)).where(cls.model.kb_id == kb_id).dicts())

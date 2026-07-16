@@ -13,6 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Switch 条件分支组件
+================================================================================
+
+【这个文件是干什么的？】
+  定义 `Switch` 节点。它根据若干条件判断上游变量是否满足预期，并选择一条匹配分支；
+  如果都不满足，则走 `ELSE/Other` 默认分支。
+
+【在项目中的角色】
+  - 它是画布中的显式条件路由器，适合做数值、字符串、为空判断等规则分支。
+  - 与 `Categorize` 的 LLM 语义分流不同，`Switch` 更像传统编程里的 `if / elif / else`。
+
+【几个初学者需要知道的概念】
+  - 每个条件组里可以配置多个判断项，并通过 `and/or` 组合。
+  - 输出字段 `_next` 保存的是下游节点 ID 列表，Canvas 会据此继续执行。
+
+【谁调用它？】
+  - `agent.canvas.Canvas` 在运行到条件分支节点时调用。
+================================================================================
+"""
 import numbers
 import os
 from abc import ABC
@@ -24,10 +45,11 @@ from common.connection_utils import timeout
 
 class SwitchParam(ComponentParamBase):
     """
-    Define the Switch component parameters.
+    Switch 组件的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         """
         {
@@ -43,6 +65,7 @@ class SwitchParam(ComponentParamBase):
         self.operators = ["contains", "not contains", "start with", "end with", "empty", "not empty", "=", "≠", ">", "<", "≥", "≤"]
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_empty(self.conditions, "[Switch] conditions")
         for cond in self.conditions:
             if not cond["to"]:
@@ -50,14 +73,17 @@ class SwitchParam(ComponentParamBase):
         self.check_empty(self.end_cpn_ids, "[Switch] the ELSE/Other destination can not be empty.")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"urls": {"name": "URLs", "type": "line"}}
 
 
 class Switch(ComponentBase, ABC):
+    """按配置条件挑选下一条执行分支。"""
     component_name = "Switch"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 3)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("Switch processing"):
             return
 
@@ -92,6 +118,7 @@ class Switch(ComponentBase, ABC):
         self.set_output("_next", self._param.end_cpn_ids)
 
     def process_operator(self, input: Any, operator: str, value: Any) -> bool:
+        """处理 `process_operator` 相关逻辑。"""
         if operator in ("contains", "not contains", "start with", "end with"):
             input = "" if input is None else str(input)
             value = "" if value is None else str(value)
@@ -135,4 +162,5 @@ class Switch(ComponentBase, ABC):
         raise ValueError(f"Not supported operator: {operator}")
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "I’m weighing a few options and will pick the next step shortly."

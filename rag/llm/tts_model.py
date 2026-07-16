@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装文本转语音模型的统一调用接口。
+
+=====
+【在项目中的角色】
+它是 TTS 适配层，负责把文本、语音参数和供应商差异转换成一致的输出协议。
+
+=====
+【几个初学者需要知道的概念】
+1. TTS 输出可能是音频流、字节串或远端 URL。
+2. 有些 provider 还支持参考音色、情感或语速等额外参数。
+3. 统一接口能让上层业务不关心底层厂商差异。
+
+=====
+【谁调用它？】
+语音播报、对话语音输出以及任何需要把文本转成音频的流程都会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -44,11 +63,33 @@ from rag.utils.url_utils import ensure_v1
 
 
 class ServeReferenceAudio(BaseModel):
+    """
+    做什么：
+    - 对接 `ServeReferenceAudio` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     audio: bytes
     text: str
 
 
 class ServeTTSRequest(BaseModel):
+    """
+    做什么：
+    - 对接 `ServeTTSRequest` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     text: str
     chunk_length: Annotated[int, conint(ge=100, le=300, strict=True)] = 200
     # Audio format
@@ -67,27 +108,87 @@ class ServeTTSRequest(BaseModel):
 
 
 class Base(ABC):
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key, model_name, base_url, **kwargs):
         """
-        Abstract base class constructor.
-        Parameters are not stored; subclasses should handle their own initialization.
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
         """
         pass
 
     def tts(self, audio):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio`：参数 `audio`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         pass
 
     def normalize_text(self, text):
+        """
+        做什么：
+        - 对输入数据执行 `normalize_text` 对应的整理或转换。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return re.sub(r"(\*\*|##\d+\$\$|#)", "", text)
 
 
 class HTTPBasedTTS(Base):
     """
-    Base class for HTTP-based TTS services.
-    Provides common HTTP request handling and response processing.
+    做什么：
+    - 对接 `HTTPBasedTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     def __init__(self, key, model_name, base_url, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.model_name = model_name
         self.base_url = ensure_v1(base_url)
         self.api_key = key
@@ -97,14 +198,31 @@ class HTTPBasedTTS(Base):
 
     def _build_payload(self, text, voice, **kwargs):
         """
-        Build payload for TTS request.
-        Subclasses should override this method if they need custom payload structure.
+        做什么：
+        - 构造 `_build_payload` 对应的结果结构。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         return {"model": self.model_name, "voice": voice, "input": text}
 
     def _send_request(self, endpoint, payload, stream=True):
         """
-        Send HTTP request to TTS service.
+        做什么：
+        - 为 `HTTPBasedTTS` 适配器执行 `_send_request` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `endpoint`：参数 `endpoint`，供当前函数内部逻辑使用。
+        - `payload`：参数 `payload`，供当前函数内部逻辑使用。
+        - `stream`：参数 `stream`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         url = f"{self.base_url}{endpoint}"
         response = requests.post(
@@ -122,7 +240,14 @@ class HTTPBasedTTS(Base):
 
     def _process_response(self, response):
         """
-        Process streaming response from TTS service.
+        做什么：
+        - 为 `HTTPBasedTTS` 适配器执行 `_process_response` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `response`：HTTP 或 SDK 返回对象。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         for chunk in response.iter_content():
             if chunk:
@@ -130,7 +255,15 @@ class HTTPBasedTTS(Base):
 
     def tts(self, text, voice="alloy"):
         """
-        Generate speech from text.
+        做什么：
+        - 为 `HTTPBasedTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         text = self.normalize_text(text)
         payload = self._build_payload(text, voice)
@@ -139,9 +272,32 @@ class HTTPBasedTTS(Base):
 
 
 class FishAudioTTS(Base):
+    """
+    做什么：
+    - 对接 `FishAudioTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Fish Audio"
 
     def __init__(self, key, model_name, base_url="https://api.fish.audio/v1/tts"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.fish.audio/v1/tts"
         key = json.loads(key)
@@ -153,6 +309,16 @@ class FishAudioTTS(Base):
         self.base_url = base_url
 
     def tts(self, text):
+        """
+        做什么：
+        - 为 `FishAudioTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from http import HTTPStatus
 
         text = self.normalize_text(text)
@@ -180,25 +346,89 @@ class FishAudioTTS(Base):
 
 
 class QwenTTS(Base):
+    """
+    做什么：
+    - 对接 `QwenTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Tongyi-Qianwen"
 
     def __init__(self, key, model_name, base_url=""):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import dashscope
 
         self.model_name = model_name
         dashscope.api_key = key
 
     def tts(self, text):
+        """
+        做什么：
+        - 为 `QwenTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from collections import deque
 
         from dashscope.api_entities.dashscope_response import SpeechSynthesisResponse
         from dashscope.audio.tts import ResultCallback, SpeechSynthesisResult, SpeechSynthesizer
 
         class Callback(ResultCallback):
+            """
+            做什么：
+            - 对接 `Callback` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+            关键参数：
+            - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+            - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+            返回：
+            - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+            """
             def __init__(self) -> None:
+                """
+                做什么：
+                - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+                关键参数：
+                - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+                返回：
+                - 无显式返回值，主要完成实例初始化。
+                """
                 self.dque = deque()
 
             def _run(self):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `_run` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 while True:
                     if not self.dque:
                         time.sleep(0)
@@ -210,18 +440,68 @@ class QwenTTS(Base):
                         break
 
             def on_open(self):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_open` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 pass
 
             def on_complete(self):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_complete` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 self.dque.append(None)
 
             def on_error(self, response: SpeechSynthesisResponse):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_error` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - `response`：HTTP 或 SDK 返回对象。 类型提示为 `SpeechSynthesisResponse`。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 raise RuntimeError(str(response))
 
             def on_close(self):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_close` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 pass
 
             def on_event(self, result: SpeechSynthesisResult):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_event` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - `result`：参数 `result`，供当前函数内部逻辑使用。 类型提示为 `SpeechSynthesisResult`。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 if result.get_audio_frame() is not None:
                     self.dque.append(result.get_audio_frame())
 
@@ -238,21 +518,67 @@ class QwenTTS(Base):
 
 
 class OpenAITTS(HTTPBasedTTS):
+    """
+    做什么：
+    - 对接 `OpenAITTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenAI"
 
     def __init__(self, key, model_name="tts-1", base_url="https://api.openai.com/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.openai.com/v1"
         super().__init__(key, model_name, base_url)
 
 
 class SparkTTS(Base):
+    """
+    做什么：
+    - 对接 `SparkTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "XunFei Spark"
     STATUS_FIRST_FRAME = 0
     STATUS_CONTINUE_FRAME = 1
     STATUS_LAST_FRAME = 2
 
     def __init__(self, key, model_name, base_url=""):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         key = json.loads(key)
         self.APPID = key.get("spark_app_id", "xxxxxxx")
         self.APISecret = key.get("spark_api_secret", "xxxxxxx")
@@ -265,6 +591,16 @@ class SparkTTS(Base):
 
     # 生成url
     def create_url(self):
+        """
+        做什么：
+        - 构造 `create_url` 对应的结果结构。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         url = "wss://tts-api.xfyun.cn/v2/tts"
         now = datetime.now()
         date = format_date_time(mktime(now.timetuple()))
@@ -280,6 +616,16 @@ class SparkTTS(Base):
         return url
 
     def tts(self, text):
+        """
+        做什么：
+        - 为 `SparkTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         BusinessArgs = {"aue": "lame", "sfl": 1, "auf": "audio/L16;rate=16000", "vcn": self.model_name, "tte": "utf8"}
         Data = {"status": 2, "text": base64.b64encode(text.encode("utf-8")).decode("utf-8")}
         CommonArgs = {"app_id": self.APPID}
@@ -287,10 +633,42 @@ class SparkTTS(Base):
         model_name = self.model_name
 
         class Callback:
+            """
+            做什么：
+            - 对接 `Callback` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+            关键参数：
+            - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+            - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+            返回：
+            - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+            """
             def __init__(self):
+                """
+                做什么：
+                - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+                关键参数：
+                - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+                返回：
+                - 无显式返回值，主要完成实例初始化。
+                """
                 self.audio_queue = audio_queue
 
             def on_message(self, ws, message):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_message` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - `ws`：参数 `ws`，供当前函数内部逻辑使用。
+                - `message`：参数 `message`，供当前函数内部逻辑使用。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 message = json.loads(message)
                 code = message["code"]
                 sid = message["sid"]
@@ -306,13 +684,56 @@ class SparkTTS(Base):
                     self.audio_queue.put(audio)
 
             def on_error(self, ws, error):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_error` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - `ws`：参数 `ws`，供当前函数内部逻辑使用。
+                - `error`：参数 `error`，供当前函数内部逻辑使用。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 raise Exception(error)
 
             def on_close(self, ws, close_status_code, close_msg):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_close` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - `ws`：参数 `ws`，供当前函数内部逻辑使用。
+                - `close_status_code`：参数 `close_status_code`，供当前函数内部逻辑使用。
+                - `close_msg`：参数 `close_msg`，供当前函数内部逻辑使用。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 self.audio_queue.put(None)  # None is terminator
 
             def on_open(self, ws):
+                """
+                做什么：
+                - 为 `Callback` 适配器执行 `on_open` 对应的具体模型交互逻辑。
+
+                关键参数：
+                - `ws`：参数 `ws`，供当前函数内部逻辑使用。
+
+                返回：
+                - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                """
                 def run(*args):
+                    """
+                    做什么：
+                    - 为 `Callback` 适配器执行 `run` 对应的具体模型交互逻辑。
+
+                    关键参数：
+                    - `args`：位置参数集合。
+
+                    返回：
+                    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+                    """
                     d = {"common": CommonArgs, "business": BusinessArgs, "data": Data}
                     ws.send(json.dumps(d))
 
@@ -336,9 +757,32 @@ class SparkTTS(Base):
 
 
 class XinferenceTTS(HTTPBasedTTS):
+    """
+    做什么：
+    - 对接 `XinferenceTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xinference"
 
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         base_url = kwargs.get("base_url", None)
         super().__init__(key, model_name, base_url)
         # Override headers to remove Authorization
@@ -346,11 +790,33 @@ class XinferenceTTS(HTTPBasedTTS):
 
     def _process_response(self, response):
         # Use chunk_size=1024 for processing response
+        """
+        做什么：
+        - 为 `XinferenceTTS` 适配器执行 `_process_response` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `response`：HTTP 或 SDK 返回对象。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         for chunk in response.iter_content(chunk_size=1024):
             if chunk:
                 yield chunk
 
     def tts(self, text, voice="中文女", stream=True):
+        """
+        做什么：
+        - 为 `XinferenceTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+        - `stream`：参数 `stream`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         text = self.normalize_text(text)
         payload = self._build_payload(text, voice)
         response = self._send_request("/v1/audio/speech", payload, stream=stream)
@@ -358,12 +824,46 @@ class XinferenceTTS(HTTPBasedTTS):
 
 
 class OllamaTTS(HTTPBasedTTS):
+    """
+    做什么：
+    - 对接 `OllamaTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key, model_name="ollama-tts", base_url="https://api.ollama.ai/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.ollama.ai/v1"
         super().__init__(key, model_name, base_url)
 
     def tts(self, text, voice="standard-voice"):
+        """
+        做什么：
+        - 为 `OllamaTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         text = self.normalize_text(text)
         payload = self._build_payload(text, voice)
         response = self._send_request("/audio/tts", payload)
@@ -371,9 +871,32 @@ class OllamaTTS(HTTPBasedTTS):
 
 
 class GPUStackTTS(HTTPBasedTTS):
+    """
+    做什么：
+    - 对接 `GPUStackTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GPUStack"
 
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         base_url = kwargs.get("base_url", None)
         super().__init__(key, model_name, base_url)
         # Add accept header
@@ -381,11 +904,33 @@ class GPUStackTTS(HTTPBasedTTS):
 
     def _process_response(self, response):
         # Use chunk_size=1024 for processing response
+        """
+        做什么：
+        - 为 `GPUStackTTS` 适配器执行 `_process_response` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `response`：HTTP 或 SDK 返回对象。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         for chunk in response.iter_content(chunk_size=1024):
             if chunk:
                 yield chunk
 
     def tts(self, text, voice="Chinese Female", stream=True):
+        """
+        做什么：
+        - 为 `GPUStackTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+        - `stream`：参数 `stream`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         text = self.normalize_text(text)
         payload = self._build_payload(text, voice)
         response = self._send_request("/v1/audio/speech", payload, stream=stream)
@@ -393,15 +938,50 @@ class GPUStackTTS(HTTPBasedTTS):
 
 
 class SILICONFLOWTTS(HTTPBasedTTS):
+    """
+    做什么：
+    - 对接 `SILICONFLOWTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "SILICONFLOW"
 
     def __init__(self, key, model_name="FunAudioLLM/CosyVoice2-0.5B", base_url="https://api.siliconflow.cn/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.siliconflow.cn/v1"
         super().__init__(key, model_name, base_url)
 
     def _build_payload(self, text, voice, **kwargs):
         # Custom payload structure for SILICONFLOW
+        """
+        做什么：
+        - 构造 `_build_payload` 对应的结果结构。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return {
             "model": self.model_name,
             "input": text,
@@ -414,6 +994,17 @@ class SILICONFLOWTTS(HTTPBasedTTS):
         }
 
     def tts(self, text, voice="anna"):
+        """
+        做什么：
+        - 为 `SILICONFLOWTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         text = self.normalize_text(text)
         payload = self._build_payload(text, voice)
         response = self._send_request("/audio/speech", payload)
@@ -421,36 +1012,132 @@ class SILICONFLOWTTS(HTTPBasedTTS):
 
 
 class DeepInfraTTS(OpenAITTS):
+    """
+    做什么：
+    - 对接 `DeepInfraTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "DeepInfra"
 
     def __init__(self, key, model_name, base_url="https://api.deepinfra.com/v1/openai", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.deepinfra.com/v1/openai"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class CometAPITTS(OpenAITTS):
+    """
+    做什么：
+    - 对接 `CometAPITTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "CometAPI"
 
     def __init__(self, key, model_name, base_url="https://api.cometapi.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.cometapi.com/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class DeerAPITTS(OpenAITTS):
+    """
+    做什么：
+    - 对接 `DeerAPITTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "DeerAPI"
 
     def __init__(self, key, model_name, base_url="https://api.deerapi.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.deerapi.com/v1"
         super().__init__(key, model_name, base_url, **kwargs)
 
 
 class FuturMixTTS(OpenAITTS):
+    """
+    做什么：
+    - 对接 `FuturMixTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "FuturMix"
 
     def __init__(self, key, model_name, base_url="https://futurmix.ai/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://futurmix.ai/v1"
         super().__init__(key, model_name, base_url, **kwargs)
@@ -458,16 +1145,52 @@ class FuturMixTTS(OpenAITTS):
 
 
 class StepFunTTS(OpenAITTS):
+    """
+    做什么：
+    - 对接 `StepFunTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "StepFun"
     _SUPPORTED_RESPONSE_FORMATS = {"wav", "mp3", "flac", "opus", "pcm"}
 
     def __init__(self, key, model_name, base_url="https://api.stepfun.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.stepfun.com/v1"
         self.default_voice = os.environ.get("STEPFUN_TTS_VOICE") or "cixingnansheng"
         super().__init__(key, model_name, base_url, **kwargs)
 
     def tts(self, text, voice=None, response_format: Literal["wav", "mp3", "flac", "opus", "pcm"] = "mp3"):
+        """
+        做什么：
+        - 为 `StepFunTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+        - `response_format`：参数 `response_format`，供当前函数内部逻辑使用。 类型提示为 `Literal['wav', 'mp3', 'flac', 'opus', 'pcm']`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         text = self.normalize_text(text)
         if response_format not in self._SUPPORTED_RESPONSE_FORMATS:
             raise ValueError(f"Unsupported response_format={response_format!r}. Supported: {sorted(self._SUPPORTED_RESPONSE_FORMATS)}")
@@ -493,15 +1216,33 @@ class StepFunTTS(OpenAITTS):
 
 class RAGconTTS(Base):
     """
-    RAGcon TTS Provider - routes through LiteLLM proxy
+    做什么：
+    - 对接 `RAGconTTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    Text-to-speech models routed through LiteLLM.
-    Default Base URL: https://connect.ragcon.ai/v1
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     _FACTORY_NAME = "RAGcon"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://connect.ragcon.com/v1"
 
@@ -512,7 +1253,16 @@ class RAGconTTS(Base):
 
     def tts(self, text, voice="English Female", stream=True):
         """
-        Uses LiteLLM's /v1/audio/speech endpoint
+        做什么：
+        - 为 `RAGconTTS` 适配器执行 `tts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `voice`：参数 `voice`，供当前函数内部逻辑使用。
+        - `stream`：参数 `stream`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
 
         payload = {"model": self.model_name, "input": text, "voice": voice}
@@ -534,9 +1284,33 @@ class RAGconTTS(Base):
 
 
 class NewAPITTS(OpenAITTS):
+    """
+    做什么：
+    - 对接 `NewAPITTS` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "New API"
 
     def __init__(self, key, model_name, base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         model_name = model_name.split("___")[0]

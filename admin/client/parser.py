@@ -14,6 +14,32 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+管理端 CLI 命令语法解析
+================================================================================
+
+【这个文件是干什么的？】
+  这个文件定义了 `ragflow-cli` 的命令语法，并通过 Lark Transformer
+  把用户输入的文本命令转换成统一的命令字典，供后续客户端执行层消费。
+
+【在项目中的角色】
+  - 负责描述 CLI 支持的命令语言，是交互输入到执行逻辑之间的语法桥梁。
+  - 把零散的字符串命令归一化为结构化数据，方便后续统一分发执行。
+  - 集中维护命令关键字、参数形式和不同命令的语法分支。
+
+【几个初学者需要知道的概念】
+  - `GRAMMAR` 是 Lark 使用的语法定义，决定哪些命令文本是合法的。
+  - `RAGFlowCLITransformer` 会把语法树节点整理为标准命令字典。
+  - Lark 会先做词法和语法分析，再调用 Transformer 生成可执行结构。
+  - 多条命令虽然写法不同，但可能会被归一化到同一个执行入口。
+
+【谁调用它？】
+  - `ragflow_cli.py` 会导入这里的 `GRAMMAR` 和 `RAGFlowCLITransformer`
+    来解析用户输入的命令文本。
+================================================================================
+"""
+
 from lark import Transformer
 
 GRAMMAR = r"""
@@ -115,7 +141,7 @@ sql_command: login_user
            | check_license
            | benchmark
 
-// meta command definition
+// 元命令定义
 meta_command: "\\" meta_command_name [meta_args]
 
 COMMA: ","
@@ -125,7 +151,7 @@ meta_args: (meta_arg)+
 
 meta_arg: /[^\s"',]+/ | quoted_string
 
-// command definition
+// 普通命令定义
 
 LOGIN: "LOGIN"i
 REGISTER: "REGISTER"i
@@ -366,7 +392,7 @@ parse_dataset_docs: PARSE quoted_string OF DATASET quoted_string ";"
 parse_dataset_sync: PARSE DATASET quoted_string SYNC ";"
 parse_dataset_async: PARSE DATASET quoted_string ASYNC ";"
 
-// Internal CLI only for GO
+// 仅供 Go 版本 CLI 内部使用
 create_dataset_table: CREATE DATASET TABLE quoted_string VECTOR SIZE NUMBER ";"
 drop_dataset_table: DROP DATASET TABLE quoted_string ";"
 create_metadata_table: CREATE METADATA TABLE ";"
@@ -392,86 +418,286 @@ NUMBER: /[0-9]+/
 
 
 class RAGFlowCLITransformer(Transformer):
+    """
+    做什么：
+        把 Lark 解析树中的节点转换为统一的命令字典。
+    
+    参数：
+        无。
+    
+    返回：
+        无；该文档字符串描述的是类型本身，实例返回值见其方法说明。
+    """
     def start(self, items):
+        """
+        做什么：
+            返回起始语法规则的转换结果。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return items[0]
 
     def command(self, items):
+        """
+        做什么：
+            展开顶层命令节点并返回最终命令结构。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return items[0]
 
     def login_user(self, items):
+        """
+        做什么：
+            将 `login user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         email = items[2].children[0].strip("'\"")
         if len(items) == 5:
-            # With password: LOGIN USER email PASSWORD password
+            # 带密码参数：LOGIN USER email PASSWORD password
             password = items[4].children[0].strip("'\"")
             return {"type": "login_user", "email": email, "password": password}
         else:
-            # Without password: LOGIN USER email
+            # 不带密码参数：LOGIN USER email
             return {"type": "login_user", "email": email}
 
     def ping_server(self, items):
+        """
+        做什么：
+            将 `ping server` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "ping_server"}
 
     def list_services(self, items):
+        """
+        做什么：
+            将 `list services` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         result = {"type": "list_services"}
         return result
 
     def show_service(self, items):
+        """
+        做什么：
+            将 `show service` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         service_id = int(items[2])
         return {"type": "show_service", "number": service_id}
 
     def startup_service(self, items):
+        """
+        做什么：
+            将 `startup service` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         service_id = int(items[2])
         return {"type": "startup_service", "number": service_id}
 
     def shutdown_service(self, items):
+        """
+        做什么：
+            将 `shutdown service` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         service_id = int(items[2])
         return {"type": "shutdown_service", "number": service_id}
 
     def restart_service(self, items):
+        """
+        做什么：
+            将 `restart service` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         service_id = int(items[2])
         return {"type": "restart_service", "number": service_id}
 
     def register_user(self, items):
+        """
+        做什么：
+            将 `register user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name: str = items[2].children[0].strip("'\"")
         nickname: str = items[4].children[0].strip("'\"")
         password: str = items[6].children[0].strip("'\"")
         return {"type": "register_user", "user_name": user_name, "nickname": nickname, "password": password}
 
     def list_users(self, items):
+        """
+        做什么：
+            将 `list users` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_users"}
 
     def show_user(self, items):
+        """
+        做什么：
+            将 `show user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[2]
         return {"type": "show_user", "user_name": user_name}
 
     def drop_user(self, items):
+        """
+        做什么：
+            将 `drop user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[2]
         return {"type": "drop_user", "user_name": user_name}
 
     def alter_user(self, items):
+        """
+        做什么：
+            将 `alter user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[3]
         new_password = items[4]
         return {"type": "alter_user", "user_name": user_name, "password": new_password}
 
     def create_user(self, items):
+        """
+        做什么：
+            将 `create user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[2]
         password = items[3]
         return {"type": "create_user", "user_name": user_name, "password": password, "role": "user"}
 
     def activate_user(self, items):
+        """
+        做什么：
+            将 `activate user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[3]
         activate_status = items[4]
         return {"type": "activate_user", "activate_status": activate_status, "user_name": user_name}
 
     def list_datasets(self, items):
+        """
+        做什么：
+            将 `list datasets` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[3]
         return {"type": "list_datasets", "user_name": user_name}
 
     def list_agents(self, items):
+        """
+        做什么：
+            将 `list agents` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[3]
         return {"type": "list_agents", "user_name": user_name}
 
     def create_role(self, items):
+        """
+        做什么：
+            将 `create role` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         role_name = items[2]
         if len(items) > 4:
             description = items[4]
@@ -480,187 +706,657 @@ class RAGFlowCLITransformer(Transformer):
             return {"type": "create_role", "role_name": role_name}
 
     def drop_role(self, items):
+        """
+        做什么：
+            将 `drop role` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         role_name = items[2]
         return {"type": "drop_role", "role_name": role_name}
 
     def alter_role(self, items):
+        """
+        做什么：
+            将 `alter role` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         role_name = items[2]
         description = items[5]
         return {"type": "alter_role", "role_name": role_name, "description": description}
 
     def list_roles(self, items):
+        """
+        做什么：
+            将 `list roles` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_roles"}
 
     def show_role(self, items):
+        """
+        做什么：
+            将 `show role` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         role_name = items[2]
         return {"type": "show_role", "role_name": role_name}
 
     def grant_permission(self, items):
+        """
+        做什么：
+            将 `grant permission` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         action_list = items[1]
         resource = items[3]
         role_name = items[6]
         return {"type": "grant_permission", "role_name": role_name, "resource": resource, "actions": action_list}
 
     def revoke_permission(self, items):
+        """
+        做什么：
+            将 `revoke permission` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         action_list = items[1]
         resource = items[3]
         role_name = items[6]
         return {"type": "revoke_permission", "role_name": role_name, "resource": resource, "actions": action_list}
 
     def alter_user_role(self, items):
+        """
+        做什么：
+            将 `alter user role` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[2]
         role_name = items[5]
         return {"type": "alter_user_role", "user_name": user_name, "role_name": role_name}
 
     def show_user_permission(self, items):
+        """
+        做什么：
+            将 `show user permission` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[3]
         return {"type": "show_user_permission", "user_name": user_name}
 
     def show_version(self, items):
+        """
+        做什么：
+            将 `show version` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "show_version"}
 
     def grant_admin(self, items):
+        """
+        做什么：
+            将 `grant admin` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[2]
         return {"type": "grant_admin", "user_name": user_name}
 
     def revoke_admin(self, items):
+        """
+        做什么：
+            将 `revoke admin` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[2]
         return {"type": "revoke_admin", "user_name": user_name}
 
     def generate_key(self, items):
+        """
+        做什么：
+            将 `generate key` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[4]
         return {"type": "generate_key", "user_name": user_name}
 
     def list_keys(self, items):
+        """
+        做什么：
+            将 `list keys` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         user_name = items[3]
         return {"type": "list_keys", "user_name": user_name}
 
     def drop_key(self, items):
+        """
+        做什么：
+            将 `drop key` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         key = items[2]
         user_name = items[4]
         return {"type": "drop_key", "key": key, "user_name": user_name}
 
     def set_variable(self, items):
+        """
+        做什么：
+            将 `set variable` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         var_name = items[2]
         var_value = items[3]
         return {"type": "set_variable", "var_name": var_name, "var_value": var_value}
 
     def show_variable(self, items):
+        """
+        做什么：
+            将 `show variable` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         var_name = items[2]
         return {"type": "show_variable", "var_name": var_name}
 
     def list_variables(self, items):
+        """
+        做什么：
+            将 `list variables` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_variables"}
 
     def list_configs(self, items):
+        """
+        做什么：
+            将 `list configs` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_configs"}
 
     def list_environments(self, items):
+        """
+        做什么：
+            将 `list environments` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_environments"}
 
     def show_fingerprint(self, items):
+        """
+        做什么：
+            将 `show fingerprint` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "show_fingerprint"}
 
     def set_license(self, items):
+        """
+        做什么：
+            将 `set license` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         license = items[2].children[0].strip("'\"")
         return {"type": "set_license", "license": license}
 
     def set_license_config(self, items):
+        """
+        做什么：
+            将 `set license config` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         value1: int = int(items[3])
         value2: int = int(items[4])
         return {"type": "set_license_config", "value1": value1, "value2": value2}
 
     def show_license(self, items):
+        """
+        做什么：
+            将 `show license` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "show_license"}
 
     def check_license(self, items):
+        """
+        做什么：
+            将 `check license` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "check_license"}
 
     def list_server_configs(self, items):
+        """
+        做什么：
+            将 `list server configs` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_server_configs"}
 
     def create_model_provider(self, items):
+        """
+        做什么：
+            将 `create model provider` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         provider_name = items[3].children[0].strip("'\"")
         provider_key = items[4].children[0].strip("'\"")
         return {"type": "create_model_provider", "provider_name": provider_name, "provider_key": provider_key}
 
     def drop_model_provider(self, items):
+        """
+        做什么：
+            将 `drop model provider` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         provider_name = items[3].children[0].strip("'\"")
         return {"type": "drop_model_provider", "provider_name": provider_name}
 
     def show_current_user(self, items):
+        """
+        做什么：
+            将 `show current user` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "show_current_user"}
 
     def set_default_llm(self, items):
+        """
+        做什么：
+            将 `set default llm` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         llm_id = items[3].children[0].strip("'\"")
         return {"type": "set_default_model", "model_type": "llm_id", "model_id": llm_id}
 
     def set_default_vlm(self, items):
+        """
+        做什么：
+            将 `set default vlm` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         vlm_id = items[3].children[0].strip("'\"")
         return {"type": "set_default_model", "model_type": "img2txt_id", "model_id": vlm_id}
 
     def set_default_embedding(self, items):
+        """
+        做什么：
+            将 `set default embedding` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         embedding_id = items[3].children[0].strip("'\"")
         return {"type": "set_default_model", "model_type": "embd_id", "model_id": embedding_id}
 
     def set_default_reranker(self, items):
+        """
+        做什么：
+            将 `set default reranker` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         reranker_id = items[3].children[0].strip("'\"")
         return {"type": "set_default_model", "model_type": "reranker_id", "model_id": reranker_id}
 
     def set_default_asr(self, items):
+        """
+        做什么：
+            将 `set default asr` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         asr_id = items[3].children[0].strip("'\"")
         return {"type": "set_default_model", "model_type": "asr_id", "model_id": asr_id}
 
     def set_default_tts(self, items):
+        """
+        做什么：
+            将 `set default tts` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         tts_id = items[3].children[0].strip("'\"")
         return {"type": "set_default_model", "model_type": "tts_id", "model_id": tts_id}
 
     def reset_default_llm(self, items):
+        """
+        做什么：
+            将 `reset default llm` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "reset_default_model", "model_type": "llm_id"}
 
     def reset_default_vlm(self, items):
+        """
+        做什么：
+            将 `reset default vlm` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "reset_default_model", "model_type": "img2txt_id"}
 
     def reset_default_embedding(self, items):
+        """
+        做什么：
+            将 `reset default embedding` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "reset_default_model", "model_type": "embd_id"}
 
     def reset_default_reranker(self, items):
+        """
+        做什么：
+            将 `reset default reranker` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "reset_default_model", "model_type": "reranker_id"}
 
     def reset_default_asr(self, items):
+        """
+        做什么：
+            将 `reset default asr` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "reset_default_model", "model_type": "asr_id"}
 
     def reset_default_tts(self, items):
+        """
+        做什么：
+            将 `reset default tts` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "reset_default_model", "model_type": "tts_id"}
 
     def list_user_datasets(self, items):
+        """
+        做什么：
+            将 `list user datasets` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_user_datasets"}
 
     def create_user_dataset_with_parser(self, items):
+        """
+        做什么：
+            将 `create user dataset with parser` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[2].children[0].strip("'\"")
         embedding = items[5].children[0].strip("'\"")
         parser_type = items[7].children[0].strip("'\"")
         return {"type": "create_user_dataset", "dataset_name": dataset_name, "embedding": embedding, "parser_type": parser_type}
 
     def create_user_dataset_with_pipeline(self, items):
+        """
+        做什么：
+            将 `create user dataset with pipeline` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[2].children[0].strip("'\"")
         embedding = items[5].children[0].strip("'\"")
         pipeline = items[7].children[0].strip("'\"")
         return {"type": "create_user_dataset", "dataset_name": dataset_name, "embedding": embedding, "pipeline": pipeline}
 
     def drop_user_dataset(self, items):
+        """
+        做什么：
+            将 `drop user dataset` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[2].children[0].strip("'\"")
         return {"type": "drop_user_dataset", "dataset_name": dataset_name}
 
     def list_user_dataset_files(self, items):
+        """
+        做什么：
+            将 `list user dataset files` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[4].children[0].strip("'\"")
         return {"type": "list_user_dataset_files", "dataset_name": dataset_name}
 
     def list_user_dataset_documents(self, items):
+        """
+        做什么：
+            将 `list user dataset documents` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[4].children[0].strip("'\"")
         return {"type": "list_user_dataset_documents", "dataset_name": dataset_name}
 
     def list_user_datasets_metadata(self, items):
+        """
+        做什么：
+            将 `list user datasets metadata` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_names = []
         dataset_names.append(items[4].children[0].strip("'\""))
         for i in range(5, len(items)):
@@ -669,6 +1365,16 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "list_user_datasets_metadata", "dataset_names": dataset_names}
 
     def list_user_documents_metadata_summary(self, items):
+        """
+        做什么：
+            将 `list user documents metadata summary` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[5].children[0].strip("'\"")
         doc_ids = []
         if len(items) > 6 and items[6] == "DOCUMENTS":
@@ -679,20 +1385,70 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "list_user_documents_metadata_summary", "dataset_name": dataset_name, "document_ids": doc_ids}
 
     def list_user_agents(self, items):
+        """
+        做什么：
+            将 `list user agents` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_user_agents"}
 
     def list_user_chats(self, items):
+        """
+        做什么：
+            将 `list user chats` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_user_chats"}
 
     def create_user_chat(self, items):
+        """
+        做什么：
+            将 `create user chat` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         chat_name = items[2].children[0].strip("'\"")
         return {"type": "create_user_chat", "chat_name": chat_name}
 
     def drop_user_chat(self, items):
+        """
+        做什么：
+            将 `drop user chat` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         chat_name = items[2].children[0].strip("'\"")
         return {"type": "drop_user_chat", "chat_name": chat_name}
 
     def create_dataset_table(self, items):
+        """
+        做什么：
+            将 `create dataset table` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = None
         vector_size = None
         for i, item in enumerate(items):
@@ -704,6 +1460,16 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "create_dataset_table", "dataset_name": dataset_name, "vector_size": vector_size}
 
     def drop_dataset_table(self, items):
+        """
+        做什么：
+            将 `drop dataset table` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = None
         for item in items:
             if hasattr(item, "data") and item.data == "quoted_string":
@@ -711,18 +1477,68 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "drop_dataset_table", "dataset_name": dataset_name}
 
     def create_metadata_table(self, items):
+        """
+        做什么：
+            将 `create metadata table` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "create_metadata_table"}
 
     def drop_metadata_table(self, items):
+        """
+        做什么：
+            将 `drop metadata table` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "drop_metadata_table"}
 
     def list_user_model_providers(self, items):
+        """
+        做什么：
+            将 `list user model providers` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_user_model_providers"}
 
     def list_user_default_models(self, items):
+        """
+        做什么：
+            将 `list user default models` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         return {"type": "list_user_default_models"}
 
     def parse_dataset_docs(self, items):
+        """
+        做什么：
+            将 `parse dataset docs` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         document_list_str = items[1].children[0].strip("'\"")
         document_names = document_list_str.split(",")
         if len(document_names) == 1:
@@ -732,33 +1548,103 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "parse_dataset_docs", "dataset_name": dataset_name, "document_names": document_names}
 
     def parse_dataset_sync(self, items):
+        """
+        做什么：
+            将 `parse dataset sync` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[2].children[0].strip("'\"")
         return {"type": "parse_dataset", "dataset_name": dataset_name, "method": "sync"}
 
     def parse_dataset_async(self, items):
+        """
+        做什么：
+            将 `parse dataset async` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         dataset_name = items[2].children[0].strip("'\"")
         return {"type": "parse_dataset", "dataset_name": dataset_name, "method": "async"}
 
     def create_chat_session(self, items):
+        """
+        做什么：
+            将 `create chat session` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         chat_name = items[2].children[0].strip("'\"")
         return {"type": "create_chat_session", "chat_name": chat_name}
 
     def drop_chat_session(self, items):
+        """
+        做什么：
+            将 `drop chat session` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         chat_name = items[2].children[0].strip("'\"")
         session_id = items[4].children[0].strip("'\"")
         return {"type": "drop_chat_session", "chat_name": chat_name, "session_id": session_id}
 
     def list_chat_sessions(self, items):
+        """
+        做什么：
+            将 `list chat sessions` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         chat_name = items[2].children[0].strip("'\"")
         return {"type": "list_chat_sessions", "chat_name": chat_name}
 
     def chat_on_session(self, items):
+        """
+        做什么：
+            将 `chat on session` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         message = items[1].children[0].strip("'\"")
         chat_name = items[3].children[0].strip("'\"")
         session_id = items[5].children[0].strip("'\"")
         return {"type": "chat_on_session", "message": message, "chat_name": chat_name, "session_id": session_id}
 
     def import_docs_into_dataset(self, items):
+        """
+        做什么：
+            将 `import docs into dataset` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         document_list_str = items[1].children[0].strip("'\"")
         document_paths = document_list_str.split(",")
         if len(document_paths) == 1:
@@ -768,6 +1654,16 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "import_docs_into_dataset", "dataset_name": dataset_name, "document_paths": document_paths}
 
     def search_on_datasets(self, items):
+        """
+        做什么：
+            将 `search on datasets` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         question = items[1].children[0].strip("'\"")
         datasets_str = items[4].children[0].strip("'\"")
         datasets = datasets_str.split(",")
@@ -777,19 +1673,69 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "search_on_datasets", "datasets": datasets, "question": question}
 
     def get_chunk(self, items):
+        """
+        做什么：
+            将 `get chunk` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         chunk_id = items[2].children[0].strip("'\"")
         return {"type": "get_chunk", "chunk_id": chunk_id}
 
     def insert_dataset_from_file(self, items):
+        """
+        做什么：
+            将 `insert dataset from file` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         file_path = items[4].children[0].strip("'\"")
         return {"type": "insert_dataset_from_file", "file_path": file_path}
 
     def insert_metadata_from_file(self, items):
+        """
+        做什么：
+            将 `insert metadata from file` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         file_path = items[4].children[0].strip("'\"")
         return {"type": "insert_metadata_from_file", "file_path": file_path}
 
     def update_chunk(self, items):
+        """
+        做什么：
+            将 `update chunk` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         def get_quoted_value(item):
+            """
+            做什么：
+                提取节点中的带引号文本值。
+            
+            参数：
+                item: 该参数承载当前函数执行所需的输入值。
+            
+            返回：
+                去掉包裹符号后的纯文本值。
+            """
             if hasattr(item, "children") and item.children:
                 return item.children[0].strip("'\"")
             return str(item).strip("'\"")
@@ -800,47 +1746,77 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "update_chunk", "chunk_id": chunk_id, "dataset_name": dataset_name, "json_body": json_body}
 
     def set_metadata(self, items):
+        """
+        做什么：
+            将 `set metadata` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         doc_id = items[4].children[0].strip("'\"")
         meta_json = items[6].children[0].strip("'\"")
         return {"type": "set_metadata", "doc_id": doc_id, "meta": meta_json}
 
     def remove_tags(self, items):
-        # items: REMOVE, TAGS, quoted_string(tag1), quoted_string(tag2), ..., FROM, DATASET, quoted_string(dataset_name), ";"
+        # items 结构：REMOVE、TAGS、quoted_string(tag1)、quoted_string(tag2) ...、FROM、DATASET、quoted_string(dataset_name)、";"
+        """
+        做什么：
+            将 `remove tags` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         tags = []
-        # Start from index 2 (after TAGS keyword) and parse quoted strings until FROM
+        # 从索引 2 开始（位于 TAGS 关键字之后），持续解析引号字符串直到遇到 FROM
         for i in range(2, len(items)):
             item = items[i]
-            # Check for FROM token to stop
+            # 遇到 FROM 标记后停止解析
             if hasattr(item, "type") and item.type == "FROM":
                 break
             if hasattr(item, "children") and item.children:
                 tag = item.children[0].strip("'\"")
                 tags.append(tag)
-        # Find dataset_name: quoted_string after DATASET
+        # 查找数据集名称：位于 DATASET 之后的 quoted_string
         dataset_name = None
         for i, item in enumerate(items):
-            # Check if item is a DATASET token
+            # 检查当前项是否为 DATASET 标记
             if hasattr(item, "type") and item.type == "DATASET":
-                # Next item should be quoted_string
+                # 下一项应当是 quoted_string
                 dataset_name = items[i + 1].children[0].strip("'\"")
                 break
         return {"type": "remove_tags", "dataset_name": dataset_name, "tags": tags}
 
     def remove_chunks(self, items):
-        # Handle two cases:
+        # 处理两种情况：
         # 1. REMOVE CHUNKS quoted_string (COMMA quoted_string)* FROM DOCUMENT quoted_string ";"
         # 2. REMOVE ALL CHUNKS FROM DOCUMENT quoted_string ";"
 
-        # Check if it's "REMOVE ALL CHUNKS"
+        # 检查是否为 "REMOVE ALL CHUNKS" 形式
+        """
+        做什么：
+            将 `remove chunks` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         for item in items:
             if hasattr(item, "type") and item.type == "ALL":
-                # Find doc_id
+                # 查找 doc_id
                 for j, inner_item in enumerate(items):
                     if hasattr(inner_item, "type") and inner_item.type == "DOCUMENT":
                         doc_id = items[j + 1].children[0].strip("'\"")
                         return {"type": "remove_chunks", "doc_id": doc_id, "delete_all": True}
 
-        # Otherwise, we have chunk_ids
+        # 否则说明给出的是 chunk_id 列表
         chunk_ids = []
         doc_id = None
         for i, item in enumerate(items):
@@ -848,7 +1824,7 @@ class RAGFlowCLITransformer(Transformer):
                 doc_id = items[i + 1].children[0].strip("'\"")
             elif hasattr(item, "children") and item.children:
                 val = item.children[0].strip("'\"")
-                # Skip if it's "FROM" or "DOCUMENT"
+                # 如果值是 "FROM" 或 "DOCUMENT" 则跳过
                 if val.upper() in ["FROM", "DOCUMENT"]:
                     continue
                 chunk_ids.append(val)
@@ -856,11 +1832,21 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "remove_chunks", "doc_id": doc_id, "chunk_ids": chunk_ids}
 
     def list_chunks(self, items):
+        """
+        做什么：
+            将 `list chunks` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         doc_id = items[4].children[0].strip("'\"")
         result = {"type": "list_chunks", "doc_id": doc_id}
 
-        # Parse optional parameters: PAGE, SIZE, KEYWORDS, AVAILABLE
-        # items structure varies based on which params are present
+        # 解析可选参数：PAGE、SIZE、KEYWORDS、AVAILABLE
+        # `items` 的结构会随着可选参数的出现而变化
         for i, item in enumerate(items):
             if str(item) == "PAGE":
                 result["page"] = int(items[i + 1])
@@ -874,19 +1860,49 @@ class RAGFlowCLITransformer(Transformer):
         return result
 
     def benchmark(self, items):
+        """
+        做什么：
+            将 `benchmark` 语法节点转换为命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         concurrency: int = int(items[1])
         iterations: int = int(items[2])
         command = items[3].children[0]
         return {"type": "benchmark", "concurrency": concurrency, "iterations": iterations, "command": command}
 
     def action_list(self, items):
+        """
+        做什么：
+            整理权限动作列表节点。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            整理后的列表结构，供上层命令继续使用。
+        """
         return items
 
     def meta_command(self, items):
+        """
+        做什么：
+            把反斜杠元命令转换为标准命令字典。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            转换后的命令结构，通常是可直接执行的命令字典。
+        """
         command_name = str(items[0]).lower()
         args = items[1:] if len(items) > 1 else []
 
-        # handle quoted parameter
+        # 处理带引号的参数
         parsed_args = []
         for arg in args:
             if hasattr(arg, "value"):
@@ -897,7 +1913,27 @@ class RAGFlowCLITransformer(Transformer):
         return {"type": "meta", "command": command_name, "args": parsed_args}
 
     def meta_command_name(self, items):
+        """
+        做什么：
+            提取元命令名称。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            提取出的元命令名称。
+        """
         return items[0]
 
     def meta_args(self, items):
+        """
+        做什么：
+            整理元命令参数列表。
+        
+        参数：
+            items: Lark 传入的子节点列表。
+        
+        返回：
+            整理后的列表结构，供上层命令继续使用。
+        """
         return items

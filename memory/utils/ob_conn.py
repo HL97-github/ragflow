@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+【这个文件是干什么的？】
+这个文件实现基于 OceanBase 的记忆存储连接器，负责表结构约定、搜索 SQL 生成、消息写入更新以及结果整理。
+=====
+【在项目中的角色】
+它在项目中承担 OceanBase 存储适配层的角色，向上提供统一接口，向下处理 SQL、向量列和全文字段的细节。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 这里把消息存成表记录；2. 全文检索、向量检索和融合检索会生成不同 SQL；3. 字段名会在业务层和数据库层之间互转。
+=====
+【谁调用它？】
+通常由 `MessageService` 通过统一存储抽象间接调用。
+"""
+
 import re
 from typing import Optional
 
@@ -32,7 +46,7 @@ from common.float_utils import get_float
 from rag.nlp import is_english
 from rag.nlp.rag_tokenizer import tokenize, fine_grained_tokenize
 
-# Column definitions for memory message table
+# 记忆消息表的列定义。
 COLUMN_DEFINITIONS: list[Column] = [
     Column("id", String(256), primary_key=True, comment="unique record id"),
     Column("message_id", String(256), nullable=False, index=True, comment="message id"),
@@ -53,14 +67,14 @@ COLUMN_DEFINITIONS: list[Column] = [
 
 COLUMN_NAMES: list[str] = [col.name for col in COLUMN_DEFINITIONS]
 
-# Index columns for creating indexes
+# 需要建立普通索引的列。
 INDEX_COLUMNS: list[str] = [
     "message_id",
     "memory_id",
     "status_int",
 ]
 
-# Full-text search columns
+# 需要建立全文索引的列。
 FTS_COLUMNS: list[str] = [
     "content_ltks",
     "tokenized_content_ltks",
@@ -68,38 +82,63 @@ FTS_COLUMNS: list[str] = [
 
 
 class SearchResult(BaseModel):
+    """
+    定义 OceanBase 搜索返回值的数据结构。
+    """
     total: int
     messages: list[dict]
 
 
 @singleton
 class OBConnection(OBConnectionBase):
+    """
+    封装 OceanBase 版消息记忆存储连接。
+    """
     def __init__(self):
+        """
+        初始化日志名和全文字段配置。
+        """
         super().__init__(logger_name="ragflow.memory_ob_conn")
         self._fulltext_search_columns = FTS_COLUMNS
 
     """
-    Template method implementations
+    模板方法实现。
     """
 
     def get_index_columns(self) -> list[str]:
+        """
+        返回需要建立普通索引的列名列表。
+        """
         return INDEX_COLUMNS
 
     def get_fulltext_columns(self) -> list[str]:
-        """Return list of column names that need fulltext indexes (without weight suffix)."""
+        """
+        返回需要建立全文索引的列名列表。
+        """
         return [col.split("^")[0] for col in self._fulltext_search_columns]
 
     def get_column_definitions(self) -> list[Column]:
+        """
+        返回消息表的列定义集合。
+        """
         return COLUMN_DEFINITIONS
 
     def get_lock_prefix(self) -> str:
+        """
+        返回创建分布式锁时使用的前缀。
+        """
         return "ob_memory_"
 
     def _get_dataset_id_field(self) -> str:
+        """
+        返回在当前实现里承载数据集标识的字段名。
+        """
         return "memory_id"
 
     def _get_vector_column_name_from_table(self, table_name: str) -> Optional[str]:
-        """Get the vector column name from the table (q_{size}_vec pattern)."""
+        """
+        从表结构中找出向量列名。
+        """
         sql = f"""
             SELECT COLUMN_NAME
             FROM INFORMATION_SCHEMA.COLUMNS
@@ -116,12 +155,14 @@ class OBConnection(OBConnectionBase):
             return None
 
     """
-    Field conversion methods
+    字段转换相关方法。
     """
 
     @staticmethod
     def convert_field_name(field_name: str, use_tokenized_content=False) -> str:
-        """Convert message field name to database column name."""
+        """
+        把业务字段名转换成 OceanBase 表字段名。
+        """
         match field_name:
             case "message_type":
                 return "message_type_kwd"
@@ -136,7 +177,9 @@ class OBConnection(OBConnectionBase):
 
     @staticmethod
     def map_message_to_ob_fields(message: dict) -> dict:
-        """Map message dictionary fields to OceanBase document fields."""
+        """
+        把业务消息字典转换成 OceanBase 可写入的字段结构。
+        """
         storage_doc = {
             "id": message.get("id"),
             "message_id": message["message_id"],
@@ -154,7 +197,7 @@ class OBConnection(OBConnectionBase):
             "content_ltks": message["content"],
             "tokenized_content_ltks": fine_grained_tokenize(tokenize(message["content"])),
         }
-        # Handle vector embedding
+        # 处理向量嵌入字段。
         content_embed = message.get("content_embed", [])
         if len(content_embed) > 0:
             storage_doc[f"q_{len(content_embed)}_vec"] = content_embed
@@ -162,7 +205,9 @@ class OBConnection(OBConnectionBase):
 
     @staticmethod
     def get_message_from_ob_doc(doc: dict) -> dict:
-        """Convert an OceanBase document back to a message dictionary."""
+        """
+        把 OceanBase 查询结果还原成业务消息字典。
+        """
         embd_field_name = next((key for key in doc.keys() if re.match(r"q_\d+_vec", key)), None)
         content_embed = doc.get(embd_field_name, []) if embd_field_name else []
         if isinstance(content_embed, np.ndarray):
@@ -188,7 +233,7 @@ class OBConnection(OBConnectionBase):
         return message
 
     """
-    CRUD operations
+    增删改查相关操作。
     """
 
     def search(
@@ -206,7 +251,9 @@ class OBConnection(OBConnectionBase):
         rank_feature: dict | None = None,
         hide_forgotten: bool = True,
     ):
-        """Search messages in memory storage."""
+        """
+        在 OceanBase 中执行过滤、全文、向量或融合搜索。
+        """
         if isinstance(index_names, str):
             index_names = index_names.split(",")
         assert isinstance(index_names, list) and len(index_names) > 0
@@ -219,12 +266,12 @@ class OBConnection(OBConnectionBase):
         if "_score" in output_fields:
             output_fields.remove("_score")
 
-        # Handle content_embed field - resolve to actual vector column name
+        # 处理 `content_embed` 字段，并解析出真实的向量列名。
         has_content_embed = "content_embed" in output_fields
         actual_vector_column: Optional[str] = None
         if has_content_embed:
             output_fields = [f for f in output_fields if f != "content_embed"]
-            # Try to get vector column name from first available table
+            # 尝试从第一张可用表里推断向量列名。
             for idx_name in index_names:
                 if self._check_table_exists_cached(idx_name):
                     actual_vector_column = self._get_vector_column_name_from_table(idx_name)
@@ -249,7 +296,7 @@ class OBConnection(OBConnectionBase):
         filters: list[str] = self._get_filters(condition_dict)
         filters_expr = " AND ".join(filters) if filters else "1=1"
 
-        # Parse match expressions
+        # 解析匹配表达式。
         fulltext_query: Optional[str] = None
         fulltext_topn: Optional[int] = None
         fulltext_search_expr: dict[str, str] = {}
@@ -293,7 +340,7 @@ class OBConnection(OBConnectionBase):
             vector_search_score_expr = f"(1 - {vector_search_expr})"
             vector_search_filter = f"{vector_search_score_expr} >= {vector_similarity_threshold}"
 
-        # Determine search type
+        # 判断当前应执行哪一种搜索类型。
         if fulltext_query and vector_data:
             search_type = "fusion"
         elif fulltext_query:
@@ -388,7 +435,9 @@ class OBConnection(OBConnectionBase):
         return result, result.total
 
     def get_forgotten_messages(self, select_fields: list[str], index_name: str, memory_id: str, limit: int = 512):
-        """Get forgotten messages (messages with forget_at set)."""
+        """
+        获取已经设置遗忘时间的消息。
+        """
         if not self._check_table_exists_cached(index_name):
             return None
 
@@ -408,7 +457,9 @@ class OBConnection(OBConnectionBase):
         return result
 
     def get_missing_field_message(self, select_fields: list[str], index_name: str, memory_id: str, field_name: str, limit: int = 512):
-        """Get messages missing a specific field."""
+        """
+        获取缺少指定字段的消息。
+        """
         if not self._check_table_exists_cached(index_name):
             return None
 
@@ -429,14 +480,18 @@ class OBConnection(OBConnectionBase):
         return result
 
     def get(self, doc_id: str, index_name: str, memory_ids: list[str]) -> dict | None:
-        """Get single message by id."""
+        """
+        按消息 ID 获取单条消息。
+        """
         doc = super().get(doc_id, index_name, memory_ids)
         if doc is None:
             return None
         return self.get_message_from_ob_doc(doc)
 
     def insert(self, documents: list[dict], index_name: str, memory_id: str = None) -> list[str]:
-        """Insert messages into memory storage."""
+        """
+        把消息写入 OceanBase 存储。
+        """
         if not documents:
             return []
 
@@ -447,7 +502,7 @@ class OBConnection(OBConnectionBase):
                 raise ValueError("Cannot infer vector size from documents")
             self.create_idx(index_name, memory_id, vector_size)
         elif vector_size > 0:
-            # Table exists but may not have the required vector column
+            # 表虽然存在，但未必已经包含当前需要的向量列。
             self._ensure_vector_column_exists(index_name, vector_size)
 
         docs: list[dict] = []
@@ -474,7 +529,9 @@ class OBConnection(OBConnectionBase):
         return res
 
     def update(self, condition: dict, new_value: dict, index_name: str, memory_id: str) -> bool:
-        """Update messages with given condition."""
+        """
+        按条件更新消息。
+        """
         if not self._check_table_exists_cached(index_name):
             return True
 
@@ -511,15 +568,20 @@ class OBConnection(OBConnectionBase):
         return False
 
     def delete(self, condition: dict, index_name: str, memory_id: str) -> int:
-        """Delete messages with given condition."""
+        """
+        按条件删除消息。
+        """
         condition_dict = {self.convert_field_name(k): v for k, v in condition.items()}
         return super().delete(condition_dict, index_name, memory_id)
 
     """
-    Helper functions for search result
+    搜索结果辅助函数。
     """
 
     def get_total(self, res) -> int:
+        """
+        从不同结果对象中统一提取总数。
+        """
         if isinstance(res, tuple):
             return res[1]
         if hasattr(res, "total"):
@@ -527,6 +589,9 @@ class OBConnection(OBConnectionBase):
         return 0
 
     def get_doc_ids(self, res) -> list[str]:
+        """
+        从搜索结果中提取文档 ID 列表。
+        """
         if isinstance(res, tuple):
             res = res[0]
         if hasattr(res, "messages"):
@@ -534,7 +599,9 @@ class OBConnection(OBConnectionBase):
         return []
 
     def get_fields(self, res, fields: list[str]) -> dict[str, dict]:
-        """Get fields from search result."""
+        """
+        从搜索结果中提取指定字段。
+        """
         if isinstance(res, tuple):
             res = res[0]
 
@@ -568,14 +635,18 @@ class OBConnection(OBConnectionBase):
         return res_fields
 
     def get_highlight(self, res, keywords: list[str], field_name: str):
-        """Get highlighted text for search results."""
+        """
+        基于搜索结果生成字段高亮文本。
+        """
         if isinstance(res, tuple):
             res = res[0]
         messages = getattr(res, "messages", None)
         return get_highlight_from_messages(messages, keywords, field_name, is_english_fn=lambda s: is_english([s]))
 
     def get_aggregation(self, res, field_name: str):
-        """Get aggregation for search results."""
+        """
+        基于搜索结果计算指定字段的聚合统计。
+        """
         if isinstance(res, tuple):
             res_obj = res[0]
         else:

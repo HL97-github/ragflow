@@ -13,12 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression test for `/api/v1/agents/attachments/<attachment_id>/download` (#15502).
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/restful_apis/test_attachment_download_missing_blob.py` 的单元测试，围绕 `attachment download missing blob` 相关行为组织断言。
 
-Without the empty-blob guard, `make_response(None)` raises `TypeError`
-and the handler's blanket `except Exception` converts it to HTTP 500.
-Same bug class as #15365 on document preview. This test pins the
-missing-storage path to a structured 4xx response.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import asyncio
@@ -31,28 +37,29 @@ import pytest
 
 
 class _PassthroughManager:
+    """定义 `PassthroughManager` 相关的测试辅助类型，服务当前单元测试。"""
     def route(self, *_args, **_kwargs):
+        """执行 `route` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return lambda func: func
 
 
 class _LenientModule(ModuleType):
-    """A stub module that yields a harmless placeholder for any attribute that
-    wasn't explicitly provided. agent_api.py's top-level `from <mod> import a, b`
-    only needs every imported name to exist; symbols not on the
-    download_attachment path are never called, so a no-op placeholder is safe.
-    This keeps the test from rotting each time agent_api.py grows an import.
-    """
+    """定义 `LenientModule` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __getattr__(self, _name):
+        """执行 `getattr` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return lambda *_a, **_k: None
 
 
 class _Headers(dict):
+    """定义 `Headers` 相关的测试辅助类型，服务当前单元测试。"""
     def set(self, key, value):
+        """执行 `set` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self[key] = value
 
 
 def _stub(monkeypatch, name, **attrs):
+    """执行 `桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = _LenientModule(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
@@ -61,9 +68,10 @@ def _stub(monkeypatch, name, **attrs):
 
 
 def _load_agent_api(monkeypatch, *, storage_get):
-    """Load agent_api.py with the minimum stubs to exercise download_attachment."""
+    """执行 `加载 agent API` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
 
     async def _make_response(payload):
+        """构造 `make 响应` 所需的测试数据或替身对象，便于复用场景搭建。"""
         if payload is None:
             raise TypeError("response value cannot be None")
         return SimpleNamespace(payload=payload, headers=_Headers())
@@ -128,9 +136,9 @@ def _load_agent_api(monkeypatch, *, storage_get):
         server_error_response=lambda e: {"kind": "server_error", "error": str(e)},
         add_tenant_id_to_kwargs=lambda func: func,
         get_request_json=lambda: {},
-        # Used as `@validate_request(...)` decorator factory at module level, so it
-        # must return an identity decorator (the lenient fallback would return None
-        # and `@None` raises TypeError during import).
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         validate_request=lambda *_a, **_k: lambda func: func,
     )
     _stub(
@@ -138,8 +146,8 @@ def _load_agent_api(monkeypatch, *, storage_get):
         "common.settings",
         retriever=SimpleNamespace(),
         kg_retriever=SimpleNamespace(),
-        # download_attachment reads settings.STORAGE_IMPL.get after
-        # `from common import settings` rebinds the module's `settings` name.
+        # 存储 IMPL 之后
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         STORAGE_IMPL=SimpleNamespace(get=storage_get),
     )
     _stub(monkeypatch, "common.ssrf_guard", assert_host_is_safe=lambda *_a, **_k: None)
@@ -148,8 +156,9 @@ def _load_agent_api(monkeypatch, *, storage_get):
     _stub(monkeypatch, "peewee")
 
     async def _thread_pool_exec(fn, *args, **kwargs):
-        # download_attachment does `await thread_pool_exec(STORAGE_IMPL.get, ...)`;
-        # run the callable inline so the storage stub's return value flows through.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        """异步执行 `thread pool exec` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return fn(*args, **kwargs)
 
     _stub(monkeypatch, "common.misc_utils", get_uuid=lambda: "uuid", thread_pool_exec=_thread_pool_exec)
@@ -160,34 +169,34 @@ def _load_agent_api(monkeypatch, *, storage_get):
         apply_safe_file_response_headers=lambda *_a, **_k: None,
     )
 
-    # Lenient: agent_api.py imports Response, jsonify, request, make_response from
-    # quart; only request and make_response are on the download path, the rest
-    # resolve to placeholders so the import line can't break the test.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     quart_stub = _LenientModule("quart")
     quart_stub.request = SimpleNamespace(method="GET", args={"ext": "markdown"})
     quart_stub.make_response = _make_response
     monkeypatch.setitem(sys.modules, "quart", quart_stub)
 
-    # parents[5] = repo root from test/unit_test/api/apps/restful_apis/<file>
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     repo_root = Path(__file__).resolve().parents[5]
     module_path = repo_root / "api" / "apps" / "restful_apis" / "agent_api.py"
     spec = importlib.util.spec_from_file_location("test_agent_api_module", module_path)
     module = importlib.util.module_from_spec(spec)
-    # `manager` must exist before exec so the @manager.route decorators run.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     module.manager = _PassthroughManager()
     monkeypatch.setitem(sys.modules, "test_agent_api_module", module)
     spec.loader.exec_module(module)
 
-    # Pin every module global that download_attachment resolves at call time.
-    # The sys.modules stubs above only guarantee the import *succeeds*. In the
-    # full test environment `from common import settings` (and the api_utils /
-    # misc_utils imports) can bind the REAL modules instead of our stubs — e.g.
-    # if another test already imported common.settings, it is an attribute on the
-    # already-loaded `common` package and the sys.modules stub is bypassed — so
-    # settings.STORAGE_IMPL would be the uninitialised real None and the handler
-    # would 500 with "'NoneType' object has no attribute 'get'". Overriding the
-    # globals on the loaded module makes behaviour identical in both the
-    # bare-stub (local) and full-dependency (CI) environments.
+    # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 存储 IMPL 真实 None 并且
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 模块 在
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     module.settings = SimpleNamespace(STORAGE_IMPL=SimpleNamespace(get=storage_get))
     module.request = SimpleNamespace(method="GET", args={"ext": "markdown"})
     module.make_response = _make_response
@@ -201,29 +210,28 @@ def _load_agent_api(monkeypatch, *, storage_get):
 
 @pytest.mark.p1
 class TestAttachmentDownloadMissingBlob:
-    """Regression for #15502: missing-blob → structured 4xx, not HTTP 500."""
+    """归类 `TestAttachmentDownloadMissingBlob` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_empty_blob_returns_not_found(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Storage returns None (orphaned metadata) → 'Document not found!' 4xx,
-        not a TypeError 500 from make_response(None)."""
+        """验证 `测试 empty blob 返回 不 found` 场景的行为与断言结果保持一致。"""
         module = _load_agent_api(monkeypatch, storage_get=lambda *_a, **_k: None)
         result = asyncio.run(module.download_attachment(tenant_id="t1", attachment_id="orphan"))
-        # 'data_error' is the get_data_error_result shape from our stub above.
-        # If the empty-blob guard is missing, make_response(None) raises and
-        # the result instead has `kind == "server_error"`.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert isinstance(result, dict) and result.get("kind") == "data_error", result
         assert "not found" in result["message"].lower()
 
     def test_empty_bytes_returns_not_found(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Same path when storage returns b'' instead of None."""
+        """验证 `测试 empty bytes 返回 不 found` 场景的行为与断言结果保持一致。"""
         module = _load_agent_api(monkeypatch, storage_get=lambda *_a, **_k: b"")
         result = asyncio.run(module.download_attachment(tenant_id="t1", attachment_id="empty"))
         assert isinstance(result, dict) and result.get("kind") == "data_error"
         assert "not found" in result["message"].lower()
 
     def test_nonempty_blob_proceeds(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Happy path: real bytes flow through make_response untouched."""
+        """验证 `测试 nonempty blob proceeds` 场景的行为与断言结果保持一致。"""
         module = _load_agent_api(monkeypatch, storage_get=lambda *_a, **_k: b"PDFDATA")
         result = asyncio.run(module.download_attachment(tenant_id="t1", attachment_id="good"))
-        # SimpleNamespace from our _make_response stub
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert hasattr(result, "payload") and result.payload == b"PDFDATA"

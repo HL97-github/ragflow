@@ -136,6 +136,7 @@ _PERSISTED_FIELDS = set(DialogService.model._meta.fields)
 
 # ----- 辅助函数 -----
 def _build_chat_response(chat):
+    """构建对话响应。"""
     data = chat.to_dict() if hasattr(chat, "to_dict") else dict(chat)
     kb_ids, kb_names = _resolve_kb_names(data.get("kb_ids", []))
     data["dataset_ids"] = kb_ids
@@ -145,6 +146,7 @@ def _build_chat_response(chat):
 
 
 def _resolve_kb_names(kb_ids):
+    """解析kb名称列表。"""
     ids, names = [], []
     for kb_id in kb_ids or []:
         ok, kb = KnowledgebaseService.get_by_id(kb_id)
@@ -156,10 +158,12 @@ def _resolve_kb_names(kb_ids):
 
 
 def _has_knowledge_placeholder(prompt_config):
+    """判断是否满足知识placeholder。"""
     return "{knowledge}" in (prompt_config or {}).get("system", "")
 
 
 def _validate_name(name, *, required=True):
+    """校验名称。"""
     if name is None:
         if required:
             return None, "`name` is required."
@@ -175,6 +179,7 @@ def _validate_name(name, *, required=True):
 
 
 def _build_session_response(conv: dict) -> dict:
+    """构建会话响应。"""
     conv = dict(conv)
     conv["chat_id"] = conv.pop("dialog_id", conv.get("chat_id"))
     conv["messages"] = conv.pop("message", conv.get("messages", []))
@@ -182,10 +187,12 @@ def _build_session_response(conv: dict) -> dict:
 
 
 async def _ensure_owned_chat(chat_id):
+    """确保owned对话。"""
     return await thread_pool_exec(DialogService.query, tenant_id=current_user.id, id=chat_id, status=StatusEnum.VALID.value)
 
 
 def _build_default_completion_dialog():
+    """构建default补全对话配置。"""
     return SimpleNamespace(
         tenant_id=current_user.id,
         llm_id="",
@@ -203,6 +210,7 @@ def _build_default_completion_dialog():
 
 
 async def _create_session_for_completion(chat_id, dialog, user_id):
+    """创建会话for补全。"""
     conv = {
         "id": get_uuid(),
         "dialog_id": chat_id,
@@ -219,6 +227,7 @@ async def _create_session_for_completion(chat_id, dialog, user_id):
 
 
 def _get_bool_request_flag(req, *names, default=False):
+    """获取布尔值请求flag。"""
     for name in names:
         if name not in req:
             continue
@@ -230,6 +239,7 @@ def _get_bool_request_flag(req, *names, default=False):
 
 
 def _normalize_completion_messages(req):
+    """规范化补全消息列表。"""
     messages = req.get("messages")
     if messages is None:
         question = req.get("question")
@@ -286,6 +296,7 @@ def _normalize_completion_messages(req):
 
 
 async def _validate_llm_id(llm_id, tenant_id, llm_setting=None):
+    """校验LLMid。"""
     if not llm_id:
         return None
 
@@ -311,6 +322,7 @@ async def _validate_llm_id(llm_id, tenant_id, llm_setting=None):
 
 
 async def _validate_rerank_id(rerank_id, tenant_id):
+    """校验rerankid。"""
     if not rerank_id:
         return None
     parts = rerank_id.split("@")
@@ -340,6 +352,7 @@ async def _validate_rerank_id(rerank_id, tenant_id):
 
 
 async def _validate_dataset_ids(dataset_ids, tenant_id):
+    """校验数据集ids。"""
     if dataset_ids is None:
         return []
     if not isinstance(dataset_ids, list):
@@ -366,6 +379,7 @@ async def _validate_dataset_ids(dataset_ids, tenant_id):
 
 
 def _apply_prompt_defaults(req):
+    """处理apply提示词defaults。"""
     prompt_config = req.setdefault("prompt_config", {})
     for key, value in _DEFAULT_PROMPT_CONFIG.items():
         temp = prompt_config.get(key)
@@ -381,6 +395,7 @@ def _apply_prompt_defaults(req):
 @manager.route("/chats", methods=["POST"])  # noqa: F821
 @login_required
 async def create():
+    """创建相关数据。"""
     try:
         req = await get_request_json()
         ok, tenant = TenantService.get_by_id(current_user.id)
@@ -466,6 +481,7 @@ async def create():
 @manager.route("/chats", methods=["GET"])  # noqa: F821
 @login_required
 async def list_chats():
+    """列出对话列表。"""
     chat_id = request.args.get("id")
     name = request.args.get("name")
     keywords = request.args.get("keywords", "")
@@ -519,6 +535,7 @@ async def list_chats():
 @manager.route("/chats/<chat_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def get_chat(chat_id):
+    """获取对话。"""
     try:
         tenants = await thread_pool_exec(UserTenantService.query, user_id=current_user.id)
         for tenant in tenants:
@@ -548,6 +565,7 @@ async def get_chat(chat_id):
 @manager.route("/chats/<chat_id>", methods=["PUT"])  # noqa: F821
 @login_required
 async def update_chat(chat_id):
+    """更新对话。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
 
@@ -631,6 +649,7 @@ async def update_chat(chat_id):
 @manager.route("/chats/<chat_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 async def patch_chat(chat_id):
+    """部分更新对话。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
 
@@ -720,6 +739,7 @@ async def patch_chat(chat_id):
 @manager.route("/chats/<chat_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_chat(chat_id):
+    """删除对话。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
 
@@ -735,6 +755,7 @@ async def delete_chat(chat_id):
 @manager.route("/chats", methods=["DELETE"])  # noqa: F821
 @login_required
 async def bulk_delete_chats():
+    """处理bulkdelete对话列表。"""
     req = await get_request_json()
     if not req:
         return get_json_result(data={})
@@ -817,6 +838,7 @@ async def create_session(chat_id):
 @manager.route("/chats/<chat_id>/sessions", methods=["GET"])  # noqa: F821
 @login_required
 async def list_sessions(chat_id):
+    """列出会话列表。"""
     try:
         if not await _ensure_owned_chat(chat_id):
             return get_json_result(
@@ -843,6 +865,7 @@ async def list_sessions(chat_id):
 @manager.route("/chats/<chat_id>/sessions/<session_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def get_session(chat_id, session_id):
+    """获取会话。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
     try:
@@ -868,6 +891,7 @@ async def get_session(chat_id, session_id):
 @manager.route("/chats/<chat_id>/sessions/<session_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 async def update_session(chat_id, session_id):
+    """更新会话。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
     try:
@@ -898,6 +922,7 @@ async def update_session(chat_id, session_id):
 @manager.route("/chats/<chat_id>/sessions", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_sessions(chat_id):
+    """删除会话列表。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
     try:
@@ -950,6 +975,7 @@ async def delete_sessions(chat_id):
 @manager.route("/chats/<chat_id>/sessions/<session_id>/messages/<msg_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_session_message(chat_id, session_id, msg_id):
+    """删除会话消息。"""
     if not await _ensure_owned_chat(chat_id):
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
     try:
@@ -976,6 +1002,7 @@ async def delete_session_message(chat_id, session_id, msg_id):
 @manager.route("/chats/<chat_id>/sessions/<session_id>/messages/<msg_id>/feedback", methods=["PUT"])  # noqa: F821
 @login_required
 async def update_message_feedback(chat_id, session_id, msg_id):
+    """更新消息反馈。"""
     owned = await _ensure_owned_chat(chat_id)
     if not owned:
         return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
@@ -1045,6 +1072,7 @@ async def update_message_feedback(chat_id, session_id, msg_id):
 @manager.route("/chat/audio/speech", methods=["POST"])  # noqa: F821
 @login_required
 async def tts():
+    """生成结果内容。"""
     req = await get_request_json()
     text = req["text"]
 
@@ -1056,6 +1084,7 @@ async def tts():
     tts_mdl = LLMBundle(current_user.id, default_tts_model_config)
 
     def stream_audio():
+        """流式返回音频。"""
         try:
             for txt in re.split(r"[，。/《》？；：！\n\r:;]+", text):
                 for chunk in tts_mdl.tts(txt):
@@ -1074,6 +1103,7 @@ async def tts():
 @manager.route("/chat/audio/transcription", methods=["POST"])  # noqa: F821
 @login_required
 async def transcription():
+    """转写相关数据。"""
     req = await request.form
     stream_mode = req.get("stream", "false").lower() == "true"
     files = await request.files
@@ -1118,6 +1148,7 @@ async def transcription():
         return get_json_result(data={"text": text})
 
     async def event_stream():
+        """处理事件流式响应。"""
         try:
             for evt in asr_mdl.stream_transcription(temp_audio_path):
                 yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
@@ -1138,6 +1169,7 @@ async def transcription():
 @login_required
 @validate_request("question", "kb_ids")
 async def mindmap():
+    """生成结果内容。"""
     req = await get_request_json()
     search_id = req.get("search_id", "")
     search_app = SearchService.get_detail(search_id) if search_id else {}
@@ -1157,6 +1189,7 @@ async def mindmap():
 @login_required
 @validate_request("question")
 async def recommendation():
+    """生成结果内容。"""
     req = await get_request_json()
 
     search_id = req.get("search_id", "")

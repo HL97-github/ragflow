@@ -1,3 +1,17 @@
+"""
+模块说明：
+    提供 Next Apps 页面导航、创建与发送消息等共享步骤。
+
+核心对象：
+    包含可被多个 Playwright 用例复用的页面交互、等待或诊断辅助函数。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import re
 import time
 from urllib.parse import urljoin
@@ -10,20 +24,24 @@ RESULT_TIMEOUT_MS = 15000
 
 
 def _unique_name(prefix: str) -> str:
+    """为 Next Apps 流程生成唯一名称。"""
     return f"{prefix}-{int(time.time() * 1000)}"
 
 
 def _assert_not_on_login(page) -> None:
+    """断言当前页面不在登录页，避免流程前置失效。"""
     if "/login" in page.url or page.locator("input[autocomplete='email']").count() > 0:
         raise AssertionError("Expected authenticated session; landed on /login. Ensure ensure_authed(...) was called and credentials are set.")
 
 
 def _goto_home(page, base_url: str) -> None:
+    """打开应用首页并等待基础页面加载完成。"""
     page.goto(urljoin(base_url.rstrip("/") + "/", "/"), wait_until="domcontentloaded")
     _assert_not_on_login(page)
 
 
 def _nav_click(page, testid: str) -> None:
+    """点击导航入口并等待进入预期页面。"""
     expected_path_map = {
         "nav-chat": "/chats",
         "nav-search": "/searches",
@@ -32,6 +50,7 @@ def _nav_click(page, testid: str) -> None:
     expected_path = expected_path_map.get(testid)
 
     def _ensure_expected_path():
+        """等待导航动作抵达预期路径。"""
         if not expected_path:
             return
         if expected_path in page.url:
@@ -85,6 +104,7 @@ def _open_create_from_list(
     create_btn_testid: str,
     modal_testid: str = "rename-modal",
 ):
+    """在列表页打开创建弹窗或创建入口。"""
     empty = page.locator(f"[data-testid='{empty_testid}']")
     if empty.count() > 0 and empty.first.is_visible():
         empty.first.click()
@@ -146,6 +166,7 @@ def _fill_and_save_create_modal(
     name_input_testid: str = "rename-name-input",
     save_testid: str = "rename-save",
 ) -> None:
+    """填写创建弹窗并提交保存。"""
     modal = page.locator(f"[data-testid='{modal_testid}']")
     expect(modal).to_be_visible(timeout=RESULT_TIMEOUT_MS)
     name_input = modal.locator(f"[data-testid='{name_input_testid}']")
@@ -158,6 +179,7 @@ def _fill_and_save_create_modal(
 
 
 def _search_query_input(page):
+    """返回检索查询输入框定位器。"""
     candidates = [
         page.locator("[data-testid='search-query-input']"),
         page.locator("input[placeholder*='How can I help you today']"),
@@ -175,6 +197,7 @@ def _select_first_dataset_and_save(
     response_timeout_ms: int = 30000,
     post_save_ready_locator=None,
 ) -> None:
+    """在弹窗中选择第一个知识库并保存。"""
     chat_root = page.locator("[data-testid='chat-detail']")
     search_root = page.locator("[data-testid='search-detail']")
     scope_root = None
@@ -201,6 +224,7 @@ def _select_first_dataset_and_save(
         save_testid = "search-settings-save"
 
     def _find_dataset_combobox(search_scope):
+        """定位知识库选择下拉框。"""
         combo = search_scope.locator(f"[data-testid='{combobox_testid}']")
         if combo.count() > 0:
             return combo
@@ -253,6 +277,7 @@ def _select_first_dataset_and_save(
     expect(save_button).to_be_visible(timeout=timeout_ms)
 
     def _open_dataset_options():
+        """展开知识库候选列表。"""
         last_list_text = ""
         for _ in range(10):
             candidates = [
@@ -278,6 +303,7 @@ def _select_first_dataset_and_save(
         raise AssertionError(f"Dataset option popover did not open. combobox_testid={combobox_testid!r} last_list_text={last_list_text[:200]!r}")
 
     def _pick_first_dataset_option(options_root) -> bool:
+        """选择第一个可用知识库选项。"""
         search_input = options_root.locator("[cmdk-input], input[placeholder*='Search']").first
         if search_input.count() > 0:
             try:
@@ -331,6 +357,7 @@ def _select_first_dataset_and_save(
             return False
 
     def _parse_request_payload(req) -> dict:
+        """解析网络请求中的 JSON 载荷。"""
         try:
             payload = req.post_data_json
             if callable(payload):
@@ -342,6 +369,7 @@ def _select_first_dataset_and_save(
         return {}
 
     def _has_selected_kb_ids(payload: dict) -> bool:
+        """判断请求载荷中是否已经带上知识库 ID。"""
         if save_testid == "search-settings-save":
             search_config = payload.get("search_config", {})
             kb_ids = search_config.get("kb_ids")
@@ -404,6 +432,7 @@ def _select_first_dataset_and_save(
 
 
 def _send_chat_and_wait_done(page, text: str, timeout_ms: int = 60000) -> None:
+    """发送消息并等待对话生成完成。"""
     textarea = page.locator("[data-testid='chat-textarea']")
     expect(textarea).to_be_visible(timeout=RESULT_TIMEOUT_MS)
     tag_name = ""
@@ -489,11 +518,13 @@ def _send_chat_and_wait_done(page, text: str, timeout_ms: int = 60000) -> None:
 
 
 def _wait_for_url_regex(page, pattern: str, timeout_ms: int = RESULT_TIMEOUT_MS) -> None:
+    """等待页面地址匹配指定正则。"""
     regex = re.compile(pattern)
     page.wait_for_url(regex, wait_until="commit", timeout=timeout_ms)
 
 
 def _wait_for_url_or_testid(page, url_regex: str, testid: str, timeout_ms: int = RESULT_TIMEOUT_MS) -> str:
+    """等待地址匹配或目标 testid 出现。"""
     end_time = time.time() + (timeout_ms / 1000)
     regex = re.compile(url_regex)
     locator = page.locator(f"[data-testid='{testid}']")

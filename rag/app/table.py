@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  表格文档的结构化切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import copy
 import csv
 import io
@@ -40,7 +64,13 @@ logger = logging.getLogger(__name__)
 
 
 class Excel(ExcelParser):
+    """
+    封装 table 模块中的 Excel 解析与切分行为。
+    """
     def __call__(self, fnm, binary=None, from_page=0, to_page=MAXIMUM_TASK_PAGE_NUMBER, callback=None, **kwargs):
+        """
+        执行Excel的核心处理流程。
+        """
         if not binary:
             wb = Excel._load_excel_to_workbook(fnm)
         else:
@@ -129,6 +159,9 @@ class Excel(ExcelParser):
         return res, tables
 
     def _parse_headers(self, ws, rows):
+        """
+        解析标题集。
+        """
         if len(rows) == 0:
             return [], 0
         has_complex_structure = self._has_complex_header_structure(ws, rows)
@@ -138,6 +171,9 @@ class Excel(ExcelParser):
             return self._parse_simple_headers(rows)
 
     def _has_complex_header_structure(self, ws, rows):
+        """
+        处理hascomplex标题structure。
+        """
         if len(rows) < 1:
             return False
         merged_ranges = list(ws.merged_cells.ranges)
@@ -148,6 +184,9 @@ class Excel(ExcelParser):
         return False
 
     def _row_looks_like_header(self, row):
+        """
+        处理rowlookslike标题。
+        """
         header_like_cells = 0
         data_like_cells = 0
         non_empty_cells = 0
@@ -164,6 +203,9 @@ class Excel(ExcelParser):
         return header_like_cells >= data_like_cells
 
     def _parse_simple_headers(self, rows):
+        """
+        解析simple标题集。
+        """
         if not rows:
             return [], 0
         header_row = rows[0]
@@ -188,6 +230,9 @@ class Excel(ExcelParser):
         return final_headers, 1
 
     def _parse_multi_level_headers(self, ws, rows):
+        """
+        解析multilevel标题集。
+        """
         if len(rows) < 2:
             return [], 0
         header_rows = self._detect_header_rows(rows)
@@ -197,6 +242,9 @@ class Excel(ExcelParser):
             return self._build_hierarchical_headers(ws, rows, header_rows), header_rows
 
     def _detect_header_rows(self, rows):
+        """
+        检测标题rows。
+        """
         if len(rows) < 2:
             return 1
         header_rows = 1
@@ -210,6 +258,9 @@ class Excel(ExcelParser):
         return header_rows
 
     def _looks_like_header(self, value):
+        """
+        处理lookslike标题。
+        """
         if len(value) < 1:
             return False
         if any(ord(c) > 127 for c in value):
@@ -221,6 +272,9 @@ class Excel(ExcelParser):
         return False
 
     def _looks_like_data(self, value):
+        """
+        处理lookslike数据。
+        """
         if len(value) == 1 and value.upper() in ["Y", "N", "M", "X", "/", "-"]:
             return True
         if value.replace(".", "").replace("-", "").replace(",", "").isdigit():
@@ -230,6 +284,9 @@ class Excel(ExcelParser):
         return False
 
     def _build_hierarchical_headers(self, ws, rows, header_rows):
+        """
+        构建hierarchical标题集。
+        """
         headers = []
         max_col = max(len(row) for row in rows[:header_rows]) if header_rows > 0 else 0
         merged_ranges = list(ws.merged_cells.ranges)
@@ -254,6 +311,9 @@ class Excel(ExcelParser):
         return final_headers
 
     def _is_valid_header_part(self, value):
+        """
+        判断有效标题part是否满足条件。
+        """
         if len(value) == 1 and value.upper() in ["Y", "N", "M", "X"]:
             return False
         if value.replace(".", "").replace("-", "").replace(",", "").isdigit():
@@ -263,12 +323,18 @@ class Excel(ExcelParser):
         return True
 
     def _get_merged_cell_value(self, ws, row, col, merged_ranges):
+        """
+        获取mergedcellvalue。
+        """
         for merged_range in merged_ranges:
             if merged_range.min_row <= row <= merged_range.max_row and merged_range.min_col <= col <= merged_range.max_col:
                 return ws.cell(merged_range.min_row, merged_range.min_col).value
         return None
 
     def _extract_row_data(self, ws, row, absolute_row_idx, expected_cols):
+        """
+        提取row数据。
+        """
         row_data = []
         merged_ranges = list(ws.merged_cells.ranges)
         actual_row_num = absolute_row_idx + 1
@@ -290,12 +356,18 @@ class Excel(ExcelParser):
         return row_data
 
     def _get_inherited_value(self, ws, row, col, merged_ranges):
+        """
+        获取inheritedvalue。
+        """
         for merged_range in merged_ranges:
             if merged_range.min_row <= row <= merged_range.max_row and merged_range.min_col <= col <= merged_range.max_col:
                 return ws.cell(merged_range.min_row, merged_range.min_col).value
         return None
 
     def _is_empty_row(self, row_data):
+        """
+        判断emptyrow是否满足条件。
+        """
         for val in row_data:
             if val is not None and str(val).strip() != "":
                 return False
@@ -303,6 +375,9 @@ class Excel(ExcelParser):
 
 
 def trans_datatime(s):
+    """
+    处理转换datatime。
+    """
     try:
         return datetime_parse(s.strip()).strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
@@ -310,6 +385,9 @@ def trans_datatime(s):
 
 
 def trans_bool(s):
+    """
+    处理转换布尔值。
+    """
     if re.match(r"(true|yes|是|\*|✓|✔|☑|✅|√)$", str(s).strip(), flags=re.IGNORECASE):
         return "yes"
     if re.match(r"(false|no|否|⍻|×)$", str(s).strip(), flags=re.IGNORECASE):
@@ -318,6 +396,9 @@ def trans_bool(s):
 
 
 def column_data_type(arr):
+    """
+    处理列数据类型。
+    """
     arr = list(arr)
     counts = {"int": 0, "float": 0, "text": 0, "datetime": 0, "bool": 0}
     trans = {t: f for f, t in [(int, "int"), (float, "float"), (trans_datatime, "datetime"), (trans_bool, "bool"), (str, "text")]}
@@ -359,17 +440,7 @@ def column_data_type(arr):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_TASK_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Excel and csv(txt) format files are supported.
-    For csv or txt file, the delimiter between columns is TAB.
-    The first line must be column headers.
-    Column headers must be meaningful terms inorder to make our NLP model understanding.
-    It's good to enumerate some synonyms using slash '/' to separate, and even better to
-    enumerate values using brackets like 'gender/sex(male, female)'.
-    Here are some examples for headers:
-        1. supplier/vendor\tcolor(yellow, red, brown)\tgender/sex(male, female)\tsize(M,L,XL,XXL)
-        2. 姓名/名字\t电话/手机/微信\t最高学历（高中，职高，硕士，本科，博士，初中，中技，中专，专科，专升本，MPA，MBA，EMBA）
-
-    Every row in table will be treated as a chunk.
+    按当前策略解析输入并产出分块结果。
     """
     _pc0 = kwargs.get("parser_config") or {}
     logger.debug(f"[TABLE_PARSER_DEBUG] parser_config keys: {list(_pc0.keys())}")
@@ -569,6 +640,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], callback=dummy)

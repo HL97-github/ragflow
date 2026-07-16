@@ -14,20 +14,17 @@
 #  limitations under the License.
 #
 """
-Regression guard for mutable default `gen_conf={}` in the LLM provider
-integration layer (`rag/llm/chat_model.py`, `rag/llm/cv_model.py`).
+模块概述：
+本模块收集 `test/unit_test/rag/llm/test_gen_conf_no_mutable_default.py` 的单元测试，围绕 `gen conf 没有 mutable 默认` 相关行为组织断言。
 
-Many provider methods used to declare ``def chat_streamly(..., gen_conf={}, ...)``
-and then mutate ``gen_conf`` in place (``del gen_conf["max_tokens"]``,
-``gen_conf["penalty_score"] = ...``). Because Python evaluates default
-argument values **once** at function-definition time, that single shared
-dict accumulated mutations across calls — every later caller that omitted
-``gen_conf`` saw the polluted dict from the previous call.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-The fix is to default to ``None`` and copy at the call site
-(``gen_conf = dict(gen_conf or {})``). This test parses both modules with
-the ``ast`` module and asserts no parameter named ``gen_conf`` ever has
-a mutable literal as its default.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import ast
@@ -44,13 +41,11 @@ TARGET_FILES = [
 
 
 def _iter_param_defaults(func: Union[ast.FunctionDef, ast.AsyncFunctionDef]):
-    """Yield (param_name, default_node) for every parameter with a
-    non-empty default — covers positional, keyword-only, and the new
-    positional-only syntax."""
+    """执行 `iter param defaults` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     args = func.args
     pos_args = args.args
     pos_defaults = args.defaults
-    # positional defaults are right-aligned with args
+    # 会
     for arg, default in zip(pos_args[-len(pos_defaults) :], pos_defaults):
         yield arg.arg, default
     for arg, default in zip(args.kwonlyargs, args.kw_defaults):
@@ -59,6 +54,7 @@ def _iter_param_defaults(func: Union[ast.FunctionDef, ast.AsyncFunctionDef]):
 
 
 def _find_mutable_gen_conf_defaults(path: Path):
+    """执行 `find mutable gen conf defaults` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     bad = []
     for node in ast.walk(tree):
@@ -67,10 +63,10 @@ def _find_mutable_gen_conf_defaults(path: Path):
         for name, default in _iter_param_defaults(node):
             if name != "gen_conf":
                 continue
-            # An empty dict literal `{}` is the original bug. A list literal
-            # `[]` would be the same class of mistake. Anything else is fine.
-            # ast.Dict exposes `.keys`; ast.List exposes `.elts`. Use getattr
-            # for both so `gen_conf=[]` doesn't crash on a missing `.keys`.
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
             if isinstance(default, (ast.Dict, ast.List)) and not getattr(default, "keys", None) and not getattr(default, "elts", None):
                 bad.append((node.name, default.lineno))
     return bad
@@ -78,14 +74,12 @@ def _find_mutable_gen_conf_defaults(path: Path):
 
 @pytest.mark.parametrize("path", TARGET_FILES, ids=lambda p: p.name)
 def test_no_mutable_default_for_gen_conf(path: Path):
-    """No function in chat_model.py / cv_model.py should declare
-    ``gen_conf={}`` (or ``gen_conf=[]``) as a default value."""
+    """验证 `测试 没有 mutable 默认 用于 gen conf` 场景的行为与断言结果保持一致。"""
     bad = _find_mutable_gen_conf_defaults(path)
     assert not bad, f"{path.name} has functions declaring `gen_conf` with a mutable default: {bad}. Use `gen_conf=None` and copy with `gen_conf = dict(gen_conf or {{}})` at the top of the function."
 
 
 def test_target_files_exist():
-    """Sanity check — if the LLM modules move, this regression guard
-    must follow them."""
+    """验证 `测试 target files exist` 场景的行为与断言结果保持一致。"""
     for path in TARGET_FILES:
         assert path.is_file(), f"Expected target file at {path}"

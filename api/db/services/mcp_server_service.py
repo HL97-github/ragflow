@@ -21,14 +21,14 @@ MCP 服务器（api/db/services/mcp_server_service.py）
 【这个文件是干什么的？】
   租户 MCP 工具服务注册信息（地址、变量等）。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  mcp_api、Agent 工具
-
-【阅读建议】
+【几个初学者需要知道的概念】
   MCPServerService
+
+【谁调用它？】
+  mcp_api、Agent 工具
 ================================================================================
 """
 
@@ -56,19 +56,7 @@ class MCPServerService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_servers(cls, tenant_id: str, id_list: list[str] | None, page_number, items_per_page, orderby, desc, keywords):
-        """Retrieve all MCP servers associated with a tenant.
-
-        This method fetches all MCP servers for a given tenant, ordered by creation time.
-        It only includes fields for list display.
-
-        Args:
-            tenant_id (str): The unique identifier of the tenant.
-            id_list (list[str]): Get servers by ID list. Will ignore this condition if None.
-
-        Returns:
-            list[dict]: List of MCP server dictionaries containing MCP server details.
-                       Returns None if no MCP servers are found.
-        """
+        """获取servers。"""
         fields = [
             cls.model.id,
             cls.model.name,
@@ -101,6 +89,7 @@ class MCPServerService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_name_and_tenant(cls, name: str, tenant_id: str):
+        """获取by名称and租户。"""
         try:
             mcp_server = cls.model.query(name=name, tenant_id=tenant_id)
             return bool(mcp_server), mcp_server
@@ -110,4 +99,6 @@ class MCPServerService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_tenant_id(cls, tenant_id: str):
+
+        """删除by租户id。"""
         return cls.model.delete().where(cls.model.tenant_id == tenant_id).execute()

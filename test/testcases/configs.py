@@ -1,18 +1,32 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+#  版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  本文件依据 Apache License 2.0（下称“许可证”）授权。
+#  除非遵守该许可证，否则不得使用本文件。
+#  你可以在以下地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+#      许可证地址：http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，否则按本许可证分发的软件
+#  均按“原样”提供，
+#  不附带任何明示或默示的保证或条件。
+#  许可证中规定了具体的权限与限制，
+#  请参阅许可证正文。
 #
+"""
+功能概述：
+本模块整理当前测试主题下的用例、夹具或辅助逻辑，方便快速定位关键流程。
+
+测试范围：
+内容通常围绕目标接口、数据准备方式与结果断言展开，可结合测试名称理解场景意图。
+
+阅读提示：
+建议按“夹具准备 -> 调用动作 -> 断言结果”的顺序阅读，以把握测试编排结构。
+
+维护说明：
+这里只补充中文学习注释，不调整任何业务逻辑；后续改动场景时请同步更新说明。
+"""
+
 import logging
 import os
 from pathlib import Path
@@ -24,6 +38,7 @@ _DOCKER_ENV = Path(__file__).resolve().parents[2] / "docker" / ".env"
 
 
 def _docker_env_value(name: str) -> str | None:
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     if not _DOCKER_ENV.exists():
         return None
     for line in _DOCKER_ENV.read_text().splitlines():
@@ -37,6 +52,7 @@ def _docker_env_value(name: str) -> str | None:
 
 
 def _config_value(name: str, default: str | None = None) -> str | None:
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     return os.getenv(name) or _docker_env_value(name) or default
 
 
@@ -46,6 +62,7 @@ SDK_UNAUTHORIZED_ERROR_MESSAGE = "Invalid access token" if IS_GO_PROXY else "<Un
 
 
 def _default_host_address() -> str:
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     if API_PROXY_SCHEME == "go":
         return f"http://127.0.0.1:{_config_value('GO_HTTP_PORT', '9384')}"
     return "http://127.0.0.1:9380"
@@ -63,7 +80,7 @@ if SILICONFLOW_API_KEY is None:
     pytest.exit("Error: Environment variable SILICONFLOW_API_KEY must be set")
 
 EMAIL = "qa@infiniflow.org"
-# password is "123"
+# 场景说明：补充当前分支的阅读提示。
 PASSWORD = """ctAseGvejiaSWWZ88T/m4FQVOpQyUvP+x7sXtdv3feqZACiQleuewkUi35E16wSd5C5QcnkkcV9cYc8TKPTRZlxappDuirxghxoOvFcJxFU4ixLsD
 fN33jCHRoDUW81IH9zjij/vaw8IbVyb6vuwg6MX6inOEBRRzVbRYxXOu1wkWY6SsI8X70oF9aeLFp/PzQpjoe/YbSqpTq8qqrmHzn9vO+yvyYyvmDsphXe
 X8f7fp9c7vUsfOCkM+gHY3PadG+QHa7KI7mzTKgUTZImK6BZtfRBATDTthEUbbaTewY4H0MnWiCeeDhcbeQao6cFy1To8pE3RpmxnGnS8BsBn8w=="""

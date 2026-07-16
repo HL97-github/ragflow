@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  邮件正文、头信息与附件的切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 from email import policy
 from email.parser import BytesParser
@@ -36,7 +60,7 @@ def chunk(
     **kwargs,
 ):
     """
-    Only eml is supported
+    按当前策略解析输入并产出分块结果。
     """
     eng = lang.lower() == "english"  # is_english(cks)
     parser_config = kwargs.get(
@@ -59,13 +83,19 @@ def chunk(
             msg = BytesParser(policy=policy.default).parse(buffer)
 
     text_txt, html_txt = [], []
-    # get the email header info
+    # 提取邮件头信息
     for header, value in msg.items():
         text_txt.append(f"{header}: {value}")
 
     #  get the email main info
     def _add_content(msg, content_type):
+        """
+        将解析出的内容追加到结果容器。
+        """
         def _decode_payload(payload, charset, target_list):
+            """
+            解码当前消息或附件负载。
+            """
             try:
                 target_list.append(payload.decode(charset))
             except (UnicodeDecodeError, LookupError):
@@ -104,7 +134,7 @@ def chunk(
 
     main_res.extend(tokenize_chunks(chunks, doc, eng, None, language=lang))
     logging.debug("naive_merge({}): {}".format(filename, timer() - st))
-    # get the attachment info
+    # 提取附件信息
     for part in msg.iter_attachments():
         content_disposition = part.get("Content-Disposition")
         if content_disposition:
@@ -124,6 +154,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], callback=dummy)

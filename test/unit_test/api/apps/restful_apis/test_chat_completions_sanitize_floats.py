@@ -13,20 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for `_sanitize_json_floats` in
-`api/apps/restful_apis/chat_api.py` (fixes #15245).
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/restful_apis/test_chat_completions_sanitize_floats.py` 的单元测试，围绕 `聊天 completions sanitize floats` 相关行为组织断言。
 
-The function strips NaN / ±Infinity from chat completion payloads
-before serialization so the response is RFC 8259 JSON. Without it,
-Go-style downstream consumers reject the stream with
-`failed to encode response: json: unsupported value: NaN`.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-The function has no module-level dependencies beyond stdlib `math`,
-so the test extracts the function definition from `chat_api.py` via
-the `ast` module and executes it in an isolated namespace. That
-avoids stubbing the dozens of heavy imports `chat_api.py` pulls in
-at module load (quart, peewee models, services, etc.) and keeps the
-test fast and focused.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from __future__ import annotations
@@ -39,12 +37,7 @@ import pytest
 
 
 def _load_sanitize_function():
-    """Extract `_sanitize_json_floats` from chat_api.py without importing it.
-
-    Walks the source AST, finds the function definition, compiles only
-    that node into a tiny module, and exec's it in a namespace that
-    only exposes `math`. Returns the function object ready to call.
-    """
+    """执行 `加载 sanitize function` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     repo_root = Path(__file__).resolve().parents[5]
     source = (repo_root / "api" / "apps" / "restful_apis" / "chat_api.py").read_text()
     tree = ast.parse(source)
@@ -65,13 +58,11 @@ _sanitize = _load_sanitize_function()
 
 @pytest.mark.p1
 class TestSanitizeJsonFloats:
-    """Regression for #15245: NaN/Inf in retrieval scores must not leak
-    into the JSON response."""
+    """归类 `TestSanitizeJsonFloats` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.p1
     def test_passthrough_for_healthy_values(self):
-        """Plain numbers, strings, bools, None, lists, and dicts survive
-        untouched."""
+        """验证 `测试 passthrough 用于 healthy values` 场景的行为与断言结果保持一致。"""
         assert _sanitize(0) == 0
         assert _sanitize(1.5) == 1.5
         assert _sanitize(-3.25) == -3.25
@@ -84,31 +75,30 @@ class TestSanitizeJsonFloats:
 
     @pytest.mark.p1
     def test_nan_becomes_none(self):
-        """NaN at the top level is replaced with None — the only RFC
-        8259-compatible representation."""
+        """验证 `测试 nan becomes none` 场景的行为与断言结果保持一致。"""
         assert _sanitize(float("nan")) is None
 
     @pytest.mark.p1
     @pytest.mark.parametrize("value", [float("inf"), float("-inf")])
     def test_positive_and_negative_infinity_become_none(self, value):
+        """验证 `测试 positive 并且 negative infinity become none` 场景的行为与断言结果保持一致。"""
         assert _sanitize(value) is None
 
     @pytest.mark.p1
     def test_nan_inside_dict_replaced(self):
-        """NaN appearing as a dict value is replaced; sibling keys are
-        preserved verbatim."""
+        """验证 `测试 nan inside dict replaced` 场景的行为与断言结果保持一致。"""
         out = _sanitize({"similarity": float("nan"), "doc_id": "abc", "score": 0.42})
         assert out == {"similarity": None, "doc_id": "abc", "score": 0.42}
 
     @pytest.mark.p1
     def test_inf_inside_list_replaced(self):
+        """验证 `测试 inf inside 列表 replaced` 场景的行为与断言结果保持一致。"""
         out = _sanitize([1, float("inf"), 2, float("-inf"), 3])
         assert out == [1, None, 2, None, 3]
 
     @pytest.mark.p1
     def test_deeply_nested_chunks_format(self):
-        """Mimics the actual `reference.chunks` shape — list of dicts of
-        scores, with NaN possible per-chunk."""
+        """验证 `测试 deeply nested 分块 format` 场景的行为与断言结果保持一致。"""
         payload = {
             "answer": "...",
             "reference": {
@@ -146,37 +136,31 @@ class TestSanitizeJsonFloats:
 
     @pytest.mark.p1
     def test_tuples_are_walked_and_returned_as_tuples(self):
-        """Tuples are not idiomatic in JSON payloads but the function
-        walks them defensively. The container type is preserved."""
+        """验证 `测试 tuples 会 walked 并且 returned 作为 tuples` 场景的行为与断言结果保持一致。"""
         out = _sanitize((1, float("nan"), 3))
         assert out == (1, None, 3)
         assert isinstance(out, tuple)
 
     @pytest.mark.p1
     def test_numpy_float32_nan_caught_via_math_isnan(self):
-        """numpy float scalar types (float32 / float16) do not subclass
-        Python's `float` so a naive isinstance check would miss them.
-        The probe-via-math.isnan approach used by the function should
-        catch them anyway. Skip cleanly if numpy is unavailable so this
-        test doesn't gate CI on the optional dep."""
+        """验证 `测试 numpy float32 nan caught 通过 math isnan` 场景的行为与断言结果保持一致。"""
         np = pytest.importorskip("numpy")
 
-        # float64 is a subclass of float so the easy isinstance path
-        # would have caught this; included for documentation.
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert _sanitize(np.float64("nan")) is None
 
-        # float32 / float16 are NOT subclasses of Python float; the
-        # math.isnan probe is what saves us.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 是
         assert _sanitize(np.float32("nan")) is None
         assert _sanitize(np.float16("nan")) is None
 
-        # Healthy numpy scalars still pass through.
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert _sanitize(np.float32(1.5)) == pytest.approx(1.5)
 
     @pytest.mark.p1
     def test_strings_are_not_treated_as_numeric(self):
-        """`math.isnan` would TypeError on a string; the function must
-        swallow that and treat the string as a regular non-numeric leaf."""
+        """验证 `测试 strings 会 不 treated 作为 numeric` 场景的行为与断言结果保持一致。"""
         assert _sanitize("NaN") == "NaN"
         assert _sanitize("Infinity") == "Infinity"
         assert _sanitize({"label": "NaN"}) == {"label": "NaN"}

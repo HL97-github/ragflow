@@ -1,3 +1,29 @@
+"""
+================================================================================
+DocGenerator 组件（把文本内容导出成 PDF、DOCX、TXT、Markdown 或 HTML 文档）
+================================================================================
+
+【这个文件是干什么的？】
+  定义文档生成节点：接收正文内容、文件名、页眉页脚、水印、页码、时间戳等参数，把文本
+  转成不同格式的文档，并把生成结果写入 RAGFlow 存储后输出下载信息。
+
+【在项目中的角色】
+  - 它是 Agent 工作流里的“结果产出组件”，常用于把 LLM 生成的总结、报告、合同草稿、
+    表格说明等内容落成正式文件。
+  - 内部同时承担格式转换和后处理工作，例如 PDF 覆盖层、DOCX 页眉页脚、水印等。
+
+【几个初学者需要知道的概念】
+  - `Pandoc`：通用文档格式转换工具，这里借助 `pypandoc` 调用它把 Markdown 转成目标格式。
+  - `overlay`：对已生成 PDF 再叠一层页眉、页脚、水印、页码等内容。
+  - `preview_url`：前端用于预览附件的地址，不等同于底层对象存储路径。
+  - 组件最终输出的不只是文件 ID，还会输出文件名、MIME 类型、大小和 base64 信息。
+
+【谁调用它？】
+  - 由 Agent 运行时调用 `_invoke()`。
+  - 上游通常提供正文内容或变量引用，下游/前端消费它输出的附件元数据和预览信息。
+================================================================================
+"""
+
 import base64
 import logging
 import json
@@ -20,6 +46,7 @@ from .message import Message
 
 
 def sanitize_filename(name: str, extension: str) -> str:
+    """处理 `sanitize_filename` 相关逻辑。"""
     if not name:
         return f"file.{extension}"
 
@@ -37,12 +64,13 @@ def sanitize_filename(name: str, extension: str) -> str:
 
 class DocGeneratorParam(ComponentParamBase):
     """
-    Define the Docs Generator component parameters.
+    Docs Generator 组件的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
-        self.output_format = "pdf"  # pdf, docx, txt, markdown, html
+        self.output_format = "pdf"  # 支持 pdf、docx、txt、markdown、html
         self.content = ""
         self.filename = ""
         self.header_text = ""
@@ -61,6 +89,7 @@ class DocGeneratorParam(ComponentParamBase):
         }
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_empty(self.content, "[DocGenerator] Content")
         self.check_valid_value(
             self.output_format,
@@ -73,6 +102,7 @@ class DocGeneratorParam(ComponentParamBase):
 
 
 class DocGenerator(Message, ABC):
+    """实现 `DocGenerator` 相关功能。"""
     component_name = "DocGenerator"
     _default_output_directory = os.path.join(tempfile.gettempdir(), "doc_outputs")
     _overlay_margin = 36
@@ -82,6 +112,7 @@ class DocGenerator(Message, ABC):
     _pdf_overlay_font = "STSong-Light"
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {
             "content": {
                 "name": "Content",
@@ -91,6 +122,7 @@ class DocGenerator(Message, ABC):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         file_path = None
         try:
             content = self._resolve_content(kwargs)
@@ -161,12 +193,14 @@ class DocGenerator(Message, ABC):
                 os.remove(file_path)
 
     def _resolve_content(self, kwargs: dict) -> str:
+        """解析内部依赖或引用关系。"""
         content = self._param.content or kwargs.get("content", "") or ""
         logging.info("Starting document generation, content length: %s chars", len(content))
 
         if content:
 
             def _replace_variable(match_obj: re.Match[str]) -> str:
+                """处理 `_replace_variable` 相关逻辑。"""
                 match = match_obj.group(1)
                 try:
                     var_value = self._canvas.get_variable_value(match)
@@ -192,10 +226,12 @@ class DocGenerator(Message, ABC):
         return self._strip_thinking(content)
 
     def _get_output_directory(self) -> str:
+        """获取`output directory`。"""
         os.makedirs(self._default_output_directory, exist_ok=True)
         return self._default_output_directory
 
     def _build_output_filename(self, output_format: str) -> str:
+        """构建内部结果结构。"""
         import uuid
 
         if self._param.filename:
@@ -205,9 +241,11 @@ class DocGenerator(Message, ABC):
         return f"document_{timestamp}_{uuid.uuid4().hex[:8]}.{output_format}"
 
     def _get_timestamp_text(self) -> str:
+        """获取`timestamp text`。"""
         return f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
 
     def _write_bytes_output(self, content: bytes, extension: str) -> tuple[str, bytes]:
+        """写入`bytes output`。"""
         output_directory = self._get_output_directory()
         filename = self._build_output_filename(extension)
         file_path = os.path.join(output_directory, filename)
@@ -216,11 +254,13 @@ class DocGenerator(Message, ABC):
         return file_path, content
 
     def _build_markdown_source(self, content: str, include_timestamp_in_body: bool = False) -> str:
+        """构建内部结果结构。"""
         if not (include_timestamp_in_body and self._param.add_timestamp):
             return content
         return f"{self._get_timestamp_text()}\n\n{content}"
 
     def _get_heading_sizes(self) -> tuple[int, int, int]:
+        """获取`heading sizes`。"""
         base = int(self._param.font_size)
         return base + 6, base + 4, base + 2
 
@@ -232,6 +272,7 @@ class DocGenerator(Message, ABC):
         include_timestamp_in_body: bool = False,
         extra_args: list[str] | None = None,
     ) -> tuple[str, bytes]:
+        """处理 `_generate_pandoc_binary_output` 相关逻辑。"""
         import pypandoc
 
         output_directory = self._get_output_directory()
@@ -262,6 +303,7 @@ class DocGenerator(Message, ABC):
         extension: str,
         include_timestamp_in_body: bool = True,
     ) -> tuple[str, bytes]:
+        """处理 `_generate_pandoc_text_output` 相关逻辑。"""
         import pypandoc
 
         markdown_content = self._build_markdown_source(
@@ -276,11 +318,13 @@ class DocGenerator(Message, ABC):
         return self._write_bytes_output(converted_content.encode("utf-8"), extension)
 
     def _select_pdf_engine(self) -> str:
+        """处理 `_select_pdf_engine` 相关逻辑。"""
         if shutil.which("xelatex"):
             return "xelatex"
         raise Exception("No PDF engine found. Install xelatex.")
 
     def _get_pdf_font_args(self) -> list[str]:
+        """获取`pdf font args`。"""
         return [
             "-V",
             f"mainfont={self._pdf_main_font}",
@@ -289,6 +333,7 @@ class DocGenerator(Message, ABC):
         ]
 
     def _get_pdf_overlay_font_name(self) -> str:
+        """获取`pdf overlay font name`。"""
         from reportlab.pdfbase import pdfmetrics
         from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 
@@ -300,6 +345,7 @@ class DocGenerator(Message, ABC):
         return self._pdf_overlay_font
 
     def _build_pdf_heading_overrides(self) -> str:
+        """构建内部结果结构。"""
         font_size = int(self._param.font_size)
         leading = round(font_size * 1.2, 1)
         h1_size, h2_size, h3_size = self._get_heading_sizes()
@@ -325,6 +371,7 @@ class DocGenerator(Message, ABC):
 """.strip()
 
     def _write_temp_tex(self, content: str) -> str:
+        """写入`temp tex`。"""
         output_directory = self._get_output_directory()
         with tempfile.NamedTemporaryFile(
             mode="w",
@@ -337,6 +384,7 @@ class DocGenerator(Message, ABC):
             return f.name
 
     def _should_apply_pdf_overlay(self) -> bool:
+        """判断`apply pdf overlay`。"""
         return any(
             [
                 self._param.header_text,
@@ -348,6 +396,7 @@ class DocGenerator(Message, ABC):
         )
 
     def _build_pdf_overlay_page(self, width: float, height: float, page_number: int):
+        """构建内部结果结构。"""
         if not self._should_apply_pdf_overlay():
             return None
 
@@ -406,6 +455,7 @@ class DocGenerator(Message, ABC):
         return PdfReader(buffer).pages[0]
 
     def _apply_pdf_overlay(self, file_path: str) -> tuple[str, bytes]:
+        """处理 `_apply_pdf_overlay` 相关逻辑。"""
         from pypdf import PdfReader, PdfWriter
 
         if not self._should_apply_pdf_overlay():
@@ -436,11 +486,13 @@ class DocGenerator(Message, ABC):
         return file_path, file_bytes
 
     def _clear_docx_container(self, container):
+        """清空`docx container`。"""
         element = container._element
         for child in list(element):
             element.remove(child)
 
     def _append_docx_field(self, run, instruction: str):
+        """追加`docx field`。"""
         from docx.oxml import OxmlElement
 
         begin = OxmlElement("w:fldChar")
@@ -458,6 +510,7 @@ class DocGenerator(Message, ABC):
         run._r.append(end)
 
     def _add_docx_watermark(self, section):
+        """添加`docx watermark`。"""
         if not self._param.watermark_text:
             return
 
@@ -500,11 +553,13 @@ class DocGenerator(Message, ABC):
         run._r.append(watermark_xml)
 
     def _normalize_docx_section_geometry(self, section, default_section):
+        """归一化内部输入数据。"""
         for attr in ("page_width", "left_margin", "right_margin"):
             if getattr(section, attr) is None:
                 setattr(section, attr, getattr(default_section, attr))
 
     def _get_docx_available_width(self, section):
+        """获取`docx available width`。"""
         page_width = section.page_width
         left_margin = section.left_margin
         right_margin = section.right_margin
@@ -515,6 +570,7 @@ class DocGenerator(Message, ABC):
         return page_width - left_margin - right_margin
 
     def _decorate_docx(self, file_path: str) -> tuple[str, bytes]:
+        """处理 `_decorate_docx` 相关逻辑。"""
         from docx import Document
         from docx.enum.text import WD_TAB_ALIGNMENT
         from docx.shared import Pt
@@ -587,9 +643,11 @@ class DocGenerator(Message, ABC):
         return file_path, file_bytes
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return f"Generating {self._param.output_format.upper()} document with markdown conversion..."
 
     def _generate_pdf(self, content: str) -> tuple[str, bytes]:
+        """处理 `_generate_pdf` 相关逻辑。"""
         try:
             engine = self._select_pdf_engine()
             header_path = self._write_temp_tex(self._build_pdf_heading_overrides())
@@ -614,6 +672,7 @@ class DocGenerator(Message, ABC):
             raise Exception(f"PDF generation failed: {str(e)}")
 
     def _generate_docx(self, content: str) -> tuple[str, bytes]:
+        """处理 `_generate_docx` 相关逻辑。"""
         try:
             file_path, _ = self._generate_pandoc_binary_output(
                 content,
@@ -627,18 +686,21 @@ class DocGenerator(Message, ABC):
             raise Exception(f"DOCX generation failed: {str(e)}")
 
     def _generate_txt(self, content: str) -> tuple[str, bytes]:
+        """处理 `_generate_txt` 相关逻辑。"""
         try:
             return self._generate_pandoc_text_output(content, "plain", "txt")
         except Exception as e:
             raise Exception(f"TXT generation failed: {str(e)}")
 
     def _generate_markdown(self, content: str) -> tuple[str, bytes]:
+        """处理 `_generate_markdown` 相关逻辑。"""
         try:
             return self._generate_pandoc_text_output(content, "markdown", "md")
         except Exception as e:
             raise Exception(f"Markdown generation failed: {str(e)}")
 
     def _generate_html(self, content: str) -> tuple[str, bytes]:
+        """处理 `_generate_html` 相关逻辑。"""
         try:
             return self._generate_pandoc_text_output(content, "html", "html")
         except Exception as e:

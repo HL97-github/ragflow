@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+SQL 执行工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装数据库查询能力，允许 Agent 在受控配置下执行 SQL，并把结果表格化返回。
+【在项目中的角色】
+它是数据访问类工具，适合查询业务库、分析表数据或做只读型数据库问答。
+【几个初学者需要知道的概念】
+- 支持多种数据库方言，例如 MySQL、Postgres、MSSQL、Trino 等。
+- 模块内置了 SSRF 防护，避免连接到不安全地址。
+- 返回结果通常会同时保留结构化 JSON 和 Markdown 表格文本。
+【谁调用它？】
+通常由数据分析 Agent、运维/BI 工作流，或 LLM 在需要查询外部数据库时调用。
+================================================================================
+"""
+
 import contextlib
 import json
 import logging
@@ -29,11 +47,10 @@ from common.ssrf_guard import assert_host_is_safe
 
 
 class ExeSQLParam(ToolParamBase):
-    """
-    Define the ExeSQL component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "execute_sql",
             "description": "This is a tool that can execute SQL.",
@@ -49,6 +66,7 @@ class ExeSQLParam(ToolParamBase):
         self.max_records = 1024
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.db_type, "Choose DB type", ["mysql", "postgres", "mariadb", "mssql", "IBM DB2", "trino", "oceanbase"])
         self.check_empty(self.database, "Database name")
         self.check_empty(self.username, "database username")
@@ -64,23 +82,27 @@ class ExeSQLParam(ToolParamBase):
                 raise ValueError("For the security reason, it does not support database named rag_flow.")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"sql": {"name": "SQL", "type": "line"}}
 
 
 class ExeSQL(ToolBase, ABC):
+    """实现 `ExeSQL` 相关功能。"""
     component_name = "ExeSQL"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("ExeSQL processing"):
             return
 
         def convert_decimals(obj):
+            """转换`decimals`。"""
             from decimal import Decimal
             import math
 
             if isinstance(obj, float):
-                # Handle NaN and Infinity which are not valid JSON values
+                # 处理 NaN 和 Infinity，因为它们不是合法的 JSON 值
                 if math.isnan(obj) or math.isinf(obj):
                     return None
                 return obj
@@ -114,11 +136,10 @@ class ExeSQL(ToolBase, ABC):
         if self.check_if_canceled("ExeSQL processing"):
             return
 
-        # The DB host/port are node-author-controlled and are connected to
-        # server-side, so guard against SSRF (internal hosts, loopback, cloud
-        # metadata) the same way the `test_db_connection` endpoint does. Connect
-        # to the validated, resolved public IP so a later DNS change cannot
-        # rebind the host to an internal address (mirrors agent_api.py).
+        # 数据库主机和端口由节点作者配置，且连接发生在服务端，
+        # 因此这里要像 `test_db_connection` 接口一样做 SSRF 防护，
+        # 拦截内网、回环和云元数据地址。连接时直接使用已经校验并解析出的
+        # 公网 IP，避免后续 DNS 变化把主机重新绑定到内部地址。
         logging.info(f"ExeSQL validating database host: {self._param.host}")
         try:
             safe_host = assert_host_is_safe(self._param.host)
@@ -151,6 +172,7 @@ class ExeSQL(ToolBase, ABC):
                 raise Exception("Missing dependency 'trino'. Please install: pip install trino")
 
             def _parse_catalog_schema(db: str):
+                """解析内部输入内容。"""
                 if not db:
                     return None, None
                 if "." in db:
@@ -221,7 +243,7 @@ class ExeSQL(ToolBase, ABC):
                         sql_res.append(convert_decimals(df.to_dict(orient="records")))
                         formalized_content.append(df.to_markdown(index=False, floatfmt=".6f"))
                     except Exception as e:
-                        # Keep the node alive on a bad statement: report and continue.
+                        # 某条 SQL 失败时不要让整个节点中断，记录错误后继续执行。
                         with contextlib.suppress(Exception):
                             ibm_db.rollback(conn)
                         msg = f"SQL Execution Failed: {single_sql}\n{str(e)}"
@@ -277,10 +299,10 @@ class ExeSQL(ToolBase, ABC):
                     sql_res.append(convert_decimals(single_res.to_dict(orient="records")))
                     formalized_content.append(single_res.to_markdown(index=False, floatfmt=".6f"))
                 except Exception as e:
-                    # A failing statement must not abort the node: report it and keep
-                    # going so earlier results survive and later statements still run.
-                    # The rollback clears PostgreSQL's aborted-transaction state, which
-                    # would otherwise make every subsequent statement fail too.
+                    # 单条 SQL 失败时不能让整个节点终止，要记录错误并继续，
+                    # 这样前面的结果能保留，后面的语句也还能继续执行。
+                    # 这里回滚是为了清掉 PostgreSQL 的事务中止状态，
+                    # 否则后续每条语句都会继续失败。
                     with contextlib.suppress(Exception):
                         db.rollback()
                     msg = f"SQL Execution Failed: {single_sql}\n{str(e)}"
@@ -298,4 +320,5 @@ class ExeSQL(ToolBase, ABC):
         return self.output("formalized_content")
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Query sent—waiting for the data."

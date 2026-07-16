@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  法律文档的层级切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import re
 from html import escape as html_escape
@@ -32,14 +56,26 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Docx(DocxParser):
+    """
+    封装 laws 模块中的 Docx 解析与切分行为。
+    """
     def __init__(self):
+        """
+        初始化Docx并准备运行所需状态。
+        """
         pass
 
     def __clean(self, line):
+        """
+        处理清洗。
+        """
         line = re.sub(r"\u3000", " ", line).strip()
         return line
 
     def old_call(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER):
+        """
+        处理old调用。
+        """
         self.doc = Document(filename) if not binary else Document(BytesIO(binary))
         pn = 0
         lines = []
@@ -57,6 +93,9 @@ class Docx(DocxParser):
         return [line for line in lines if line]
 
     def __table_to_html(self, tb):
+        """
+        处理表格toHTML。
+        """
         html = "<table>"
         for r in tb.rows:
             html += "<tr>"
@@ -81,17 +120,20 @@ class Docx(DocxParser):
         return html
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER):
+        """
+        执行Docx的核心处理流程。
+        """
         self.doc = Document(filename) if not binary else Document(BytesIO(binary))
         pn = 0
         lines = []
         level_set = set()
         bull = bullets_category([p.text for p in self.doc.paragraphs])
-        # Tables carry no heading level; assign a sentinel deeper than any heading so
-        # build_tree merges them into the enclosing section as leaf content (keeping the
-        # section's title path as retrieval context) instead of dropping them.
+        # 表格本身不带标题层级，因此给它分配一个比所有标题都更深的哨兵层级，
+        # 这样 build_tree 会把它们作为叶子内容并入外层章节，同时保留
+        # 该章节的标题路径作为检索上下文，而不是直接丢弃。
         table_level = 10**6
-        # Iterate over the document body so tables are visited in order alongside
-        # paragraphs (self.doc.paragraphs only yields paragraph elements, skipping tables).
+        # 直接遍历文档 body，可让表格按原始顺序与段落一起被访问，
+        # 因为 self.doc.paragraphs 只会返回段落元素，无法覆盖表格。
         for block in self.doc._element.body:
             if pn > to_page:
                 break
@@ -132,6 +174,9 @@ class Docx(DocxParser):
         return [element for element in root.get_tree() if element]
 
     def __str__(self) -> str:
+        """
+        返回Docx的字符串表示。
+        """
         return f"""
             question:{self.question},
             answer:{self.answer},
@@ -141,11 +186,20 @@ class Docx(DocxParser):
 
 
 class Pdf(PdfParser):
+    """
+    封装 laws 模块中的 Pdf 解析与切分行为。
+    """
     def __init__(self):
+        """
+        初始化Pdf并准备运行所需状态。
+        """
         self.model_species = ParserType.LAWS.value
         super().__init__()
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None):
+        """
+        执行Pdf的核心处理流程。
+        """
         from timeit import default_timer as timer
 
         start = timer()
@@ -166,14 +220,14 @@ class Pdf(PdfParser):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Supported file formats are docx, pdf, txt.
+    按当前策略解析输入并产出分块结果。
     """
     parser_config = kwargs.get("parser_config", {"chunk_token_num": 512, "delimiter": "\n!?。；！？", "layout_recognize": "DeepDOC"})
     doc = {"docnm_kwd": filename, "title_tks": rag_tokenizer.tokenize(re.sub(r"\.[a-zA-Z]+$", "", filename))}
     doc["title_sm_tks"] = rag_tokenizer.fine_grained_tokenize(doc["title_tks"])
     pdf_parser = None
     sections = []
-    # is it English
+    # 判断是否为英文
     eng = lang.lower() == "english"  # is_english(sections)
 
     if re.search(r"\.docx$", filename, re.IGNORECASE):
@@ -251,7 +305,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
     else:
         raise NotImplementedError("file type not supported yet(doc, docx, pdf, txt supported)")
 
-    # Remove 'Contents' part
+    # 移除目录（Contents）部分
     remove_contents_table(sections, eng)
 
     make_colon_as_title(sections)
@@ -271,6 +325,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], callback=dummy)

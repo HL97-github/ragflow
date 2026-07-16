@@ -13,14 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Unit tests for the block-based pagination window used by Dealer.retrieval.
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/test_search_pagination.py` 的单元测试，围绕 `search pagination` 相关行为组织断言。
 
-retrieval reuses RERANK_LIMIT both as the backend block size
-(req["page"] = global_offset // RERANK_LIMIT) and as the modulus for slicing a
-page out of a (re)ranked block (begin = global_offset % RERANK_LIMIT). If the
-window is not an exact multiple of page_size, blocks and pages drift apart, so
-deep pages silently drop results and come back short. These tests pin that
-invariant and verify cross-block pagination loses nothing.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import math
@@ -29,12 +33,13 @@ import types
 
 import pytest
 
-# Stub the heavy / circular-importing dependencies before importing search,
-# mirroring test_rank_feature_scores.py so the module imports in isolation.
+# 桩对象 重量级 / - 之前，
+# 中文学习注释：这里先做导入隔离或依赖打桩，避免测试拉起真实重依赖。
 _fake_query = types.ModuleType("rag.nlp.query")
 
 
 class _DummyFulltextQueryer:
+    """定义 `DummyFulltextQueryer` 相关的测试辅助类型，服务当前单元测试。"""
     pass
 
 
@@ -46,21 +51,17 @@ from rag.nlp.search import Dealer  # noqa: E402
 
 _rerank_window = Dealer._rerank_window
 
-# (page_size, top) combinations, including the common page sizes (10, 30) that
-# do NOT divide 64 -- the exact case the old `min(..., 64)` clamp broke -- plus
-# tiny / large / page-aligned tops.
+# (page_size,)， 通用 页 (10, 30) 该
+# 不 64 -- 旧的 `min(..., 64)` --
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 GRID = [(page_size, top) for page_size in (1, 5, 7, 10, 30, 50, 64) for top in (0, 5, 30, 50, 55, 64, 100, 1024)]
 
 
 def _paginate(total, page_size, top, rerank):
-    """Replay retrieval's block-fetch + in-block slice over `total` candidates.
-
-    Returns the concatenated global positions actually surfaced across every
-    page, exactly as Dealer.retrieval would emit them.
-    """
+    """执行 `paginate` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     window = _rerank_window(page_size, top if rerank else 0)
-    # The backend caps the candidate pool at `top` when an external reranker is
-    # active; otherwise the whole result set is windowed.
+    # `top` 外部 是
+    # ; 是。
     cap = min(total, top) if (rerank and top > 0) else total
     surfaced = []
     page = 1
@@ -77,7 +78,7 @@ def _paginate(total, page_size, top, rerank):
 
 @pytest.mark.parametrize("page_size,top", GRID)
 def test_window_is_page_aligned(page_size, top):
-    """The window must be a positive whole multiple of page_size."""
+    """验证 `测试 window 是 页 aligned` 场景的行为与断言结果保持一致。"""
     for rerank in (False, True):
         window = _rerank_window(page_size, top if rerank else 0)
         assert window >= 1
@@ -87,8 +88,7 @@ def test_window_is_page_aligned(page_size, top):
 
 @pytest.mark.parametrize("page_size,top", GRID)
 def test_pagination_loses_nothing(page_size, top):
-    """Walking every page reconstructs the candidate pool exactly: in order,
-    no gaps, no duplicates, and no short interior pages."""
+    """验证 `测试 pagination loses nothing` 场景的行为与断言结果保持一致。"""
     total = 250
     for rerank in (False, True):
         window, cap, surfaced = _paginate(total, page_size, top, rerank)
@@ -99,27 +99,25 @@ def test_pagination_loses_nothing(page_size, top):
 
 @pytest.mark.p1
 def test_reported_regression_page7_not_short():
-    """The reported case: page_size=10, top=1024, reranker on. Page 7 (global
-    offset 60) used to return only 4 of 10 results because the window was
-    clamped to 64 (not a multiple of 10)."""
+    """验证 `测试 上报的 regression page7 不 短` 场景的行为与断言结果保持一致。"""
     page_size, top = 10, 1024
     window = _rerank_window(page_size, top)
     assert window % page_size == 0
-    assert window >= 64  # still a provider-friendly ~64 candidate pool
+    assert window >= 64  # 仍然 一个 提供方- ~64
 
     total = 250
     _, cap, surfaced = _paginate(total, page_size, top, rerank=True)
-    # Page 7 spans global positions 60..69 and must be full and contiguous.
+    # 中文学习注释：这里验证分页边界、全局位置或连续性约束是否正确。
     assert surfaced[60:70] == list(range(60, 70))
     assert len(surfaced) == cap
 
 
 @pytest.mark.p1
 def test_matches_legacy_window_on_non_buggy_paths():
-    """Where the old formula already produced a page-aligned value, the new
-    window is unchanged (no behavioral regression on the non-buggy paths)."""
+    """验证 `测试 matches legacy window on non buggy 路径` 场景的行为与断言结果保持一致。"""
 
     def legacy(page_size, top, rerank):
+        """执行 `legacy` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         limit = math.ceil(64 / page_size) * page_size if page_size > 1 else 1
         limit = max(30, limit)
         if rerank and top > 0:
@@ -127,5 +125,5 @@ def test_matches_legacy_window_on_non_buggy_paths():
         return limit
 
     for page_size in (1, 5, 7, 10, 30, 50, 64):
-        # The non-rerank path was always page-aligned already -> must match.
+        # - 路径 页- -> 必须。
         assert _rerank_window(page_size, 0) == legacy(page_size, 0, False)

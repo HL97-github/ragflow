@@ -1,3 +1,17 @@
+"""
+模块概述：
+本模块收集 `test/unit_test/deepdoc/parser/test_somark_parser.py` 的单元测试，围绕 `somark parser` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import importlib.util
 import sys
 from pathlib import Path
@@ -5,11 +19,7 @@ from types import ModuleType
 
 
 def _load_somark_parser(monkeypatch):
-    """Load somark_parser.py directly, bypassing deepdoc/__init__.py's
-    beartype_this_package() and the heavy deepdoc dependency chain.
-
-    Mirrors the pattern used by test_mineru_parser.py / test_opendataloader_parser.py.
-    """
+    """执行 `加载 somark parser` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     repo_root = Path(__file__).resolve().parents[4]
 
     deepdoc_mod = ModuleType("deepdoc")
@@ -23,6 +33,7 @@ def _load_somark_parser(monkeypatch):
     pdf_parser_mod = ModuleType("deepdoc.parser.pdf_parser")
 
     class _RAGFlowPdfParser:
+        """定义 `RAGFlowPdfParser` 相关的测试辅助类型，服务当前单元测试。"""
         pass
 
     pdf_parser_mod.RAGFlowPdfParser = _RAGFlowPdfParser
@@ -42,8 +53,7 @@ def _load_somark_parser(monkeypatch):
 
 
 def _make_parser(m, **feature_kwargs):
-    """Build a SoMarkParser instance without triggering any network call.
-    __init__ only sets attributes; check_installation() is what hits the network."""
+    """构造 `make parser` 所需的测试数据或替身对象，便于复用场景搭建。"""
     return m.SoMarkParser(
         base_url="https://example.invalid/api/v1",
         api_key="",
@@ -52,8 +62,7 @@ def _make_parser(m, **feature_kwargs):
 
 
 def _sample_pages():
-    """A minimal pages payload mixing text, title, figure, equation, table,
-    toc (discarded), and an image block with no bbox (must be skipped)."""
+    """执行 `sample 分页` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return [
         {
             "page_num": 0,
@@ -65,23 +74,19 @@ def _sample_pages():
                 {"type": "table", "content": "<table><tr><td>a</td></tr></table>", "bbox": [10, 400, 500, 600]},
                 {"type": "equation", "content": "E=mc^2", "bbox": [10, 650, 200, 680]},
                 {"type": "cate_item", "content": "should be discarded", "bbox": [0, 0, 10, 10]},
-                {"type": "figure", "content": "no bbox -> skip"},  # no bbox at all
+                {"type": "figure", "content": "no bbox -> skip"},  # 没有 全部
             ],
         }
     ]
 
 
 # ---------------------------------------------------------------------
-# Type-mapping integrity (regression guard)
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------
 
 
 def test_type_mapping_covers_every_non_discarded_block_type(monkeypatch):
-    """Every SoMark block type that is not in ALWAYS_DISCARDED and is not a
-    header/footer (which obey keep_header_footer) must have a mapping in
-    SOMARK_TYPE_TO_RAGFLOW. A new SoMark type added to the enum without a
-    mapping would silently fall back to "text"; this guard makes that
-    omission explicit at test time."""
+    """验证 `测试 类型 mapping covers every non discarded block 类型` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     header_footer = {m.SoMarkBlockType.HEADER, m.SoMarkBlockType.FOOTER}
     for btype in m.SoMarkBlockType:
@@ -91,8 +96,7 @@ def test_type_mapping_covers_every_non_discarded_block_type(monkeypatch):
 
 
 def test_mapping_values_are_known_internal_layout_types(monkeypatch):
-    """Mapping values must be one of the layout types that downstream
-    rag/flow consumers (and chunking) understand."""
+    """验证 `测试 mapping values 会 known internal layout types` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     allowed = {"text", "image", "table", "code", "equation"}
     for btype, internal in m.SOMARK_TYPE_TO_RAGFLOW.items():
@@ -100,8 +104,7 @@ def test_mapping_values_are_known_internal_layout_types(monkeypatch):
 
 
 def test_always_discarded_contains_toc_and_blank(monkeypatch):
-    """Table-of-contents items must be discarded; if they leaked through the
-    knowledge base would be polluted with chapter titles repeated as chunks."""
+    """验证 `测试 always discarded contains toc 并且 blank` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     assert m.SoMarkBlockType.CATE in m.ALWAYS_DISCARDED
     assert m.SoMarkBlockType.CATE_ITEM in m.ALWAYS_DISCARDED
@@ -109,11 +112,12 @@ def test_always_discarded_contains_toc_and_blank(monkeypatch):
 
 
 # ---------------------------------------------------------------------
-# _resolve_internal_type — all branches
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------
 
 
 def test_resolve_internal_type_discards_toc_and_blank(monkeypatch):
+    """验证 `测试 resolve internal 类型 discards toc 并且 blank` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
     assert p._resolve_internal_type(m.SoMarkBlockType.CATE) is None
@@ -122,13 +126,15 @@ def test_resolve_internal_type_discards_toc_and_blank(monkeypatch):
 
 
 def test_resolve_internal_type_header_footer_dropped_by_default(monkeypatch):
+    """验证 `测试 resolve internal 类型 header footer dropped by 默认` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
-    p = _make_parser(m)  # keep_header_footer=False (default)
+    p = _make_parser(m)  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert p._resolve_internal_type(m.SoMarkBlockType.HEADER) is None
     assert p._resolve_internal_type(m.SoMarkBlockType.FOOTER) is None
 
 
 def test_resolve_internal_type_header_footer_kept_when_flagged(monkeypatch):
+    """验证 `测试 resolve internal 类型 header footer 保持 when flagged` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m, keep_header_footer=True)
     assert p._resolve_internal_type(m.SoMarkBlockType.HEADER) == "text"
@@ -136,17 +142,14 @@ def test_resolve_internal_type_header_footer_kept_when_flagged(monkeypatch):
 
 
 def test_resolve_internal_type_unknown_falls_back_to_text(monkeypatch):
-    """If SoMark introduces a new block type before the mapping is updated,
-    we should fall back to ``text`` (silent loss is worse than a wrong layout
-    label)."""
+    """验证 `测试 resolve internal 类型 unknown falls back 到 文本` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
     assert p._resolve_internal_type("some_brand_new_type") == "text"
 
 
 def test_resolve_internal_type_image_blocks(monkeypatch):
-    """figure/cs/qrcode/stamp must all resolve to 'image' so they share the
-    crop() recovery path; otherwise figures would be lost on the naive path."""
+    """验证 `测试 resolve internal 类型 image blocks` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
     for btype in (m.SoMarkBlockType.FIGURE, m.SoMarkBlockType.CS, m.SoMarkBlockType.QRCODE, m.SoMarkBlockType.STAMP):
@@ -154,73 +157,70 @@ def test_resolve_internal_type_image_blocks(monkeypatch):
 
 
 # ---------------------------------------------------------------------
-# _block_text
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------
 
 
 def test_block_text_image_returns_empty_string(monkeypatch):
-    """Image-typed blocks contribute no text via _block_text; the figure is
-    later recovered from the rendered page by crop()."""
+    """验证 `测试 block 文本 image 返回 empty 字符串` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     block = {"type": m.SoMarkBlockType.FIGURE.value, "content": "ignored"}
     assert m.SoMarkParser._block_text(block, "image") == ""
 
 
 def test_block_text_title_prepends_markdown_hashes(monkeypatch):
+    """验证 `测试 block 文本 title prepends markdown hashes` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     block = {"type": m.SoMarkBlockType.TITLE.value, "content": "Hello", "title_level": 2}
     assert m.SoMarkParser._block_text(block, "text") == "## Hello"
 
 
 def test_block_text_title_without_level_returns_plain_content(monkeypatch):
+    """验证 `测试 block 文本 title 不依赖 level 返回 plain content` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
-    block = {"type": m.SoMarkBlockType.TITLE.value, "content": "Hello"}  # no title_level
+    block = {"type": m.SoMarkBlockType.TITLE.value, "content": "Hello"}  # 没有
     assert m.SoMarkParser._block_text(block, "text") == "Hello"
 
 
 def test_block_text_text_strips_whitespace(monkeypatch):
+    """验证 `测试 block 文本 文本 strips whitespace` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     block = {"type": m.SoMarkBlockType.TEXT.value, "content": "  hi  "}
     assert m.SoMarkParser._block_text(block, "text") == "hi"
 
 
 # ---------------------------------------------------------------------
-# _transfer_to_sections — tuple shape contract
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------
 
 
 def test_transfer_to_sections_naive_path_returns_2_tuples(monkeypatch):
-    """parse_method=None (or anything not in {manual, pipeline}) — naive.py
-    consumer — must receive 2-tuples (text, line_tag)."""
+    """验证 `测试 transfer 到 sections naive 路径 返回 2 tuples` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
 
     secs = p._transfer_to_sections(_sample_pages())
 
     assert all(isinstance(s, tuple) and len(s) == 2 for s in secs), "naive path must emit (text, line_tag) 2-tuples"
-    # 7 blocks - 1 cate_item discarded - 1 no-bbox figure skipped = 5 valid
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert len(secs) == 5
 
 
 def test_transfer_to_sections_pipeline_path_returns_3_tuples(monkeypatch):
-    """parse_method='pipeline' — rag/flow consumer — must receive typed
-    3-tuples (text, layout_type, line_tag), mirroring MinerU's contract."""
+    """验证 `测试 transfer 到 sections pipeline 路径 返回 3 tuples` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
 
     secs = p._transfer_to_sections(_sample_pages(), parse_method="pipeline")
 
     assert all(isinstance(s, tuple) and len(s) == 3 for s in secs), "pipeline path must emit (text, layout_type, line_tag) 3-tuples"
-    # Layout types must reflect block diversity, not collapse to all "text"
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     layout_types = {s[1] for s in secs}
     assert layout_types >= {"text", "image", "table", "equation"}, f"expected diverse layout types, got {layout_types}"
 
 
 def test_transfer_to_sections_naive_image_carries_caption_and_tag(monkeypatch):
-    """Image sections on the naive path must carry a unique caption in the
-    text field (to avoid chunk-id hash collision across figures) AND embed
-    the position tag so tokenize_chunks()->crop() can still recover the
-    figure. The pos field is empty by design."""
+    """验证 `测试 transfer 到 sections naive image carries caption 并且 tag` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
 
@@ -234,8 +234,7 @@ def test_transfer_to_sections_naive_image_carries_caption_and_tag(monkeypatch):
 
 
 def test_transfer_to_sections_pipeline_image_keeps_caption_and_typed_position(monkeypatch):
-    """On the pipeline path the image block keeps its caption text for semantic
-    retrieval and a real (separate) line_tag for crop(poss)."""
+    """验证 `测试 transfer 到 sections pipeline image keeps caption 并且 typed position` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
 
@@ -250,6 +249,7 @@ def test_transfer_to_sections_pipeline_image_keeps_caption_and_typed_position(mo
 
 
 def test_transfer_to_sections_discards_cate_item_in_both_modes(monkeypatch):
+    """验证 `测试 transfer 到 sections discards cate item 在 both modes` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
     for mode in (None, "pipeline"):
@@ -259,8 +259,7 @@ def test_transfer_to_sections_discards_cate_item_in_both_modes(monkeypatch):
 
 
 def test_transfer_to_sections_skips_image_block_without_bbox(monkeypatch):
-    """No bbox means crop() can't recover anything; emitting an empty section
-    would only pollute the chunk stream."""
+    """验证 `测试 transfer 到 sections skips image block 不依赖 bbox` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
     pages = [
@@ -274,8 +273,7 @@ def test_transfer_to_sections_skips_image_block_without_bbox(monkeypatch):
 
 
 def test_transfer_to_sections_keeps_header_footer_when_flagged(monkeypatch):
-    """With keep_header_footer=True, header/footer blocks should pass through
-    as text sections."""
+    """验证 `测试 transfer 到 sections keeps header footer when flagged` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m, keep_header_footer=True)
     pages = [
@@ -295,13 +293,12 @@ def test_transfer_to_sections_keeps_header_footer_when_flagged(monkeypatch):
 
 
 # ---------------------------------------------------------------------
-# _line_tag format
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------
 
 
 def test_line_tag_format(monkeypatch):
-    """Tag format ``@@<page1based>\\t<x0>\\t<x1>\\t<y0>\\t<y1>##`` is the
-    contract that downstream extract_positions() / crop() parse."""
+    """验证 `测试 line tag format` 场景的行为与断言结果保持一致。"""
     m = _load_somark_parser(monkeypatch)
     p = _make_parser(m)
     bx = {
@@ -315,8 +312,8 @@ def test_line_tag_format(monkeypatch):
     assert tag.endswith("##")
     parts = tag.strip("@").strip("#").split("\t")
     assert len(parts) == 5, f"expected 5 tab-separated parts, got {parts}"
-    # Absent page_images, _line_tag uses raw bbox coords
-    assert float(parts[1]) == 10.0  # x0
-    assert float(parts[2]) == 100.0  # x1
-    assert float(parts[3]) == 20.0  # y0 (top)
-    assert float(parts[4]) == 40.0  # y1 (bottom)
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    assert float(parts[1]) == 10.0  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    assert float(parts[2]) == 100.0  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    assert float(parts[3]) == 20.0  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    assert float(parts[4]) == 40.0  # 中文学习注释：说明当前测试场景或辅助步骤的目的。

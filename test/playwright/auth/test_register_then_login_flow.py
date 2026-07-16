@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖先注册再登录的 Playwright 认证流程用例。
+
+核心对象：
+    包含分步操作函数与最终测试函数，用于覆盖认证相关交互流程。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import json
 import os
 from urllib.parse import urlparse
@@ -21,6 +35,7 @@ RESULT_TIMEOUT_MS = 15000
 
 
 def _debug_register_response(page, response_info: dict) -> None:
+    """输出调试、注册、响应。"""
     if not os.getenv("PW_DEBUG_DUMP"):
         return
     message = response_info.get("message")
@@ -40,6 +55,7 @@ def _debug_register_response(page, response_info: dict) -> None:
 
 
 def _wait_for_login_outcome(page, post_login_path: str | None, timeout_ms: int = RESULT_TIMEOUT_MS):
+    """等待等待、for、登录、outcome。"""
     auth_status_selector = json.dumps(AUTH_STATUS)
     return page.wait_for_function(
         """
@@ -88,6 +104,7 @@ def step_01_open_login(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：打开登录页。"""
     with step("open login page"):
         flow_page.goto(login_url, wait_until="domcontentloaded")
     flow_state["login_opened"] = True
@@ -107,6 +124,7 @@ def step_02_switch_to_register(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：切换到注册表单。"""
     require(flow_state, "login_opened")
     if not reg_email_unique:
         flow_state["reg_email_unique"] = False
@@ -138,6 +156,7 @@ def step_03_register_user(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：注册、用户。"""
     require(flow_state, "login_opened", "register_toggle_available", "reg_email_unique")
     page = flow_page
     form, _ = active_auth_context()
@@ -208,6 +227,7 @@ def step_04_login_user(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：登录、用户。"""
     require(flow_state, "register_complete", "registered_email", "registered_password")
     form, _ = active_auth_context()
     with step("fill login form"):
@@ -241,6 +261,7 @@ def step_05_verify_login(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：验证登录结果。"""
     require(flow_state, "register_complete")
     page = flow_page
     post_login_path = os.getenv("POST_LOGIN_PATH")
@@ -296,6 +317,7 @@ def test_register_then_login_flow(
     reg_nickname,
     reg_email_unique,
 ):
+    """验证先注册再登录。"""
     step_fn(
         flow_page,
         flow_state,

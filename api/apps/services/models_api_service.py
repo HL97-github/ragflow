@@ -83,6 +83,7 @@ MODEL_TAG_TO_TYPE = {
 
 
 def _to_int(v, default=500):
+    """转换为int。"""
     try:
         return int(v)
     except (TypeError, ValueError):
@@ -90,6 +91,7 @@ def _to_int(v, default=500):
 
 
 def _factory_model_types(llm: dict) -> list[str]:
+    """创建模型types。"""
     model_type = llm.get("model_type")
     if isinstance(model_type, list):
         return model_type

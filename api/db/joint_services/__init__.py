@@ -22,15 +22,15 @@
   本包存放「一次流程要写多张表 / 调多个 Service」的编排代码。
   与 services/ 里「单表为主的 CRUD」相对：joint_services 更偏业务流程。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/joint_services/ 位于 services 之上一层，被 api/apps 或其它模块直接调用。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  按业务场景打开对应模块：先看函数 docstring，再跟调用链进 services。
+
+【谁调用它？】
   - user_account_service：注册/删号
   - tenant_model_service：解析租户模型配置
   - memory_message_service：记忆写入与向量化
-
-【阅读建议】
-  按业务场景打开对应模块：先看函数 docstring，再跟调用链进 services。
 ================================================================================
 """

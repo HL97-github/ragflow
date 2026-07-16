@@ -65,6 +65,7 @@ class LineAccount:
 
 class _SharedWebhookServer:
     def __init__(self, host: str, port: int) -> None:
+        """初始化实例。"""
         self.host = host
         self.port = port
         self.app = web.Application()
@@ -74,6 +75,7 @@ class _SharedWebhookServer:
         self.channels: Dict[str, "LineChannel"] = {}
 
     async def start(self) -> None:
+        """处理start。"""
         if self.runner is not None:
             return
         self.runner = web.AppRunner(self.app)
@@ -87,6 +89,7 @@ class _SharedWebhookServer:
         )
 
     async def stop(self) -> None:
+        """处理stop。"""
         if self.site is not None:
             await self.site.stop()
         if self.runner is not None:
@@ -95,6 +98,7 @@ class _SharedWebhookServer:
         self.site = None
 
     async def _handle_request(self, request: web.Request) -> web.Response:
+        """处理handle请求。"""
         account_id = request.match_info.get("account_id", "")
         try:
             body = await request.text()
@@ -121,6 +125,7 @@ _active_per_server: Dict[Tuple[str, int], int] = {}
 
 
 async def _acquire_server(host: str, port: int) -> _SharedWebhookServer:
+    """处理acquireserver。"""
     key = (host, port)
     server = _servers.get(key)
     if server is None:
@@ -132,6 +137,7 @@ async def _acquire_server(host: str, port: int) -> _SharedWebhookServer:
 
 
 async def _release_server(host: str, port: int) -> None:
+    """处理releaseserver。"""
     key = (host, port)
     remaining = _active_per_server.get(key, 0) - 1
     _active_per_server[key] = remaining
@@ -143,6 +149,7 @@ async def _release_server(host: str, port: int) -> None:
 
 
 def _chat_type_and_id(source) -> Tuple[str, str]:
+    """处理对话typeandid。"""
     if isinstance(source, GroupSource):
         return ("group", source.group_id or "")
     if isinstance(source, RoomSource):
@@ -156,6 +163,7 @@ class LineChannel(Channel):
     channel_id = "line"
 
     def __init__(self, account: LineAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
@@ -166,6 +174,7 @@ class LineChannel(Channel):
         self._reply_tokens: Dict[str, str] = {}
 
     async def start(self) -> None:
+        """处理start。"""
         self._server = await _acquire_server(self.account.webhook_host, self.account.webhook_port)
         self._server.channels[self.account_id] = self
         LOGGER.info(
@@ -175,12 +184,14 @@ class LineChannel(Channel):
         )
 
     async def stop(self) -> None:
+        """处理stop。"""
         if self._server is not None:
             self._server.channels.pop(self.account_id, None)
             await _release_server(self.account.webhook_host, self.account.webhook_port)
             self._server = None
 
     async def handle_event(self, event) -> None:
+        """处理handle事件。"""
         try:
             if not isinstance(event, MessageEvent):
                 return
@@ -206,6 +217,7 @@ class LineChannel(Channel):
             LOGGER.error("[line:%s] inbound message handling error", self.account_id, exc_info=True)
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         reply_token: Optional[str] = None
         if message.reply_to_message_id:
             reply_token = self._reply_tokens.pop(message.reply_to_message_id, None)
@@ -235,6 +247,7 @@ class LineChannel(Channel):
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     channel_secret = cfg.get("channel_secret")
     channel_access_token = cfg.get("channel_access_token")
     if not channel_secret or not channel_access_token:

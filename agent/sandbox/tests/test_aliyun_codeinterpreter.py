@@ -15,12 +15,27 @@
 #
 
 """
-Unit tests for Aliyun Code Interpreter provider.
+================================================================================
+阿里云 Code Interpreter provider 单元测试（以 mock 为主）
+================================================================================
 
-These tests use mocks and don't require real Aliyun credentials.
+【这个文件是干什么的？】
+  覆盖阿里云 Code Interpreter provider 的初始化、建实例、执行代码、配置校验、
+  语言归一化等逻辑，重点验证 Python 侧的适配层行为是否符合预期。
 
-Official Documentation: https://help.aliyun.com/zh/functioncompute/fc/sandbox-sandbox-code-interepreter
-Official SDK: https://github.com/Serverless-Devs/agentrun-sdk-python
+【在项目中的角色】
+  - 它是阿里云 provider 的快速回归测试，不依赖真实云凭证。
+  - 这里主要 mock `agentrun-sdk`，用来验证调用参数、结果解析和错误分支。
+
+【几个初学者需要知道的概念】
+  - mock 单元测试不真的连到阿里云，而是模拟 SDK 返回值。
+  - `context.execute()` 可以理解为“在已创建的沙箱上下文里执行一段代码”。
+  - 结构化结果 marker 用来承载 `main()` 的返回值，不和普通 stdout 混在一起。
+
+【谁调用它？】
+  - `pytest`
+  - 修改 `agent/sandbox/providers/aliyun_codeinterpreter.py` 的开发者
+================================================================================
 """
 
 import pytest
@@ -31,10 +46,10 @@ from agent.sandbox.providers.aliyun_codeinterpreter import AliyunCodeInterpreter
 
 
 class TestAliyunCodeInterpreterProvider:
-    """Test AliyunCodeInterpreterProvider implementation."""
+    """测试 `AliyunCodeInterpreterProvider` 的核心实现。"""
 
     def test_provider_initialization(self):
-        """Test provider initialization."""
+        """测试 `provider_initialization` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         assert provider.access_key_id == ""
@@ -47,8 +62,8 @@ class TestAliyunCodeInterpreterProvider:
 
     @patch("agentrun.sandbox.Template")
     def test_initialize_success(self, mock_template):
-        """Test successful initialization."""
-        # Mock health check response
+        """测试 `initialize_success` 场景。"""
+        # 模拟健康检查成功。
         mock_template.list_templates.return_value = []
 
         provider = AliyunCodeInterpreterProvider()
@@ -73,25 +88,25 @@ class TestAliyunCodeInterpreterProvider:
         assert provider._initialized
 
     def test_initialize_missing_credentials(self):
-        """Test initialization with missing credentials."""
+        """测试 `initialize_missing_credentials` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
-        # Missing access_key_id
+        # 缺少 `access_key_id`
         result = provider.initialize({"access_key_secret": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"})
         assert result is False
 
-        # Missing access_key_secret
+        # 缺少 `access_key_secret`
         result = provider.initialize({"access_key_id": "LTAI5tXXXXXXXXXX"})
         assert result is False
 
-        # Missing account_id
+        # 缺少 `account_id`
         provider2 = AliyunCodeInterpreterProvider()
         result = provider2.initialize({"access_key_id": "LTAI5tXXXXXXXXXX", "access_key_secret": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"})
         assert result is False
 
     @patch("agentrun.sandbox.Template")
     def test_initialize_default_config(self, mock_template):
-        """Test initialization with default config."""
+        """测试 `initialize_default_config` 场景。"""
         mock_template.list_templates.return_value = []
 
         provider = AliyunCodeInterpreterProvider()
@@ -104,8 +119,8 @@ class TestAliyunCodeInterpreterProvider:
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Template")
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Sandbox")
     def test_create_instance_python(self, mock_sandbox_class, mock_template):
-        """Test creating a Python instance."""
-        # Mock successful instance creation
+        """测试 `create_instance_python` 场景。"""
+        # 模拟创建实例成功。
         mock_sandbox = MagicMock()
         mock_sandbox.sandbox_id = "01JCED8Z9Y6XQVK8M2NRST5WXY"
         mock_sandbox_class.create.return_value = mock_sandbox
@@ -124,7 +139,7 @@ class TestAliyunCodeInterpreterProvider:
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Template")
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Sandbox")
     def test_create_instance_javascript(self, mock_sandbox_class, mock_template):
-        """Test creating a JavaScript instance."""
+        """测试 `create_instance_javascript` 场景。"""
         mock_sandbox = MagicMock()
         mock_sandbox.sandbox_id = "01JCED8Z9Y6XQVK8M2NRST5WXY"
         mock_sandbox_class.create.return_value = mock_sandbox
@@ -139,7 +154,7 @@ class TestAliyunCodeInterpreterProvider:
         assert instance.metadata["language"] == "javascript"
 
     def test_create_instance_not_initialized(self):
-        """Test creating instance when provider not initialized."""
+        """测试 `create_instance_not_initialized` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         with pytest.raises(RuntimeError, match="Provider not initialized"):
@@ -147,8 +162,8 @@ class TestAliyunCodeInterpreterProvider:
 
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Sandbox")
     def test_execute_code_success(self, mock_sandbox_class):
-        """Test successful code execution."""
-        # Mock sandbox instance
+        """测试 `execute_code_success` 场景。"""
+        # 模拟已连接到远端 sandbox。
         mock_sandbox = MagicMock()
         mock_sandbox.context.execute.return_value = {
             "results": [{"type": "stdout", "text": "Hello, World!"}, {"type": "result", "text": "None"}, {"type": "endOfExecution", "status": "ok"}],
@@ -169,7 +184,7 @@ class TestAliyunCodeInterpreterProvider:
 
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Sandbox")
     def test_execute_code_timeout(self, mock_sandbox_class):
-        """Test code execution timeout."""
+        """测试 `execute_code_timeout` 场景。"""
         from agentrun.utils.exception import ServerError
 
         mock_sandbox = MagicMock()
@@ -185,7 +200,7 @@ class TestAliyunCodeInterpreterProvider:
 
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Sandbox")
     def test_execute_code_with_error(self, mock_sandbox_class):
-        """Test code execution with error."""
+        """测试 `execute_code_with_error` 场景。"""
         mock_sandbox = MagicMock()
         mock_sandbox.context.execute.return_value = {
             "results": [{"type": "stderr", "text": "Traceback..."}, {"type": "error", "text": "NameError: name 'x' is not defined"}, {"type": "endOfExecution", "status": "error"}]
@@ -203,7 +218,7 @@ class TestAliyunCodeInterpreterProvider:
 
     @patch("agent.sandbox.providers.aliyun_codeinterpreter.Sandbox")
     def test_execute_code_uses_structured_result_marker_for_async_javascript(self, mock_sandbox_class):
-        """Test JavaScript wrapper uses the structured result marker and awaits async main."""
+        """测试 `execute_code_uses_structured_result_marker_for_async_javascript` 场景。"""
         mock_sandbox = MagicMock()
         mock_sandbox.context.execute.return_value = {
             "results": [{"type": "stdout", "text": "__RAGFLOW_RESULT__:eyJwcmVzZW50Ijp0cnVlLCJ2YWx1ZSI6eyJhIjoiYiJ9LCJ0eXBlIjoianNvbiJ9"}],
@@ -230,7 +245,7 @@ class TestAliyunCodeInterpreterProvider:
         assert result.metadata["result_type"] == "json"
 
     def test_get_supported_languages(self):
-        """Test getting supported languages."""
+        """测试 `get_supported_languages` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         languages = provider.get_supported_languages()
@@ -239,7 +254,7 @@ class TestAliyunCodeInterpreterProvider:
         assert "javascript" in languages
 
     def test_get_config_schema(self):
-        """Test getting configuration schema."""
+        """测试 `get_config_schema` 场景。"""
         schema = AliyunCodeInterpreterProvider.get_config_schema()
 
         assert "access_key_id" in schema
@@ -256,7 +271,7 @@ class TestAliyunCodeInterpreterProvider:
         assert "timeout" in schema
 
     def test_validate_config_success(self):
-        """Test successful configuration validation."""
+        """测试 `validate_config_success` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         is_valid, error_msg = provider.validate_config({"access_key_id": "LTAI5tXXXXXXXXXX", "account_id": "1234567890123456", "region": "cn-hangzhou"})
@@ -265,7 +280,7 @@ class TestAliyunCodeInterpreterProvider:
         assert error_msg is None
 
     def test_validate_config_invalid_access_key(self):
-        """Test validation with invalid access key format."""
+        """测试 `validate_config_invalid_access_key` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         is_valid, error_msg = provider.validate_config({"access_key_id": "INVALID_KEY"})
@@ -274,7 +289,7 @@ class TestAliyunCodeInterpreterProvider:
         assert "AccessKey ID format" in error_msg
 
     def test_validate_config_missing_account_id(self):
-        """Test validation with missing account ID."""
+        """测试 `validate_config_missing_account_id` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         is_valid, error_msg = provider.validate_config({})
@@ -283,7 +298,7 @@ class TestAliyunCodeInterpreterProvider:
         assert "Account ID" in error_msg
 
     def test_validate_config_invalid_region(self):
-        """Test validation with invalid region."""
+        """测试 `validate_config_invalid_region` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         is_valid, error_msg = provider.validate_config(
@@ -298,7 +313,7 @@ class TestAliyunCodeInterpreterProvider:
         assert "Invalid region" in error_msg
 
     def test_validate_config_invalid_timeout(self):
-        """Test validation with invalid timeout (> 30 seconds)."""
+        """测试 `validate_config_invalid_timeout` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         is_valid, error_msg = provider.validate_config(
@@ -313,7 +328,7 @@ class TestAliyunCodeInterpreterProvider:
         assert "Timeout must be between 1 and 30 seconds" in error_msg
 
     def test_normalize_language_python(self):
-        """Test normalizing Python language identifier."""
+        """测试 `normalize_language_python` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         assert provider._normalize_language("python") == "python"
@@ -321,7 +336,7 @@ class TestAliyunCodeInterpreterProvider:
         assert provider._normalize_language("PYTHON") == "python"
 
     def test_normalize_language_javascript(self):
-        """Test normalizing JavaScript language identifier."""
+        """测试 `normalize_language_javascript` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         assert provider._normalize_language("javascript") == "javascript"
@@ -330,16 +345,16 @@ class TestAliyunCodeInterpreterProvider:
 
 
 class TestAliyunCodeInterpreterInterface:
-    """Test that Aliyun provider correctly implements the interface."""
+    """测试阿里云 provider 是否正确实现了统一接口。"""
 
     def test_aliyun_provider_is_abstract(self):
-        """Test that AliyunCodeInterpreterProvider is a SandboxProvider."""
+        """测试 `aliyun_provider_is_abstract` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         assert isinstance(provider, SandboxProvider)
 
     def test_aliyun_provider_has_abstract_methods(self):
-        """Test that AliyunCodeInterpreterProvider implements all abstract methods."""
+        """测试 `aliyun_provider_has_abstract_methods` 场景。"""
         provider = AliyunCodeInterpreterProvider()
 
         assert hasattr(provider, "initialize")

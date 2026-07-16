@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  标签问答文档的构造与标注策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import json
 import re
 import csv
@@ -25,6 +49,9 @@ from common import settings
 
 
 def beAdoc(d, q, a, eng, row_num=-1):
+    """
+    处理beAdoc。
+    """
     d["content_with_weight"] = q
     d["content_ltks"] = rag_tokenizer.tokenize(q)
     d["content_sm_ltks"] = rag_tokenizer.fine_grained_tokenize(d["content_ltks"])
@@ -36,15 +63,7 @@ def beAdoc(d, q, a, eng, row_num=-1):
 
 def chunk(filename, binary=None, lang="Chinese", callback=None, **kwargs):
     """
-    Excel and csv(txt) format files are supported.
-    If the file is in Excel format, there should be 2 column content and tags without header.
-    And content column is ahead of tags column.
-    And it's O.K if it has multiple sheets as long as the columns are rightly composed.
-
-    If it's in csv format, it should be UTF-8 encoded. Use TAB as delimiter to separate content and tags.
-
-    All the deformed lines will be ignored.
-    Every pair will be treated as a chunk.
+    按当前策略解析输入并产出分块结果。
     """
     eng = lang.lower() == "english"
     rag_tokenizer.tokenizer.set_language(lang)
@@ -116,6 +135,9 @@ def chunk(filename, binary=None, lang="Chinese", callback=None, **kwargs):
 
 
 def label_question(question, kbs):
+    """
+    处理标签question。
+    """
     from api.db.services.knowledgebase_service import KnowledgebaseService
     from rag.graphrag.utils import get_tags_from_cache, set_tags_to_cache
 
@@ -142,6 +164,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], from_page=0, to_page=10, callback=dummy)

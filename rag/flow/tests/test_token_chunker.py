@@ -1,3 +1,27 @@
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  test_token_chunker 解析流水线模块。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import importlib.util
 import asyncio
 import sys
@@ -7,10 +31,16 @@ from pathlib import Path
 
 @contextmanager
 def _load_token_chunker_with_stubs():
+    """
+    加载Tokenchunkerwithstubs。
+    """
     root = Path(__file__).resolve().parents[3]
     original_modules = {}
 
     def _install(name: str, module: types.ModuleType):
+        """
+        处理install。
+        """
         original_modules.setdefault(name, sys.modules.get(name))
         sys.modules[name] = module
 
@@ -51,11 +81,23 @@ def _load_token_chunker_with_stubs():
         _install("rag.nlp", rag_nlp)
 
         class ProcessParamBase:
+            """
+            定义测试或运行时使用的 ProcessParamBase 基础类型。
+            """
             def __init__(self):
+                """
+                初始化当前对象并准备所需状态。
+                """
                 pass
 
         class ProcessBase:
+            """
+            定义测试或运行时使用的 ProcessBase 基础类型。
+            """
             def __init__(self, _pipeline, _id, param):
+                """
+                初始化当前对象并准备所需状态。
+                """
                 self._pipeline = _pipeline
                 self._id = _id
                 self._param = param
@@ -63,6 +105,9 @@ def _load_token_chunker_with_stubs():
                 self.callback = lambda *_args, **_kwargs: None
 
             def set_output(self, key, value):
+                """
+                写入当前组件的输出字段。
+                """
                 self._outputs[key] = value
 
         rag_flow_base = types.ModuleType("rag.flow.base")
@@ -76,6 +121,9 @@ def _load_token_chunker_with_stubs():
         rag_flow_parser_pdf_metadata.finalize_pdf_chunk = lambda chunk: chunk
 
         async def restore_pdf_text_previews(*_args, **_kwargs):
+            """
+            恢复 PDF 文本分块的预览内容。
+            """
             return None
 
         rag_flow_parser_pdf_metadata.restore_pdf_text_previews = restore_pdf_text_previews
@@ -97,6 +145,9 @@ def _load_token_chunker_with_stubs():
             schema_module = types.ModuleType("rag.flow.chunker.schema")
 
             class TokenChunkerFromUpstream:
+                """
+                描述 TokenChunkerFromUpstream 对应的上游输入数据结构。
+                """
                 def __init__(
                     self,
                     name,
@@ -110,6 +161,9 @@ def _load_token_chunker_with_stubs():
                     _created_time=None,
                     _elapsed_time=None,
                 ):
+                    """
+                    初始化当前对象并准备所需状态。
+                    """
                     self.name = name
                     self.file = file
                     self.chunks = chunks
@@ -127,6 +181,9 @@ def _load_token_chunker_with_stubs():
 
                 @classmethod
                 def model_validate(cls, data):
+                    """
+                    根据输入数据构造并校验模型实例。
+                    """
                     if isinstance(data, dict):
                         return cls(
                             name=data.get("name", ""),
@@ -164,11 +221,14 @@ def _load_token_chunker_with_stubs():
 
 
 def test_token_chunker_prefers_upstream_chunks_for_json_output_format_chunks():
-    # Regression for #16812: when the upstream (e.g. TitleChunker) emits
-    # output_format="chunks", TokenChunker must consume from_upstream.chunks and
-    # not fall through to the raw parser json_result. Heavy deps are stubbed so
-    # the real TokenChunker._invoke runs against the real schema when pydantic is
-    # available (see title_chunker/common.py for the same chunks-vs-json branch).
+    # 回归用例 #16812：当上游（例如 TitleChunker）输出
+    # output_format="chunks" 时，TokenChunker 必须消费 from_upstream.chunks，
+    # 而不能错误回退到原始 parser 的 json_result。这里对重依赖做了桩替换，
+    # 从而让真实的 TokenChunker._invoke 在可用的 pydantic 环境下跑过真实 schema，
+    # 对应的 chunks 与 json 分支逻辑可参见 title_chunker/common.py。
+    """
+    处理testTokenchunkerprefers上游分块集forJSONoutput格式分块集。
+    """
     with _load_token_chunker_with_stubs() as token_chunker_module:
         token_chunker = token_chunker_module.TokenChunker
         param = token_chunker_module.TokenChunkerParam()

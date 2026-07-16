@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   所有 *Service 的父类：query/insert/update/delete、死锁重试、连接上下文。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  各 services/*.py 子类
-
-【阅读建议】
+【几个初学者需要知道的概念】
   先读 CommonService，再读具体子类
+
+【谁调用它？】
+  各 services/*.py 子类
 ================================================================================
 """
 
@@ -60,8 +60,10 @@ def retry_deadlock_operation(max_retries=3, retry_delay=0.1):
     """
 
     def decorator(func):
+        """构造装饰器函数。"""
         @wraps(func)
         def wrapper(*args, **kwargs):
+            """执行包装后的函数调用。"""
             for attempt in range(max_retries):
                 try:
                     return func(*args, **kwargs)
@@ -93,6 +95,8 @@ def retry_db_operation(func):
         reraise=True,
     )
     def wrapper(*args, **kwargs):
+
+        """执行包装后的函数调用。"""
         return func(*args, **kwargs)
 
     return wrapper
@@ -304,6 +308,7 @@ class CommonService:
         #     data: 更新后的字段值
         # 返回：
         #     更新的记录数
+        """更新byid。"""
         data["update_time"] = current_timestamp()
         data["update_date"] = datetime_format(datetime.now())
         num = cls.model.update(data).where(cls.model.id == pid).execute()
@@ -317,6 +322,7 @@ class CommonService:
         #     pid: 记录 ID
         # 返回：
         #     (success, record) 元组
+        """获取byid。"""
         try:
             obj = cls.model.get_or_none(cls.model.id == pid)
             if obj:
@@ -334,6 +340,7 @@ class CommonService:
         #     cols: 要选择的字段列表
         # 返回：
         #     匹配记录的查询对象
+        """获取byids。"""
         if cols:
             objs = cls.model.select(*cols)
         else:
@@ -348,6 +355,8 @@ class CommonService:
         #     pid: 记录 ID
         # 返回：
         #     删除的记录数
+
+        """删除byid。"""
         return cls.model.delete().where(cls.model.id == pid).execute()
 
     @classmethod
@@ -358,6 +367,7 @@ class CommonService:
         #     pids: 记录 ID 列表
         # 返回：
         #     删除的记录数
+        """删除byids。"""
         with DB.atomic():
             res = cls.model.delete().where(cls.model.id.in_(pids)).execute()
             return res
@@ -370,6 +380,7 @@ class CommonService:
         #     filters: 过滤条件列表
         # 返回：
         #     删除的记录数
+        """过滤delete。"""
         with DB.atomic():
             num = cls.model.delete().where(*filters).execute()
             return num
@@ -383,6 +394,7 @@ class CommonService:
         #     update_data: 更新后的字段值
         # 返回：
         #     更新的记录数
+        """过滤update。"""
         with DB.atomic():
             return cls.model.update(update_data).where(*filters).execute()
 
@@ -394,6 +406,7 @@ class CommonService:
         #     n: 分块大小
         # 返回：
         #     包含各分块的元组列表
+        """处理cutlist。"""
         length = len(tar_list)
         arr = range(length)
         result = [tuple(tar_list[x : (x + n)]) for x in arr[::n]]
@@ -410,6 +423,7 @@ class CommonService:
         #     cols: 要选择的字段列表
         # 返回：
         #     匹配记录列表
+        """过滤scopelist。"""
         in_filters_tuple_list = cls.cut_list(in_filters_list, 20)
         if not filters:
             filters = []

@@ -1,3 +1,25 @@
+"""
+================================================================================
+OpenDataLoader PDF 解析适配模块
+================================================================================
+
+【这个文件是干什么的？】
+  对接 OpenDataLoader 服务，把结构化 JSON 或 Markdown 回退结果转换成 RAGFlow 的分段、表格和位置标签。
+
+【在项目中的角色】
+  - 位于 DeepDoc 解析层，负责把 OpenDataLoader 返回的元素列表适配为统一 PDF 解析接口。
+  - 同时处理边界框归一化、页面渲染、结构遍历和区域裁剪。
+
+【几个初学者需要知道的概念】
+  - 服务端返回的坐标仍是 PDF 空间坐标，需要在这里换算回本地图像空间。
+  - 当结构化结果不足时，本模块会回退到 Markdown 路径，因此文本与表格拼装逻辑都很关键。
+
+【谁调用它？】
+  - 上层解析流程会实例化 `OpenDataLoaderParser` 并调用 `check_installation()`、`parse_pdf()`。
+  - 下游检索、截图和位置高亮功能会继续使用本模块生成的位置标签。
+================================================================================
+"""
+
 from __future__ import annotations
 
 import logging
@@ -21,6 +43,7 @@ try:
 except Exception:
 
     class RAGFlowPdfParser:
+        """本地缺少真实 `RAGFlowPdfParser` 时使用的占位基类，便于适配器模块在导入失败时仍可加载。"""
         pass
 
 
@@ -28,6 +51,7 @@ from deepdoc.parser.utils import extract_pdf_outlines
 
 
 class OpenDataLoaderContentType(str, Enum):
+    """定义 OpenDataLoader 解析结果使用的内容类型枚举。"""
     IMAGE = "image"
     TABLE = "table"
     TEXT = "text"
@@ -36,6 +60,7 @@ class OpenDataLoaderContentType(str, Enum):
 
 @dataclass
 class _BBox:
+    """表示 OpenDataLoader 元素边界框的数据结构。"""
     page_no: int
     x0: float
     y0: float
@@ -50,6 +75,7 @@ _FORMULA_TYPES = {"formula", "equation"}
 
 
 def _as_float(v) -> Optional[float]:
+    """把输入值安全转换为浮点数。"""
     try:
         return float(v)
     except Exception:
@@ -57,6 +83,7 @@ def _as_float(v) -> Optional[float]:
 
 
 def _bbox_from_element(el: dict) -> Optional[_BBox]:
+    """从元素字典中提取统一边界框对象。"""
     bb = el.get("bounding box") or el.get("bounding_box") or el.get("bbox")
     pn = el.get("page number")
     if pn is None:
@@ -74,7 +101,7 @@ def _bbox_from_element(el: dict) -> Optional[_BBox]:
         page_no = int(pn)
     except Exception:
         return None
-    # OpenDataLoader emits [left, bottom, right, top] in PDF points.
+    # OpenDataLoader 返回的坐标顺序是 `[left, bottom, right, top]`，单位为 PDF 点。
     left, bottom, right, top = coords
     x0, x1 = min(left, right), max(left, right)
     y0, y1 = min(bottom, top), max(bottom, top)
@@ -82,6 +109,7 @@ def _bbox_from_element(el: dict) -> Optional[_BBox]:
 
 
 def _iter_elements(node: Any) -> Iterable[dict]:
+    """递归遍历响应树中的所有结构化元素。"""
     if isinstance(node, dict):
         if "type" in node and ("content" in node or "text" in node or "cells" in node):
             yield node
@@ -93,13 +121,14 @@ def _iter_elements(node: Any) -> Iterable[dict]:
 
 
 def _element_text(el: dict) -> str:
+    """提取元素中的主要文本内容。"""
     content = el.get("content")
     if isinstance(content, str):
         return content
     text = el.get("text")
     if isinstance(text, str):
         return text
-    # tables may expose cells; join row-wise if needed
+    # 表格可能以单元格形式返回，必要时按行拼接。
     cells = el.get("cells")
     if isinstance(cells, list):
         rows: dict[int, list[str]] = {}
@@ -113,6 +142,7 @@ def _element_text(el: dict) -> str:
 
 
 def _element_html(el: dict) -> str:
+    """提取元素中的 HTML 内容。"""
     for key in ("html", "html_content"):
         v = el.get(key)
         if isinstance(v, str) and v.strip():
@@ -121,7 +151,9 @@ def _element_html(el: dict) -> str:
 
 
 class OpenDataLoaderParser(RAGFlowPdfParser):
+    """封装 OpenDataLoader 服务调用与结果转换流程。"""
     def __init__(self):
+        """初始化 OpenDataLoader 解析器及服务配置。"""
         self.logger = logging.getLogger(self.__class__.__name__)
         self.page_images: list[Image.Image] = []
         self.page_from = 0
@@ -136,7 +168,7 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
             self.timeout = 600
 
     def check_installation(self) -> bool:
-        """Return True when the OpenDataLoader service is reachable."""
+        """检查 OpenDataLoader 服务是否可达。"""
         if not self.api_url:
             self.logger.warning("[OpenDataLoader] OPENDATALOADER_APISERVER is not set. Start the opendataloader service and set the env var.")
             return False
@@ -152,6 +184,7 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
             return False
 
     def __images__(self, fnm, zoomin: int = 1, page_from=0, page_to=MAXIMUM_PAGE_NUMBER, callback=None):
+        """把 PDF 页面渲染为图片，供标签映射和裁剪使用。"""
         self.page_from = page_from
         self.page_to = page_to
         bytes_io = None
@@ -170,14 +203,15 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
                 bytes_io.close()
 
     def _make_line_tag(self, bbox: _BBox) -> str:
+        """把边界框转换为 RAGFlow 位置标签。"""
         if bbox is None:
             return ""
-        # Guard: only emit a crop tag when the page was actually rendered.
+        # 保护逻辑：只有页面确实渲染成功时才输出裁剪标签。
         if not self.page_images or bbox.page_no <= 0 or len(self.page_images) < bbox.page_no:
             return ""
         x0, x1 = bbox.x0, bbox.x1
-        # OpenDataLoader bbox uses PDF coordinate space (origin bottom-left).
-        # Convert to image-space (origin top-left) by subtracting from page height.
+        # OpenDataLoader 的边界框使用 PDF 坐标系，原点在左下角。
+        # 通过与页面高度相减，把坐标转换为图像坐标系，原点在左上角。
         _, page_height = self.page_images[bbox.page_no - 1].size
         top = page_height - bbox.y1
         bott = page_height - bbox.y0
@@ -185,6 +219,7 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
 
     @staticmethod
     def extract_positions(txt: str) -> list[tuple[list[int], float, float, float, float]]:
+        """从文本中的位置标签提取坐标信息。"""
         poss = []
         for tag in re.findall(r"@@[0-9-]+\t[0-9.\t]+##", txt):
             pn, left, right, top, bottom = tag.strip("#").strip("@").split("\t")
@@ -193,13 +228,14 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
         return poss
 
     def crop(self, text: str, ZM: int = 1, need_position: bool = False):
+        """根据位置标签裁剪 PDF 页面区域。"""
         if not self.page_images:
             return (None, None) if need_position else None
         imgs = []
         poss = self.extract_positions(text)
         if not poss:
             return (None, None) if need_position else None
-        # Drop positions whose page indices fall outside the rendered range.
+        # 丢弃落在渲染页范围之外的位置标签。
         max_page = len(self.page_images) - 1
         poss = [p for p in poss if all(0 <= pn <= max_page for pn in p[0])]
         if not poss:
@@ -247,6 +283,7 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
         return (pic, positions) if need_position else pic
 
     def _cropout_region(self, bbox: _BBox, zoomin: int = 1):
+        """按边界框裁剪指定页面区域。"""
         if not self.page_images:
             return None, ""
         idx = (bbox.page_no - 1) - self.page_from
@@ -266,6 +303,7 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
         return crop, [pos]
 
     def _classify(self, el_type: str) -> str:
+        """把服务端元素类型映射为内部内容类型。"""
         t = (el_type or "").lower()
         if t in _TABLE_TYPES:
             return OpenDataLoaderContentType.TABLE.value
@@ -273,11 +311,12 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
             return OpenDataLoaderContentType.IMAGE.value
         if t in _FORMULA_TYPES:
             return OpenDataLoaderContentType.EQUATION.value
-        # Preserve the original structural type (heading, title, paragraph,
-        # list, caption, …) so downstream parsers can apply heading/title heuristics.
+        # 保留原始结构类型（如 heading、title、paragraph 等），
+        # 以便下游继续应用标题与段落相关的启发式逻辑。
         return t if t else OpenDataLoaderContentType.TEXT.value
 
     def _transfer_from_json(self, root: Any, parse_method: str):
+        """把结构化 JSON 响应转换为分段和表格结果。"""
         sections: list[tuple[str, ...]] = []
         tables: list = []
         for el in _iter_elements(root):
@@ -316,6 +355,7 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
 
     @staticmethod
     def _sections_from_markdown(md: str, parse_method: str) -> list[tuple[str, ...]]:
+        """把 Markdown 回退文本整理为统一分段结构。"""
         txt = (md or "").strip()
         if not txt:
             return []
@@ -336,14 +376,15 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
         image_output: Optional[str] = None,
         sanitize: Optional[bool] = None,
     ):
+        """调用 OpenDataLoader 服务解析 PDF。"""
         self.outlines = extract_pdf_outlines(binary if binary is not None else filepath)
 
         if not self.api_url:
             raise RuntimeError("[OpenDataLoader] OPENDATALOADER_APISERVER is not configured. Please start the opendataloader service and set the env var.")
 
-        # Render page images locally — used by _make_line_tag() and crop().
-        # The image rendering stays on the RAGFlow host; only the Java conversion
-        # runs inside the opendataloader service container.
+        # 在本地渲染页面图像，供 `_make_line_tag()` 与 `crop()` 使用。
+        # 页面渲染始终发生在 RAGFlow 主机上；只有 Java 解析转换
+        # 会在 opendataloader 服务容器内执行。
         try:
             if binary is not None:
                 src = BytesIO(binary) if isinstance(binary, (bytes, bytearray)) else binary
@@ -353,7 +394,7 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
         except Exception as e:
             self.logger.warning(f"[OpenDataLoader] render pages failed: {e}")
 
-        # Read PDF bytes for the multipart upload
+        # 读取 PDF 字节流，用于 multipart 上传。
         if binary is not None:
             pdf_bytes = binary if isinstance(binary, (bytes, bytearray)) else binary.getvalue()
         else:
@@ -397,10 +438,10 @@ class OpenDataLoaderParser(RAGFlowPdfParser):
         if callback:
             callback(0.7, "[OpenDataLoader] Processing response")
 
-        # Service response structure:
+        # 服务响应结构如下：
         # {
-        #   "json_doc": {...} | null,   # structured parse tree (preferred)
-        #   "md_text":  "..." | null    # markdown fallback when json_doc is absent
+        #   "json_doc": {...} | null,   # 优先使用的结构化解析树
+        #   "md_text":  "..." | null    # 当 `json_doc` 缺失时使用的 Markdown 回退文本
         # }
         json_doc = result.get("json_doc")
         md_text = result.get("md_text")

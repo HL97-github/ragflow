@@ -1,5 +1,23 @@
 """
-UI components for Firecrawl integration in RAGFlow.
+================================================================================
+模块名称：Firecrawl 界面结构模块。
+================================================================================
+
+【这个文件是干什么的？】
+  模块名称：Firecrawl 界面结构模块。
+  主要职责：为 RAGFlow 中的 Firecrawl 集成生成配置表单、结果视图、校验规则与帮助文本所需的数据结构。
+  关键组成：模块定义轻量级界面节点 `FirecrawlUIComponent`，并通过 `FirecrawlUIBuilder` 统一构造各类 UI schema。
+  使用说明：如果宿主系统需要渲染 Firecrawl 的配置界面，可直接调用本模块提供的静态构造方法获取对应描述对象。
+
+【在项目中的角色】
+  属于 tools 目录下的辅助脚本/工具模块。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  开发者本地运行、运维脚本或相关集成流程。
+================================================================================
 """
 
 from typing import Dict, Any, List, Optional
@@ -8,7 +26,7 @@ from dataclasses import dataclass
 
 @dataclass
 class FirecrawlUIComponent:
-    """Represents a UI component for Firecrawl integration."""
+    """表示 Firecrawl 集成界面中的一个组件节点。"""
 
     component_type: str
     props: Dict[str, Any]
@@ -16,11 +34,11 @@ class FirecrawlUIComponent:
 
 
 class FirecrawlUIBuilder:
-    """Builder for Firecrawl UI components in RAGFlow."""
+    """负责构建 Firecrawl 集成所需的界面描述结构。"""
 
     @staticmethod
     def create_data_source_config() -> Dict[str, Any]:
-        """Create configuration for Firecrawl data source."""
+        """创建 Firecrawl 数据源的配置 schema。"""
         return {
             "name": "firecrawl",
             "display_name": "Firecrawl Web Scraper",
@@ -44,7 +62,7 @@ class FirecrawlUIBuilder:
 
     @staticmethod
     def create_scraping_form() -> Dict[str, Any]:
-        """Create form for scraping configuration."""
+        """创建网页抓取参数配置表单。"""
         return {
             "type": "form",
             "title": "Firecrawl Web Scraping",
@@ -110,7 +128,7 @@ class FirecrawlUIBuilder:
 
     @staticmethod
     def create_progress_component() -> Dict[str, Any]:
-        """Create progress tracking component."""
+        """创建用于展示抓取进度的组件描述。"""
         return {
             "type": "progress",
             "title": "Scraping Progress",
@@ -120,7 +138,7 @@ class FirecrawlUIBuilder:
 
     @staticmethod
     def create_results_view() -> Dict[str, Any]:
-        """Create results display component."""
+        """创建用于展示抓取结果的组件描述。"""
         return {
             "type": "results",
             "title": "Scraping Results",
@@ -130,7 +148,7 @@ class FirecrawlUIBuilder:
 
     @staticmethod
     def create_error_handler() -> Dict[str, Any]:
-        """Create error handling component."""
+        """创建用于处理抓取错误的组件描述。"""
         return {
             "type": "error_handler",
             "title": "Error Handling",
@@ -140,7 +158,7 @@ class FirecrawlUIBuilder:
 
     @staticmethod
     def create_validation_rules() -> Dict[str, Any]:
-        """Create validation rules for Firecrawl integration."""
+        """创建 Firecrawl 集成配置的校验规则。"""
         return {
             "url_validation": {"pattern": r"^https?://.+", "message": "URL must start with http:// or https://"},
             "api_key_validation": {"pattern": r"^fc-[a-zA-Z0-9]+$", "message": "API key must start with 'fc-' followed by alphanumeric characters"},
@@ -149,7 +167,7 @@ class FirecrawlUIBuilder:
 
     @staticmethod
     def create_help_text() -> Dict[str, str]:
-        """Create help text for users."""
+        """创建展示给用户的帮助说明文本。"""
         return {
             "api_key_help": "Get your API key from https://firecrawl.dev. Sign up for a free account to get started.",
             "url_help": "Enter the URLs you want to scrape. You can add multiple URLs for batch processing.",
@@ -160,7 +178,7 @@ class FirecrawlUIBuilder:
 
     @staticmethod
     def create_ui_schema() -> Dict[str, Any]:
-        """Create complete UI schema for Firecrawl integration."""
+        """创建完整的 Firecrawl 集成 UI schema。"""
         return {
             "version": "1.0.0",
             "components": {

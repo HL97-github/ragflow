@@ -14,7 +14,17 @@
 #  limitations under the License.
 
 """
-Unit tests for PostProcessor module.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/test_post_processor.py` 的单元测试，围绕 `post processor` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import pytest
@@ -23,32 +33,32 @@ from rag.svr.task_executor_refactor.post_processor import PostProcessor
 
 
 class TestPostProcessorInit:
-    """Tests for PostProcessor initialization."""
+    """归类 `TestPostProcessorInit` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_init_stores_task_context(self):
-        """Test that task context is stored."""
+        """验证 `测试 init stores task 上下文` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         service = PostProcessor(ctx=ctx)
         assert service._task_context is ctx
 
 
 class TestPostProcessorProcessTableParserMetadata:
-    """Tests for process_table_parser_metadata method."""
+    """归类 `TestPostProcessorProcessTableParserMetadata` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.asyncio
     async def test_skips_non_table_parser(self):
-        """Test that processing is skipped for non-table parser."""
+        """验证 `测试 skips non table parser` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.parser_id = "naive"
         service = PostProcessor(ctx=ctx)
 
         await service.process_table_parser_metadata("doc_1", [])
 
-        # Should return early without any further processing
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 
     @pytest.mark.asyncio
     async def test_skips_when_not_manual_column_mode(self):
-        """Test that processing is skipped when not in manual column mode."""
+        """验证 `测试 skips when 不 manual column mode` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.parser_id = "table"
         ctx.raw_task = {}
@@ -62,7 +72,7 @@ class TestPostProcessorProcessTableParserMetadata:
 
     @pytest.mark.asyncio
     async def test_processes_table_parser_manual_mode(self):
-        """Test that table parser in manual mode aggregates and persists metadata."""
+        """验证 `测试 processes table parser manual mode` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.parser_id = "table"
         ctx.raw_task = {"parser_config": {}}
@@ -90,7 +100,7 @@ class TestPostProcessorProcessTableParserMetadata:
 
     @pytest.mark.asyncio
     async def test_processes_table_parser_with_write_interceptor(self):
-        """Test table parser with write interceptor bypasses DB."""
+        """验证 `测试 processes table parser with write interceptor` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.parser_id = "table"
         ctx.raw_task = {}
@@ -114,11 +124,11 @@ class TestPostProcessorProcessTableParserMetadata:
 
 
 class TestPostProcessorInsertTocChunk:
-    """Tests for insert_toc_chunk method."""
+    """归类 `TestPostProcessorInsertTocChunk` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.asyncio
     async def test_returns_false_for_none_chunk(self):
-        """Test that method returns False when chunk is None."""
+        """验证 `测试 返回 false 用于 none 分块` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         service = PostProcessor(ctx=ctx)
         chunk_service = MagicMock()
@@ -130,7 +140,7 @@ class TestPostProcessorInsertTocChunk:
 
     @pytest.mark.asyncio
     async def test_checks_cancellation(self):
-        """Test that cancellation is checked."""
+        """验证 `测试 检查 cancellation` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.id = "task_1"
         ctx.has_canceled_func = MagicMock(return_value=True)
@@ -146,7 +156,7 @@ class TestPostProcessorInsertTocChunk:
 
     @pytest.mark.asyncio
     async def test_inserts_toc_chunk_successfully(self):
-        """Test successful TOC chunk insertion."""
+        """验证 `测试 inserts toc 分块 successfully` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.id = "task_1"
         ctx.tenant_id = "tenant_1"
@@ -164,7 +174,7 @@ class TestPostProcessorInsertTocChunk:
 
     @pytest.mark.asyncio
     async def test_handles_insert_failure(self):
-        """Test handling of insert failure."""
+        """验证 `测试 handles insert failure` 场景的行为与断言结果保持一致。"""
         ctx = MagicMock()
         ctx.id = "task_1"
         ctx.tenant_id = "tenant_1"

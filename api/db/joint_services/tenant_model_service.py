@@ -23,15 +23,15 @@
   把「租户要用哪个模型」解析成可调用的配置字典（含 API Key 解码）。
   支持按 ID、按类型+名称、按租户默认模型三种查法。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/joint_services/；被 LLMBundle、对话、记忆等调用，避免各处重复拼配置。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  get_model_config_by_type_and_name 最长，含 Builtin/TEI/IMAGE2TEXT 回退逻辑。
+
+【谁调用它？】
   - api/db/services/llm_service.LLMBundle
   - dialog_service / memory_message_service / init_data
-
-【阅读建议】
-  get_model_config_by_type_and_name 最长，含 Builtin/TEI/IMAGE2TEXT 回退逻辑。
 ================================================================================
 """
 import logging
@@ -62,6 +62,7 @@ logger = logging.getLogger(__name__)
 
 
 def _factory_model_types(llm: dict) -> list[str]:
+    """创建模型types。"""
     model_type = llm.get("model_type")
     if isinstance(model_type, list):
         return model_type
@@ -69,6 +70,7 @@ def _factory_model_types(llm: dict) -> list[str]:
 
 
 def _lookup_factory_llm_info(provider_name: str, pure_model_name: str, extra_fields: dict) -> dict | None:
+    """处理lookup工厂LLMinfo。"""
     region = extra_fields.get("region", "default")
     if region == "intl" and provider_name.lower() == "siliconflow":
         target_factory_name = "siliconflow_intl"
@@ -82,6 +84,7 @@ def _lookup_factory_llm_info(provider_name: str, pure_model_name: str, extra_fie
 
 
 def _decode_api_key_config(raw_api_key: str) -> tuple[str, bool | None, str | None]:
+    """解码API密钥配置。"""
     if not raw_api_key:
         return raw_api_key, None, None
 
@@ -101,6 +104,7 @@ def _decode_api_key_config(raw_api_key: str) -> tuple[str, bool | None, str | No
 
 
 def get_first_provider_model_name(tenant_id: str, provider_name: str, model_type: str | enum.Enum) -> str | None:
+    """获取first供应商模型名称。"""
     model_type_bin = calculate_model_type(model_type)
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_name(tenant_id, provider_name)
     if not provider_obj:
@@ -116,6 +120,7 @@ def get_first_provider_model_name(tenant_id: str, provider_name: str, model_type
 
 
 def _collect_env_config(env_keys: list[str], default_config: dict) -> dict | None:
+    """收集env配置。"""
     config = dict(default_config)
     found = False
     for key in env_keys:
@@ -127,6 +132,7 @@ def _collect_env_config(env_keys: list[str], default_config: dict) -> dict | Non
 
 
 def _ensure_ocr_provider_from_env(tenant_id: str, provider_name: str, model_name: str, config: dict | None) -> str | None:
+    """确保ocr供应商fromenv。"""
     if not config:
         return None
 
@@ -164,6 +170,7 @@ def _ensure_ocr_provider_from_env(tenant_id: str, provider_name: str, model_name
 
 
 def ensure_mineru_from_env(tenant_id: str) -> str | None:
+    """确保minerufromenv。"""
     return _ensure_ocr_provider_from_env(
         tenant_id,
         "MinerU",
@@ -173,6 +180,7 @@ def ensure_mineru_from_env(tenant_id: str) -> str | None:
 
 
 def ensure_paddleocr_from_env(tenant_id: str) -> str | None:
+    """确保paddleocrfromenv。"""
     return _ensure_ocr_provider_from_env(
         tenant_id,
         "PaddleOCR",
@@ -182,6 +190,7 @@ def ensure_paddleocr_from_env(tenant_id: str) -> str | None:
 
 
 def get_tenant_default_model_by_type(tenant_id: str, model_type: str | enum.Enum):
+    """获取租户default模型bytype。"""
     exist, tenant = TenantService.get_by_id(tenant_id)
     if not exist:
         raise LookupError("Tenant not found")
@@ -234,6 +243,7 @@ def split_model_name(model_name: str):
     # `text-embedding-nomic-embed-text-v1.5@q8_0@lmstudio@LM-Studio`.
     # 因此这里从右往左用 rsplit(maxsplit=2)，确保嵌在
     # 最左侧模型名中的 `@` 会被保留为名称本身的一部分。
+    """拆分模型名称。"""
     parts = model_name.rsplit("@", 2)
     n = len(parts)
     if n == 3:
@@ -249,6 +259,7 @@ def split_model_name(model_name: str):
 
 
 def _resolve_instance_for_model(provider_obj, instance_name: str, model_name: str):
+    """解析instancefor模型。"""
     instance_obj = TenantModelInstanceService.get_by_provider_id_and_instance_name(provider_obj.id, instance_name)
     if instance_obj:
         return instance_obj
@@ -272,6 +283,7 @@ def _resolve_instance_for_model(provider_obj, instance_name: str, model_name: st
 
 
 def resolve_model_config(tenant_id, model_type: str | enum.Enum, model_ref: str):
+    """解析模型配置。"""
     try:
         return get_model_config_by_id(tenant_id, model_type, model_ref)
     except LookupError:
@@ -279,6 +291,7 @@ def resolve_model_config(tenant_id, model_type: str | enum.Enum, model_ref: str)
 
 
 def get_model_config_from_provider_instance(tenant_id, model_type: str | enum.Enum, model_name: str):
+    """获取模型配置from供应商instance。"""
     pure_model_name, instance_name, provider_name = split_model_name(model_name)
     model_type_val = model_type if isinstance(model_type, str) else model_type.value
     # Builtin 内置 embedding 模型
@@ -392,8 +405,7 @@ def get_model_config_by_id(tenant_id: str, model_type: str | enum.Enum, model_id
 
 
 def resolve_model_id(tenant_id: str, model_type: str | enum.Enum, model_name: str) -> str | None:
-    """Given a tenant_id, model_type and model_name (e.g. 'model@instance@provider'),
-    look up the corresponding tenant_model.id. Returns None if not found."""
+    """解析模型id。"""
     pure_model_name, instance_name, provider_name = split_model_name(model_name)
     model_type_val = model_type if isinstance(model_type, str) else model_type.value
 
@@ -454,6 +466,7 @@ def ensure_tenant_model_ids_for_params(tenant_id: str, params: dict) -> dict:
 
 
 def get_api_key(tenant_id: str, model_name: str):
+    """获取API密钥。"""
     _, instance_name, provider_name = split_model_name(model_name)
 
     if not provider_name:
@@ -466,6 +479,7 @@ def get_api_key(tenant_id: str, model_name: str):
 
 
 def get_model_type_by_id(model_id: str):
+    """获取模型typebyid。"""
     exist, model_obj = TenantModelService.get_by_id(model_id)
     if not exist:
         raise LookupError(f"TenantModel id={model_id} not found.")
@@ -473,6 +487,7 @@ def get_model_type_by_id(model_id: str):
 
 
 def resolve_model_type(tenant_id: str, model_ref: str):
+    """解析模型type。"""
     try:
         return get_model_type_by_id(model_ref)
     except LookupError:
@@ -480,6 +495,7 @@ def resolve_model_type(tenant_id: str, model_ref: str):
 
 
 def get_model_type_by_name(tenant_id: str, model_name: str):
+    """获取模型typeby名称。"""
     pure_model_name, instance_name, provider_name = split_model_name(model_name)
     provider_obj = TenantModelProviderService.get_by_tenant_id_and_provider_name(tenant_id, provider_name)
     if not provider_obj:
@@ -494,14 +510,19 @@ def get_model_type_by_name(tenant_id: str, model_name: str):
 
 
 def delete_models_by_instance_ids(instance_ids: list[str]):
+
+    """删除模型列表byinstanceids。"""
     return TenantModelService.delete_by_instance_ids(instance_ids)
 
 
 def delete_instances_by_provider_ids(provider_ids: list[str]):
+
+    """删除instancesby供应商ids。"""
     return TenantModelInstanceService.delete_by_provider_ids(provider_ids)
 
 
 def ensure_opendataloader_from_env(tenant_id: str) -> str | None:
+    """确保opendataloaderfromenv。"""
     return _ensure_ocr_provider_from_env(
         tenant_id,
         "OpenDataLoader",
@@ -511,6 +532,7 @@ def ensure_opendataloader_from_env(tenant_id: str) -> str | None:
 
 
 def ensure_somark_from_env(tenant_id: str) -> str | None:
+    """确保somarkfromenv。"""
     return _ensure_ocr_provider_from_env(
         tenant_id,
         "SoMark",

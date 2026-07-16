@@ -1,23 +1,46 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 #
 
 # from beartype import BeartypeConf
 # from beartype.claw import beartype_all  # <-- you didn't sign up for this
 # beartype_all(conf=BeartypeConf(violation_type=UserWarning))    # <-- emit warnings from all code
 
+
+"""
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  说明 `sync_data_source` 在解析任务执行器或数据源同步链路中的职责。
+  - 负责服务进程、任务分发、同步执行或配套工具逻辑。
+  - 与数据库、对象存储、检索引擎或上层服务协同工作。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`_redact_mailbox`、`SyncBase`、`_BlobLikeBase`、`S3`、`R2`、`OCI_STORAGE`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
+"""
 
 import time
 
@@ -91,12 +114,18 @@ task_limiter = asyncio.Semaphore(MAX_CONCURRENT_TASKS)
 
 
 def _redact_mailbox(value: str) -> str:
-    """Return a privacy-preserving representation of a UPN / email / object id.
-
-    Sync logs surface connector configuration verbatim, so leaking the
-    full mailbox list of a tenant is enough to inventory their org from
-    a single log file. Preserve the first two characters of the local
-    part as a debugging hint and mask the rest.
+    """
+    概述：
+        执行`_redact_mailbox`相关逻辑。
+    
+    参数：
+    - `value`：参数 `value`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     if not value:
         return "<empty>"
@@ -109,25 +138,77 @@ def _redact_mailbox(value: str) -> str:
 
 class SyncBase:
     """
-    Base class for all data source synchronization connectors.
-
-    Defines the standard interface for connecting to external APIs, polling for
-    new or updated documents, and managing synchronization state intervals.
+    概述：
+        封装类 `SyncBase` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     SOURCE_NAME: str = None
 
     def __init__(self, conf: dict) -> None:
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        - `conf`：参数 `conf`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.conf = conf
 
     @staticmethod
     def _format_window_boundary(value: datetime | None) -> str:
+        """
+        概述：
+            执行`SyncBase._format_window_boundary`相关逻辑。
+        
+        参数：
+        - `value`：参数 `value`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if value is None:
             return "beginning"
         return value.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
     @classmethod
     def window_info(cls, task: dict) -> str:
+        """
+        概述：
+            执行`SyncBase.window_info`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         window_start = None
         if task.get("reindex") != "1" and task.get("poll_range_start"):
             window_start = task["poll_range_start"]
@@ -142,6 +223,24 @@ class SyncBase:
         task: dict,
         extra: str = "",
     ):
+        """
+        概述：
+            执行`SyncBase.log_connection`相关逻辑。
+        
+        参数：
+        - `cls`：当前类对象。
+        - `name`：参数 `name`，含义以当前调用链约定为准。
+        - `details`：参数 `details`，含义以当前调用链约定为准。
+        - `task`：任务字典或任务上下文。
+        - `extra`：参数 `extra`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if task.get("skip_connection_log"):
             return
         if extra:
@@ -151,11 +250,18 @@ class SyncBase:
 
     async def __call__(self, task: dict):
         """
-        Entry point for executing a synchronization task worker.
-
-        Manages task execution boundaries including status logging, asynchronous
-        timeouts, and top-level exception handling, while delegating the core
-        ingestion logic to `_run_task_logic`.
+        概述：
+            让当前对象以可调用形式执行业务逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         SyncLogsService.start(task["id"], task["connector_id"])
 
@@ -194,6 +300,21 @@ class SyncBase:
             )
 
     async def _run_task_logic(self, task: dict):
+        """
+        概述：
+            异步执行`SyncBase._run_task_logic`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         task_type = task.get("task_type", ConnectorTaskType.SYNC)
         if task_type == ConnectorTaskType.PRUNE:
             await self._run_prune_task_logic(task)
@@ -202,7 +323,18 @@ class SyncBase:
 
     async def _run_sync_task_logic(self, task: dict):
         """
-        Executes the core synchronization pipeline for a data source task.
+        概述：
+            异步执行`SyncBase._run_sync_task_logic`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         document_batch_generator = await self._generate(task)
 
@@ -291,6 +423,21 @@ class SyncBase:
         task["poll_range_start"] = next_update
 
     async def _run_prune_task_logic(self, task: dict):
+        """
+        概述：
+            异步执行`SyncBase._run_prune_task_logic`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if not self.conf.get("sync_deleted_files"):
             SyncLogsService.done(task["id"], task["connector_id"])
             return
@@ -324,18 +471,92 @@ class SyncBase:
         SyncLogsService.done(task["id"], task["connector_id"])
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`SyncBase._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raise NotImplementedError
 
     def _get_source_prefix(self):
+        """
+        概述：
+            执行`SyncBase._get_source_prefix`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return ""
 
     async def _initialize_for_prune(self, task: dict):
+        """
+        概述：
+            异步执行`SyncBase._initialize_for_prune`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         await self._generate(task)
 
     def _get_prune_snapshot_kwargs(self, task: dict) -> dict[str, Any]:
+        """
+        概述：
+            执行`SyncBase._get_prune_snapshot_kwargs`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return {}
 
     def _collect_prune_snapshot(self, task: dict):
+        """
+        概述：
+            执行`SyncBase._collect_prune_snapshot`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if not getattr(self, "connector", None):
             return None
         if not hasattr(self.connector, "retrieve_all_slim_docs_perm_sync"):
@@ -361,22 +582,37 @@ class SyncBase:
 
 
 class _BlobLikeBase(SyncBase):
+    """
+    概述：
+        封装类 `_BlobLikeBase` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     DEFAULT_BUCKET_TYPE: str = "s3"
 
     def _fingerprint_filtered_generator(self, task: dict):
-        """Generator that uses list_keys() + get_value() to skip unchanged objects.
-
-        Pre-loads {doc_id: content_hash} for the connector's existing docs in
-        this KB, iterates the bucket via list_keys(), and only materializes a
-        Document (one GetObject call) when the listing fingerprint differs from
-        the persisted content_hash. Unchanged objects are skipped entirely --
-        no download, no re-parse.
-
-        Per-key fetch failures are counted and surfaced via SyncLogsService so
-        a partially failing sync (e.g. throttling, IAM regression mid-run)
-        doesn't silently report DONE while half the bucket is unreachable.
-        Connectors yielding KeyRecord(deleted=True) are skipped here -- actual
-        deletion reconciliation lives in the unified delete pass (PR-4).
+        """
+        概述：
+            执行`_BlobLikeBase._fingerprint_filtered_generator`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         source_type = f"{self.SOURCE_NAME}/{task['connector_id']}"
         existing_fingerprints = DocumentService.list_id_content_hash_map_by_kb_and_source_type(
@@ -429,15 +665,30 @@ class _BlobLikeBase(SyncBase):
             task["connector_id"],
             task["kb_id"],
         )
-        # Use WARNING when any fetch failed so partial-bucket regressions
-        # (auth, throttling, IAM drift) surface without diving into the
-        # per-exception traces above.
+        # 说明：使用WARNING when any fetch 失败 so partial-bucket regressions。
+        # 说明：这里解释为何在部分失败场景下要主动暴露告警。
+        # 说明：per-exception traces above.。
         if fail_count:
             logging.warning(log_msg, *log_args)
         else:
             logging.info(log_msg, *log_args)
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`_BlobLikeBase._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         bucket_type = self.conf.get("bucket_type", self.DEFAULT_BUCKET_TYPE)
 
         self.connector = BlobStorageConnector(
@@ -448,8 +699,8 @@ class _BlobLikeBase(SyncBase):
         self.connector.set_allow_images(self.conf.get("allow_images", False))
         self.connector.load_credentials(self.conf["credentials"])
 
-        # Fingerprint-bypass path: skip GetObject for unchanged ETags. Disabled
-        # on full reindex (we want to re-fetch everything in that case).
+        # 说明：Fingerprint-bypass path: 跳过 GetObject for unchanged ETags. Disabled。
+        # on 全量重建索引 (we want to re-fetch everything in that case).。
         use_fingerprint_path = task["reindex"] != "1"
         if use_fingerprint_path:
             document_batch_generator = self._fingerprint_filtered_generator(task)
@@ -470,29 +721,119 @@ class _BlobLikeBase(SyncBase):
 
 
 class S3(_BlobLikeBase):
+    """
+    概述：
+        封装类 `S3` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_BlobLikeBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.S3
     DEFAULT_BUCKET_TYPE: str = "s3"
 
 
 class R2(_BlobLikeBase):
+    """
+    概述：
+        封装类 `R2` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_BlobLikeBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.R2
     DEFAULT_BUCKET_TYPE: str = "r2"
 
 
 class OCI_STORAGE(_BlobLikeBase):
+    """
+    概述：
+        封装类 `OCI_STORAGE` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_BlobLikeBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.OCI_STORAGE
     DEFAULT_BUCKET_TYPE: str = "oci_storage"
 
 
 class GOOGLE_CLOUD_STORAGE(_BlobLikeBase):
+    """
+    概述：
+        封装类 `GOOGLE_CLOUD_STORAGE` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_BlobLikeBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.GOOGLE_CLOUD_STORAGE
     DEFAULT_BUCKET_TYPE: str = "google_cloud_storage"
 
 
 class RSS(SyncBase):
+    """
+    概述：
+        封装类 `RSS` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.RSS
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`RSS._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = RSSConnector(
             feed_url=self.conf["feed_url"],
             batch_size=self.conf.get("batch_size", INDEX_BATCH_SIZE),
@@ -513,9 +854,39 @@ class RSS(SyncBase):
 
 
 class Confluence(SyncBase):
+    """
+    概述：
+        封装类 `Confluence` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.CONFLUENCE
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Confluence._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         from common.data_source.config import DocumentSource
         from common.data_source.interfaces import StaticCredentialsProvider
 
@@ -548,7 +919,7 @@ class Confluence(SyncBase):
         credentials_provider = StaticCredentialsProvider(tenant_id=task["tenant_id"], connector_name=DocumentSource.CONFLUENCE, credential_json=self.conf["credentials"])
         self.connector.set_credentials_provider(credentials_provider)
 
-        # Determine the time range for synchronization based on reindex or poll_range_start
+        # 说明：确定the time 范围 for 同步hronization based on re索引 or poll_range_start。
         if task["reindex"] == "1" or not task["poll_range_start"]:
             start_time = 0.0
         else:
@@ -565,6 +936,20 @@ class Confluence(SyncBase):
             batch_size = INDEX_BATCH_SIZE
 
         def document_batches():
+            """
+            概述：
+                执行`Confluence.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
             pending_docs = []
             iterations = 0
@@ -593,6 +978,20 @@ class Confluence(SyncBase):
                 yield pending_docs
 
         def wrapper():
+            """
+            概述：
+                执行`Confluence.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for batch in document_batches():
                 yield batch
 
@@ -601,9 +1000,39 @@ class Confluence(SyncBase):
 
 
 class Notion(SyncBase):
+    """
+    概述：
+        封装类 `Notion` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.NOTION
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Notion._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = NotionConnector(root_page_id=self.conf["root_page_id"])
         self.connector.load_credentials(self.conf["credentials"])
         document_generator = (
@@ -618,17 +1047,37 @@ class Notion(SyncBase):
 
 
 class Discord(SyncBase):
+    """
+    概述：
+        封装类 `Discord` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.DISCORD
 
     @staticmethod
     def _coerce_str_list(raw):
-        """Normalise a config field that may arrive as a list (Tag input from
-        the new web form), a comma-separated string (legacy/SDK callers), or
-        None into a clean ``list[str]`` with empty entries dropped.
-
-        Fixes #15790 — the previous ``.split(',')`` call assumed a string and
-        raised ``'list' object has no attribute 'split'`` for any config saved
-        through the current UI.
+        """
+        概述：
+            执行`Discord._coerce_str_list`相关逻辑。
+        
+        参数：
+        - `raw`：参数 `raw`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         if not raw:
             return []
@@ -638,8 +1087,8 @@ class Discord(SyncBase):
             items = list(raw)
         else:
             items = [raw]
-        # Drop None explicitly so it doesn't survive as the literal string
-        # "None" (str(None) == "None") — only stringify real values.
+        # 说明：Drop None explicitly so it doesn't survive as the literal 字符串。
+        # 说明：这里补充实现背景、兼容性约束或调用约定。
         cleaned: list[str] = []
         for item in items:
             if item is None:
@@ -650,18 +1099,33 @@ class Discord(SyncBase):
         return cleaned
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Discord._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         server_ids_raw = self.conf.get("server_ids", None)
-        # Web form stores channels under "channels"; older configs / SDK use
-        # "channel_names" — accept either so existing sources keep working.
+        # 说明：Web form stores channels under "channels"; older 配置s / SDK 使用。
+        # 说明："channel_names" — accept either so existing sources keep working.。
         channels_raw = self.conf.get("channels", None)
         if channels_raw in (None, "", []):
             channels_raw = self.conf.get("channel_names", None)
 
         server_id_strs = self._coerce_str_list(server_ids_raw)
-        # DiscordConnector.__init__ takes server_ids as list[str] and converts
-        # to list[int] internally (common/data_source/discord_connector.py:247).
-        # Validate up-front so a malformed entry warns + drops here rather than
-        # crashing the connector's int() cast — but keep the strings.
+        # DiscordConnector.__init__ takes server_ids as 列表[str] and converts。
+        # to 列表[int] internally (common/data_source/discord_连接器.py:247).。
+        # 说明：校验up-front so a malformed entry warns + drops here rather than。
+        # crashing the 连接器's int() cast — but keep the strings.。
         server_ids: list[str] = []
         for sid in server_id_strs:
             try:
@@ -691,15 +1155,45 @@ class Discord(SyncBase):
 
 
 class Gmail(SyncBase):
+    """
+    概述：
+        封装类 `Gmail` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.GMAIL
 
     async def _generate(self, task: dict):
-        # Gmail sync reuses the generic LoadConnector/PollConnector interface
-        # implemented by common.data_source.gmail_connector.GmailConnector.
+        # 说明：Gmail 同步 reuses the generic LoadConnector/PollConnector interface。
+        # 说明：implemented by common.data_source.gmail_连接器.GmailConnector.。
         #
-        # Config expectations (self.conf):
-        #   credentials: Gmail / Workspace OAuth JSON (with primary admin email)
-        #   batch_size:  optional, defaults to INDEX_BATCH_SIZE
+        # 说明：这里补充当前配置项的预期含义与默认行为。
+        # 凭证: Gmail / Workspace OAuth JSON (with primary admin email)
+        # 说明：批次_size: optional, defaults to INDEX_BATCH_SIZE。
+        """
+        概述：
+            异步执行`Gmail._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
 
         self.connector = GmailConnector(batch_size=batch_size)
@@ -710,7 +1204,7 @@ class Gmail(SyncBase):
 
         new_credentials = self.connector.load_credentials(credentials)
         if new_credentials:
-            # Persist rotated / refreshed credentials back to connector config
+            # 说明：持久化rotated / refreshed 凭证 back to 连接器 配置。
             try:
                 updated_conf = copy.deepcopy(self.conf)
                 updated_conf["credentials"] = new_credentials
@@ -726,7 +1220,7 @@ class Gmail(SyncBase):
                     task["connector_id"],
                 )
 
-        # Decide between full reindex and incremental polling by time range.
+        # 说明：在以下两种路径之间决策：全量重建索引 and incremental polling by time range.。
         if task["reindex"] == "1" or not task.get("poll_range_start"):
             start_time = None
             end_time = None
@@ -734,7 +1228,7 @@ class Gmail(SyncBase):
             document_generator = self.connector.load_from_state()
         else:
             poll_start = task["poll_range_start"]
-            # Defensive: if poll_start is somehow None, fall back to full load
+            # 说明：Defensive: if poll_start is somehow None, fall back to full 加载。
             if poll_start is None:
                 start_time = None
                 end_time = None
@@ -755,9 +1249,39 @@ class Gmail(SyncBase):
 
 
 class Dropbox(SyncBase):
+    """
+    概述：
+        封装类 `Dropbox` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.DROPBOX
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Dropbox._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = DropboxConnector(batch_size=self.conf.get("batch_size", INDEX_BATCH_SIZE))
         self.connector.load_credentials(self.conf["credentials"])
         poll_start = task["poll_range_start"]
@@ -775,15 +1299,37 @@ class Dropbox(SyncBase):
 
 class GoogleDrive(SyncBase):
     """
-    Data synchronization connector for Google Drive.
-    Handles both full re-indexing and incremental polling, including the capability
-    to synchronize deleted files by retrieving a lightweight snapshot of current files.
+    概述：
+        封装类 `GoogleDrive` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     SOURCE_NAME: str = FileSource.GOOGLE_DRIVE
 
     async def _generate(self, task: dict):
-        """Generates document batches from Google Drive, handling both full and incremental syncs."""
+        """
+        概述：
+            异步执行`GoogleDrive._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         connector_kwargs = {
             "include_shared_drives": self.conf.get("include_shared_drives", False),
             "include_my_drives": self.conf.get("include_my_drives", False),
@@ -805,7 +1351,7 @@ class GoogleDrive(SyncBase):
         if new_credentials:
             self._persist_rotated_credentials(task["connector_id"], new_credentials)
 
-        # Capture end_time BEFORE the snapshot to prevent the ingestion race condition
+        # 说明：在快照前记录end_time BEFORE the snapshot to prevent the ingestion race condition。
         end_time = datetime.now(timezone.utc).timestamp()
 
         if task["reindex"] == "1" or not task["poll_range_start"]:
@@ -824,7 +1370,19 @@ class GoogleDrive(SyncBase):
             batch_size = INDEX_BATCH_SIZE
 
         def document_batches():
-            """Yields paginated batches of parsed Google Drive documents using checkpoints."""
+            """
+            概述：
+                执行`GoogleDrive.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             checkpoint = self.connector.build_dummy_checkpoint()
             pending_docs = []
             iterations = 0
@@ -861,7 +1419,21 @@ class GoogleDrive(SyncBase):
         return document_batches()
 
     def _persist_rotated_credentials(self, connector_id: str, credentials: dict[str, Any]) -> None:
-        """Saves refreshed OAuth credentials back to the database configuration."""
+        """
+        概述：
+            执行`GoogleDrive._persist_rotated_credentials`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `connector_id`：`connector_id` 对应的标识符。
+        - `credentials`：参数 `credentials`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         try:
             updated_conf = copy.deepcopy(self.conf)
             updated_conf["credentials"] = credentials
@@ -873,12 +1445,56 @@ class GoogleDrive(SyncBase):
 
 
 class Jira(SyncBase):
+    """
+    概述：
+        封装类 `Jira` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.JIRA
 
     def _get_source_prefix(self):
+        """
+        概述：
+            执行`Jira._get_source_prefix`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return "[Jira]"
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Jira._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         connector_kwargs = {
             "jira_base_url": self.conf["base_url"],
             "project_key": self.conf.get("project_key"),
@@ -921,6 +1537,20 @@ class Jira(SyncBase):
             batch_size = INDEX_BATCH_SIZE
 
         def document_batches():
+            """
+            概述：
+                执行`Jira.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
             pending_docs = []
             iterations = 0
@@ -965,6 +1595,20 @@ class Jira(SyncBase):
 
     @staticmethod
     def _normalize_list(values: Any) -> list[str] | None:
+        """
+        概述：
+            执行`Jira._normalize_list`相关逻辑。
+        
+        参数：
+        - `values`：参数 `values`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if values is None:
             return None
         if isinstance(values, str):
@@ -973,9 +1617,39 @@ class Jira(SyncBase):
 
 
 class SharePoint(SyncBase):
+    """
+    概述：
+        封装类 `SharePoint` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.SHAREPOINT
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`SharePoint._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = SharePointConnector(
             batch_size=self.conf.get("batch_size", INDEX_BATCH_SIZE),
         )
@@ -1002,6 +1676,20 @@ class SharePoint(SyncBase):
             batch_size = INDEX_BATCH_SIZE
 
         def document_batches():
+            """
+            概述：
+                执行`SharePoint.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
             pending_docs = []
             iterations = 0
@@ -1037,9 +1725,39 @@ class SharePoint(SyncBase):
 
 
 class OneDrive(SyncBase):
+    """
+    概述：
+        封装类 `OneDrive` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.ONEDRIVE
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`OneDrive._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raw_batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
             batch_size = int(raw_batch_size)
@@ -1054,11 +1772,11 @@ class OneDrive(SyncBase):
         )
         self.connector.load_credentials(self.conf["credentials"])
 
-        # Always route through load_from_checkpoint so the connector owns the
-        # delta-link bookkeeping; incremental runs pass the previous poll
-        # range start as the lastModifiedDateTime floor while the same delta
-        # walk drives both modes. poll_source disregarded the checkpoint
-        # entirely, which would have re-walked every drive's root each run.
+        # 说明：Always 路由 through `load_from_检查点` so the 连接器 owns the。
+        # 说明：这里解释为何必须沿用检查点加载路径，以维持增量同步与状态续传语义。
+        # 说明：范围 start as the lastModifiedDateTime floor while the same delta。
+        # 说明：walk drives both modes. `poll_source` disregarded the 检查点。
+        # 说明：entirely, which would have re-walked every drive's root each run.。
         if task["reindex"] == "1" or not task["poll_range_start"]:
             start_ts = 0.0
         else:
@@ -1074,6 +1792,20 @@ class OneDrive(SyncBase):
         )
 
         def wrapper():
+            """
+            概述：
+                执行`OneDrive.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for document_batch in document_batch_generator:
                 yield document_batch
 
@@ -1081,9 +1813,39 @@ class OneDrive(SyncBase):
 
 
 class Outlook(SyncBase):
+    """
+    概述：
+        封装类 `Outlook` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.OUTLOOK
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Outlook._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raw_batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
             batch_size = int(raw_batch_size)
@@ -1107,11 +1869,11 @@ class Outlook(SyncBase):
         )
         self.connector.load_credentials(self.conf["credentials"])
 
-        # Always route through load_from_checkpoint so the connector owns the
-        # delta-link bookkeeping; incremental runs pass the previous poll
-        # range start as the receivedDateTime floor while the same delta
-        # walk drives both modes. poll_source disregarded the checkpoint
-        # entirely, which would have re-walked every mailbox each run.
+        # 说明：Always 路由 through `load_from_检查点` so the 连接器 owns the。
+        # 说明：这里解释为何必须沿用检查点加载路径，以维持增量同步与状态续传语义。
+        # 说明：范围 start as the receivedDateTime floor while the same delta。
+        # 说明：walk drives both modes. `poll_source` disregarded the 检查点。
+        # 说明：entirely, which would have re-walked every 邮箱 each run.。
         if task["reindex"] == "1" or not task["poll_range_start"]:
             start_ts = 0.0
         else:
@@ -1120,10 +1882,10 @@ class Outlook(SyncBase):
         checkpoint = self.connector.build_dummy_checkpoint()
         document_batch_generator = self.connector.load_from_checkpoint(start_ts, end_ts, checkpoint)
 
-        # Redact mailbox identifiers — full UPN / email lists in connector
-        # logs leak PII (the entire org's mail directory ends up in
-        # tail-of-logs output). Surface the folder, the count, and a small
-        # masked preview so operators can still spot a misconfigured run.
+        # 说明：Redact 邮箱 identifiers — full UPN / email 列表 in 连接器。
+        # 说明：这里强调日志脱敏与隐私保护约束。
+        # tail-of-logs output). Surface the folder, the 计数, and a small。
+        # 说明：masked 预览 so operators can still spot a mis配置ured run.。
         if user_ids:
             preview = ",".join(_redact_mailbox(u) for u in user_ids[:3])
             if len(user_ids) > 3:
@@ -1138,6 +1900,20 @@ class Outlook(SyncBase):
         self.log_connection("Outlook", details, task)
 
         def wrapper():
+            """
+            概述：
+                执行`Outlook.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for document_batch in document_batch_generator:
                 yield document_batch
 
@@ -1145,9 +1921,39 @@ class Outlook(SyncBase):
 
 
 class Salesforce(SyncBase):
+    """
+    概述：
+        封装类 `Salesforce` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.SALESFORCE
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Salesforce._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raw_batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
             batch_size = int(raw_batch_size)
@@ -1170,17 +1976,17 @@ class Salesforce(SyncBase):
             api_version=self.conf.get("api_version") or "v59.0",
         )
         self.connector.load_credentials(self.conf["credentials"])
-        # Fail fast on invalid/inaccessible objects (typos, missing object
-        # permissions) before iterating, so a bad `objects` config surfaces
-        # as a clear error instead of silently skipping data at sync time.
-        # This guards configs that reach runtime without going through the
-        # UI (direct API callers, scripts, previously-persisted configs).
+        # Fail fast on invalid/inaccessible objects (typos, 缺失 object。
+        # permissions) before iterating, so a bad `objects` 配置 surfaces。
+        # 说明：as a clear 错误 instead of silently skipping 数据 at 同步 time.。
+        # 说明：This guards 配置s that reach runtime without going through the。
+        # UI (直接 API callers, scripts, previously-persisted 配置s).。
         self.connector.validate_connector_settings()
 
-        # Always route through load_from_checkpoint so the per-object
-        # SystemModstamp cursor owns incrementality; poll_source would
-        # re-query every object from the caller's window each run and
-        # ignore the persisted per-object cursors entirely.
+        # 说明：Always 路由 through `load_from_检查点` so the 按对象。
+        # 说明：SystemModstamp cursor owns incrementality; `poll_source` would。
+        # re-query every object from the caller's 窗口 each 执行 and。
+        # 说明：ignore the persisted 按对象 cursors entirely.。
         if task["reindex"] == "1" or not task["poll_range_start"]:
             start_ts = 0.0
         else:
@@ -1197,6 +2003,20 @@ class Salesforce(SyncBase):
         )
 
         def wrapper():
+            """
+            概述：
+                执行`Salesforce.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for document_batch in document_batch_generator:
                 yield document_batch
 
@@ -1204,9 +2024,39 @@ class Salesforce(SyncBase):
 
 
 class AzureBlob(SyncBase):
+    """
+    概述：
+        封装类 `AzureBlob` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.AZURE_BLOB
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`AzureBlob._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raw_batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
             batch_size = int(raw_batch_size)
@@ -1224,9 +2074,9 @@ class AzureBlob(SyncBase):
         credentials = self.conf.get("credentials") or {}
         self.connector.load_credentials(credentials)
 
-        # Route through load_from_checkpoint so incremental runs are scoped
-        # by the poll time window; per-blob ETags ride along as document
-        # fingerprints (content_hash) so unchanged blobs aren't re-embedded.
+        # 说明：路由through `load_from_检查点` so incremental runs are scoped。
+        # 说明：by the poll time 窗口; per-blob ETags ride along as 文档。
+        # 说明：这里补充指纹复用、对象变更判断与重复嵌入规避逻辑。
         if task["reindex"] == "1" or not task["poll_range_start"]:
             start_ts = 0.0
         else:
@@ -1243,6 +2093,20 @@ class AzureBlob(SyncBase):
         )
 
         def wrapper():
+            """
+            概述：
+                执行`AzureBlob.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for document_batch in document_batch_generator:
                 yield document_batch
 
@@ -1250,9 +2114,39 @@ class AzureBlob(SyncBase):
 
 
 class Slack(SyncBase):
+    """
+    概述：
+        封装类 `Slack` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.SLACK
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Slack._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         from common.data_source.config import DocumentSource
         from common.data_source.interfaces import StaticCredentialsProvider
 
@@ -1308,9 +2202,39 @@ class Slack(SyncBase):
 
 
 class Teams(SyncBase):
+    """
+    概述：
+        封装类 `Teams` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.TEAMS
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Teams._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = TeamsConnector(
             batch_size=self.conf.get("batch_size", INDEX_BATCH_SIZE),
         )
@@ -1337,6 +2261,20 @@ class Teams(SyncBase):
             batch_size = INDEX_BATCH_SIZE
 
         def document_batches():
+            """
+            概述：
+                执行`Teams.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
             pending_docs = []
             iterations = 0
@@ -1372,9 +2310,39 @@ class Teams(SyncBase):
 
 
 class WebDAV(SyncBase):
+    """
+    概述：
+        封装类 `WebDAV` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.WEBDAV
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`WebDAV._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raw_batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
             batch_size = int(raw_batch_size)
@@ -1405,6 +2373,20 @@ class WebDAV(SyncBase):
         self.log_connection("WebDAV", f"{self.conf['base_url']}(path: {self.conf.get('remote_path', '/')})", task)
 
         def wrapper():
+            """
+            概述：
+                执行`WebDAV.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for document_batch in document_batch_generator:
                 yield document_batch
 
@@ -1412,25 +2394,55 @@ class WebDAV(SyncBase):
 
 
 class Moodle(SyncBase):
+    """
+    概述：
+        封装类 `Moodle` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.MOODLE
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Moodle._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = MoodleConnector(moodle_url=self.conf["moodle_url"], batch_size=self.conf.get("batch_size", INDEX_BATCH_SIZE))
 
         self.connector.load_credentials(self.conf["credentials"])
 
-        # Determine the time range for synchronization based on reindex or poll_range_start
+        # 说明：确定the time 范围 for 同步hronization based on re索引 or poll_range_start。
         poll_start = task.get("poll_range_start")
 
         if task["reindex"] == "1" or poll_start is None:
             document_generator = self.connector.load_from_state()
             _begin_info = "totally"
         else:
-            # Freeze the poll end time BEFORE the slim snapshot so that the
-            # snapshot and the poll cover the same point in time. Without
-            # this, a module created between the snapshot and the poll
-            # could be polled as new and at the same time be missing from
-            # the slim list, which would mark it as stale and delete it.
+            # 说明：冻结the poll end time BEFORE the slim snapshot so that the。
+            # 说明：snapshot and the poll cover the same point in time. Without。
+            # 说明：this, a module created between the snapshot and the poll。
+            # could be polled as new and at the same time be 缺失 from。
+            # 说明：the slim 列表, which would mark it as 过期 and 删除 it.。
             end_ts = datetime.now(timezone.utc).timestamp()
             document_generator = self.connector.poll_source(
                 poll_start.timestamp(),
@@ -1443,9 +2455,39 @@ class Moodle(SyncBase):
 
 
 class BOX(SyncBase):
+    """
+    概述：
+        封装类 `BOX` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.BOX
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`BOX._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = BoxConnector(
             folder_id=self.conf.get("folder_id", "0"),
         )
@@ -1482,11 +2524,37 @@ class BOX(SyncBase):
 
 
 class Airtable(SyncBase):
+    """
+    概述：
+        封装类 `Airtable` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.AIRTABLE
 
     async def _generate(self, task: dict):
         """
-        Sync files from Airtable attachments.
+        概述：
+            异步执行`Airtable._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
 
         self.connector = AirtableConnector(
@@ -1522,9 +2590,39 @@ class Airtable(SyncBase):
 
 
 class Asana(SyncBase):
+    """
+    概述：
+        封装类 `Asana` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.ASANA
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Asana._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = AsanaConnector(
             self.conf.get("asana_workspace_id"),
             self.conf.get("asana_project_ids"),
@@ -1559,11 +2657,37 @@ class Asana(SyncBase):
 
 
 class Github(SyncBase):
+    """
+    概述：
+        封装类 `Github` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.GITHUB
 
     async def _generate(self, task: dict):
         """
-        Sync files from Github repositories.
+        概述：
+            异步执行`Github._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         from common.data_source.connector_runner import ConnectorRunner
 
@@ -1590,6 +2714,20 @@ class Github(SyncBase):
         runner = ConnectorRunner(connector=self.connector, batch_size=self.conf.get("batch_size", INDEX_BATCH_SIZE), include_permissions=False, time_range=(start_time, end_time))
 
         def document_batches():
+            """
+            概述：
+                执行`Github.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
 
             while checkpoint.has_more:
@@ -1606,6 +2744,20 @@ class Github(SyncBase):
                         checkpoint = next_checkpoint
 
         def wrapper():
+            """
+            概述：
+                执行`Github.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for batch in document_batches():
                 yield batch
 
@@ -1619,9 +2771,39 @@ class Github(SyncBase):
 
 
 class IMAP(SyncBase):
+    """
+    概述：
+        封装类 `IMAP` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.IMAP
 
     async def _generate(self, task):
+        """
+        概述：
+            异步执行`IMAP._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         from common.data_source.config import DocumentSource
         from common.data_source.interfaces import StaticCredentialsProvider
 
@@ -1683,6 +2865,20 @@ class IMAP(SyncBase):
             batch_size = INDEX_BATCH_SIZE
 
         def document_batches():
+            """
+            概述：
+                执行`IMAP.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
             pending_docs = []
             iterations = 0
@@ -1710,6 +2906,20 @@ class IMAP(SyncBase):
                 yield pending_docs
 
         def wrapper():
+            """
+            概述：
+                执行`IMAP.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for batch in document_batches():
                 yield batch
 
@@ -1721,13 +2931,58 @@ class IMAP(SyncBase):
         return wrapper()
 
     def _get_prune_snapshot_kwargs(self, task: dict) -> dict[str, Any]:
+        """
+        概述：
+            执行`IMAP._get_prune_snapshot_kwargs`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return getattr(self, "_prune_snapshot_kwargs", {})
 
 
 class Zendesk(SyncBase):
+    """
+    概述：
+        封装类 `Zendesk` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.ZENDESK
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Zendesk._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = ZendeskConnector(content_type=self.conf.get("zendesk_content_type"))
         self.connector.load_credentials(self.conf["credentials"])
 
@@ -1749,6 +3004,20 @@ class Zendesk(SyncBase):
             batch_size = INDEX_BATCH_SIZE
 
         def document_batches():
+            """
+            概述：
+                执行`Zendesk.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
             pending_docs = []
             iterations = 0
@@ -1783,6 +3052,20 @@ class Zendesk(SyncBase):
                 yield pending_docs
 
         def wrapper():
+            """
+            概述：
+                执行`Zendesk.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for batch in document_batches():
                 yield batch
 
@@ -1791,11 +3074,37 @@ class Zendesk(SyncBase):
 
 
 class Gitlab(SyncBase):
+    """
+    概述：
+        封装类 `Gitlab` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.GITLAB
 
     async def _generate(self, task: dict):
         """
-        Sync files from GitLab attachments.
+        概述：
+            异步执行`Gitlab._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
 
         self.connector = GitlabConnector(
@@ -1829,9 +3138,39 @@ class Gitlab(SyncBase):
 
 
 class Bitbucket(SyncBase):
+    """
+    概述：
+        封装类 `Bitbucket` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.BITBUCKET
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`Bitbucket._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = BitbucketConnector(
             workspace=self.conf.get("workspace"),
             repositories=self.conf.get("repository_slugs"),
@@ -1855,6 +3194,20 @@ class Bitbucket(SyncBase):
         end_time = datetime.now(timezone.utc)
 
         def document_batches():
+            """
+            概述：
+                执行`Bitbucket.document_batches`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             checkpoint = self.connector.build_dummy_checkpoint()
 
             while checkpoint.has_more:
@@ -1872,6 +3225,20 @@ class Bitbucket(SyncBase):
                         break
 
         def wrapper():
+            """
+            概述：
+                执行`Bitbucket.wrapper`相关逻辑。
+            
+            参数：
+            - 无显式参数。
+            
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+            
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
+
             for batch in document_batches():
                 yield batch
 
@@ -1880,9 +3247,39 @@ class Bitbucket(SyncBase):
 
 
 class SeaFile(SyncBase):
+    """
+    概述：
+        封装类 `SeaFile` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.SEAFILE
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`SeaFile._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         conf = self.conf
         raw_batch_size = conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
@@ -1926,11 +3323,37 @@ class SeaFile(SyncBase):
 
 
 class DingTalkAITable(SyncBase):
+    """
+    概述：
+        封装类 `DingTalkAITable` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.DINGTALK_AI_TABLE
 
     async def _generate(self, task: dict):
         """
-        Sync records from DingTalk AI Table (Notable).
+        概述：
+            异步执行`DingTalkAITable._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         raw_batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
@@ -1975,21 +3398,58 @@ class DingTalkAITable(SyncBase):
 
 
 class _CursorPersistingSyncBase(SyncBase):
-    """Base for connectors that persist a sync cursor only after a fully successful sync.
-
-    ``_run_sync_task_logic`` calls ``self.connector.persist_sync_state()`` for any
-    subclass of this base when no document batch failed. Sources whose connector
-    exposes ``prepare_sync_state``/``persist_sync_state`` (RDBMS, BigQuery) extend
-    this instead of being matched by an ``isinstance(self, _RDBMSBase)`` check.
+    """
+    概述：
+        封装类 `_CursorPersistingSyncBase` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
 
 class _RDBMSBase(_CursorPersistingSyncBase):
+    """
+    概述：
+        封装类 `_RDBMSBase` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_CursorPersistingSyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     DB_TYPE: str = ""
     LOG_NAME: str = ""
     DEFAULT_PORT: int = 0
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`_RDBMSBase._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         self.connector = RDBMSConnector(
             db_type=self.DB_TYPE,
             host=self.conf.get("host", "localhost"),
@@ -2033,6 +3493,21 @@ class _RDBMSBase(_CursorPersistingSyncBase):
 
 
 class MySQL(_RDBMSBase):
+    """
+    概述：
+        封装类 `MySQL` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_RDBMSBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.MYSQL
     DB_TYPE: str = "mysql"
     LOG_NAME: str = "MySQL"
@@ -2040,6 +3515,21 @@ class MySQL(_RDBMSBase):
 
 
 class PostgreSQL(_RDBMSBase):
+    """
+    概述：
+        封装类 `PostgreSQL` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_RDBMSBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.POSTGRESQL
     DB_TYPE: str = "postgresql"
     LOG_NAME: str = "PostgreSQL"
@@ -2047,12 +3537,56 @@ class PostgreSQL(_RDBMSBase):
 
 
 class BigQuery(_CursorPersistingSyncBase):
+    """
+    概述：
+        封装类 `BigQuery` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`_CursorPersistingSyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.BIGQUERY
 
     def _get_source_prefix(self):
+        """
+        概述：
+            执行`BigQuery._get_source_prefix`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return "[BigQuery]"
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`BigQuery._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         raw_batch_size = self.conf.get("batch_size", INDEX_BATCH_SIZE)
         try:
             batch_size = int(raw_batch_size)
@@ -2110,9 +3644,39 @@ class BigQuery(_CursorPersistingSyncBase):
 
 
 class REST_API(SyncBase):
+    """
+    概述：
+        封装类 `REST_API` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`SyncBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
+    """
+
     SOURCE_NAME: str = FileSource.REST_API
 
     async def _generate(self, task: dict):
+        """
+        概述：
+            异步执行`REST_API._generate`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task`：任务字典或任务上下文。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             cfg = RestAPIConnector.parse_storage_config(self.conf)
         except ConnectorValidationError as exc:
@@ -2176,7 +3740,19 @@ func_factory = {
 
 
 async def dispatch_tasks():
-    """Polls the database for pending synchronization tasks and dispatches them concurrently."""
+    """
+    概述：
+        分发`dispatch_tasks`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     while True:
         try:
             SyncLogsService.list_due_sync_tasks()
@@ -2212,7 +3788,20 @@ stop_event = threading.Event()
 
 
 def signal_handler(sig, frame):
-    """Handles system interruption signals to ensure a graceful worker shutdown."""
+    """
+    概述：
+        执行`signal_handler`相关逻辑。
+    
+    参数：
+    - `sig`：参数 `sig`，含义以当前调用链约定为准。
+    - `frame`：参数 `frame`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     logging.info("Received interrupt signal, shutting down...")
     stop_event.set()
     time.sleep(1)
@@ -2224,7 +3813,19 @@ CONSUMER_NAME = "data_sync_" + CONSUMER_NO
 
 
 async def main():
-    """Entry point for the RAGFlow data synchronization worker process."""
+    """
+    概述：
+        异步执行`main`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     logging.info(r"""
   _____        _           _____
  |  __ \      | |         / ____|

@@ -13,15 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for Extractor._merge_graph_nodes concurrency bug.
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/graphrag/test_merge_graph_nodes.py` 的单元测试，围绕 `merge graph nodes` 相关行为组织断言。
 
-The historical implementation iterated over ``graph.neighbors(node1)`` directly
-while mutating ``graph`` in the loop body (``add_edge`` / ``remove_node``).
-Under concurrent merges on overlapping neighbourhoods this raised
-``RuntimeError: dictionary keys changed during iteration``.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-The fix snapshots the neighbour list. These tests pin that behaviour so the
-bug cannot silently regress.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import asyncio
@@ -35,12 +38,14 @@ from rag.graphrag.utils import GraphChange
 
 
 def _stub_extractor() -> Extractor:
+    """执行 `桩对象 extractor` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     llm = SimpleNamespace(llm_name="test-llm", max_length=4096)
     ext = Extractor.__new__(Extractor)
     ext._llm = llm
     ext._language = "English"
 
     async def _summary(_name, desc, task_id=""):
+        """异步执行 `summary` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return desc
 
     ext._handle_entity_relation_summary = _summary  # type: ignore[assignment]
@@ -48,6 +53,7 @@ def _stub_extractor() -> Extractor:
 
 
 def _make_node(graph: nx.Graph, name: str) -> None:
+    """构造 `make node` 所需的测试数据或替身对象，便于复用场景搭建。"""
     graph.add_node(
         name,
         description=f"desc-{name}",
@@ -57,6 +63,7 @@ def _make_node(graph: nx.Graph, name: str) -> None:
 
 
 def _make_edge(graph: nx.Graph, src: str, tgt: str) -> None:
+    """构造 `make edge` 所需的测试数据或替身对象，便于复用场景搭建。"""
     graph.add_edge(
         src,
         tgt,
@@ -72,7 +79,7 @@ def _make_edge(graph: nx.Graph, src: str, tgt: str) -> None:
 @pytest.mark.p1
 @pytest.mark.asyncio
 async def test_merge_graph_nodes_handles_dense_neighbourhood():
-    """A node with many neighbours must merge cleanly without raising."""
+    """验证 `测试 merge graph nodes handles dense neighbourhood` 场景的行为与断言结果保持一致。"""
     graph = nx.Graph()
     for name in ["A", "B"] + [f"N{i}" for i in range(20)]:
         _make_node(graph, name)
@@ -86,20 +93,19 @@ async def test_merge_graph_nodes_handles_dense_neighbourhood():
 
     assert "B" not in graph.nodes
     assert "A" in graph.nodes
-    # All 20 N* neighbours should still be connected to the surviving node A
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert set(graph.neighbors("A")) == {f"N{i}" for i in range(20)}
 
 
 @pytest.mark.p1
 @pytest.mark.asyncio
 async def test_merge_graph_nodes_neighbours_are_snapshotted():
-    """Regression: iterating graph.neighbors() must not explode if the
-    underlying adjacency dict is mutated during the loop."""
+    """验证 `测试 merge graph nodes neighbours 会 snapshotted` 场景的行为与断言结果保持一致。"""
     graph = nx.Graph()
     for name in ["A", "B", "C", "D"]:
         _make_node(graph, name)
-    # B and C share neighbour D, so merging {A, B} adds edge A-D while
-    # the neighbour iterator for B is live.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 用于 B 是
     _make_edge(graph, "B", "C")
     _make_edge(graph, "B", "D")
     _make_edge(graph, "A", "D")
@@ -116,8 +122,7 @@ async def test_merge_graph_nodes_neighbours_are_snapshotted():
 @pytest.mark.p1
 @pytest.mark.asyncio
 async def test_concurrent_merges_do_not_raise_under_semaphore():
-    """Two concurrent merges on overlapping neighbourhoods must succeed
-    when serialized (as entity_resolution now does via Semaphore(1))."""
+    """验证 `测试 concurrent merges do 不 raise 低于 semaphore` 场景的行为与断言结果保持一致。"""
     graph = nx.Graph()
     for name in ["A1", "A2", "B1", "B2", "X"]:
         _make_node(graph, name)
@@ -131,12 +136,13 @@ async def test_concurrent_merges_do_not_raise_under_semaphore():
     sem = asyncio.Semaphore(1)
 
     async def merge(nodes):
+        """异步执行 `merge` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         async with sem:
             await ext._merge_graph_nodes(graph, nodes, change)
 
     await asyncio.gather(merge(["A1", "A2"]), merge(["B1", "B2"]))
 
     assert "A2" not in graph.nodes and "B2" not in graph.nodes
-    # Both survivors must still share neighbour X
+    # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
     assert graph.has_edge("A1", "X")
     assert graph.has_edge("B1", "X")

@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+AgentWithTools 代理节点与工具编排
+================================================================================
+
+【这个文件是干什么的？】
+  定义带工具能力的 Agent 节点。它在基础 LLM 之上增加 Tool / MCP 工具绑定、
+  多轮工具推理、结构化输出约束以及带引用的流式回答。
+
+【在项目中的角色】
+  - 这是 Canvas 里最“像智能体”的节点实现。
+  - 当前文件中的 `Agent` 继承自 `LLM`，并把组件工具、MCP 工具统一包装成模型可调
+    用的函数接口。
+
+【几个初学者需要知道的概念】
+  - Tool 调用不是直接写死在代码里，而是先转换成模型能理解的函数 schema。
+  - MCP（Model Context Protocol）工具会和本地组件工具一起暴露给 Agent。
+  - 如果下游接的是 `Message`，这里会优先选择流式输出，边生成边向前传递。
+
+【谁调用它？】
+  - `agent.canvas.Canvas` 在运行到 Agent 节点时调用。
+  - 其他把 Agent 当作工具嵌套使用的上层 Agent 节点。
+================================================================================
+"""
 import asyncio
 import json
 import logging
@@ -39,10 +63,11 @@ _logger = logging.getLogger(__name__)
 
 class AgentParam(LLMParam, ToolParamBase):
     """
-    Define the Agent component parameters.
+    Agent 组件的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "agent",
             "description": "This is an agent for a specific task.",
@@ -72,9 +97,11 @@ class AgentParam(LLMParam, ToolParamBase):
 
 
 class Agent(LLM, ToolBase):
+    """支持工具调用与多轮推理的 Agent 节点。"""
     component_name = "Agent"
 
     def __init__(self, canvas, id, param: LLMParam):
+        """初始化实例并准备运行所需状态。"""
         LLM.__init__(self, canvas, id, param)
         self.tools = {}
         for idx, cpn in enumerate(self._param.tools):
@@ -116,6 +143,7 @@ class Agent(LLM, ToolBase):
             self.chat_mdl.bind_tools(self.toolcall_session, self.tool_meta)
 
     def _fit_messages(self, prompt: str, msg: list[dict]) -> tuple[list[dict] | None, str | None]:
+        """处理 `_fit_messages` 相关逻辑。"""
         msg_fit, fit_error = LLM.fit_messages(prompt, msg, self.chat_mdl.max_length)
         if fit_error:
             logging.error("Agent prompt fit error: %s", fit_error)
@@ -124,16 +152,19 @@ class Agent(LLM, ToolBase):
 
     @staticmethod
     def _append_system_prompt(msg: list[dict], extra_prompt: str) -> None:
+        """追加`system prompt`。"""
         if extra_prompt and msg and msg[0]["role"] == "system":
             msg[0]["content"] += "\n" + extra_prompt
 
     @staticmethod
     def _clean_formatted_answer(ans: str) -> str:
+        """清理`formatted answer`。"""
         ans = re.sub(r"^.*</think>", "", ans, flags=re.DOTALL)
         ans = re.sub(r"^.*```json", "", ans, flags=re.DOTALL)
         return re.sub(r"```\n*$", "", ans, flags=re.DOTALL)
 
     def _load_tool_obj(self, cpn: dict) -> object:
+        """执行内部加载流程。"""
         from agent.component import component_class
 
         tool_name = cpn["component_name"]
@@ -148,14 +179,16 @@ class Agent(LLM, ToolBase):
         return component_class(cpn["component_name"])(self._canvas, cpn_id, param)
 
     def get_meta(self) -> dict[str, Any]:
+        """获取`meta`。"""
         self._param.function_name = self._id.split("-->")[-1]
         m = super().get_meta()
         if hasattr(self._param, "user_prompt") and self._param.user_prompt:
-            # Keep the JSON schema valid; user_prompt is a string field, not a schema node.
+            # 保持 JSON Schema 合法：`user_prompt` 是字符串字段，不是嵌套 schema 节点。
             m["function"]["parameters"]["properties"]["user_prompt"]["default"] = self._param.user_prompt
         return m
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         res = {}
         for k, v in self.get_input_elements().items():
             res[k] = {"type": "line", "name": v["name"]}
@@ -166,6 +199,7 @@ class Agent(LLM, ToolBase):
         return res
 
     def _get_output_schema(self):
+        """获取`output schema`。"""
         try:
             cand = self._param.outputs.get("structured")
         except Exception:
@@ -181,6 +215,7 @@ class Agent(LLM, ToolBase):
         return None
 
     async def _force_format_to_schema_async(self, text: str, schema_prompt: str) -> str:
+        """处理 `_force_format_to_schema_async` 相关逻辑。"""
         fmt_msgs = [
             {"role": "system", "content": schema_prompt + "\nIMPORTANT: Output ONLY valid JSON. No markdown, no extra text."},
             {"role": "user", "content": text},
@@ -189,10 +224,12 @@ class Agent(LLM, ToolBase):
         return await self._generate_async(fmt_msgs)
 
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         return asyncio.run(self._invoke_async(**kwargs))
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 20 * 60)))
     async def _invoke_async(self, **kwargs):
+        """执行`async`。"""
         if self.check_if_canceled("Agent processing"):
             return
 
@@ -286,6 +323,7 @@ class Agent(LLM, ToolBase):
         return ans
 
     async def stream_output_with_tools_async(self, prompt, msg, user_defined_prompt={}):
+        """处理 `stream_output_with_tools_async` 相关逻辑。"""
         if len(msg) > 3:
             st = timer()
             user_request = await full_question(messages=msg, chat_mdl=self.chat_mdl)
@@ -351,6 +389,7 @@ class Agent(LLM, ToolBase):
         self.set_output("content", cited_answer)
 
     async def _gen_citations_async(self, text):
+        """处理 `_gen_citations_async` 相关逻辑。"""
         retrievals = self._canvas.get_reference()
         retrievals = {"chunks": list(retrievals["chunks"].values()), "doc_aggs": list(retrievals["doc_aggs"].values())}
         formated_refer = kb_prompt(retrievals, self.chat_mdl.max_length, True)
@@ -358,6 +397,7 @@ class Agent(LLM, ToolBase):
             yield delta_ans
 
     def _collect_tool_artifact_markdown(self, existing_text: str = "") -> str:
+        """处理 `_collect_tool_artifact_markdown` 相关逻辑。"""
         md_parts = []
         for tool_obj in self.tools.values():
             if not hasattr(tool_obj, "_param") or not hasattr(tool_obj._param, "outputs"):
@@ -380,7 +420,10 @@ class Agent(LLM, ToolBase):
 
     def reset(self, only_output=False):
         """
-        Reset all tools if they have a reset method. This avoids errors for tools like MCPToolCallSession.
+        额外重置所有工具对象。
+
+        某些工具（例如 MCP 会话）持有运行时状态，因此除了清空当前组件输入输出外，
+        还要尽量调用工具自己的 `reset()`，避免下一轮执行复用旧状态。
         """
         for k in self._param.outputs.keys():
             self._param.outputs[k]["value"] = None

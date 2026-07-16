@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+定义数据集资源对象，封装数据集更新、文档上传、文档查询、解析调度与自动元数据配置等能力
+================================================================================
+
+【这个文件是干什么的？】
+    定义数据集资源对象，封装数据集更新、文档上传、文档查询、解析调度与自动元数据配置等能力。
+
+    提供 `DataSet` 类及其内部 `ParserConfig` 配置类型，并复用 `Base` 的字段映射和请求代理能力。
+
+【在项目中的角色】
+  - 位于 SDK 资源层，负责把某一类后端 API 能力包装成 Python 对象。
+
+【几个初学者需要知道的概念】
+    通常由 `RAGFlow.create_dataset()` 或 `RAGFlow.list_datasets()` 返回，再通过实例方法管理文档与配置。
+
+    本模块仅包装服务端接口，不修改后端行为；调用方需要自行处理异常、轮询等待和中断取消等流程。
+
+【谁调用它？】
+  - 主要由 `RAGFlow` 或同层资源对象实例化，再返回给 SDK 调用方继续操作。
+================================================================================
+"""
+
 from typing import Any
 
 from .base import Base
@@ -20,11 +44,17 @@ from .document import Document
 
 
 class DataSet(Base):
+    """表示一个数据集资源。"""
+
     class ParserConfig(Base):
+        """表示数据集的解析器配置对象。"""
+
         def __init__(self, rag, res_dict):
+            """初始化解析器配置对象。"""
             super().__init__(rag, res_dict)
 
     def __init__(self, rag, res_dict):
+        """初始化数据集对象并填充默认属性。"""
         self.id = ""
         self.name = ""
         self.avatar = ""
@@ -43,6 +73,7 @@ class DataSet(Base):
         super().__init__(rag, res_dict)
 
     def update(self, update_message: dict):
+        """更新当前数据集的基础信息。"""
         res = self.put(f"/datasets/{self.id}", update_message)
         res = res.json()
         if res.get("code") != 0:
@@ -52,6 +83,7 @@ class DataSet(Base):
         return self
 
     def upload_documents(self, document_list: list[dict]):
+        """向当前数据集上传一个或多个文档。"""
         url = f"/datasets/{self.id}/documents"
         files = [("file", (ele["display_name"], ele["blob"])) for ele in document_list]
         res = self.post(path=url, json=None, files=files)
@@ -77,7 +109,8 @@ class DataSet(Base):
         create_time_from: int = 0,
         create_time_to: int = 0,
     ):
-        # Validate that id and ids are not used together
+        """分页列出当前数据集中的文档。"""
+        # 校验 `id` 和 `ids` 不能同时使用。
         if id and ids:
             raise ValueError("Cannot use both 'id' and 'ids' parameters at the same time.")
 
@@ -92,7 +125,7 @@ class DataSet(Base):
             "create_time_from": create_time_from,
             "create_time_to": create_time_to,
         }
-        # Handle ids parameter - convert to multiple query params
+        # 处理 `ids` 参数，将其转换为重复查询参数。
         if ids:
             for doc_id in ids:
                 params.append(("ids", doc_id))
@@ -106,12 +139,14 @@ class DataSet(Base):
         raise Exception(res["message"])
 
     def delete_documents(self, ids: list[str] | None = None, delete_all: bool = False):
+        """删除指定文档，或按标志删除当前数据集下全部文档。"""
         res = self.rm(f"/datasets/{self.id}/documents", {"ids": ids, "delete_all": delete_all})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res["message"])
 
     def _get_documents_status(self, document_ids):
+        """轮询文档解析状态，直到全部文档进入终态。"""
         import time
 
         terminal_states = {"DONE", "FAIL", "CANCEL"}
@@ -122,6 +157,7 @@ class DataSet(Base):
             for doc_id in list(pending):
 
                 def fetch_doc(doc_id: str) -> Document | None:
+                    """按文档 ID 获取当前状态，失败时返回空值。"""
                     try:
                         docs = self.list_documents(id=doc_id)
                         return docs[0] if docs else None
@@ -142,12 +178,14 @@ class DataSet(Base):
         return finished
 
     def async_parse_documents(self, document_ids):
+        """异步触发指定文档的解析流程。"""
         res = self.post(f"/datasets/{self.id}/chunks", {"document_ids": document_ids})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res.get("message"))
 
     def parse_documents(self, document_ids):
+        """触发解析并阻塞等待直到文档处理完成。"""
         try:
             self.async_parse_documents(document_ids)
             self._get_documents_status(document_ids)
@@ -157,15 +195,14 @@ class DataSet(Base):
         return self._get_documents_status(document_ids)
 
     def async_cancel_parse_documents(self, document_ids):
+        """异步取消指定文档的解析任务。"""
         res = self.rm(f"/datasets/{self.id}/chunks", {"document_ids": document_ids})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res.get("message"))
 
     def get_auto_metadata(self) -> dict[str, Any]:
-        """
-        Retrieve auto-metadata configuration for a dataset via SDK.
-        """
+        """获取当前数据集的自动元数据配置。"""
         res = self.get(f"/datasets/{self.id}/metadata/config")
         res = res.json()
         if res.get("code") == 0:
@@ -173,9 +210,7 @@ class DataSet(Base):
         raise Exception(res["message"])
 
     def update_auto_metadata(self, **config: Any) -> dict[str, Any]:
-        """
-        Update auto-metadata configuration for a dataset via SDK.
-        """
+        """更新当前数据集的自动元数据配置。"""
         res = self.put(f"/datasets/{self.id}/metadata/config", config)
         res = res.json()
         if res.get("code") == 0:

@@ -1,5 +1,23 @@
 """
-CLI entry point for RAGFlow ES to OceanBase migration tool.
+================================================================================
+RAGFlow ES 到 OceanBase 迁移工具的命令行入口。
+================================================================================
+
+【这个文件是干什么的？】
+  RAGFlow ES 到 OceanBase 迁移工具的命令行入口。
+  该模块定义所有 `click` 子命令，并负责把用户输入的参数组装为迁移、预览、校验和排查操作。
+  文件中的命令面向把 Elasticsearch 中的 RAGFlow 数据与 Schema 迁移到 OceanBase 的日常 CLI 使用场景。
+  这里主要承担参数解析、结果展示与资源清理职责，不直接实现底层迁移细节。
+
+【在项目中的角色】
+  属于 tools 目录下的辅助脚本/工具模块。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  开发者本地运行、运维脚本或相关集成流程。
+================================================================================
 """
 
 import json
@@ -20,7 +38,7 @@ console = Console()
 
 
 def setup_logging(verbose: bool = False):
-    """Setup logging configuration."""
+    """配置命令行日志输出。"""
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
         level=level,
@@ -34,13 +52,7 @@ def setup_logging(verbose: bool = False):
 @click.option("-v", "--verbose", is_flag=True, help="Enable verbose logging")
 @click.pass_context
 def main(ctx, verbose):
-    """RAGFlow ES to OceanBase Migration Tool.
-
-    Migrate RAGFlow data from Elasticsearch 8+ to OceanBase with schema conversion,
-    vector data mapping, batch import, and resume capability.
-
-    This tool is specifically designed for RAGFlow's data structure.
-    """
+    """注册迁移工具主命令组。"""
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
     setup_logging(verbose)
@@ -83,15 +95,11 @@ def migrate(
     verify,
     progress_dir,
 ):
-    """Run RAGFlow data migration from Elasticsearch to OceanBase.
-
-    If --index is omitted, all indices starting with 'ragflow_' will be migrated.
-    If --table is omitted, the same name as the source index will be used.
-    """
+    """执行从 Elasticsearch 到 OceanBase 的迁移。"""
     console.print("[bold]RAGFlow ES to OceanBase Migration[/]")
 
     try:
-        # Initialize ES client first to discover indices if needed
+        # 先初始化 ES 客户端，便于按需发现索引。
         es_client = ESClient(
             host=es_host,
             port=es_port,
@@ -108,12 +116,12 @@ def migrate(
             database=ob_database,
         )
 
-        # Determine indices to migrate
+        # 确定需要迁移的索引列表。
         if index:
-            # Single index specified
+            # 用户显式指定了单个索引。
             indices_to_migrate = [(index, table if table else index)]
         else:
-            # Auto-discover all ragflow_* indices
+            # 自动发现全部 `ragflow_*` 索引。
             console.print("\n[cyan]Discovering RAGFlow indices...[/]")
             ragflow_indices = es_client.list_ragflow_indices()
 
@@ -121,7 +129,7 @@ def migrate(
                 console.print("[yellow]No ragflow_* indices found in Elasticsearch[/]")
                 sys.exit(0)
 
-            # Each index maps to a table with the same name
+            # 每个索引默认映射到同名表。
             indices_to_migrate = [(idx, idx) for idx in ragflow_indices]
 
             console.print(f"[green]Found {len(indices_to_migrate)} RAGFlow indices:[/]")
@@ -130,19 +138,19 @@ def migrate(
                 console.print(f"  - {idx} ({doc_count:,} documents)")
             console.print()
 
-        # Initialize migrator
+        # 初始化迁移器。
         migrator = ESToOceanBaseMigrator(
             es_client=es_client,
             ob_client=ob_client,
             progress_dir=progress_dir,
         )
 
-        # Track overall results
+        # 统计整体结果。
         total_success = 0
         total_failed = 0
         results = []
 
-        # Migrate each index
+        # 逐个迁移索引。
         for es_index, ob_table in indices_to_migrate:
             console.print(f"\n[bold blue]{'=' * 60}[/]")
             console.print(f"[bold]Migrating: {es_index} -> {ob_database}.{ob_table}[/]")
@@ -162,7 +170,7 @@ def migrate(
             else:
                 total_failed += 1
 
-        # Summary for multiple indices
+        # 多索引场景下输出汇总信息。
         if len(indices_to_migrate) > 1:
             console.print(f"\n[bold]{'=' * 60}[/]")
             console.print("[bold]Migration Summary[/]")
@@ -172,7 +180,7 @@ def migrate(
             if total_failed > 0:
                 console.print(f"  [red]Failed: {total_failed}[/]")
 
-        # Exit code based on results
+        # 按结果返回退出码。
         if total_failed == 0:
             console.print("\n[bold green]All migrations completed successfully![/]")
             sys.exit(0)
@@ -186,7 +194,7 @@ def migrate(
             console.print_exception()
         sys.exit(1)
     finally:
-        # Cleanup
+        # 清理连接资源。
         if "es_client" in locals():
             es_client.close()
         if "ob_client" in locals():
@@ -202,7 +210,7 @@ def migrate(
 @click.option("--output", "-o", default=None, help="Output file (JSON)")
 @click.pass_context
 def schema(ctx, es_host, es_port, es_user, es_password, index, output):
-    """Preview RAGFlow schema analysis from ES mapping."""
+    """预览 ES Mapping 对应的 RAGFlow Schema 分析结果。"""
     try:
         es_client = ESClient(
             host=es_host,
@@ -211,11 +219,11 @@ def schema(ctx, es_host, es_port, es_user, es_password, index, output):
             password=es_password,
         )
 
-        # Dummy OB client for schema preview
+        # 预览模式不需要真实 OB 连接，这里仅占位。
         ob_client = None
 
         migrator = ESToOceanBaseMigrator(es_client, ob_client if ob_client else OBClient.__new__(OBClient))
-        # Directly use schema converter
+        # 直接使用模式转换器进行分析。
         from .schema import RAGFlowSchemaConverter
 
         converter = RAGFlowSchemaConverter()
@@ -224,25 +232,25 @@ def schema(ctx, es_host, es_port, es_user, es_password, index, output):
         analysis = converter.analyze_es_mapping(es_mapping)
         column_defs = converter.get_column_definitions()
 
-        # Display analysis
+        # 展示分析结果。
         console.print(f"\n[bold]ES Index Analysis: {index}[/]\n")
 
-        # Known RAGFlow fields
+        # 已识别的 RAGFlow 标准字段。
         console.print(f"[green]Known RAGFlow fields:[/] {len(analysis['known_fields'])}")
 
-        # Vector fields
+        # 向量字段。
         if analysis["vector_fields"]:
             console.print("\n[cyan]Vector fields detected:[/]")
             for vf in analysis["vector_fields"]:
                 console.print(f"  - {vf['name']} (dimension: {vf['dimension']})")
 
-        # Unknown fields
+        # 未知字段。
         if analysis["unknown_fields"]:
             console.print("\n[yellow]Unknown fields (will be stored in 'extra'):[/]")
             for uf in analysis["unknown_fields"]:
                 console.print(f"  - {uf}")
 
-        # Display RAGFlow column schema
+        # 展示 RAGFlow 列定义。
         console.print(f"\n[bold]RAGFlow OceanBase Schema ({len(column_defs)} columns):[/]\n")
 
         table = Table(title="Column Definitions")
@@ -251,7 +259,7 @@ def schema(ctx, es_host, es_port, es_user, es_password, index, output):
         table.add_column("Nullable", style="yellow")
         table.add_column("Special", style="magenta")
 
-        for col in column_defs[:20]:  # Show first 20
+        for col in column_defs[:20]:  # 仅展示前 20 列。
             special = []
             if col.get("is_primary"):
                 special.append("PK")
@@ -274,7 +282,7 @@ def schema(ctx, es_host, es_port, es_user, es_password, index, output):
 
         console.print(table)
 
-        # Save to file if requested
+        # 如有需要则写入文件。
         if output:
             preview = {
                 "es_index": index,
@@ -321,7 +329,7 @@ def verify(
     table,
     sample_size,
 ):
-    """Verify migration data consistency."""
+    """校验迁移后的数据一致性。"""
     try:
         es_client = ESClient(host=es_host, port=es_port)
         ob_client = OBClient(
@@ -362,7 +370,7 @@ def verify(
 @click.option("--es-password", default=None, help="Elasticsearch password")
 @click.pass_context
 def list_indices(ctx, es_host, es_port, es_user, es_password):
-    """List all RAGFlow indices (ragflow_*) in Elasticsearch."""
+    """列出 Elasticsearch 中全部 `ragflow_*` 索引。"""
     try:
         es_client = ESClient(
             host=es_host,
@@ -389,7 +397,7 @@ def list_indices(ctx, es_host, es_port, es_user, es_password):
             doc_count = es_client.count_documents(idx)
             total_docs += doc_count
 
-            # Determine index type
+            # 判断索引类型。
             if idx.startswith("ragflow_doc_meta_"):
                 idx_type = "Metadata"
             elif idx.startswith("ragflow_"):
@@ -422,7 +430,7 @@ def list_indices(ctx, es_host, es_port, es_user, es_password):
 @click.option("--index", "-i", required=True, help="ES index name")
 @click.pass_context
 def list_kb(ctx, es_host, es_port, es_user, es_password, index):
-    """List all knowledge bases in an ES index."""
+    """列出指定 ES 索引中的全部知识库。"""
     try:
         es_client = ESClient(
             host=es_host,
@@ -433,7 +441,7 @@ def list_kb(ctx, es_host, es_port, es_user, es_password, index):
 
         console.print(f"\n[bold]Knowledge Bases in index: {index}[/]\n")
 
-        # Get kb_id aggregation
+        # 获取 `kb_id` 聚合结果。
         agg_result = es_client.aggregate_field(index, "kb_id")
         buckets = agg_result.get("buckets", [])
 
@@ -478,10 +486,10 @@ def list_kb(ctx, es_host, es_port, es_user, es_password, index):
 @click.option("--ob-password", default="", help="OceanBase password")
 @click.pass_context
 def status(ctx, es_host, es_port, ob_host, ob_port, ob_user, ob_password):
-    """Check connection status to ES and OceanBase."""
+    """检查 ES 与 OceanBase 的连接状态。"""
     console.print("[bold]Connection Status[/]\n")
 
-    # Check ES
+    # 检查 ES。
     try:
         es_client = ESClient(host=es_host, port=es_port)
         health = es_client.health_check()
@@ -491,7 +499,7 @@ def status(ctx, es_host, es_port, ob_host, ob_port, ob_user, ob_password):
         console.print(f"  Status:  {health.get('status')}")
         console.print(f"  Version: {info.get('version', {}).get('number', 'unknown')}")
 
-        # List indices
+        # 顺带统计索引数量。
         indices = es_client.list_indices("*")
         console.print(f"  Indices: {len(indices)}")
 
@@ -502,7 +510,7 @@ def status(ctx, es_host, es_port, ob_host, ob_port, ob_user, ob_password):
 
     console.print()
 
-    # Check OceanBase
+    # 检查 OceanBase。
     try:
         ob_client = OBClient(
             host=ob_host,
@@ -529,7 +537,7 @@ def status(ctx, es_host, es_port, ob_host, ob_port, ob_user, ob_password):
 @click.option("--size", "-n", default=5, type=int, help="Number of samples")
 @click.pass_context
 def sample(ctx, es_host, es_port, index, size):
-    """Show sample documents from ES index."""
+    """展示 ES 索引中的示例文档。"""
     try:
         es_client = ESClient(host=es_host, port=es_port)
 
@@ -545,7 +553,7 @@ def sample(ctx, es_host, es_port, index, size):
             console.print(f"  doc_id: {doc.get('doc_id')}")
             console.print(f"  docnm_kwd: {doc.get('docnm_kwd')}")
 
-            # Check for vector fields
+            # 检查是否存在向量字段。
             vector_fields = [k for k in doc.keys() if k.startswith("q_") and k.endswith("_vec")]
             if vector_fields:
                 for vf in vector_fields:

@@ -1,18 +1,32 @@
 #
-#  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+#  版权所有 2026 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  本文件依据 Apache License 2.0（下称“许可证”）授权。
+#  除非遵守该许可证，否则不得使用本文件。
+#  你可以在以下地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+#      许可证地址：http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，否则按本许可证分发的软件
+#  均按“原样”提供，
+#  不附带任何明示或默示的保证或条件。
+#  许可证中规定了具体的权限与限制，
+#  请参阅许可证正文。
 #
+
+"""
+功能概述：
+本模块整理当前测试主题下的用例、夹具或辅助逻辑，方便快速定位关键流程。
+
+测试范围：
+内容通常围绕目标接口、数据准备方式与结果断言展开，可结合测试名称理解场景意图。
+
+阅读提示：
+建议按“夹具准备 -> 调用动作 -> 断言结果”的顺序阅读，以把握测试编排结构。
+
+维护说明：
+这里只补充中文学习注释，不调整任何业务逻辑；后续改动场景时请同步更新说明。
+"""
 
 import json
 
@@ -46,14 +60,17 @@ MINIMAL_DSL = {
 
 
 def _sse_events(response_text: str) -> list[str]:
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     return [line[5:] for line in response_text.splitlines() if line.startswith("data:")]
 
 
 @pytest.fixture
 def create_agent_resource(rest_client):
+    """提供测试夹具，负责准备并在需要时回收相关资源。"""
     created_agent_ids: list[str] = []
 
     def _create(title: str = "restful_agent") -> str:
+        """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
         res = rest_client.post("/agents", json={"title": title, "dsl": MINIMAL_DSL})
         assert res.status_code == 200
         payload = res.json()
@@ -78,6 +95,7 @@ def create_agent_resource(rest_client):
 
 @pytest.mark.p2
 def test_agents_crud_validation_contract(rest_client, create_agent_resource):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     list_empty = rest_client.get("/agents", params={"title": "missing_restful_agent"})
     assert list_empty.status_code == 200
     list_empty_payload = list_empty.json()
@@ -139,7 +157,7 @@ def test_agents_crud_validation_contract(rest_client, create_agent_resource):
     invalid_delete = rest_client.delete("/agents/invalid-agent-id")
     assert invalid_delete.status_code == 200
     invalid_delete_payload = invalid_delete.json()
-    # code=103 = permission denied (Python: "Only the owner of the agent..."; Go: "Make sure you have permission...")
+    # 场景说明：补充当前分支的阅读提示。
     assert invalid_delete_payload["code"] == 103, invalid_delete_payload
     msg = invalid_delete_payload["message"]
     assert "Only the owner of the agent is authorized" in msg or "Make sure you have permission" in msg, invalid_delete_payload
@@ -153,6 +171,7 @@ def test_agents_crud_validation_contract(rest_client, create_agent_resource):
 
 @pytest.mark.p2
 def test_agent_sessions_crud(rest_client, create_agent_resource):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     agent_id = create_agent_resource("restful_agent_sessions")
 
     create_session = rest_client.post(f"/agents/{agent_id}/sessions", json={"name": "agent_session_1"})
@@ -182,6 +201,7 @@ def test_agent_sessions_crud(rest_client, create_agent_resource):
 
 @pytest.mark.p2
 def test_agent_chat_completion_validation(rest_client):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     missing_agent_id = rest_client.post(
         "/agents/chat/completions",
         json={"query": "hello", "stream": False},
@@ -194,6 +214,7 @@ def test_agent_chat_completion_validation(rest_client):
 
 @pytest.mark.p2
 def test_agent_chat_completion_nonstream(rest_client, create_agent_resource):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     agent_id = create_agent_resource("restful_agent_nonstream")
     create_session = rest_client.post(f"/agents/{agent_id}/sessions", json={"name": "agent_completion_session"})
     assert create_session.status_code == 200
@@ -219,6 +240,7 @@ def test_agent_chat_completion_nonstream(rest_client, create_agent_resource):
 
 @pytest.mark.p2
 def test_agent_chat_completion_stream_structure_and_done(rest_client, create_agent_resource):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     agent_id = create_agent_resource("restful_agent_stream")
     create_session = rest_client.post(f"/agents/{agent_id}/sessions", json={"name": "agent_stream_session"})
     assert create_session.status_code == 200
@@ -252,6 +274,7 @@ def test_agent_chat_completion_stream_structure_and_done(rest_client, create_age
 
 @pytest.mark.p2
 def test_agent_openai_compatible_mode(rest_client, create_agent_resource):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     agent_id = create_agent_resource("restful_agent_openai_compat")
 
     missing_messages = rest_client.post(
@@ -299,6 +322,7 @@ def test_agent_openai_compatible_mode(rest_client, create_agent_resource):
 
 @pytest.mark.p2
 def test_agent_support_routes_auth_and_contracts(rest_client, rest_client_noauth, create_agent_resource):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     prompts_unauth = rest_client_noauth.get("/agents/prompts")
     assert prompts_unauth.status_code == 401
     assert prompts_unauth.json()["code"] == 401
@@ -332,6 +356,7 @@ def test_agent_support_routes_auth_and_contracts(rest_client, rest_client_noauth
 
 @pytest.mark.p2
 def test_agent_webhook_logs_empty_poll_contract(rest_client, create_agent_resource):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     agent_id = create_agent_resource("restful_agent_webhook_logs")
     res = rest_client.get(f"/agents/{agent_id}/webhook/logs", params={"since_ts": 0})
     assert res.status_code == 200
@@ -344,6 +369,7 @@ def test_agent_webhook_logs_empty_poll_contract(rest_client, create_agent_resour
 
 @pytest.mark.p2
 def test_agent_db_connection_validates_required_fields(rest_client):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     res = rest_client.post("/agents/test_db_connection", json={"db_type": "mysql"})
     assert res.status_code == 200
     payload = res.json()
@@ -353,6 +379,7 @@ def test_agent_db_connection_validates_required_fields(rest_client):
 
 @pytest.mark.p2
 def test_agent_rerun_requires_required_fields(rest_client):
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     res = rest_client.post("/agents/rerun", json={"id": "flow-1"})
     assert res.status_code == 200
     payload = res.json()

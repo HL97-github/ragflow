@@ -13,27 +13,52 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+LoopItem 通用循环子节点
+================================================================================
+
+【这个文件是干什么的？】
+  定义 `LoopItem` 节点。它维护当前循环轮次，检查最大次数和终止条件，并决定本轮结束后
+  是否继续回到循环体起点。
+
+【在项目中的角色】
+  - 它是 `Loop` 的执行子节点，类似传统编程里的 loop body controller。
+  - Canvas 会在每轮执行后调用 `end()` 判断是否退出循环。
+
+【几个初学者需要知道的概念】
+  - `_idx` 记录当前已经进入第几轮。
+  - `evaluate_condition()` 支持字符串、布尔、数字、字典、列表等不同类型判断。
+
+【谁调用它？】
+  - `agent.canvas.Canvas` 在 Loop 路径中调用。
+================================================================================
+"""
 from abc import ABC
 from agent.component.base import ComponentBase, ComponentParamBase
 
 
 class LoopItemParam(ComponentParamBase):
     """
-    Define the LoopItem component parameters.
+    LoopItem 组件的参数定义。
     """
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         return True
 
 
 class LoopItem(ComponentBase, ABC):
+    """维护循环轮次，并判断何时退出通用循环。"""
     component_name = "LoopItem"
 
     def __init__(self, canvas, id, param: ComponentParamBase):
+        """初始化实例并准备运行所需状态。"""
         super().__init__(canvas, id, param)
         self._idx = 0
 
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("LoopItem processing"):
             return
         parent = self.get_parent()
@@ -47,6 +72,7 @@ class LoopItem(ComponentBase, ABC):
         self._idx += 1
 
     def evaluate_condition(self, var, operator, value):
+        """处理 `evaluate_condition` 相关逻辑。"""
         if isinstance(var, str):
             if operator == "contains":
                 return value in var
@@ -122,6 +148,7 @@ class LoopItem(ComponentBase, ABC):
         raise Exception(f"Invalid operator: {operator}")
 
     def end(self):
+        """处理 `end` 相关逻辑。"""
         if self._idx == -1:
             return True
         parent = self.get_parent()
@@ -152,6 +179,7 @@ class LoopItem(ComponentBase, ABC):
         return False
 
     def next(self):
+        """处理 `next` 相关逻辑。"""
         if self._idx == -1:
             self._idx = 0
         else:
@@ -161,4 +189,5 @@ class LoopItem(ComponentBase, ABC):
         return False
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Next turn..."

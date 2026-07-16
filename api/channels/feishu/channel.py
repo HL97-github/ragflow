@@ -58,6 +58,8 @@ class FeishuAccount:
 
 
 def _lark_domain(domain: str) -> str:
+
+    """处理larkdomain。"""
     return lark.FEISHU_DOMAIN if domain != "lark" else lark.LARK_DOMAIN
 
 
@@ -65,6 +67,7 @@ class FeishuChannel(Channel):
     channel_id = "feishu"
 
     def __init__(self, account: FeishuAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
@@ -75,6 +78,7 @@ class FeishuChannel(Channel):
 
     async def start(self) -> None:
         # 渠道主事件循环是跨线程分发入站消息的目标 loop。
+        """处理start。"""
         self._loop = asyncio.get_running_loop()
         LOGGER.info("[feishu:%s] starting WebSocket client", self.account_id)
         self._ws_thread = threading.Thread(
@@ -90,6 +94,7 @@ class FeishuChannel(Channel):
         # 若错误地在渠道守护 loop 上创建，就会让它把 WebSocket 调度到错误的 loop，
         # 进而和 run_channels() 冲突（例如出现 "Leaving task ... does not match"
         # 或 "cannot enter context: already entered"）。专用隔离 loop 可以避免此类问题。
+        """运行ws。"""
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         loop.set_exception_handler(self._handle_loop_exception)
@@ -118,6 +123,7 @@ class FeishuChannel(Channel):
                 pass
 
     def _handle_loop_exception(self, loop, context) -> None:
+        """处理handleloopexception。"""
         exc = context.get("exception")
         if isinstance(exc, ConnectionClosedOK):
             return
@@ -125,6 +131,7 @@ class FeishuChannel(Channel):
 
     async def stop(self) -> None:
         # lark 的 WebSocket 客户端没有干净的公共 stop 接口，只能尽力断开。
+        """处理stop。"""
         client = self._ws_client
         if client is not None:
             for attr in ("stop", "_disconnect", "disconnect"):
@@ -147,6 +154,7 @@ class FeishuChannel(Channel):
         self._ws_thread = None
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         content = json.dumps({"text": message.text}, ensure_ascii=False)
         if message.reply_to_message_id:
             req = ReplyMessageRequest.builder().message_id(message.reply_to_message_id).request_body(ReplyMessageRequestBody.builder().content(content).msg_type("text").build()).build()
@@ -166,6 +174,7 @@ class FeishuChannel(Channel):
 
     def _on_message_receive(self, data: P2ImMessageReceiveV1) -> None:
         # 这里运行在 lark-oapi 的 WebSocket 线程里，需要再跳回 asyncio loop 继续后续处理。
+        """处理on消息receive。"""
         try:
             incoming = self._normalize(data)
             if self._loop and not self._loop.is_closed():
@@ -175,12 +184,14 @@ class FeishuChannel(Channel):
             LOGGER.error("[feishu:%s] inbound message handling error", self.account_id, exc_info=True)
 
     def _log_dispatch_result(self, future) -> None:
+        """处理logdispatchresult。"""
         try:
             future.result()
         except Exception:
             LOGGER.error("[feishu:%s] dispatch error", self.account_id, exc_info=True)
 
     def _normalize(self, data: P2ImMessageReceiveV1) -> IncomingMessage:
+        """规范化相关数据。"""
         event = data.event
         msg = event.message
         sender = event.sender
@@ -207,6 +218,7 @@ class FeishuChannel(Channel):
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     app_id = cfg.get("app_id")
     app_secret = cfg.get("app_secret")
     if not app_id or not app_secret:

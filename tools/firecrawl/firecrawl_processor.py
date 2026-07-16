@@ -1,5 +1,23 @@
 """
-Content processor for converting Firecrawl output to RAGFlow document format.
+================================================================================
+模块名称：Firecrawl 内容处理模块。
+================================================================================
+
+【这个文件是干什么的？】
+  模块名称：Firecrawl 内容处理模块。
+  主要职责：把 Firecrawl 抓取结果清洗、补全元数据，并转换为适合 RAGFlow 使用的文档与分块结构。
+  关键组成：模块提供 `RAGFlowDocument` 数据结构，以及 `FirecrawlProcessor` 中的清洗、提取、切块和校验逻辑。
+  使用说明：上层通常先拿到 `ScrapedContent`，再调用处理器生成文档；如需进一步做 RAG 切块，可继续调用分块方法。
+
+【在项目中的角色】
+  属于 tools 目录下的辅助脚本/工具模块。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  开发者本地运行、运维脚本或相关集成流程。
+================================================================================
 """
 
 import re
@@ -14,7 +32,7 @@ from firecrawl_connector import ScrapedContent
 
 @dataclass
 class RAGFlowDocument:
-    """Represents a document in RAGFlow format."""
+    """表示已经转换为 RAGFlow 格式的文档对象。"""
 
     id: str
     title: str
@@ -30,62 +48,62 @@ class RAGFlowDocument:
 
 
 class FirecrawlProcessor:
-    """Processes Firecrawl content for RAGFlow integration."""
+    """负责把 Firecrawl 抓取内容转换为 RAGFlow 可消费的数据结构。"""
 
     def __init__(self):
-        """Initialize the processor."""
+        """初始化处理器并准备日志记录器。"""
         self.logger = logging.getLogger(__name__)
 
     def generate_document_id(self, url: str, content: str) -> str:
-        """Generate a unique document ID."""
-        # Create a hash based on URL and content
+        """根据 URL 与内容片段生成稳定且唯一的文档标识。"""
+        # 基于 URL 与部分内容计算哈希，尽量让同一网页内容映射到稳定 ID。
         content_hash = hashlib.md5(f"{url}:{content[:100]}".encode()).hexdigest()
         return f"firecrawl_{content_hash}"
 
     def clean_content(self, content: str) -> str:
-        """Clean and normalize content."""
+        """清洗文本内容，减少空白、标签和特殊字符带来的干扰。"""
         if not content:
             return ""
 
-        # Remove excessive whitespace
+        # 先压缩多余空白，避免后续索引时出现大量无意义分隔。
         content = re.sub(r"\s+", " ", content)
 
-        # Remove HTML tags if present
+        # 如果输入中仍带有 HTML 标签，则直接剥离标签文本。
         content = re.sub(r"<[^>]+>", "", content)
 
-        # Remove special characters that might cause issues
+        # 删除可能影响后续处理的特殊字符，保留常见标点与字母数字。
         content = re.sub(r"[^\w\s\.\,\!\?\;\:\-\(\)\[\]\"\']", "", content)
 
         return content.strip()
 
     def extract_title(self, content: ScrapedContent) -> str:
-        """Extract title from scraped content."""
+        """优先从显式字段或 Markdown 标题中提取文档标题。"""
         if content.title:
             return content.title
 
         if content.metadata and content.metadata.get("title"):
             return content.metadata["title"]
 
-        # Extract title from markdown if available
+        # 如果没有显式标题，则尝试从 Markdown 一级标题中提取。
         if content.markdown:
             title_match = re.search(r"^#\s+(.+)$", content.markdown, re.MULTILINE)
             if title_match:
                 return title_match.group(1).strip()
 
-        # Fallback to URL
+        # 最后退化为使用 URL 末段，保证标题字段不为空。
         return content.url.split("/")[-1] or content.url
 
     def extract_description(self, content: ScrapedContent) -> str:
-        """Extract description from scraped content."""
+        """提取文档描述信息，必要时从正文首段生成摘要。"""
         if content.description:
             return content.description
 
         if content.metadata and content.metadata.get("description"):
             return content.metadata["description"]
 
-        # Extract first paragraph from markdown
+        # 当没有显式描述时，尝试从 Markdown 首段推导简介。
         if content.markdown:
-            # Remove headers and get first paragraph
+            # 先移除标题行，再选取第一个非空段落作为摘要来源。
             text = re.sub(r"^#+\s+.*$", "", content.markdown, flags=re.MULTILINE)
             paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
             if paragraphs:
@@ -94,11 +112,11 @@ class FirecrawlProcessor:
         return ""
 
     def extract_language(self, content: ScrapedContent) -> str:
-        """Extract language from content metadata."""
+        """从元数据或简单词频规则中推断文档语言。"""
         if content.metadata and content.metadata.get("language"):
             return content.metadata["language"]
 
-        # Simple language detection based on common words
+        # 这里仅做非常粗粒度的启发式检测，适合无语言标记时的兜底。
         if content.markdown:
             text = content.markdown.lower()
             if any(word in text for word in ["the", "and", "or", "but", "in", "on", "at"]):
@@ -110,10 +128,10 @@ class FirecrawlProcessor:
             elif any(word in text for word in ["el", "la", "los", "las", "de", "del"]):
                 return "es"
 
-        return "en"  # Default to English
+        return "en"  # 默认使用英语，避免语言字段缺失。
 
     def create_metadata(self, content: ScrapedContent) -> Dict[str, Any]:
-        """Create comprehensive metadata for RAGFlow document."""
+        """为 RAGFlow 文档构造更完整的元数据字典。"""
         metadata = {
             "source": "firecrawl",
             "url": content.url,
@@ -125,7 +143,7 @@ class FirecrawlProcessor:
             "has_markdown": bool(content.markdown),
         }
 
-        # Add original metadata if available
+        # 如果抓取结果带有原始元数据，则一并保留下来，便于后续检索与展示。
         if content.metadata:
             metadata.update(
                 {
@@ -144,7 +162,7 @@ class FirecrawlProcessor:
         return metadata
 
     def extract_domain(self, url: str) -> str:
-        """Extract domain from URL."""
+        """从 URL 中解析出域名。"""
         try:
             from urllib.parse import urlparse
 
@@ -153,27 +171,27 @@ class FirecrawlProcessor:
             return ""
 
     def process_content(self, content: ScrapedContent) -> RAGFlowDocument:
-        """Process scraped content into RAGFlow document format."""
+        """把单条抓取结果转换为标准 RAGFlow 文档。"""
         if content.error:
             raise ValueError(f"Content has error: {content.error}")
 
-        # Determine primary content
+        # 优先使用 Markdown，其次回退到 HTML，保证文档正文来源明确。
         primary_content = content.markdown or content.html or ""
         if not primary_content:
             raise ValueError("No content available to process")
 
-        # Clean content
+        # 对正文做统一清洗，减少后续切块与索引噪声。
         cleaned_content = self.clean_content(primary_content)
 
-        # Extract metadata
+        # 补全标题、语言和元数据，形成完整文档描述。
         title = self.extract_title(content)
         language = self.extract_language(content)
         metadata = self.create_metadata(content)
 
-        # Generate document ID
+        # 生成稳定文档 ID，便于后续去重或追踪。
         doc_id = self.generate_document_id(content.url, cleaned_content)
 
-        # Create RAGFlow document
+        # 构造最终文档对象，供上层入库或继续切块。
         document = RAGFlowDocument(
             id=doc_id,
             title=title,
@@ -189,7 +207,7 @@ class FirecrawlProcessor:
         return document
 
     def process_batch(self, contents: List[ScrapedContent]) -> List[RAGFlowDocument]:
-        """Process multiple scraped contents into RAGFlow documents."""
+        """批量处理抓取结果，并跳过无法成功转换的条目。"""
         documents = []
 
         for content in contents:
@@ -203,23 +221,23 @@ class FirecrawlProcessor:
         return documents
 
     def chunk_content(self, document: RAGFlowDocument, chunk_size: int = 1000, chunk_overlap: int = 200) -> List[Dict[str, Any]]:
-        """Chunk document content for RAG processing."""
+        """按指定大小与重叠长度对文档正文进行切块。"""
         content = document.content
         chunks = []
 
         if len(content) <= chunk_size:
             return [{"id": f"{document.id}_chunk_0", "content": content, "metadata": {**document.metadata, "chunk_index": 0, "total_chunks": 1}}]
 
-        # Split content into chunks
+        # 使用滑动窗口切分内容，兼顾块大小与上下文重叠。
         start = 0
         chunk_index = 0
 
         while start < len(content):
             end = start + chunk_size
 
-            # Try to break at sentence boundary
+            # 如果可能，尽量在句号处截断，减少把一句话硬拆开的概率。
             if end < len(content):
-                # Look for sentence endings
+                # 只在当前窗口内回找句末，避免切块边界过早回退。
                 sentence_end = content.rfind(".", start, end)
                 if sentence_end > start + chunk_size // 2:
                     end = sentence_end + 1
@@ -234,7 +252,7 @@ class FirecrawlProcessor:
                         "metadata": {
                             **document.metadata,
                             "chunk_index": chunk_index,
-                            "total_chunks": len(chunks) + 1,  # Will be updated
+                            "total_chunks": len(chunks) + 1,  # 先写入占位值，循环结束后统一修正。
                             "chunk_start": start,
                             "chunk_end": end,
                         },
@@ -242,19 +260,19 @@ class FirecrawlProcessor:
                 )
                 chunk_index += 1
 
-            # Move start position with overlap
+            # 下一个块从带重叠的位置继续，保留部分上下文。
             start = end - chunk_overlap
             if start >= len(content):
                 break
 
-        # Update total chunks count
+        # 全部切块完成后，再补齐准确的总块数。
         for chunk in chunks:
             chunk["metadata"]["total_chunks"] = len(chunks)
 
         return chunks
 
     def validate_document(self, document: RAGFlowDocument) -> bool:
-        """Validate RAGFlow document."""
+        """校验文档是否满足最基本的 RAGFlow 入库条件。"""
         if not document.id:
             return False
 

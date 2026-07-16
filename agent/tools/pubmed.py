@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+PubMed 文献检索工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装 PubMed 检索与详情抓取能力，用于获取生命科学和生物医学领域的论文信息。
+【在项目中的角色】
+它是生物医学研究场景的重要学术工具，适合医学问答、证据检索和论文摘要提取。
+【几个初学者需要知道的概念】
+- PubMed 常通过 NCBI Entrez 接口访问。
+- 模块先搜 PMID，再抓取 XML 详情。
+- 结果会提取题目、作者、期刊、DOI 和摘要等结构化信息。
+【谁调用它？】
+通常由医学/科研 Agent、文献调研工作流，或 LLM 在需要查 PubMed 时调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -25,11 +43,10 @@ from common.connection_utils import timeout
 
 
 class PubMedParam(ToolParamBase):
-    """
-    Define the PubMed component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "pubmed_search",
             "description": """
@@ -56,17 +73,21 @@ In addition to MEDLINE, PubMed provides access to:
         self.email = "A.N.Other@example.com"
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_positive_integer(self.top_n, "Top N")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}}
 
 
 class PubMed(ToolBase, ABC):
+    """实现 `PubMed` 相关功能。"""
     component_name = "PubMed"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("PubMed processing"):
             return
 
@@ -113,9 +134,10 @@ class PubMed(ToolBase, ABC):
         assert False, self.output()
 
     def _format_pubmed_content(self, child):
-        """Extract structured reference info from PubMed XML"""
+        """从 PubMed 的 XML 结果里提取结构化参考信息。"""
 
         def safe_find(path, base=None):
+            """处理 `safe_find` 相关逻辑。"""
             node = child if base is None else base
             for p in path.split("/"):
                 if node is None:
@@ -130,7 +152,7 @@ class PubMed(ToolBase, ABC):
         issue = safe_find("MedlineCitation/Article/Journal/JournalIssue/Issue") or "-"
         pages = safe_find("MedlineCitation/Article/Pagination/MedlinePgn") or "-"
 
-        # Authors
+        # 作者信息
         authors = []
         for author in child.findall(".//AuthorList/Author"):
             lastname = safe_find("LastName", author) or ""
@@ -140,7 +162,7 @@ class PubMed(ToolBase, ABC):
                 authors.append(fullname)
         authors_str = ", ".join(authors) if authors else "Unknown Authors"
 
-        # DOI
+        # DOI 标识
         doi = None
         for eid in child.findall(".//ArticleId"):
             if eid.attrib.get("IdType") == "doi":
@@ -150,4 +172,5 @@ class PubMed(ToolBase, ABC):
         return f"Title: {title}\nAuthors: {authors_str}\nJournal: {journal}\nVolume: {volume}\nIssue: {issue}\nPages: {pages}\nDOI: {doi or '-'}\nAbstract: {abstract.strip()}"
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Looking for scholarly papers on `{}`,” prioritising reputable sources.".format(self.get_input().get("query", "-_-!"))

@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖 Next Apps 检索创建、绑定知识库与结果页跳转的端到端用例。
+
+核心对象：
+    包含端到端步骤函数、共享状态写入以及最终流程断言。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import pytest
 from playwright.sync_api import expect
 
@@ -17,6 +31,7 @@ from test.playwright.helpers._next_apps_helpers import (
 
 
 def _wait_for_results_navigation(page, timeout_ms: int = RESULT_TIMEOUT_MS) -> None:
+    """等待检索流程跳转到结果页或结果界面。"""
     wait_js = """
         () => {
           const top = document.querySelector("[data-testid='top-nav']");
@@ -58,6 +73,7 @@ def step_01_ensure_authed(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：确保已登录。"""
     with step("ensure logged in"):
         ensure_authed(
             flow_page,
@@ -81,6 +97,7 @@ def step_02_open_search_list(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开、检索、列表。"""
     require(flow_state, "logged_in")
     page = flow_page
     with step("open search list"):
@@ -101,6 +118,7 @@ def step_03_open_create_modal(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开创建弹窗。"""
     require(flow_state, "logged_in")
     page = flow_page
     with step("open create search modal"):
@@ -120,6 +138,7 @@ def step_04_create_search(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：创建、检索。"""
     require(flow_state, "search_modal_open")
     page = flow_page
     search_name = _unique_name("qa-search")
@@ -143,6 +162,7 @@ def step_05_select_dataset(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：选择知识库。"""
     require(flow_state, "search_created")
     page = flow_page
     with step("select dataset"):
@@ -167,6 +187,7 @@ def step_06_run_query(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：执行检索查询。"""
     require(flow_state, "search_input_ready")
     page = flow_page
     search_input = _search_query_input(page)
@@ -204,6 +225,7 @@ def test_search_create_select_dataset_and_results_nav_appears_flow(
     auth_click,
     seeded_user_credentials,
 ):
+    """验证创建检索、选择知识库并进入结果页流程。"""
     step_fn(
         flow_page,
         flow_state,

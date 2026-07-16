@@ -15,16 +15,27 @@
 #
 
 """
-Aliyun Code Interpreter provider implementation.
+================================================================================
+阿里云 Code Interpreter provider（对接官方 agentrun-sdk）
+================================================================================
 
-This provider integrates with Aliyun Function Compute Code Interpreter service
-for secure code execution in serverless microVMs using the official agentrun-sdk.
+【这个文件是干什么的？】
+  提供阿里云 Function Compute Code Interpreter 的 provider 适配层，负责读取配置、
+  建立 SDK 客户端、创建沙箱、执行代码并解析返回结果。
 
-Official Documentation: https://help.aliyun.com/zh/functioncompute/fc/sandbox-sandbox-code-interepreter
-Official SDK: https://github.com/Serverless-Devs/agentrun-sdk-python
+【在项目中的角色】
+  - 它是一个云端执行后端实现，让 RAGFlow 可以把 Agent 生成的代码交给阿里云沙箱执行。
+  - 它和本地、SSH、自托管 provider 共享同一套上层接口，但底层调用的是官方 SDK。
 
-https://api.aliyun.com/api/AgentRun/2025-09-10/CreateTemplate?lang=PYTHON
-https://api.aliyun.com/api/AgentRun/2025-09-10/CreateSandbox?lang=PYTHON
+【几个初学者需要知道的概念】
+  - provider 是执行后端适配器；这里适配的是阿里云的 Code Interpreter 服务。
+  - `agentrun-sdk` 是官方 Python SDK，屏蔽了底层 API 调用细节。
+  - 该服务的执行超时有硬上限，因此这里会主动把 timeout 收敛到允许范围内。
+
+【谁调用它？】
+  - `agent/sandbox/client.py`
+  - 阿里云 provider 的单元测试与集成测试
+================================================================================
 """
 
 import logging
@@ -46,13 +57,13 @@ logger = logging.getLogger(__name__)
 
 class AliyunCodeInterpreterProvider(SandboxProvider):
     """
-    Aliyun Code Interpreter provider implementation.
+    阿里云 Code Interpreter provider 的具体实现。
 
-    This provider uses the official agentrun-sdk to interact with
-    Aliyun Function Compute's Code Interpreter service.
+    它通过官方 `agentrun-sdk` 与阿里云 Function Compute 的 Code Interpreter 服务交互。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.access_key_id: Optional[str] = ""
         self.access_key_secret: Optional[str] = ""
         self.account_id: Optional[str] = ""
@@ -64,21 +75,21 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
     def initialize(self, config: Dict[str, Any]) -> bool:
         """
-        Initialize the provider with Aliyun credentials.
+        使用阿里云凭证初始化 provider。
 
         Args:
-            config: Configuration dictionary with keys:
-                - access_key_id: Aliyun AccessKey ID
-                - access_key_secret: Aliyun AccessKey Secret
-                - account_id: Aliyun primary account ID
-                - region: Region (default: "cn-hangzhou")
-                - template_name: Optional sandbox template name
-                - timeout: Request timeout in seconds (default: 30, max 30)
+            config: 配置字典，常见字段包括：
+                - `access_key_id`: 阿里云 AccessKey ID
+                - `access_key_secret`: 阿里云 AccessKey Secret
+                - `account_id`: 阿里云主账号 ID
+                - `region`: 地域（默认 `cn-hangzhou`）
+                - `template_name`: 可选模板名
+                - `timeout`: 请求超时时间，默认 30，最大 30
 
         Returns:
-            True if initialization successful, False otherwise
+            初始化成功返回 True，否则返回 False
         """
-        # Get values from config or environment variables
+        # 配置既可以来自系统设置，也可以回退到环境变量。
         access_key_id = config.get("access_key_id") or os.getenv("AGENTRUN_ACCESS_KEY_ID")
         access_key_secret = config.get("access_key_secret") or os.getenv("AGENTRUN_ACCESS_KEY_SECRET")
         account_id = config.get("account_id") or os.getenv("AGENTRUN_ACCOUNT_ID")
@@ -89,11 +100,11 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
         self.account_id = account_id
         self.region = region
         self.template_name = config.get("template_name", "")
-        self.timeout = min(config.get("timeout", 30), 30)  # Max 30 seconds
+        self.timeout = min(config.get("timeout", 30), 30)  # 服务端硬限制最多 30 秒
 
         logger.info(f"Aliyun Code Interpreter: Initializing with account_id={self.account_id}, region={self.region}")
 
-        # Validate required fields
+        # 先校验最关键的凭证与账号字段。
         if not self.access_key_id or not self.access_key_secret:
             logger.error("Aliyun Code Interpreter: Missing access_key_id or access_key_secret")
             return False
@@ -102,7 +113,7 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
             logger.error("Aliyun Code Interpreter: Missing account_id (primary account ID)")
             return False
 
-        # Create SDK configuration
+        # 构造官方 SDK 的配置对象。
         try:
             logger.info(f"Aliyun Code Interpreter: Creating Config object with account_id={self.account_id}")
             self._config = Config(
@@ -114,7 +125,7 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
             )
             logger.info("Aliyun Code Interpreter: Config object created successfully")
 
-            # Verify connection with health check
+            # 初始化后立刻做一次健康检查，避免把不可用 provider 设为 active。
             if not self.health_check():
                 logger.error(f"Aliyun Code Interpreter: Health check failed for region {self.region}")
                 return False
@@ -129,37 +140,37 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
     def create_instance(self, template: str = "python") -> SandboxInstance:
         """
-        Create a new sandbox instance in Aliyun Code Interpreter.
+        在阿里云 Code Interpreter 中创建新实例。
 
         Args:
-            template: Programming language (python, javascript)
+            template: 语言类型（如 `python`、`javascript`）
 
         Returns:
-            SandboxInstance object
+            代表该实例的 `SandboxInstance`
 
         Raises:
-            RuntimeError: If instance creation fails
+            RuntimeError: 创建失败时抛出
         """
         if not self._initialized or not self._config:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
-        # Normalize language
+        # 统一语言标识，避免上层传入别名。
         language = self._normalize_language(template)
 
         try:
-            # Get or create template
+            # 先拿到可用模板；如果没配置自定义模板，就尝试获取或创建默认模板。
             if self.template_name:
-                # Use existing template
+                # 直接使用管理员显式指定的模板。
                 template_name = self.template_name
             else:
-                # Try to get default template, or create one if it doesn't exist
+                # 没配模板时，按语言使用约定的默认模板名。
                 default_template_name = f"ragflow-{language}-default"
                 try:
-                    # Check if template exists
+                    # 先查模板是否已经存在。
                     Template.get_by_name(default_template_name, config=self._config)
                     template_name = default_template_name
                 except Exception:
-                    # Create default template if it doesn't exist
+                    # 不存在就按默认参数创建一个。
                     template_input = TemplateInput(
                         template_name=default_template_name,
                         template_type=TemplateType.CODE_INTERPRETER,
@@ -167,7 +178,7 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
                     Template.create(template_input, config=self._config)
                     template_name = default_template_name
 
-            # Create sandbox directly
+            # 基于模板直接创建一个云端 sandbox。
             sandbox = Sandbox.create(
                 template_type=TemplateType.CODE_INTERPRETER,
                 template_name=template_name,
@@ -197,47 +208,46 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
     def execute_code(self, instance_id: str, code: str, language: str, timeout: int = 10, arguments: Optional[Dict[str, Any]] = None) -> ExecutionResult:
         """
-        Execute code in the Aliyun Code Interpreter instance.
+        在阿里云 Code Interpreter 实例中执行代码。
 
         Args:
-            instance_id: ID of the sandbox instance
-            code: Source code to execute
-            language: Programming language (python, javascript)
-            timeout: Maximum execution time in seconds (max 30)
-            arguments: Optional arguments dict to pass to main() function
+            instance_id: Sandbox 实例 ID
+            code: 要执行的源码
+            language: 编程语言（如 python、javascript）
+            timeout: 最大执行秒数（上限 30）
+            arguments: 传给 `main()` 的可选参数字典
 
         Returns:
-            ExecutionResult containing stdout, stderr, exit_code, and metadata
+            包含 stdout、stderr、exit_code、metadata 的 `ExecutionResult`
 
         Raises:
-            RuntimeError: If execution fails
-            TimeoutError: If execution exceeds timeout
+            RuntimeError: 执行失败时抛出
+            TimeoutError: 执行超时时抛出
         """
         if not self._initialized or not self._config:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
-        # Normalize language
+        # 统一语言标识，避免上层传入别名。
         normalized_lang = self._normalize_language(language)
 
-        # Enforce 30-second hard limit
+        # 服务端有 30 秒硬上限，这里先在客户端收敛。
         timeout = min(timeout or self.timeout, 30)
 
         try:
-            # Connect to existing sandbox instance
+            # 连接到已经创建好的 sandbox 实例。
             sandbox = Sandbox.connect(sandbox_id=instance_id, config=self._config)
 
-            # CodeLanguage enum only exposes PYTHON across agentrun-sdk 0.0.26+; keep JS as string fallback.
+            # 某些 SDK 版本里 `CodeLanguage` 只暴露了 PYTHON，因此 JavaScript 先走字符串兜底。
             code_language = CodeLanguage.PYTHON if normalized_lang == "python" else "javascript"
 
-            # Wrap code to call main() function
-            # Matches self_managed provider behavior: call main(**arguments)
+            # 给用户代码包一层 wrapper，统一按 `main()` 协议执行并输出结构化结果。
             args_json = json.dumps(arguments or {})
             wrapped_code = build_python_wrapper(code, args_json) if normalized_lang == "python" else build_javascript_wrapper(code, args_json)
             logger.debug(f"Aliyun Code Interpreter: Wrapped code (first 200 chars): {wrapped_code[:200]}")
 
             start_time = time.time()
 
-            # Execute code using SDK's simplified execute endpoint
+            # 通过 SDK 的执行入口发起真正的代码执行。
             logger.info(f"Aliyun Code Interpreter: Executing code (language={normalized_lang}, timeout={timeout})")
             logger.debug(f"Aliyun Code Interpreter: Original code (first 200 chars): {code[:200]}")
             result = sandbox.context.execute(
@@ -250,11 +260,11 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
             logger.info(f"Aliyun Code Interpreter: Execution completed in {execution_time:.2f}s")
             logger.debug(f"Aliyun Code Interpreter: Raw SDK result: {result}")
 
-            # Parse execution result
+            # 解析 SDK 返回的结果列表。
             results = result.get("results", []) if isinstance(result, dict) else []
             logger.info(f"Aliyun Code Interpreter: Parsed {len(results)} result items")
 
-            # Extract stdout and stderr from results
+            # 从结果项里拆出 stdout、stderr 和最终状态。
             stdout_parts = []
             stderr_parts = []
             exit_code = 0
@@ -268,7 +278,7 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
                     stdout_parts.append(text)
                 elif result_type == "stderr":
                     stderr_parts.append(text)
-                    exit_code = 1  # Error occurred
+                    exit_code = 1  # 只要有 stderr / error，就按失败处理。
                 elif result_type == "endOfExecution":
                     execution_status = item.get("status", "ok")
                     if execution_status != "ok":
@@ -312,19 +322,19 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
     def destroy_instance(self, instance_id: str) -> bool:
         """
-        Destroy an Aliyun Code Interpreter instance.
+        销毁一个阿里云 Code Interpreter 实例。
 
         Args:
-            instance_id: ID of the instance to destroy
+            instance_id: 要销毁的实例 ID
 
         Returns:
-            True if destruction successful, False otherwise
+            销毁成功返回 True，否则返回 False
         """
         if not self._initialized or not self._config:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
         try:
-            # Delete sandbox by ID directly
+            # 直接按 sandbox_id 删除远端实例。
             Sandbox.delete_by_id(sandbox_id=instance_id)
 
             logger.info(f"Successfully destroyed sandbox instance {instance_id}")
@@ -339,16 +349,16 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
     def health_check(self) -> bool:
         """
-        Check if the Aliyun Code Interpreter service is accessible.
+        检查阿里云 Code Interpreter 服务是否可访问。
 
         Returns:
-            True if provider is healthy, False otherwise
+            provider 健康时返回 True，否则返回 False
         """
         if not self._initialized and not (self.access_key_id and self.account_id):
             return False
 
         try:
-            # Try to list templates to verify connection
+            # 通过列模板来验证 SDK 连通性与权限是否基本可用。
             from agentrun.sandbox import Template
 
             templates = Template.list_templates(config=self._config)
@@ -356,25 +366,25 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
         except Exception as e:
             logger.warning(f"Aliyun Code Interpreter health check failed: {str(e)}")
-            # If we get any response (even an error), the service is reachable
+            # 只要不是明显的连接问题，通常说明服务本身至少可达。
             return "connection" not in str(e).lower()
 
     def get_supported_languages(self) -> List[str]:
         """
-        Get list of supported programming languages.
+        返回当前支持的语言列表。
 
         Returns:
-            List of language identifiers
+            语言标识列表
         """
         return ["python", "javascript"]
 
     @staticmethod
     def get_config_schema() -> Dict[str, Dict]:
         """
-        Return configuration schema for Aliyun Code Interpreter provider.
+        返回阿里云 provider 的配置 schema。
 
         Returns:
-            Dictionary mapping field names to their schema definitions
+            字段 schema 字典
         """
         return {
             "access_key_id": {
@@ -428,31 +438,31 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
     def validate_config(self, config: Dict[str, Any]) -> tuple[bool, Optional[str]]:
         """
-        Validate Aliyun-specific configuration.
+        校验阿里云 provider 的配置。
 
         Args:
-            config: Configuration dictionary to validate
+            config: 要校验的配置字典
 
         Returns:
-            Tuple of (is_valid, error_message)
+            `(is_valid, error_message)` 二元组
         """
-        # Validate access key format
+        # 校验 AccessKey ID 基本格式。
         access_key_id = config.get("access_key_id", "")
         if access_key_id and not access_key_id.startswith("LTAI"):
             return False, "Invalid AccessKey ID format (should start with 'LTAI')"
 
-        # Validate account ID
+        # Account ID 是阿里云接口调用所必需的。
         account_id = config.get("account_id", "")
         if not account_id:
             return False, "Account ID is required"
 
-        # Validate region
+        # 只允许当前显式支持的地域。
         valid_regions = ["cn-hangzhou", "cn-beijing", "cn-shanghai", "cn-shenzhen", "cn-guangzhou"]
         region = config.get("region", "cn-hangzhou")
         if region and region not in valid_regions:
             return False, f"Invalid region. Must be one of: {', '.join(valid_regions)}"
 
-        # Validate timeout range (max 30 seconds)
+        # 服务端最多允许 30 秒。
         timeout = config.get("timeout", 30)
         if isinstance(timeout, int) and (timeout < 1 or timeout > 30):
             return False, "Timeout must be between 1 and 30 seconds"
@@ -461,13 +471,13 @@ class AliyunCodeInterpreterProvider(SandboxProvider):
 
     def _normalize_language(self, language: str) -> str:
         """
-        Normalize language identifier to Aliyun format.
+        把语言标识归一化成阿里云侧使用的格式。
 
         Args:
-            language: Language identifier (python, python3, javascript, nodejs)
+            language: 语言标识（如 python、python3、javascript、nodejs）
 
         Returns:
-            Normalized language identifier
+            归一化后的语言标识
         """
         if not language:
             return "python"

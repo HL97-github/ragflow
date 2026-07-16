@@ -15,18 +15,27 @@
 #
 
 """
-Resume parsing module (aligned with SmartResume Pipeline architecture optimization)
+================================================================================
+模块概述：
+================================================================================
 
-Key optimizations (ref: arXiv:2510.09722):
-    1. PDF text fusion: metadata + OCR dual-path extraction and fusion
-    2. Layout-aware reconstruction: YOLOv10 layout segmentation + hierarchical sorting + line indexing
-    3. Parallel task decomposition: basic info / work experience / education - 3-way parallel LLM extraction
-    4. Index pointer mechanism: LLM returns line number ranges instead of generating full text, reducing hallucination
-    5. Four-stage post-processing: source text re-extraction, domain normalization, context deduplication, source text validation
+【这个文件是干什么的？】
+  模块概述：
+  简历文本融合、结构化抽取与字段切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
 
-Compatibility:
-    - chunk(filename, binary, callback, **kwargs) signature remains unchanged
-    - Compatible with FACTORY[ParserType.RESUME.value] in task_executor.py
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
 """
 
 import json
@@ -42,7 +51,7 @@ import numpy as np
 from common import settings
 from common.constants import MAXIMUM_PAGE_NUMBER
 
-# tiktoken for long random string filtering (ref: SmartResume should_remove strategy)
+# 用于过滤超长随机字符串的 tiktoken 编码器（参考 SmartResume 的 should_remove 策略）
 try:
     import tiktoken
 
@@ -50,31 +59,26 @@ try:
 except ImportError:
     _tiktoken_encoding = None
 
-# Long random string pattern: 40+ char alphanumeric mixed strings (hash, token, tracking ID, etc.)
+# 超长随机字符串模式：匹配 40 个以上的数字字母混合串（如哈希、令牌、追踪 ID 等）
 _LONG_RANDOM_PATTERN = re.compile(r"[a-zA-Z0-9\-~_]{40,}")
 
 import logging as logger
 from rag.nlp import rag_tokenizer
 from deepdoc.parser.utils import get_text
 
-# json_repair for fixing malformed JSON from LLM responses (ref: SmartResume fault-tolerance strategy)
+# 用于修复 LLM 返回畸形 JSON 的 json_repair（参考 SmartResume 容错策略）
 try:
     import json_repair
 except ImportError:
     json_repair = None
 
-# YOLOv10 layout detector (lazy initialization to avoid loading model when unused)
+# YOLOv10 版面检测器（懒加载，避免未使用时加载模型）
 _layout_recognizer = None
 
 
 def _get_layout_recognizer():
     """
-    Get YOLOv10 layout detector singleton (lazy loading)
-
-    Uses the existing deepdoc LayoutRecognizer based on layout.onnx model.
-
-    Returns:
-        LayoutRecognizer instance, or None if loading fails
+    懒加载版面识别器，并复用单例避免重复初始化。
     """
     global _layout_recognizer
     if _layout_recognizer is None:
@@ -89,12 +93,12 @@ def _get_layout_recognizer():
     return _layout_recognizer if _layout_recognizer is not False else None
 
 
-# ==================== Constants ====================
+# ==================== 常量定义 ====================
 
-# Fields forbidden from being used as select fields in resume
+# 简历场景中禁止作为筛选字段使用的字段
 FORBIDDEN_SELECT_FIELDS = ["name_pinyin_kwd", "edu_first_fea_kwd", "degree_kwd", "sch_rank_kwd", "edu_fea_kwd"]
 
-# Field name to description mapping (bilingual versions for chunk construction)
+# 字段名到说明文本的映射（中英双语，用于构造 chunk）
 FIELD_MAP_ZH = {
     "name_kwd": "姓名/名字",
     "name_pinyin_kwd": "姓名拼音/名字拼音",
@@ -167,117 +171,108 @@ FIELD_MAP_EN = {
 
 
 def _is_english(lang: str | None) -> bool:
-    """Determine if the language parameter indicates English."""
+    """
+    判断当前语言配置是否属于英文简历场景。
+    """
     if not isinstance(lang, str):
         return False
     return lang.strip().lower() in ("english", "en")
 
 
 def get_field_map(lang: str) -> dict:
-    """Get the corresponding field mapping based on language parameter"""
+    """
+    按语言返回简历字段到检索字段的映射表。
+    """
     return FIELD_MAP_EN if _is_english(lang) else FIELD_MAP_ZH
 
 
-# Backward compatible: default to Chinese version
+# 向后兼容：默认使用中文版本
 FIELD_MAP = FIELD_MAP_ZH
 
 
-# ==================== Parallel LLM Extraction Prompt Templates ====================
-# Ref: SmartResume task decomposition strategy, splitting extraction into independent subtasks
-# Each prompt ends with /no_think marker to suppress reasoning model's thinking output
-# Prompts loaded from md files under rag/prompts/, supporting bilingual versions
+# ==================== 并行 LLM 抽取提示词模板 ====================
+# 参考 SmartResume 的任务拆解策略，将抽取过程拆成独立子任务
+# 每个提示词末尾都带有 /no_think 标记，用于抑制推理模型输出思维链
+# 提示词从 rag/prompts/ 下的 md 文件加载，并支持中英双语版本
 
 from rag.prompts.template import load_prompt
 
 
 def _load_resume_prompt(name: str, lang: str) -> str:
-    """Load the corresponding version of resume prompt template based on language parameter
-
-    Args:
-        name: Prompt name (without language suffix), e.g. "resume_system"
-        lang: Language parameter, e.g. "Chinese" or "English"
-    Returns:
-        Prompt template string
+    """
+    加载指定语言的简历抽取提示词模板。
     """
     suffix = "_en" if _is_english(lang) else ""
     return load_prompt(f"{name}{suffix}")
 
 
 def get_system_prompt(lang: str) -> str:
-    """Get system prompt"""
+    """
+    获取通用系统提示词。
+    """
     return _load_resume_prompt("resume_system", lang)
 
 
 def get_basic_info_prompt(lang: str) -> str:
-    """Get basic info extraction prompt"""
+    """
+    获取基础信息抽取提示词。
+    """
     return _load_resume_prompt("resume_basic_info", lang)
 
 
 def get_work_exp_prompt(lang: str) -> str:
-    """Get work experience extraction prompt"""
+    """
+    获取工作经历抽取提示词。
+    """
     return _load_resume_prompt("resume_work_exp", lang)
 
 
 def get_education_prompt(lang: str) -> str:
-    """Get education background extraction prompt"""
+    """
+    获取教育经历抽取提示词。
+    """
     return _load_resume_prompt("resume_education", lang)
 
 
 def get_project_exp_prompt(lang: str) -> str:
-    """Get project experience extraction prompt"""
+    """
+    获取项目经历抽取提示词。
+    """
     return _load_resume_prompt("resume_project_exp", lang)
 
 
-# Backward compatible: default Chinese version constants (for possible external direct references)
+# 向后兼容：保留默认中文常量，兼容外部直接引用
 SYSTEM_PROMPT = load_prompt("resume_system")
 BASIC_INFO_PROMPT = load_prompt("resume_basic_info")
 WORK_EXP_PROMPT = load_prompt("resume_work_exp")
 EDUCATION_PROMPT = load_prompt("resume_education")
 PROJECT_EXP_PROMPT = load_prompt("resume_project_exp")
 
-# LLM call max retry count (ref: SmartResume retry strategy)
+# LLM 调用的最大重试次数（参考 SmartResume 重试策略）
 _LLM_MAX_RETRIES = 2
 
 
 def _normalize_whitespace(text: str) -> str:
     """
-    Unicode whitespace normalization (ref: SmartResume _clean_text_content)
-
-    Replaces various Unicode spaces (\u00a0 non-breaking space, \u3000 fullwidth space,
-    \u2000-\u200a various width spaces, etc.) with regular spaces,
-    then applies NFKC normalization (fullwidth to halfwidth) and merges consecutive spaces.
-
-    Args:
-        text: Original text
-    Returns:
-        Normalized text
+    统一空白字符表现，减少后续匹配中的格式噪声。
     """
     if not text:
         return ""
-    # NFKC normalization (fullwidth to halfwidth, etc.)
+    # 执行 NFKC 归一化（如全角转半角等）
     text = unicodedata.normalize("NFKC", text)
-    # Unify various Unicode spaces to regular space
+    # 将各种 Unicode 空格统一成普通空格
     text = re.sub(r"[\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\u00A7]", " ", text)
-    # Merge consecutive spaces
+    # 合并连续空格
     text = re.sub(r" {2,}", " ", text)
     return text.strip()
 
 
 def _should_remove_random_str(match: re.Match) -> bool:
     """
-    Determine if a matched long string is a meaningless random string (ref: SmartResume should_remove)
-
-    Uses tiktoken encoding to judge: if token count exceeds 50% of original char count,
-    it indicates a meaningless random string (hash, token, tracking ID, etc.) that should be removed.
-    Normal English words have high token encoding efficiency, with token count far less than char count.
-
-    Args:
-        match: Regex match object
-    Returns:
-        True means it should be removed
+    判断当前匹配到的长随机串是否应当从文本中移除。
     """
     if _tiktoken_encoding is None:
-        # When tiktoken is unavailable, use simple heuristic: case/digit alternation frequency
+        # 当 tiktoken 不可用时，退化为大小写/数字交替频率的简易启发式判断
         s = match.group(0)
         changes = sum(1 for i in range(1, len(s)) if s[i].isdigit() != s[i - 1].isdigit() or (s[i].isalpha() and s[i - 1].isalpha() and s[i].isupper() != s[i - 1].isupper()))
         return changes / len(s) > 0.3
@@ -287,79 +282,43 @@ def _should_remove_random_str(match: re.Match) -> bool:
 
 def _clean_line_content(text: str) -> str:
     """
-    Clean single line text content (Unicode normalization + long random string filtering)
-
-    Args:
-        text: Original line text
-    Returns:
-        Cleaned text
+    清洗单行文本中的乱码、随机串与多余空白。
     """
     if not text:
         return ""
-    # Unicode whitespace normalization
+    # 统一处理 Unicode 空白字符
     text = _normalize_whitespace(text)
-    # Filter long random strings (hash, token and other meaningless content)
+    # 过滤超长随机字符串（如哈希、令牌等无意义内容）
     text = _LONG_RANDOM_PATTERN.sub(lambda m: "" if _should_remove_random_str(m) else m.group(0), text)
-    # Clean up extra spaces after filtering
+    # 过滤后顺带清理多余空格
     text = re.sub(r" {2,}", " ", text).strip()
     return text
 
 
-# ==================== Phase 1: PDF Text Fusion and Layout Reconstruction ====================
+# ==================== 阶段一：PDF 文本融合与版面重建 ====================
 
 
 def _is_noise_char(obj: dict) -> bool:
     """
-    Determine if a PDF character object is a decorative layer noise character
-
-    Uses a "body text whitelist" strategy instead of enumerating noise features,
-    to handle noise patterns from different resume templates:
-
-    Two reliable features of body text characters (either one means body text):
-    1. Embedded font: Font name format is XXXXXX+FontName (contains '+'),
-       indicating the font is embedded in the PDF, chosen by the document author
-    2. Structure tag: Has PDF Tagged Structure tags (e.g., Span, P, NonStruct, etc.),
-       indicating the character belongs to the document's semantic structure tree
-
-    Common features of noise characters:
-    - Uses system fonts (e.g., Helvetica, Arial), font name doesn't contain '+'
-    - No structure tags (tag is None or non-semantic tags like 'OC')
-    - Common in resume template background decorations, watermarks, tracking marks
-
-    Args:
-        obj: pdfplumber character/text object dictionary
-    Returns:
-        True means it's a noise character that should be filtered
+    判断 PDF 元字符是否属于装饰层噪声。
     """
-    # Whitelist condition 1: Embedded font (font name contains '+' prefix)
+    # 白名单条件 1：使用嵌入字体（字体名带有 “+” 前缀）
     fontname = obj.get("fontname", "")
     if "+" in fontname:
         return False  # Embedded font = body content
 
-    # Whitelist condition 2: Has PDF structure tag
+    # 白名单条件 2：存在 PDF 结构标签
     tag = obj.get("tag")
     if tag in ("Span", "NonStruct", "P", "H1", "H2", "H3", "H4", "H5", "H6", "TD", "TH", "LI", "L", "Table", "TR", "Figure", "Caption"):
         return False  # Has semantic structure tag = body content
 
-    # Doesn't meet any whitelist condition, treat as noise
+    # 不满足任何白名单条件时，按噪声字符处理
     return True
 
 
 def _extract_metadata_text(binary: bytes) -> list[dict]:
     """
-    Extract text blocks from PDF metadata (with coordinate info)
-
-    Strategy:
-    1. Use whitelist strategy to filter decorative layer noise chars (embedded font or structure tag = body text)
-    2. Safe fallback: if filtered chars are less than 30% of original, skip filtering to avoid false positives
-    3. Use extract_words for word-level extraction (with real coordinates)
-    4. Aggregate adjacent words into line-level text blocks by Y coordinate
-    5. Additionally extract table content (many resumes use table layouts)
-
-    Args:
-        binary: PDF file binary content
-    Returns:
-        List of text blocks, each containing text, x0, top, x1, bottom, page fields
+    优先从 PDF 元数据层抽取带坐标的文本块。
     """
     try:
         import pdfplumber
@@ -369,20 +328,20 @@ def _extract_metadata_text(binary: bytes) -> list[dict]:
             for page_idx, page in enumerate(pdf.pages):
                 page_width = page.width or 600
 
-                # Filter decorative layer noise chars (whitelist strategy based on embedded font + structure tag)
-                # Safe fallback: if filtered chars are less than 30% of original, the PDF's body text
-                # may use non-embedded fonts without structure tags, skip filtering to avoid false positives
+                # 过滤装饰层噪声字符（基于嵌入字体与结构标签的白名单策略）
+                # 安全回退：若过滤掉的字符不足原始字符的 30%，说明正文可能使用了
+                # 未嵌入且无结构标签的字体，此时跳过过滤以避免误判
                 try:
                     original_char_count = len(page.chars)
                     filtered_page = page.filter(lambda obj: not _is_noise_char(obj))
                     filtered_char_count = len(filtered_page.chars)
                     if original_char_count > 0 and filtered_char_count < original_char_count * 0.3:
-                        # Filtered out over 70% of chars, likely false positives, fall back to original page
+                        # 若过滤掉超过 70% 的字符，极可能误判，回退到原始页面文本
                         filtered_page = page
                 except Exception:
                     filtered_page = page
 
-                # Use extract_words for extraction (with real coordinates)
+                # 优先使用 extract_words 抽取文本（可保留真实坐标）
                 words = []
                 try:
                     words = filtered_page.extract_words(keep_blank_chars=False, use_text_flow=True)
@@ -390,14 +349,16 @@ def _extract_metadata_text(binary: bytes) -> list[dict]:
                     pass
 
                 if words:
-                    # Aggregate adjacent words into line-level text blocks by Y coordinate
-                    # Words on the same line: top coordinate difference within threshold
+                    # 按 Y 坐标将相邻单词聚合成行级文本块
+                    # 判定同一行的条件：top 坐标差异不超过阈值
                     line_threshold = 5  # Y coordinate difference threshold (unit: PDF points)
                     current_line_words = [words[0]]
 
                     def _flush_line(line_words):
-                        """Merge words in a line into a single text block"""
-                        # Sort by x0 to ensure left-to-right order
+                        """
+                        在元数据抽取阶段输出并清空当前缓存行。
+                        """
+                        # 按 x0 排序，保证从左到右的阅读顺序
                         line_words.sort(key=lambda w: float(w.get("x0", 0)))
                         texts = []
                         for w in line_words:
@@ -425,13 +386,13 @@ def _extract_metadata_text(binary: bytes) -> list[dict]:
                                 blocks.append(block)
                             current_line_words = [w]
 
-                    # Process the last line
+                    # 处理最后一行残留内容
                     if current_line_words:
                         block = _flush_line(current_line_words)
                         if block:
                             blocks.append(block)
                 else:
-                    # Fall back to extract_text when extract_words fails
+                    # extract_words 失败时回退到 extract_text
                     page_text = None
                     try:
                         page_text = page.extract_text()
@@ -455,8 +416,8 @@ def _extract_metadata_text(binary: bytes) -> list[dict]:
                                 }
                             )
 
-                # Extract table content from the page
-                # Many resumes use table layouts (e.g., personal info section), extract_words may miss table structure
+                # 从页面中提取表格内容
+                # 很多简历会用表格布局（如个人信息区），单靠 extract_words 可能遗漏表格结构
                 try:
                     tables = page.extract_tables()
                     if tables:
@@ -472,7 +433,7 @@ def _extract_metadata_text(binary: bytes) -> list[dict]:
                                 if not cells:
                                     continue
                                 row_text = " | ".join(cells)
-                                # Dedup: check if table content was already extracted by extract_words
+                                # 去重：检查表格内容是否已被 extract_words 提取过
                                 is_dup = False
                                 for pb in page_blocks:
                                     if all(c in pb["text"] for c in cells[:2]):
@@ -501,19 +462,7 @@ def _extract_metadata_text(binary: bytes) -> list[dict]:
 
 def _extract_ocr_text(binary: bytes, meta_blocks: list[dict] | None = None) -> list[dict]:
     """
-    Extract OCR text blocks using blackout strategy (with coordinate info).
-
-    Strategy (ref: SmartResume):
-    1. Render PDF pages to images
-    2. Black out regions already extracted by metadata
-    3. Run OCR on the blacked-out image, only recognizing content metadata missed
-    4. Eliminates duplication at source, no IoU dedup needed downstream
-
-    Args:
-        binary: PDF file binary content
-        meta_blocks: Text blocks from metadata extraction, used to black out existing text regions
-    Returns:
-        List of text blocks, each containing text, x0, top, x1, bottom, page fields
+    在需要时通过 OCR 补齐 PDF 页面文本块。
     """
     if meta_blocks is None:
         meta_blocks = []
@@ -527,14 +476,14 @@ def _extract_ocr_text(binary: bytes, meta_blocks: list[dict] | None = None) -> l
 
         with pdfplumber.open(BytesIO(binary)) as pdf:
             for page_idx, page in enumerate(pdf.pages):
-                # Render page to image (resolution=216 = 3x scale, since PDF default is 72 DPI)
+                # 将页面渲染成图片（resolution=216，即默认 72 DPI 的 3 倍）
                 img = page.to_image(resolution=216)
                 page_img = np.array(img.annotated)
 
-                # Scale factor from PDF coordinates to image coordinates
+                # 计算 PDF 坐标到图像坐标的缩放系数
                 pdf_to_img_scale = 216.0 / 72.0  # = 3.0
 
-                # Black out metadata-extracted text regions before OCR
+                # 在 OCR 前先对元数据抽取出的文本区域做遮挡
                 page_meta_blocks = [b for b in meta_blocks if b.get("page") == page_idx]
                 if page_meta_blocks:
                     page_img = _blackout_text_regions(page_img, meta_blocks, page_idx, pdf_to_img_scale)
@@ -548,7 +497,7 @@ def _extract_ocr_text(binary: bytes, meta_blocks: list[dict] | None = None) -> l
                         text_info = box_info[1]
                         text = text_info[0] if isinstance(text_info, (list, tuple)) else str(text_info)
                         if text.strip() and isinstance(coords, (list, tuple)) and len(coords) >= 4:
-                            # Extract bounding box from four corner points
+                            # 根据四个角点坐标反推出包围框
                             xs = [p[0] for p in coords if isinstance(p, (list, tuple))]
                             ys = [p[1] for p in coords if isinstance(p, (list, tuple))]
                             if xs and ys:
@@ -570,25 +519,14 @@ def _extract_ocr_text(binary: bytes, meta_blocks: list[dict] | None = None) -> l
 
 def _fuse_text_blocks(meta_blocks: list[dict], ocr_blocks: list[dict]) -> list[dict]:
     """
-    Fuse PDF metadata text and OCR text (blackout strategy version).
-
-    Since the OCR phase already blacks out metadata-extracted regions, OCR only recognizes
-    content that metadata missed. Therefore this function only needs to:
-    1. Filter out garbled blocks from metadata
-    2. Directly merge valid metadata blocks and OCR blocks (no IoU dedup needed)
-
-    Args:
-        meta_blocks: Text blocks from metadata extraction
-        ocr_blocks: Text blocks from OCR extraction (already deduplicated via blackout strategy)
-    Returns:
-        Fused text block list
+    融合元数据抽取与 OCR 抽取的文本块。
     """
     if not ocr_blocks:
         return meta_blocks
     if not meta_blocks:
         return ocr_blocks
 
-    # Filter out garbled blocks from metadata
+    # 过滤元数据中的乱码文本块
     valid_meta = []
     garbled_count = 0
     for b in meta_blocks:
@@ -600,31 +538,19 @@ def _fuse_text_blocks(meta_blocks: list[dict], ocr_blocks: list[dict]) -> list[d
     if garbled_count:
         logger.info(f"Detected {garbled_count} garbled blocks in metadata, filtered out")
 
-    # Under blackout strategy, OCR won't re-recognize existing text, just merge directly
+    # 在遮挡策略下，OCR 不会重复识别已有文本，因此可以直接合并
     fused = valid_meta + ocr_blocks
     return fused
 
 
 def _layout_aware_reorder(blocks: list[dict]) -> list[dict]:
     """
-    Layout-aware hierarchical sorting (ref: SmartResume Hierarchical Re-ordering)
-
-    Two-level sorting strategy:
-    1. Inter-segment sorting: first by page number, then by Y coordinate (top to bottom), same row by X coordinate (left to right)
-    2. Intra-segment sorting: within each logical segment, sort by reading order
-
-    For multi-column resumes, detect column positions by clustering X coordinates,
-    then sort by column order.
-
-    Args:
-        blocks: Text block list (with coordinate info)
-    Returns:
-        Sorted text block list
+    结合版面信息重排文本块，恢复更接近阅读顺序的输出。
     """
     if not blocks:
         return blocks
 
-    # Group by page
+    # 先按页号分组
     pages = {}
     for b in blocks:
         pg = b.get("page", 0)
@@ -634,19 +560,19 @@ def _layout_aware_reorder(blocks: list[dict]) -> list[dict]:
     for pg in sorted(pages.keys()):
         page_blocks = pages[pg]
 
-        # Detect multi-column layout: by X coordinate median
+        # 通过 X 坐标中位数检测是否为多栏布局
         if len(page_blocks) > 5:
             x_centers = [(b["x0"] + b["x1"]) / 2 for b in page_blocks]
             x_min, x_max = min(x_centers), max(x_centers)
             page_width = x_max - x_min if x_max > x_min else 1
 
-            # Simple two-column detection: if text blocks are clearly distributed on left and right sides
+            # 简单双栏检测：若文本块明显分布在左右两侧，则视为双栏
             mid_x = (x_min + x_max) / 2
             left_count = sum(1 for x in x_centers if x < mid_x - page_width * 0.1)
             right_count = sum(1 for x in x_centers if x > mid_x + page_width * 0.1)
 
             if left_count > 3 and right_count > 3:
-                # Multi-column layout: left column first then right column, each column top to bottom
+                # 多栏布局下按“先左后右、列内自上而下”的顺序重排
                 left_blocks = [b for b in page_blocks if (b["x0"] + b["x1"]) / 2 < mid_x]
                 right_blocks = [b for b in page_blocks if (b["x0"] + b["x1"]) / 2 >= mid_x]
                 left_blocks.sort(key=lambda b: (b["top"], b["x0"]))
@@ -655,7 +581,7 @@ def _layout_aware_reorder(blocks: list[dict]) -> list[dict]:
                 sorted_blocks.extend(right_blocks)
                 continue
 
-        # Single-column layout: top to bottom, same row left to right
+        # 单栏布局下按“自上而下、同行从左到右”的顺序重排
         page_blocks.sort(key=lambda b: (b["top"], b["x0"]))
         sorted_blocks.extend(page_blocks)
 
@@ -664,20 +590,7 @@ def _layout_aware_reorder(blocks: list[dict]) -> list[dict]:
 
 def _build_indexed_text(blocks: list[dict]) -> tuple[str, list[str], list[dict]]:
     """
-
-    Build indexed text with line numbers (ref: SmartResume Indexed Linearization)
-
-    Merges sorted text blocks into lines and adds a unique index number to each line.
-    Includes garbled line filtering logic and field label split repair.
-    Also preserves coordinate info for each line, used for writing position_int etc. to chunks.
-
-    Args:
-        blocks: Sorted text block list
-    Returns:
-        (indexed_text, lines, line_positions) tuple:
-        - indexed_text: Text string with line numbers
-        - lines: Original line text list (without line numbers)
-        - line_positions: Coordinate info for each line, format:
+    把文本块整理成带行号与坐标索引的中间表示。
     """
     if not blocks:
         return "", [], []
@@ -691,7 +604,9 @@ def _build_indexed_text(blocks: list[dict]) -> tuple[str, list[str], list[dict]]
     threshold = 10
 
     def _merge_line_position(line_blocks: list[dict]) -> dict:
-        """Merge coordinates of all blocks in a line into outer bounding rectangle"""
+        """
+        合并同一行文本的多个坐标片段。
+        """
         return {
             "page": line_blocks[0].get("page", 0),
             "x0": min(b.get("x0", 0) for b in line_blocks),
@@ -718,25 +633,25 @@ def _build_indexed_text(blocks: list[dict]) -> tuple[str, list[str], list[dict]]
         raw_lines.append(" ".join(current_line_parts))
         raw_positions.append(_merge_line_position(current_line_blocks))
 
-    # Filter empty and garbled lines (sync filter coordinates)
+    # 过滤空行与乱码行，并同步裁剪坐标信息
     lines = []
     line_positions = []
     for line, pos in zip(raw_lines, raw_positions):
-        # Unicode normalization + long random string filtering (ref: SmartResume _clean_text_content)
+        # 执行 Unicode 归一化并过滤超长随机串（参考 SmartResume 的 _clean_text_content）
         line = _clean_line_content(line)
         if not line:
             continue
-        # Garbled detection: skip if valid chars (Chinese/ASCII letters/digits/common punctuation) ratio is too low
+        # 乱码检测：若有效字符（中文、ASCII 字母数字、常用标点）占比过低则跳过
         if not _is_valid_line(line):
             continue
         lines.append(line)
         line_positions.append(pos)
 
-    # Fix field label split issues
-    # Coordinates are not affected, keep original positions
+    # 修复字段标签被拆分的问题
+    # 该步骤不影响坐标信息，保留原始位置
     lines = _fix_split_labels(lines)
 
-    # Build indexed text with line numbers
+    # 构建带行号索引的文本表示
     indexed_parts = [f"[{i}]: {line}" for i, line in enumerate(lines)]
     indexed_text = "\n".join(indexed_parts)
 
@@ -745,26 +660,16 @@ def _build_indexed_text(blocks: list[dict]) -> tuple[str, list[str], list[dict]]
 
 def _is_valid_line(line: str) -> bool:
     """
-    Check if a text line is valid content (not garbled)
-
-    Multi-dimensional detection:
-    1. Valid character ratio (Chinese, ASCII alphanumeric, common punctuation)
-    2. Single-character spacing anomaly detection (PDF custom font mapping causing "O U W Z_W V 2" pattern)
-    3. Consecutive meaningless alphanumeric sequence detection
-
-    Args:
-        line: Text line to check
-    Returns:
-        True means valid line, False means garbled line
+    判断一行文本是否足够像正常简历内容。
     """
     if len(line) <= 3:
-        # Short lines may be valid content like names, keep them
+        # 短行也可能是姓名等有效内容，因此需要保留
         return True
 
     cid_count = len(re.findall(r"\(cid:\d+\)", line))
     if cid_count >= 3:
         return False
-    # Valid characters: Chinese (incl. extension), ASCII alphanumeric, common punctuation and spaces, fullwidth chars, CJK punctuation
+    # 有效字符包括：中文（含扩展区）、ASCII 字母数字、常用标点与空格、全角字符以及 CJK 标点
     valid_chars = re.findall(
         r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff"
         r"a-zA-Z0-9\s@.,:;!?()（）【】\-_/\\|·•"
@@ -779,29 +684,29 @@ def _is_valid_line(line: str) -> bool:
     if ratio < 0.5:
         return False
 
-    # Detect PDF custom font mapping causing single-character spacing anomaly pattern
-    # Feature: lots of "single letter space single letter space" sequences, e.g. "O U W Z_W V 2 X 3"
-    # Stats: ratio of space-separated single chars among non-space chars
+    # 检测 PDF 自定义字体映射导致的“单字符间隔异常”模式
+    # 特征：存在大量“单字符 空格 单字符”的序列，例如 “O U W Z_W V 2 X 3”
+    # 统计指标：空格分隔的单字符在非空白字符中的占比
     spaced_singles = re.findall(r"(?:^|\s)([a-zA-Z0-9])(?:\s|$)", line)
     non_space_len = len(line.replace(" ", ""))
     if non_space_len > 5 and len(spaced_singles) > 0:
-        # If ratio of space-separated single chars to non-space chars is too high, classify as garbled
+        # 若该占比过高，则判定为乱码
         single_ratio = len(spaced_singles) / non_space_len
         if single_ratio > 0.3:
             return False
 
-    # Detect consecutive meaningless mixed-case alphanumeric sequences (e.g. "UJqZX9V2")
-    # Normal English words don't have such frequent case alternation patterns
+    # 检测连续的无意义大小写数字混合串（如 “UJqZX9V2”）
+    # 正常英文单词不会出现如此频繁的大小写切换模式
     garbled_seqs = re.findall(r"[a-zA-Z0-9]{4,}", line.replace(" ", ""))
     if garbled_seqs:
         garbled_count = 0
         for seq in garbled_seqs:
-            # Count case alternations
+            # 统计大小写切换次数
             case_changes = sum(1 for i in range(1, len(seq)) if (seq[i].isupper() != seq[i - 1].isupper() and seq[i].isalpha() and seq[i - 1].isalpha()) or (seq[i].isdigit() != seq[i - 1].isdigit()))
-            # Too high alternation frequency = garbled sequence (normal words like "Spring" have only 1 alternation)
+            # 切换频率过高即可视为乱码序列（例如 “Spring” 只会出现 1 次切换）
             if len(seq) >= 4 and case_changes / len(seq) > 0.5:
                 garbled_count += 1
-        # If garbled sequence ratio is too high
+        # 若乱码序列占比过高
         if len(garbled_seqs) > 0 and garbled_count / len(garbled_seqs) > 0.4:
             return False
 
@@ -810,18 +715,9 @@ def _is_valid_line(line: str) -> bool:
 
 def _fix_split_labels(lines: list[str]) -> list[str]:
     """
-    Fix field label split issues
-
-    Some PDF layouts split field labels across line start/end, e.g.:
-    - "名：陈晓俐 姓" -> should be fixed to "姓名：陈晓俐"
-    - "别：男 性" -> should be fixed to "性别：男"
-
-    Args:
-        lines: Original line text list
-    Returns:
-        Fixed line text list
+    修复跨行拆开的字段标签，提升后续抽取稳定性。
     """
-    # Common split field label patterns: (line-end part, line-start part) -> full label
+    # 常见字段标签拆分模式：由“上行末尾片段 + 下行开头片段”拼成完整标签
     split_patterns = {
         ("姓", "名"): "姓名",
         ("性", "别"): "性别",
@@ -837,16 +733,16 @@ def _fix_split_labels(lines: list[str]) -> list[str]:
 
     fixed = []
     for line in lines:
-        # Detect in-line split patterns: "X：content Y" where (Y, X) is a split pair
+        # 检测行内拆分模式，例如 “X：内容 Y”，其中 (Y, X) 构成可拼接字段对。
         for (suffix_char, prefix_char), full_label in split_patterns.items():
-            # Pattern: "prefix_char：content suffix_char" (first half at line start, second half at line end)
+            # 模式一：“前半标签：内容 后半标签”，即前半部分在行首、后半部分在行尾。
             pattern = rf"^({re.escape(prefix_char)})\s*[:：]\s*(.+?)\s+{re.escape(suffix_char)}\s*$"
             m = re.match(pattern, line)
             if m:
                 content = m.group(2).strip()
                 line = f"{full_label}：{content}"
                 break
-            # Pattern: "suffix_char content prefix_char：" (second half at line start, first half at line end)
+            # 模式二：“后半标签 内容 前半标签：”，即后半部分在行首、前半部分在行尾。
             pattern2 = rf"^{re.escape(suffix_char)}\s*[:：]?\s*(.+?)\s+{re.escape(prefix_char)}\s*$"
             m2 = re.match(pattern2, line)
             if m2:
@@ -859,31 +755,19 @@ def _fix_split_labels(lines: list[str]) -> list[str]:
 
 def extract_text(filename: str, binary: bytes) -> tuple[str, list[str], list[dict]]:
     """
-    Extract text content based on file type (Pipeline Phase 1).
-
-    PDF files use dual-path fusion + layout reconstruction + line indexing.
-    Other formats fall back to simple text extraction.
-
-    Args:
-        filename: File name
-        binary: File binary content
-    Returns:
-        (indexed_text, lines, line_positions) tuple:
-        - indexed_text: Text with line number indices
-        - lines: List of original line texts
-        - line_positions: List of per-line coordinate info (empty list for non-PDF formats)
+    按文件类型抽取简历文本，并返回行文本与位置信息。
     """
     fname_lower = filename.lower()
 
     try:
         if fname_lower.endswith(".pdf"):
-            # Dual-path extraction
+            # 执行双路径文本抽取
             meta_blocks = _extract_metadata_text(binary)
             ocr_blocks = []
 
-            # Determine whether OCR supplementation is needed:
-            # 1. Metadata text too short (< 100 chars)
-            # 2. High garbled text ratio in metadata (caused by custom font mapping)
+            # 判断是否需要 OCR 补充：
+            # 1. 元数据文本过短（少于 100 个字符）
+            # 2. 元数据乱码比例过高（常由自定义字体映射导致）
             meta_text_len = sum(len(b["text"]) for b in meta_blocks)
             need_ocr = False
 
@@ -891,8 +775,8 @@ def extract_text(filename: str, binary: bytes) -> tuple[str, list[str], list[dic
                 logger.info("PDF metadata text too short, enabling OCR supplementation")
                 need_ocr = True
             else:
-                # Check metadata text quality: calculate valid line ratio
-                # If many lines are judged as garbled by _is_valid_line, the PDF font mapping has issues
+                # 检查元数据文本质量，计算有效行占比
+                # 若大量行被 _is_valid_line 判定为乱码，说明 PDF 字体映射存在问题
                 valid_line_count = 0
                 total_line_count = 0
                 for b in meta_blocks:
@@ -912,13 +796,13 @@ def extract_text(filename: str, binary: bytes) -> tuple[str, list[str], list[dic
                 # Blackout strategy: black out metadata-extracted regions before OCR
                 ocr_blocks = _extract_ocr_text(binary, meta_blocks=meta_blocks)
 
-            # Text fusion
+            # 融合多路文本结果
             fused_blocks = _fuse_text_blocks(meta_blocks, ocr_blocks)
 
-            # Layout-aware sorting (prefer YOLOv10 layout detection, fall back to heuristic on failure)
+            # 执行版面感知排序，优先使用 YOLOv10，失败时回退到启发式方法
             sorted_blocks = _layout_detect_reorder(fused_blocks, binary)
 
-            # Build line-indexed text (with coordinate info)
+            # 构建带坐标信息的行号索引文本
             return _build_indexed_text(sorted_blocks)
 
         elif fname_lower.endswith(".docx"):
@@ -927,9 +811,9 @@ def extract_text(filename: str, binary: bytes) -> tuple[str, list[str], list[dic
             doc = Document(BytesIO(binary))
             lines = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
 
-            # Extract table content from DOCX
-            # Reference: table handling in naive.py Docx class
-            # Many resumes use table layouts for personal info; iterating only paragraphs would miss this content
+            # 从 DOCX 中提取表格内容
+            # 参考 naive.py 中 Docx 类的表格处理逻辑
+            # 很多简历会用表格承载个人信息，仅遍历段落会漏掉这些内容
             for table in doc.tables:
                 for row in table.rows:
                     cells = []
@@ -940,12 +824,12 @@ def extract_text(filename: str, binary: bytes) -> tuple[str, list[str], list[dic
                     if not cells:
                         continue
                     row_text = " | ".join(cells)
-                    # Deduplicate: skip if this row text already exists in lines
+                    # 去重：如果该行文本已出现在 lines 中则跳过
                     if row_text not in lines:
                         lines.append(row_text)
 
             indexed = "\n".join(f"[{i}]: {line}" for i, line in enumerate(lines))
-            # DOCX has no coordinate info, return empty list
+            # DOCX 不提供坐标信息，因此返回空列表
             return indexed, lines, []
 
         else:
@@ -959,31 +843,21 @@ def extract_text(filename: str, binary: bytes) -> tuple[str, list[str], list[dic
         return "", [], []
 
 
-# ==================== Phase 2: Parallel LLM Structured Extraction ====================
+# ==================== 阶段二：并行 LLM 结构化抽取 ====================
 
 
 def _clean_llm_json_response(response: str) -> str:
     """
-    Clean LLM JSON response.
-
-    Uses SmartResume's lightweight string extraction strategy:
-    1. Remove markdown code block markers
-    2. Remove <think>...</think> thinking tags (reasoning models may output these)
-    3. text.find("{") and text.rfind("}") to locate valid JSON block
-
-    Args:
-        response: Raw LLM response text
-    Returns:
-        Cleaned JSON string
+    清理 LLM 返回中的思考标签、代码块包裹与多余转义。
     """
     text = response.strip()
-    # Remove markdown code block markers
+    # 移除 Markdown 代码块包裹标记
     text = text.replace("```json", "").replace("```", "").strip()
-    # Remove reasoning model thinking tags
+    # 移除推理模型的思考标签
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-    # Clean escaped quotes (SmartResume's approach)
+    # 按 SmartResume 的方式清理转义引号
     text = text.replace('\\"', '"')
-    # SmartResume strategy: locate first { and last }
+    # 按 SmartResume 的策略定位首个 { 与最后一个 }
     start = text.find("{")
     end = text.rfind("}")
     if start != -1 and end != -1 and end > start:
@@ -993,27 +867,15 @@ def _clean_llm_json_response(response: str) -> str:
 
 def _parse_json_with_repair(text: str) -> dict:
     """
-    Parse JSON string, attempt repair on failure (ref SmartResume's json_repair strategy).
-
-    Repair strategies:
-    1. Standard json.loads
-    2. Replace Python-style booleans/None
-    3. Use json_repair library
-
-    Args:
-        text: JSON string
-    Returns:
-        Parsed dictionary
-    Raises:
-        json.JSONDecodeError: Raised when all repair strategies fail
+    尽量修复并解析 LLM 返回的 JSON 结果。
     """
-    # First attempt: standard parsing
+    # 第一次尝试：按标准 JSON 直接解析
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         pass
 
-    # Second attempt: replace Python-style values (ref SmartResume)
+    # 第二次尝试：替换 Python 风格字面量（参考 SmartResume）
     repaired = text.replace("'", '"')
     repaired = repaired.replace("True", "true")
     repaired = repaired.replace("False", "false")
@@ -1023,32 +885,20 @@ def _parse_json_with_repair(text: str) -> dict:
     except json.JSONDecodeError:
         pass
 
-    # Third attempt: use json_repair library
+    # 第三次尝试：借助 json_repair 修复
     if json_repair is not None:
         try:
             return json_repair.loads(text)
         except Exception:
             pass
 
-    # All strategies failed
+    # 所有修复策略均失败
     raise json.JSONDecodeError("All JSON repair strategies failed", text, 0)
 
 
 def _call_llm(prompt: str, tenant_id, lang: str) -> Optional[dict]:
     """
-    Call LLM and parse JSON response (ref SmartResume's retry + fault-tolerance strategy).
-
-    Retry mechanism:
-    - Retry up to _LLM_MAX_RETRIES times
-    - On retry, increase temperature and randomize seed for output diversity
-    - Use json_repair on JSON parse failure
-
-    Args:
-        prompt: User prompt
-        lang: Language
-    Returns:
-        Parsed dictionary, or None on failure
-
+    调用 LLM 执行单项简历抽取任务，并带重试策略。
     """
     try:
         from api.db.services.llm_service import LLMBundle
@@ -1058,7 +908,7 @@ def _call_llm(prompt: str, tenant_id, lang: str) -> Optional[dict]:
 
         for attempt in range(_LLM_MAX_RETRIES + 1):
             try:
-                # Increase temperature on retry for diversity (ref SmartResume)
+                # 重试时提高 temperature，以增加输出多样性（参考 SmartResume）
                 temperature = 0.1 if attempt == 0 else 1.0
                 gen_conf = {"temperature": temperature, "max_tokens": 2048}
                 if attempt > 0:
@@ -1089,34 +939,20 @@ def _call_llm(prompt: str, tenant_id, lang: str) -> Optional[dict]:
 
 def _normalize_for_comparison(text: str) -> str:
     """
-    Normalize text for comparison (ref SmartResume's _normalize_for_comparison).
-
-    Unify fullwidth/halfwidth, remove whitespace, Unicode normalization,
-    so that "阿里巴巴" and "阿 里 巴 巴" can match.
-
-    Args:
-        text: Original text
-    Returns:
-        Normalized text
+    对文本做标准化，便于去重与相似度比较。
     """
     if not text:
         return ""
-    # Unicode NFKC normalization (fullwidth to halfwidth, etc.)
+    # 执行 Unicode NFKC 归一化（如全角转半角）
     text = unicodedata.normalize("NFKC", text)
-    # Remove all whitespace characters
+    # 移除所有空白字符
     text = re.sub(r"\s+", "", text)
     return text.lower()
 
 
 def _calc_single_exp_years(start_str: str, end_str: str) -> float:
     """
-    Calculate years for a single experience entry.
-
-    Args:
-        start_str: Start date string
-        end_str: End date string ("至今" etc. means current)
-    Returns:
-        Years (float, 1 decimal place), returns 0 if unable to calculate
+    计算单段经历的时间跨度。
     """
     from datetime import datetime
 
@@ -1144,12 +980,7 @@ def _calc_single_exp_years(start_str: str, end_str: str) -> float:
 
 def _calculate_work_years(experiences: list[dict]) -> float:
     """
-    Calculate total work years based on start/end dates of each work experience.
-
-    Args:
-        experiences: List of work experiences, each containing start_date, end_date fields
-    Returns:
-        Total work years (float), returns 0 if unable to calculate
+    汇总多段工作经历，推算总工龄。
     """
     total = 0.0
     for exp in experiences:
@@ -1159,24 +990,12 @@ def _calculate_work_years(experiences: list[dict]) -> float:
 
 def _parse_date_str(date_str: str) -> Optional[datetime.datetime]:
     """
-    Parse date string, supporting multiple common formats.
-
-    Supported formats:
-    - 2024.1 / 2024.01
-    - 2024-1 / 2024-01
-    - 2024/1 / 2024/01
-    - 2024年1月
-    - 2024 (year only, defaults to January)
-
-    Args:
-        date_str: Date string
-    Returns:
-        datetime object, or None on parse failure
+    解析简历里常见的中英文日期字符串。
     """
     from datetime import datetime
 
     date_str = date_str.strip()
-    # Try matching year.month / year-month / year/month / year(nian)month(yue) formats
+    # 尝试匹配 year.month、year-month、year/month、year年month月 等日期格式
     patterns = [
         (r"((?:19|20)\d{2})[.\-/年](\d{1,2})", "%Y-%m"),
         (r"^((?:19|20)\d{2})$", "%Y"),
@@ -1187,7 +1006,7 @@ def _parse_date_str(date_str: str) -> Optional[datetime.datetime]:
             try:
                 year = int(m.group(1))
                 month = int(m.group(2)) if len(m.groups()) > 1 else 1
-                # Month range validation
+                # 校验月份取值范围
                 if month < 1 or month > 12:
                     month = 1
                 return datetime(year, month, 1)
@@ -1198,42 +1017,30 @@ def _parse_date_str(date_str: str) -> Optional[datetime.datetime]:
 
 def _extract_description_from_range(index_range: list, lines: list[str], company: str = "", position: str = "") -> str:
     """
-    Extract description from original text by index range (ref SmartResume's _extract_description_from_range).
-
-    Key improvement:
-    - Filter out lines containing both company name and position title (avoid mixing header lines into description)
-    - Boundary safety checks
-
-    Args:
-        index_range: [start_line_number, end_line_number]
-        lines: List of original line texts
-        company: Company name (used to filter header lines)
-        position: Position title (used to filter header lines)
-    Returns:
-        Extracted description text
+    根据行号范围回抽工作或项目描述原文。
     """
     if not index_range or len(index_range) != 2:
         return ""
 
     start_idx, end_idx = int(index_range[0]), int(index_range[1])
 
-    # Boundary safety check
+    # 执行边界安全检查
     if start_idx < 0 or end_idx >= len(lines) or start_idx > end_idx:
         return ""
 
     extracted_lines = lines[start_idx : end_idx + 1]
 
-    # Filter out lines containing both company name and position title (ref SmartResume)
+    # 过滤同时包含公司名和职位名的行（参考 SmartResume）
     if company or position:
         norm_company = _normalize_for_comparison(company)
         norm_position = _normalize_for_comparison(position)
         filtered = []
         for line in extracted_lines:
             norm_line = _normalize_for_comparison(line)
-            # If a line contains both company name and position title, it's likely a header line, skip
+            # 若一行同时含公司名与职位名，通常是标题行，应跳过
             if norm_company and norm_position and norm_company in norm_line and norm_position in norm_line:
                 continue
-            # If a line exactly equals company name or position title, also skip
+            # 若一行恰好等于公司名或职位名，也一并跳过
             if norm_line == norm_company or norm_line == norm_position:
                 continue
             filtered.append(line)
@@ -1246,37 +1053,32 @@ def _extract_description_from_range(index_range: list, lines: list[str], company
 
 
 def _extract_basic_info(indexed_text: str, tenant_id, lang: str) -> Optional[dict]:
-    """Extract basic info (subtask 1).
-
-    Basic info is usually at the beginning of the resume, first 8000 chars suffice.
+    """
+    调用 LLM 抽取基础信息字段。
     """
     prompt = get_basic_info_prompt(lang).format(indexed_text=indexed_text[:8000])
     return _call_llm(prompt, tenant_id, lang)
 
 
 def _extract_work_experience(indexed_text: str, tenant_id, lang: str) -> Optional[dict]:
-    """Extract work experience (subtask 2, using index pointers).
-
-    Work experience may span the middle-to-end of the resume, use full text to avoid truncation.
+    """
+    调用 LLM 抽取工作经历字段。
     """
     prompt = get_work_exp_prompt(lang).format(indexed_text=indexed_text)
     return _call_llm(prompt, tenant_id, lang)
 
 
 def _extract_education(indexed_text: str, tenant_id, lang: str) -> Optional[dict]:
-    """Extract education background (subtask 3).
-
-    Education is usually at the end of the resume, must use full text to avoid truncation.
-    Resume text is generally under 30K chars, within LLM context window.
+    """
+    调用 LLM 抽取教育背景字段。
     """
     prompt = get_education_prompt(lang).format(indexed_text=indexed_text)
     return _call_llm(prompt, tenant_id, lang)
 
 
 def _extract_project_experience(indexed_text: str, tenant_id, lang: str) -> Optional[dict]:
-    """Extract project experience (subtask 4, using index pointers).
-
-    Project experience may span the middle-to-end of the resume, use full text to avoid truncation.
+    """
+    调用 LLM 抽取项目经历字段。
     """
     prompt = get_project_exp_prompt(lang).format(indexed_text=indexed_text)
     return _call_llm(prompt, tenant_id, lang)
@@ -1284,23 +1086,10 @@ def _extract_project_experience(indexed_text: str, tenant_id, lang: str) -> Opti
 
 def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) -> Optional[dict]:
     """
-    Extract resume info using parallel task decomposition strategy (ref SmartResume Section 3.2).
-
-    Decomposes extraction into four independent subtasks executed in parallel:
-    1. Basic info (name, phone, skills, self-evaluation, etc.)
-    2. Work experience (company, position, description line ranges)
-    3. Education background (school, major, degree)
-    4. Project experience (project name, role, description line ranges)
-
-    Args:
-        indexed_text: Line-indexed resume text
-        lines: List of original line texts (for index-based extraction)
-        lang: Language
-    Returns:
-        Merged structured resume dictionary, or None on failure
+    并行组织多项 LLM 抽取，并合并为统一简历结构。
     """
     try:
-        # Execute four subtasks in parallel
+        # 并行执行四个子任务
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
             future_basic = executor.submit(_extract_basic_info, indexed_text, tenant_id, lang)
             future_work = executor.submit(_extract_work_experience, indexed_text, tenant_id, lang)
@@ -1312,28 +1101,28 @@ def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) ->
             education = future_edu.result(timeout=60)
             project_exp = future_project.result(timeout=60)
 
-        # Merge results
+        # 合并各子任务结果
         resume = {}
 
-        # Merge basic info
+        # 合并基础信息结果
         if basic_info:
             resume.update(basic_info)
             logger.info(f"Basic info extraction succeeded: {len(basic_info)} fields")
 
-        # Process work experience (index pointer extraction)
+        # 处理工作经历结果（基于行号指针抽取）
         if work_exp and "workExperience" in work_exp:
             experiences = work_exp["workExperience"]
             companies = []
             positions = []
             work_descs = []
-            # Save detailed info for each experience (dates, years) for chunk generation
+            # 保存每段经历的详细信息（日期、年限），供后续 chunk 构造使用
             work_exp_details = []
             for exp in experiences:
                 company = exp.get("company", "")
                 position = exp.get("position", "")
                 start_date = exp.get("start_date", "")
                 end_date = exp.get("end_date", "")
-                # Calculate years for this experience entry
+                # 计算当前经历条目的年限
                 years = _calc_single_exp_years(start_date, end_date)
                 if company:
                     companies.append(company)
@@ -1349,8 +1138,8 @@ def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) ->
                         "years": years,
                     }
                 )
-                # Index pointer mechanism: extract description from original text by line range
-                # Use _extract_description_from_range to filter header lines (ref SmartResume)
+                # 使用行号指针机制，从原文按行范围回抽描述文本
+                # 借助 _extract_description_from_range 过滤标题行（参考 SmartResume）
                 desc_lines = exp.get("desc_lines", [])
                 if isinstance(desc_lines, list) and len(desc_lines) == 2:
                     desc = _extract_description_from_range(desc_lines, lines, company=company, position=position)
@@ -1364,16 +1153,16 @@ def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) ->
                 resume["position_name_tks"] = positions
             if work_descs:
                 resume["work_desc_tks"] = work_descs
-            # Save experience details for _build_chunk_document
+            # 将经历详情保存给 _build_chunk_document 使用
             if work_exp_details:
                 resume["_work_exp_details"] = work_exp_details
-            # Calculate total work years from each experience's dates (overrides LLM's guess in basic info)
+            # 根据各段经历的日期计算总工龄，覆盖基础信息里 LLM 的估算值
             calculated_years = _calculate_work_years(experiences)
             if calculated_years > 0:
                 resume["work_exp_flt"] = calculated_years
             logger.info(f"Work experience extraction succeeded: {len(experiences)} entries, calculated total years: {calculated_years}")
 
-        # Process education background
+        # 处理教育背景结果
         if education and "education" in education:
             edu_list = education["education"]
             schools = []
@@ -1386,7 +1175,7 @@ def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) ->
                     majors.append(edu["major"])
                 if edu.get("degree"):
                     degrees.append(edu["degree"])
-                # Extract graduation year
+                # 提取毕业年份
                 end_date = edu.get("end_date", "")
                 if end_date and not resume.get("edu_end_int"):
                     year_match = re.search(r"(19|20)\d{2}", str(end_date))
@@ -1401,7 +1190,7 @@ def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) ->
                 resume["first_major_tks"] = majors[-1]
             if degrees:
                 resume["degree_kwd"] = degrees
-                # Infer highest degree (supports both Chinese and English degree names)
+                # 推断最高学历，兼容中英文学历名称
                 degree_rank = {
                     "博士": 5,
                     "PhD": 5,
@@ -1426,7 +1215,7 @@ def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) ->
                 resume["first_degree_kwd"] = degrees[-1] if degrees else ""
             logger.info(f"Education extraction succeeded: {len(edu_list)} entries")
 
-        # Process project experience (index pointer extraction, similar to work experience)
+        # 处理项目经历结果（与工作经历相同的行号指针抽取思路）
         if project_exp and "projectExperience" in project_exp:
             projects = project_exp["projectExperience"]
             project_names = []
@@ -1461,46 +1250,38 @@ def parse_with_llm(indexed_text: str, lines: list[str], tenant_id, lang: str) ->
         return None
 
 
-# ==================== Phase 3: Regex Fallback Parsing ====================
+# ==================== 阶段三：正则回退解析 ====================
 
 
 def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
     """
-    Parse resume text using regex (fallback strategy)
-
-    When LLM parsing fails, use regex to extract basic structured info from text.
-
-    Args:
-        text: Resume text content (without line number index)
-        lang: Language parameter, default "Chinese"
-    Returns:
-        Structured resume info dictionary
+    当 LLM 不可用或失败时，使用正则规则兜底解析简历。
     """
     resume: dict = {}
     lines = [line.strip() for line in text.split("\n") if line.strip()]
 
-    # --- Extract Name ---
+    # --- 提取姓名 ---
     if _is_english(lang):
-        # English resume: extract from "Name: XXX" format
+        # 英文简历：优先匹配 “Name: XXX” 形式
         for line in lines[:30]:
             name_match = re.search(r"(?:Name|Full\s*Name)\s*[:：]\s*([A-Za-z][A-Za-z\s\-\.]{1,40})", line, re.IGNORECASE)
             if name_match:
                 resume["name_kwd"] = name_match.group(1).strip()
                 break
-        # English resume strategy 2: first line if short text without digits, may be a name
+        # 英文简历策略 2：首行若较短且不含数字，则可能是姓名
         if "name_kwd" not in resume and lines:
             first = lines[0].strip()
             if len(first) <= 40 and not re.search(r"\d", first) and re.match(r"^[A-Za-z][A-Za-z\s\-\.]+$", first):
                 resume["name_kwd"] = first
     else:
-        # Chinese resume: extract from "姓名：XXX" format
+        # 中文简历：按中文字段规则执行匹配。
         for line in lines[:30]:
             name_match = re.search(r"姓\s*名\s*[:：]\s*([\u4e00-\u9fa5]{2,4})", line)
             if name_match:
                 resume["name_kwd"] = name_match.group(1)
                 break
 
-        # Strategy 2: search first 20 lines for standalone Chinese names (2-4 chars), excluding common title words
+        # 策略 2：在前 20 行中查找独立中文姓名（2 到 4 字），并排除常见头衔词
         if "name_kwd" not in resume:
             title_words = {
                 "个人",
@@ -1539,7 +1320,7 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
                     resume["name_kwd"] = cleaned
                     break
 
-        # Strategy 3: first line if short without digits, may be a name
+        # 策略 3：若首行较短且不含数字，也视作潜在姓名
         if "name_kwd" not in resume and lines:
             first = lines[0].strip()
             if len(first) <= 10 and not re.search(r"\d", first):
@@ -1547,19 +1328,19 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
                 if cn_part and 2 <= len(cn_part[0]) <= 4:
                     resume["name_kwd"] = cn_part[0]
 
-    # --- Extract Phone Number ---
+    # --- 提取电话号码 ---
     phones = re.findall(r"1[3-9]\d{9}", text)
     if phones:
         resume["phone_kwd"] = phones[0]
 
-    # --- Extract Email ---
+    # --- 提取邮箱 ---
     emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
     if emails:
         resume["email_tks"] = emails[0]
 
-    # --- Extract Gender ---
+    # --- 提取性别 ---
     if _is_english(lang):
-        # English resume: extract from "Gender: Male/Female" format
+        # 英文简历：优先匹配 “Gender: Male/Female” 形式
         gender_label = re.search(r"(?:Gender|Sex)\s*[:：]\s*(Male|Female|M|F)", text, re.IGNORECASE)
         if gender_label:
             raw = gender_label.group(1).strip().upper()
@@ -1569,7 +1350,7 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
             if gender_match:
                 resume["gender_kwd"] = gender_match.group(1).capitalize()
     else:
-        # Chinese resume: extract from "性别：男/女" format
+        # 中文简历：按中文字段规则执行匹配。
         gender_label = re.search(r"性\s*别\s*[:：]\s*(男|女)", text)
         if gender_label:
             resume["gender_kwd"] = gender_label.group(1)
@@ -1578,23 +1359,23 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
             if gender_match:
                 resume["gender_kwd"] = gender_match.group(1)
 
-    # --- Extract Age ---
+    # --- 提取年龄 ---
     if _is_english(lang):
-        # English resume: match "25 years old" or "Age: 25"
+        # 英文简历：匹配 “25 years old” 或 “Age: 25” 形式
         age_match = re.search(r"(?:Age)\s*[:：]\s*(\d{1,2})", text, re.IGNORECASE)
         if not age_match:
             age_match = re.search(r"(\d{1,2})\s*years?\s*old", text, re.IGNORECASE)
         if age_match:
             resume["age_int"] = int(age_match.group(1))
     else:
-        # Chinese resume: match "25岁"
+        # 中文简历：按中文字段规则执行匹配。
         age_match = re.search(r"(\d{1,2})\s*岁", text)
         if age_match:
             resume["age_int"] = int(age_match.group(1))
 
-    # --- Extract Date of Birth ---
+    # --- 提取出生日期 ---
     if _is_english(lang):
-        # English resume: match "1990-01-15" or "Jan 15, 1990" etc.
+        # 英文简历：匹配 “1990-01-15” 或 “Jan 15, 1990” 等格式
         birth_match = re.search(r"(?:Birth|DOB|Date\s*of\s*Birth)\s*[:：]\s*(.{6,20})", text, re.IGNORECASE)
         if birth_match:
             resume["birth_dt"] = birth_match.group(1).strip()
@@ -1603,12 +1384,12 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
             if birth_match:
                 resume["birth_dt"] = birth_match.group(0)
     else:
-        # Chinese resume: match "1990年1月15日" or "1990-01-15"
+        # 中文简历：按中文字段规则执行匹配。
         birth_match = re.search(r"(19|20)\d{2}[年/-]\d{1,2}[月/-]\d{1,2}", text)
         if birth_match:
             resume["birth_dt"] = birth_match.group(0)
 
-    # --- Extract Education Level ---
+    # --- 提取学历层次 ---
     degree_keywords_zh = ["博士", "硕士", "本科", "大专", "专科", "高中", "MBA", "EMBA", "MPA"]
     degree_keywords_en = ["PhD", "Master", "Bachelor", "Associate", "Diploma", "High School", "MBA", "EMBA", "MPA", "Doctor"]
     degree_keywords = degree_keywords_en if _is_english(lang) else degree_keywords_zh
@@ -1616,34 +1397,34 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
     if found_degrees:
         resume["degree_kwd"] = found_degrees
 
-    # --- Extract School ---
+    # --- 提取毕业院校 ---
     if _is_english(lang):
-        # English resume: match "University/College/Institute/School" keywords
+        # 英文简历：匹配 “University/College/Institute/School” 等关键词
         schools = re.findall(r"([A-Z][A-Za-z\s\-&]{2,40}(?:University|College|Institute|School|Academy))", text)
-        # Remove extra whitespace
+        # 移除多余空白字符
         schools = [re.sub(r"\s+", " ", s).strip() for s in schools]
     else:
-        # Chinese resume: match "XX大学/学院/职业技术学院"
+        # 中文简历：按中文字段规则执行匹配。
         schools = re.findall(r"[\u4e00-\u9fa5]{2,15}(?:大学|学院|职业技术学院)", text)
     if schools:
         resume["school_name_tks"] = list(set(schools))
         resume["first_school_name_tks"] = schools[0]
 
-    # --- Extract Major ---
+    # --- 提取专业 ---
     if _is_english(lang):
-        # English resume: match "Major: XXX" / "Field of Study: XXX" / "Specialization: XXX"
+        # 英文简历：匹配 “Major: XXX” / “Field of Study: XXX” / “Specialization: XXX” 等形式
         majors = re.findall(r"(?:Major|Field\s*of\s*Study|Specialization|Concentration)\s*[:：]\s*([A-Za-z\s\-&,]{2,40})", text, re.IGNORECASE)
         majors = [m.strip() for m in majors if m.strip()]
     else:
-        # Chinese resume: match "专业：XXX"
+        # 中文简历：按中文字段规则执行匹配。
         majors = re.findall(r"专业[:：]\s*([\u4e00-\u9fa5]{2,20})", text)
     if majors:
         resume["major_tks"] = majors
         resume["first_major_tks"] = majors[0]
 
-    # --- Extract Company Names ---
+    # --- 提取公司名称 ---
     if _is_english(lang):
-        # English resume: match common company suffixes
+        # 英文简历：匹配常见公司后缀
         en_company_patterns = [
             r"([A-Z][A-Za-z\s\-&,\.]{2,40}(?:Inc\.|Corp\.|Ltd\.|LLC|Co\.|Company|Group|Technologies|Technology|Solutions|Consulting|Services|Bank))",
         ]
@@ -1652,7 +1433,7 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
             companies.extend(re.findall(pattern, text))
         companies = [re.sub(r"\s+", " ", c).strip() for c in companies]
     else:
-        # Chinese resume: match "XX有限公司" format
+        # 中文简历：按中文字段规则执行匹配。
         company_patterns = [
             r"[\u4e00-\u9fa5]{2,20}[（(][\u4e00-\u9fa5]{2,10}[)）](?:科技|信息技术|网络科技)?(?:股份)?有限公司",
             r"[\u4e00-\u9fa5]{4,20}(?:科技|信息技术|网络科技|银行)?(?:股份)?有限公司",
@@ -1663,7 +1444,7 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
 
     unique_companies = []
     seen = set()
-    # Filter verb list (bilingual)
+    # 动词过滤词表（中英双语）
     filter_verbs = ["completed", "conducted", "implemented", "responsible", "participated", "developed"] if _is_english(lang) else ["完成", "进行", "实施", "负责", "参与", "开发"]
     min_len = 3 if _is_english(lang) else 6
     for c in companies:
@@ -1685,13 +1466,13 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
         resume["corp_nm_tks"] = unique_companies
         resume["corporation_name_tks"] = unique_companies[0]
 
-    # --- Extract Position (improved: context constraints to reduce noise) ---
+    # --- 提取职位（增强上下文约束以降低噪声） ---
     if _is_english(lang):
-        # English resume: Strategy 1 - extract from "Title: XXX" / "Position: XXX" / "Role: XXX" format
+        # 英文简历：策略 1，匹配 “Title/Position/Role: XXX” 形式
         position_label_matches = re.findall(r"(?:Title|Position|Role|Job\s*Title)\s*[:：]\s*([A-Za-z\s\-/&]{2,30})", text, re.IGNORECASE)
         positions = [p.strip() for p in position_label_matches if p.strip()]
 
-        # English resume: Strategy 2 - match common position suffix keywords
+        # 英文简历：策略 2，匹配常见职位后缀关键词
         en_position_suffixes = [
             "Engineer",
             "Manager",
@@ -1719,22 +1500,22 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
                 match = re.search(rf"([A-Za-z\s\-]{{1,25}}{suffix})\b", line, re.IGNORECASE)
                 if match:
                     pos = match.group(1).strip()
-                    # Filter out matches that are clearly not positions (contain verbs)
+                    # 过滤明显不是职位名称的匹配结果（如包含动作动词）
                     filter_pos_verbs = ["responsible", "participated", "completed", "developed", "designed"]
                     if not any(v in pos.lower() for v in filter_pos_verbs) and len(pos) > 3:
                         positions.append(pos)
     else:
-        # Chinese resume: Strategy 1 - extract from "职位/岗位：XXX" format
+        # 中文简历：策略 1，匹配“职位/岗位：XXX”形式
         position_label_matches = re.findall(r"(?:职位|岗位|职务|职称|担任)\s*[:：]\s*([\u4e00-\u9fa5a-zA-Z]{2,15})", text)
         positions = list(position_label_matches)
 
-        # Chinese resume: Strategy 2 - extract from work experience paragraphs (company name followed by position)
+        # 中文简历：策略 2，从工作经历段落中抽取“公司名 + 职位”组合
         for line in lines:
             pos_match = re.search(r"(?:有限公司|集团|银行)\s+([\u4e00-\u9fa5]{2,8}(?:工程师|经理|总监|主管|专员|设计师|顾问|助理|架构师|分析师|运营|产品))", line)
             if pos_match:
                 positions.append(pos_match.group(1))
 
-        # Chinese resume: Strategy 3 - position keywords in standalone lines (length-limited to avoid matching description text)
+        # 中文简历：策略 3，在独立短行中匹配职位关键词，避免误命中描述文本
         position_suffixes = ["工程师", "经理", "总监", "主管", "专员", "设计师", "顾问", "助理", "架构师", "分析师", "开发者", "负责人"]
         for line in lines:
             if len(line) > 20:
@@ -1747,7 +1528,7 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
                         positions.append(pos)
 
     if positions:
-        # Deduplicate while preserving order
+        # 在保序前提下执行去重
         seen_pos = set()
         unique_positions = []
         for p in positions:
@@ -1756,26 +1537,26 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
                 unique_positions.append(p)
         resume["position_name_tks"] = unique_positions
 
-    # --- Extract Years of Experience ---
+    # --- 提取工作年限 ---
     if _is_english(lang):
-        # English resume: match "5 years experience" / "5+ years of experience"
+        # 英文简历：匹配 “5 years experience” / “5+ years of experience” 等形式
         work_exp_match = re.search(r"(\d+)\+?\s*years?\s*(?:of\s*)?(?:experience|work)", text, re.IGNORECASE)
         if work_exp_match:
             resume["work_exp_flt"] = float(work_exp_match.group(1))
     else:
-        # Chinese resume: match "5年...经验"
+        # 中文简历：按中文字段规则执行匹配。
         work_exp_match = re.search(r"(\d+)\s*年.*?经验", text)
         if work_exp_match:
             resume["work_exp_flt"] = float(work_exp_match.group(1))
 
-    # --- Extract Graduation Year ---
+    # --- 提取毕业年份 ---
     if _is_english(lang):
-        # English resume: match "Graduated 2020" / "Graduation: 2020" / "Class of 2020"
+        # 英文简历：按英文字段规则执行匹配。
         grad_match = re.search(r"(?:Graduat(?:ed|ion)|Class\s*of)\s*[:：]?\s*((?:19|20)\d{2})", text, re.IGNORECASE)
         if grad_match:
             resume["edu_end_int"] = int(grad_match.group(1))
     else:
-        # Chinese resume: match "2020年...毕业"
+        # 中文简历：按中文字段规则执行匹配。
         grad_match = re.search(r"((?:19|20)\d{2})\s*年.*?毕业", text)
         if grad_match:
             resume["edu_end_int"] = int(grad_match.group(1))
@@ -1791,19 +1572,7 @@ def parse_with_regex(text: str, lang: str = "Chinese") -> dict:
 
 def _postprocess_resume(resume: dict, lines: list[str], lang: str = "Chinese") -> dict:
     """
-    Four-phase post-processing pipeline (ref: SmartResume Section 3.2.3)
-
-    1. Source text validation: check if key fields can be found in the original text
-    2. Domain normalization: standardize date formats, clean company name suffix noise
-    3. Contextual deduplication: remove duplicate company/school entries
-    4. Field completion: ensure all required fields exist
-
-    Args:
-        resume: Raw resume dictionary extracted by LLM
-        lines: Original line text list (for source text validation)
-        lang: Language parameter, default "Chinese"
-    Returns:
-        Post-processed resume dictionary
+    对简历结构结果做清洗、补全、去重与字段修正。
     """
     _en = _is_english(lang)
     full_text = "\n".join(lines) if lines else ""
@@ -2031,7 +1800,7 @@ def _postprocess_resume(resume: dict, lines: list[str], lang: str = "Chinese") -
         # Clear project_desc_tks — all content is now in work_desc_tks
         resume["project_desc_tks"] = []
         logger.info(f"Merged project descs into work_desc_tks: {merged_count} merged, {skipped_count} skipped (duplicate)")
-    # --- Phase 4: Field completion ---
+    # --- 阶段四：字段补全 ---
     required_fields = [
         "name_kwd",
         "gender_kwd",
@@ -2050,52 +1819,36 @@ def _postprocess_resume(resume: dict, lines: list[str], lang: str = "Chinese") -
             else:
                 resume[field] = ""
 
-    # Clean internal marker fields (already handled in Phase 1, this is a safety fallback)
+    # 清理内部标记字段（阶段一通常已处理，这里作为安全兜底）
     resume.pop("_name_confidence", None)
 
     return resume
 
 
-# ==================== Pipeline Orchestration & Chunk Construction ====================
+# ==================== 流程编排与 Chunk 构建 ====================
 
 
 def parse_resume(filename: str, binary: bytes, tenant_id, lang: str = "Chinese") -> tuple[dict, list[str], list[dict]]:
     """
-    Resume parsing pipeline orchestration function
-
-    Execution flow:
-        1. Text extraction (dual-path fusion + layout reconstruction + line-number index)
-        2. Parallel LLM structured extraction (three sub-tasks)
-        3. Regex fallback parsing (when LLM fails)
-        4. Four-phase post-processing
-
-    Args:
-        filename: File name
-        binary: File binary content
-        lang: Language, default "Chinese"
-    Returns:
-        (resume, lines, line_positions) tuple:
-        - resume: Structured resume information dictionary
-        - lines: Original line text list (for chunk text matching and positioning)
-        - line_positions: Per-line coordinate info list (for writing chunk position_int fields)
+    串联文本抽取、结构化抽取与后处理，得到完整简历对象。
     """
-    # Phase 1: Text extraction
+    # 阶段一：文本抽取
     indexed_text, lines, line_positions = extract_text(filename, binary)
     if not indexed_text or not lines:
         logger.warning(f"Text extraction returned empty: {filename}")
         default_name = "Unknown" if _is_english(lang) else "未知"
         return {"name_kwd": default_name}, [], []
 
-    # Phase 2: Parallel LLM structured extraction
+    # 阶段二：并行 LLM 结构化抽取
     resume = parse_with_llm(indexed_text, lines, tenant_id, lang)
 
-    # Phase 3: Fallback to regex parsing when LLM fails
+    # 阶段三：当 LLM 失败时回退到正则解析
     if not resume:
         logger.info(f"LLM parsing failed, falling back to regex parsing: {filename}")
         plain_text = "\n".join(lines)
         resume = parse_with_regex(plain_text, lang)
 
-    # Phase 4: Post-processing pipeline
+    # 阶段四：后处理流水线
     resume = _postprocess_resume(resume, lines, lang)
 
     return resume, lines, line_positions
@@ -2103,25 +1856,10 @@ def parse_resume(filename: str, binary: bytes, tenant_id, lang: str = "Chinese")
 
 def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") -> list[dict]:
     """
-    Build a list of document chunks from structured resume information
-
-    Each field generates an independent chunk containing tokenization results and metadata.
-    Compatible with the build_chunks flow in task_executor.py.
-
-    Key design: Each chunk redundantly includes key identity fields (name, phone, email, etc.),
-    so that when any chunk is retrieved, the candidate's identity can be immediately identified.
-    The full resume can be fetched via doc_id to get all chunks for complete information.
-
-    Args:
-        filename: File name
-        resume: Structured resume information dictionary
-        lang: Language parameter, default "Chinese"
-    Returns:
-        Document chunk list, each chunk contains content_with_weight, content_ltks,
-        position_int, page_num_int, top_int and other fields
+    把结构化简历转换成适合检索的字段级 chunk 文档。
     """
     chunks = []
-    # Get the corresponding field map version based on language parameter
+    # 根据语言参数选择对应版本的字段映射表
     field_map = get_field_map(lang)
     doc = {
         "docnm_kwd": filename,
@@ -2129,8 +1867,8 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
     }
     doc["title_sm_tks"] = rag_tokenizer.fine_grained_tokenize(doc["title_tks"])
 
-    # Extract key identity fields, redundantly written to each chunk
-    # These fields are small in size but high in information density; once retrieved, the candidate can be immediately identified
+    # 提取关键身份字段，并冗余写入到每个 chunk 中
+    # 这些字段虽短但信息密度高，检索命中后可立即识别候选人
     _IDENTITY_FIELDS = ("name_kwd", "phone_kwd", "email_tks", "gender_kwd", "highest_degree_kwd", "work_exp_flt")
     identity_meta = {}
     for ik in _IDENTITY_FIELDS:
@@ -2149,7 +1887,7 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
         else:
             identity_meta[ik] = str(iv)
 
-    # Build resume summary text, appended to each chunk's content to improve semantic retrieval recall
+    # 构建简历摘要文本，并追加到每个 chunk 内容中，以提升语义检索召回
     summary_parts = []
     _en = _is_english(lang)
     if resume.get("name_kwd"):
@@ -2168,10 +1906,10 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
             summary_parts.append(f"经验:{resume['work_exp_flt']}年")
     resume_summary = " | ".join(summary_parts) if summary_parts else ""
 
-    # List fields that need per-element splitting (each experience/project generates a separate chunk to avoid oversized merged chunks)
+    # 列出需要按元素拆分的字段（每段经历/项目单独成 chunk，避免合并后过大）
     _SPLIT_LIST_FIELDS = {"work_desc_tks", "project_desc_tks"}
 
-    # Basic info field set: these fields should be merged into one chunk to avoid splitting name, phone, email, etc.
+    # 基础信息字段集合：这些字段应合并为一个 chunk，避免姓名、电话、邮箱等被拆散
     _BASIC_INFO_FIELDS = {
         "name_kwd",
         "name_pinyin_kwd",
@@ -2186,7 +1924,7 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
         "expect_position_name_tks",
     }
 
-    # Education field set: degree, school, major, tags, etc. should be merged into one chunk
+    # 教育字段集合：学历、院校、专业、标签等应合并为一个 chunk
     _EDUCATION_FIELDS = {
         "first_school_name_tks",
         "first_degree_kwd",
@@ -2201,21 +1939,21 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
         "edu_end_int",
     }
 
-    # Skills & certificates field set: skills, languages, certificates are small, merge into one chunk
+    # 技能与证书字段集合：技能、语言、证书都较短，适合合并为一个 chunk
     _SKILL_CERT_FIELDS = {
         "skill_tks",
         "language_tks",
         "certificate_tks",
     }
 
-    # Work overview field set: company list, industry, most recent company merged into one chunk
+    # 工作概览字段集合：公司列表、行业、最近公司等合并为一个 chunk
     _WORK_OVERVIEW_FIELDS = {
         "corporation_name_tks",
         "corp_nm_tks",
         "industry_name_tks",
     }
 
-    # All merge groups: (field_set, group_title) tuple list
+    # 所有合并分组，以 (field_set, group_title) 元组列表表示
     _MERGE_GROUPS = [
         (_BASIC_INFO_FIELDS, "Basic Info" if _en else "基本信息"),
         (_EDUCATION_FIELDS, "Education" if _en else "教育背景"),
@@ -2223,12 +1961,12 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
         (_WORK_OVERVIEW_FIELDS, "Work Overview" if _en else "工作概况"),
     ]
 
-    # Collect all fields that need merge processing; skip them during individual iteration
+    # 收集所有需要合并处理的字段，后续逐字段遍历时跳过它们
     _ALL_MERGED_FIELDS = set()
     for fields_set, _ in _MERGE_GROUPS:
         _ALL_MERGED_FIELDS.update(fields_set)
 
-    # Merge fields by group, generating one chunk per group
+    # 按分组执行字段合并，每个分组生成一个 chunk
     for fields_set, group_title in _MERGE_GROUPS:
         group_parts = []
         group_field_values = {}  # Store structured values for each field, to be written into chunk
@@ -2260,10 +1998,10 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
             "content_sm_ltks": rag_tokenizer.fine_grained_tokenize(rag_tokenizer.tokenize(content)),
         }
         chunk.update(doc)
-        # Redundantly write identity fields
+        # 冗余写入身份识别字段
         for mk, mv in identity_meta.items():
             chunk[mk] = mv
-        # Write each field's structured value into chunk (for structured retrieval)
+        # 将每个字段的结构化值写入 chunk，便于结构化检索
         for fk, fv in group_field_values.items():
             if fk.endswith("_tks"):
                 text_val = " ".join(str(v) for v in fv) if isinstance(fv, list) else str(fv)
@@ -2284,21 +2022,21 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
                 chunk[fk] = str(fv)
         chunks.append(chunk)
 
-    # Iterate over field map, generating a chunk for each non-merged field with a value
+    # 遍历字段映射，为每个未合并且有值的字段生成 chunk
     for field_key, field_desc in field_map.items():
-        # Skip fields already processed in merge groups
+        # 跳过已在合并分组中处理过的字段
         if field_key in _ALL_MERGED_FIELDS:
             continue
         value = resume.get(field_key)
         if not value:
             continue
 
-        # For work/project descriptions (long text lists), split into multiple chunks per element
+        # 对于工作/项目描述这类长文本列表，按元素拆成多个 chunk
         if field_key in _SPLIT_LIST_FIELDS and isinstance(value, list):
-            # Get company name list to add context to each work description
+            # 获取公司名称列表，为每段工作描述补充上下文
             corp_list = resume.get("corp_nm_tks", []) if field_key == "work_desc_tks" else []
             project_list = resume.get("project_tks", []) if field_key == "project_desc_tks" else []
-            # Get detailed info for each work experience entry (time period, years)
+            # 获取每段工作经历的详细信息（时间区间、年限）
             work_details = resume.get("_work_exp_details", []) if field_key == "work_desc_tks" else []
 
             for idx, item in enumerate(value):
@@ -2306,15 +2044,15 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
                 if not item_text:
                     continue
 
-                # Add company/project name prefix to each description for context
+                # 给每段描述补充公司名/项目名前缀，增强上下文
                 if field_key == "work_desc_tks" and idx < len(work_details):
-                    # Use detailed info to build prefix, including company, time range, years
+                    # 使用详细信息构造前缀，包括公司、时间范围和年限
                     detail = work_details[idx]
                     company = detail.get("company", "")
                     start_d = detail.get("start_date", "")
                     end_d = detail.get("end_date", "")
                     years = detail.get("years", 0)
-                    # Build time range text
+                    # 构造时间范围文本
                     time_parts = []
                     if start_d:
                         time_range = f"{start_d}-{end_d}" if end_d else str(start_d)
@@ -2347,7 +2085,7 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
                 }
                 chunk.update(doc)
 
-                # Redundantly write identity fields
+                # 冗余写入身份识别字段
                 for mk, mv in identity_meta.items():
                     if mk != field_key:
                         chunk[mk] = mv
@@ -2379,12 +2117,12 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
         }
         chunk.update(doc)
 
-        # Redundantly write identity fields (do not overwrite the current field's own value)
+        # 冗余写入身份字段，但不覆盖当前字段自身的值
         for mk, mv in identity_meta.items():
             if mk != field_key:
                 chunk[mk] = mv
 
-        # Write resume field value into the chunk's corresponding field (for structured retrieval)
+        # 将简历字段值写入 chunk 对应字段，便于结构化检索
         if field_key.endswith("_tks"):
             chunk[field_key] = rag_tokenizer.tokenize(text_value)
         elif field_key.endswith("_kwd"):
@@ -2407,7 +2145,7 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
 
         chunks.append(chunk)
 
-    # If no chunks were generated, create at least one chunk containing the name
+    # 如果最终未生成任何 chunk，也至少创建一个包含姓名的 chunk
     if not chunks:
         name = resume.get("name_kwd", "Unknown" if _en else "未知")
         content = f"{'Name' if _en else '姓名'}: {name}"
@@ -2419,22 +2157,22 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
         chunk.update(doc)
         chunks.append(chunk)
 
-    # Write coordinate info to each chunk (position_int, page_num_int, top_int)
+    # 为每个 chunk 写入坐标信息（position_int、page_num_int、top_int）
     #
-    # Resume chunks are split by semantic fields (basic info, education, work description, etc.),
-    # not by PDF physical regions. Field values may be scattered across multiple locations in the PDF,
-    # and using text matching to reverse-lookup coordinates would cause disordered sorting.
+    # 简历 chunk 按语义字段拆分（基础信息、教育、工作描述等），
+    # 而不是按 PDF 物理区域拆分；字段值可能散落在页面的多个位置，
+    # 若靠文本反查坐标会导致排序混乱。
     #
-    # Therefore, assign incrementing coordinates based on chunk generation order (i.e., semantic logical order),
-    # ensuring display order: basic info -> education -> skills/certs -> work overview -> work desc -> project desc...
+    # 因此这里按 chunk 生成顺序（即语义逻辑顺序）递增分配伪坐标，
+    # 从而保证展示顺序为：基础信息 -> 教育 -> 技能/证书 -> 工作概览 -> 工作描述 -> 项目描述……
     #
-    # add_positions input format: [(page, left, right, top, bottom), ...]
+    # add_positions 的输入格式为：[(page, left, right, top, bottom), ...]
     #   - page starts from 0, function internally stores +1
     #   - task_executor sorts by page_num_int and top_int (page first, then Y coordinate)
     from rag.nlp import add_positions
 
     for i, ck in enumerate(chunks):
-        # All chunks placed on page=0, top increments by index to ensure logical ordering
+        # 所有 chunk 都放在 page=0 上，top 随索引递增，以保证逻辑顺序
         add_positions(ck, [[0, 0, 0, i, i]])
 
     return chunks
@@ -2442,32 +2180,20 @@ def _build_chunk_document(filename: str, resume: dict, lang: str = "Chinese") ->
 
 def _blackout_text_regions(image: "np.ndarray", meta_blocks: list[dict], page_idx: int, pdf_to_img_scale: float) -> "np.ndarray":
     """
-    Black out metadata-extracted text regions on the page image to prevent OCR duplication.
-
-    Ref: SmartResume blackout strategy — extract metadata text first, black out those regions,
-    then run OCR on the blacked-out image so it only recognizes content metadata missed.
-    More reliable than IoU-based deduplication.
-
-    Args:
-        image: Page image (numpy array)
-        meta_blocks: Text blocks from metadata extraction
-        page_idx: Current page number
-        pdf_to_img_scale: Scale factor from PDF coordinates to image coordinates
-    Returns:
-        Image with text regions blacked out
+    在页面图像上遮挡已识别文本区域，避免 OCR 重复识别。
     """
     import cv2
 
     blacked = image.copy()
     page_blocks = [b for b in meta_blocks if b.get("page") == page_idx]
-    # Draw filled black rectangles over each metadata text block
+    # 在每个元数据文本块上绘制实心黑色矩形进行遮挡
     padding = 2  # Extra pixels to ensure full coverage
     for b in page_blocks:
         x0 = int(b["x0"] * pdf_to_img_scale) - padding
         y0 = int(b["top"] * pdf_to_img_scale) - padding
         x1 = int(b["x1"] * pdf_to_img_scale) + padding
         y1 = int(b["bottom"] * pdf_to_img_scale) + padding
-        # Clamp to image boundaries
+        # 将坐标限制在图像边界之内
         x0 = max(0, x0)
         y0 = max(0, y0)
         x1 = min(blacked.shape[1], x1)
@@ -2478,25 +2204,14 @@ def _blackout_text_regions(image: "np.ndarray", meta_blocks: list[dict], page_id
 
 def chunk(filename, binary, tenant_id, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Resume parsing entry function (compatible with task_executor.py)
-
-    This function is the entry point registered as FACTORY[ParserType.RESUME.value],
-    with a signature consistent with other parsers (e.g., naive.chunk).
-
-    Args:
-        filename: File name
-        binary: File binary content
-        from_page: Start page number (not used in resume parsing)
-        to_page: End page number (not used in resume parsing)
-        lang: Language, default "Chinese"
-        callback: Progress callback function, accepts (progress, message) parameters
-        **kwargs: Other parameters (parser_config, kb_id, tenant_id, etc.)
-    Returns:
-        Document chunk list
+    作为简历策略入口，输出可直接入库的简历 chunk。
     """
     if callback is None:
 
         def callback(prog, msg):
+            """
+            提供默认空回调，兼容未传入回调函数的调用场景。
+            """
             return None
 
     if settings.DOC_ENGINE.lower() != "elasticsearch":
@@ -2506,11 +2221,11 @@ def chunk(filename, binary, tenant_id, from_page=0, to_page=MAXIMUM_PAGE_NUMBER,
         callback(0.1, "Starting resume parsing...")
         rag_tokenizer.tokenizer.set_language(lang)
 
-        # Parse resume
+        # 解析简历内容
         resume, lines, line_positions = parse_resume(filename, binary, tenant_id, lang)
         callback(0.6, "Resume structured extraction complete")
 
-        # Build document chunks (with coordinate info)
+        # 构建文档 chunk，并补齐坐标信息
         chunks = _build_chunk_document(filename, resume, lang)
         callback(0.9, f"Document chunk construction complete, {len(chunks)} chunks total")
 
@@ -2524,6 +2239,9 @@ def chunk(filename, binary, tenant_id, from_page=0, to_page=MAXIMUM_PAGE_NUMBER,
 
 
 def _resort_page_with_layout(page_blocks: list[dict], layout_regions: list[dict]) -> list[dict]:
+    """
+    结合版面区域对单页文本块重新排序。
+    """
     if not page_blocks:
         return []
 
@@ -2650,6 +2368,9 @@ def _resort_page_with_layout(page_blocks: list[dict], layout_regions: list[dict]
 
 
 def _layout_detect_reorder(blocks: list[dict], binary: bytes) -> list[dict]:
+    """
+    利用版面检测结果对整份简历块列表进行重排。
+    """
     if not blocks:
         return blocks
 
@@ -2729,36 +2450,20 @@ def _layout_detect_reorder(blocks: list[dict], binary: bytes) -> list[dict]:
 
 def _text_shingles(text: str, n: int = 5) -> set[tuple[int, ...]]:
     """
-    Generate text fingerprint set using tiktoken BPE tokenization + n-gram shingling.
-
-    Compared to character-level splitting, BPE tokens have better granularity,
-    and n-grams preserve word order, providing more accurate overlap measurement.
-
-    Args:
-        text: Original text
-        n: Shingling window size, default 5
-    Returns:
-        Set of n-gram shingles (each shingle is a tuple of token ids)
+    把文本切成 shingle 集合，供相似度计算使用。
     """
     if not text or _tiktoken_encoding is None:
         return set()
     tokens = _tiktoken_encoding.encode(text)
     if len(tokens) < n:
-        # Text too short: return the entire token sequence as a single shingle
+        # 文本过短时，直接将整段 token 序列视作一个 shingle
         return {tuple(tokens)} if tokens else set()
     return {tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
 
 
 def _shingling_jaccard(text1: str, text2: str, n: int = 5) -> float:
     """
-    Compute Jaccard similarity between two texts using tiktoken shingling.
-
-    Args:
-        text1: First text
-        text2: Second text
-        n: Shingling window size
-    Returns:
-        Jaccard similarity [0.0, 1.0]
+    计算两段文本的 shingling Jaccard 相似度。
     """
     s1 = _text_shingles(text1, n=n)
     s2 = _text_shingles(text2, n=n)

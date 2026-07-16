@@ -1,11 +1,23 @@
 """
-Tests for RAGFlow schema conversion.
+================================================================================
+RAGFlow Schema 与数据转换测试模块。
+================================================================================
 
-This module tests:
-- RAGFlowSchemaConverter: Analyzes ES mappings and generates OB column definitions
-- RAGFlowDataConverter: Converts ES documents to OceanBase row format
-- Vector field pattern matching
-- Schema constants
+【这个文件是干什么的？】
+  RAGFlow Schema 与数据转换测试模块。
+  该模块覆盖 Mapping 分析、字段定义生成、ES 文档到 OceanBase 行数据的转换、向量字段识别以及常量约束。
+  测试目标是一个把 Elasticsearch 数据与 Schema 迁移到 OceanBase 的命令行工具中的转换层实现。
+  文件中的断言主要验证固定 Schema 规则与边界输入在迁移过程中的行为是否稳定。
+
+【在项目中的角色】
+  属于 tools 目录下的辅助脚本/工具模块。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  开发者本地运行、运维脚本或相关集成流程。
+================================================================================
 """
 
 import json
@@ -22,13 +34,13 @@ from es_ob_migration.schema import (
 
 
 class TestRAGFlowSchemaConverter:
-    """Test RAGFlowSchemaConverter class."""
+    """验证 `RAGFlowSchemaConverter` 的行为。"""
 
     def test_analyze_ragflow_mapping(self):
-        """Test analyzing a RAGFlow ES mapping."""
+        """验证可以分析 RAGFlow 风格的 ES Mapping。"""
         converter = RAGFlowSchemaConverter()
 
-        # Simulate a RAGFlow ES mapping
+        # 模拟一个 RAGFlow 风格的 ES Mapping。
         es_mapping = {
             "properties": {
                 "id": {"type": "keyword"},
@@ -45,18 +57,18 @@ class TestRAGFlowSchemaConverter:
 
         analysis = converter.analyze_es_mapping(es_mapping)
 
-        # Check known fields
+        # 检查已识别的标准字段。
         assert "id" in analysis["known_fields"]
         assert "kb_id" in analysis["known_fields"]
         assert "content_with_weight" in analysis["known_fields"]
 
-        # Check vector fields
+        # 检查向量字段识别结果。
         assert len(analysis["vector_fields"]) == 1
         assert analysis["vector_fields"][0]["name"] == "q_768_vec"
         assert analysis["vector_fields"][0]["dimension"] == 768
 
     def test_detect_vector_size(self):
-        """Test automatic vector size detection."""
+        """验证可以自动识别向量维度。"""
         converter = RAGFlowSchemaConverter()
 
         es_mapping = {
@@ -70,7 +82,7 @@ class TestRAGFlowSchemaConverter:
         assert converter.detected_vector_size == 1536
 
     def test_unknown_fields(self):
-        """Test that unknown fields are properly identified."""
+        """验证未知字段会被正确识别。"""
         converter = RAGFlowSchemaConverter()
 
         es_mapping = {
@@ -87,10 +99,10 @@ class TestRAGFlowSchemaConverter:
         assert "another_field" in analysis["unknown_fields"]
 
     def test_get_column_definitions(self):
-        """Test getting RAGFlow column definitions."""
+        """验证可以获取 RAGFlow 列定义。"""
         converter = RAGFlowSchemaConverter()
 
-        # First analyze to detect vector fields
+        # 先分析 Mapping 以识别向量字段。
         es_mapping = {
             "properties": {
                 "q_768_vec": {"type": "dense_vector", "dims": 768},
@@ -100,21 +112,21 @@ class TestRAGFlowSchemaConverter:
 
         columns = converter.get_column_definitions()
 
-        # Check that all RAGFlow columns are present
+        # 检查所有 RAGFlow 标准列都存在。
         column_names = [c["name"] for c in columns]
 
         for col_name in RAGFLOW_COLUMNS:
             assert col_name in column_names, f"Missing column: {col_name}"
 
-        # Check vector column is added
+        # 检查向量列已被追加。
         assert "q_768_vec" in column_names
 
 
 class TestRAGFlowDataConverter:
-    """Test RAGFlowDataConverter class."""
+    """验证 `RAGFlowDataConverter` 的行为。"""
 
     def test_convert_basic_document(self):
-        """Test converting a basic RAGFlow document."""
+        """验证基础 RAGFlow 文档可被正确转换。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -139,7 +151,7 @@ class TestRAGFlowDataConverter:
         assert row["available_int"] == 1
 
     def test_convert_with_vector(self):
-        """Test converting document with vector embedding."""
+        """验证带向量嵌入的文档可被正确转换。"""
         converter = RAGFlowDataConverter()
 
         embedding = [0.1] * 768
@@ -159,7 +171,7 @@ class TestRAGFlowDataConverter:
         assert "q_768_vec" in converter.vector_fields
 
     def test_convert_array_fields(self):
-        """Test converting array fields."""
+        """验证数组字段的转换逻辑。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -175,13 +187,13 @@ class TestRAGFlowDataConverter:
 
         row = converter.convert_document(es_doc)
 
-        # Array fields should be JSON strings
+        # 数组字段应被转换成 JSON 字符串。
         assert isinstance(row["important_kwd"], str)
         parsed = json.loads(row["important_kwd"])
         assert parsed == ["keyword1", "keyword2", "keyword3"]
 
     def test_convert_json_fields(self):
-        """Test converting JSON fields."""
+        """验证 JSON 字段的转换逻辑。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -196,7 +208,7 @@ class TestRAGFlowDataConverter:
 
         row = converter.convert_document(es_doc)
 
-        # JSON fields should be JSON strings
+        # JSON 字段应被转换成 JSON 字符串。
         assert isinstance(row["tag_feas"], str)
         assert isinstance(row["metadata"], str)
 
@@ -204,7 +216,7 @@ class TestRAGFlowDataConverter:
         assert tag_feas == {"tag1": 0.8, "tag2": 0.5}
 
     def test_convert_unknown_fields_to_extra(self):
-        """Test that unknown fields are stored in 'extra'."""
+        """验证未知字段会被写入 `extra`。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -225,24 +237,24 @@ class TestRAGFlowDataConverter:
         assert extra["another_custom"] == 123
 
     def test_convert_kb_id_list(self):
-        """Test converting kb_id when it's a list (ES format)."""
+        """验证 `kb_id` 为列表时的转换逻辑。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
             "_id": "kb-list-doc",
             "_source": {
                 "id": "kb-list-doc",
-                "kb_id": ["kb-001", "kb-002"],  # Some ES docs have list
+                "kb_id": ["kb-001", "kb-002"],  # 某些 ES 文档中的 `kb_id` 会是列表。
             },
         }
 
         row = converter.convert_document(es_doc)
 
-        # Should take first element
+        # 应当取列表中的第一个元素。
         assert row["kb_id"] == "kb-001"
 
     def test_convert_content_with_weight_dict(self):
-        """Test converting content_with_weight when it's a dict."""
+        """验证 `content_with_weight` 为字典时的转换逻辑。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -259,13 +271,13 @@ class TestRAGFlowDataConverter:
 
         row = converter.convert_document(es_doc)
 
-        # Dict should be JSON serialized
+        # 字典应被序列化为 JSON 字符串。
         assert isinstance(row["content_with_weight"], str)
         parsed = json.loads(row["content_with_weight"])
         assert parsed["text"] == "Some content"
 
     def test_convert_batch(self):
-        """Test batch conversion."""
+        """验证批量转换逻辑。"""
         converter = RAGFlowDataConverter()
 
         es_docs = [{"_id": f"doc-{i}", "_source": {"id": f"doc-{i}", "kb_id": "kb-001"}} for i in range(5)]
@@ -278,10 +290,10 @@ class TestRAGFlowDataConverter:
 
 
 class TestVectorFieldPattern:
-    """Test vector field pattern matching."""
+    """验证向量字段命名模式匹配。"""
 
     def test_valid_patterns(self):
-        """Test valid vector field patterns."""
+        """验证合法的向量字段名可以匹配。"""
         valid_names = [
             "q_768_vec",
             "q_1024_vec",
@@ -294,7 +306,7 @@ class TestVectorFieldPattern:
             assert match is not None, f"Should match: {name}"
 
     def test_invalid_patterns(self):
-        """Test invalid vector field patterns."""
+        """验证非法的向量字段名不会匹配。"""
         invalid_names = [
             "q_vec",
             "768_vec",
@@ -308,31 +320,31 @@ class TestVectorFieldPattern:
             assert match is None, f"Should not match: {name}"
 
     def test_extract_dimension(self):
-        """Test extracting dimension from pattern."""
+        """验证可以从字段名中提取向量维度。"""
         match = VECTOR_FIELD_PATTERN.match("q_1536_vec")
         assert match is not None
         assert int(match.group("vector_size")) == 1536
 
 
 class TestConstants:
-    """Test schema constants."""
+    """验证 Schema 常量定义。"""
 
     def test_array_columns(self):
-        """Test ARRAY_COLUMNS list."""
+        """验证 `ARRAY_COLUMNS` 列表内容。"""
         expected = ["important_kwd", "question_kwd", "tag_kwd", "source_id", "entities_kwd", "position_int", "page_num_int", "top_int"]
 
         for col in expected:
             assert col in ARRAY_COLUMNS, f"Missing array column: {col}"
 
     def test_json_columns(self):
-        """Test JSON_COLUMNS list."""
+        """验证 `JSON_COLUMNS` 列表内容。"""
         expected = ["tag_feas", "metadata", "extra"]
 
         for col in expected:
             assert col in JSON_COLUMNS, f"Missing JSON column: {col}"
 
     def test_ragflow_columns_completeness(self):
-        """Test that RAGFLOW_COLUMNS has all required fields."""
+        """验证 `RAGFLOW_COLUMNS` 包含必需字段。"""
         required_fields = [
             "id",
             "kb_id",
@@ -347,34 +359,34 @@ class TestConstants:
             assert field in RAGFLOW_COLUMNS, f"Missing required field: {field}"
 
     def test_fts_columns(self):
-        """Test fulltext search column lists."""
+        """验证全文检索列定义。"""
         assert "content_with_weight" in FTS_COLUMNS_ORIGIN
         assert "content_ltks" in FTS_COLUMNS_TKS
 
     def test_ragflow_columns_types(self):
-        """Test column type definitions."""
-        # Primary key
+        """验证列类型与属性定义。"""
+        # 主键列。
         assert RAGFLOW_COLUMNS["id"]["is_primary"] is True
         assert RAGFLOW_COLUMNS["id"]["nullable"] is False
 
-        # Indexed columns
+        # 建索引的列。
         assert RAGFLOW_COLUMNS["kb_id"]["index"] is True
         assert RAGFLOW_COLUMNS["doc_id"]["index"] is True
 
-        # Array columns
+        # 数组列。
         assert RAGFLOW_COLUMNS["important_kwd"]["is_array"] is True
         assert RAGFLOW_COLUMNS["question_kwd"]["is_array"] is True
 
-        # JSON columns
+        # JSON 列。
         assert RAGFLOW_COLUMNS["metadata"]["is_json"] is True
         assert RAGFLOW_COLUMNS["extra"]["is_json"] is True
 
 
 class TestRAGFlowSchemaConverterEdgeCases:
-    """Test edge cases for RAGFlowSchemaConverter."""
+    """验证 `RAGFlowSchemaConverter` 的边界场景。"""
 
     def test_empty_mapping(self):
-        """Test analyzing empty mapping."""
+        """验证空 Mapping 的分析结果。"""
         converter = RAGFlowSchemaConverter()
 
         analysis = converter.analyze_es_mapping({})
@@ -384,7 +396,7 @@ class TestRAGFlowSchemaConverterEdgeCases:
         assert analysis["unknown_fields"] == []
 
     def test_mapping_without_properties(self):
-        """Test mapping without properties key."""
+        """验证缺少 `properties` 键时的行为。"""
         converter = RAGFlowSchemaConverter()
 
         analysis = converter.analyze_es_mapping({"some_other_key": {}})
@@ -392,7 +404,7 @@ class TestRAGFlowSchemaConverterEdgeCases:
         assert analysis["known_fields"] == []
 
     def test_multiple_vector_fields(self):
-        """Test detecting multiple vector fields."""
+        """验证可以识别多个向量字段。"""
         converter = RAGFlowSchemaConverter()
 
         es_mapping = {
@@ -405,22 +417,22 @@ class TestRAGFlowSchemaConverterEdgeCases:
         analysis = converter.analyze_es_mapping(es_mapping)
 
         assert len(analysis["vector_fields"]) == 2
-        # First detected should be set
+        # 检测到的第一个维度会被记录下来。
         assert converter.detected_vector_size in [768, 1024]
 
     def test_get_column_definitions_without_analysis(self):
-        """Test getting columns without prior analysis."""
+        """验证未先分析 Mapping 时也能获取列定义。"""
         converter = RAGFlowSchemaConverter()
 
         columns = converter.get_column_definitions()
 
-        # Should have all RAGFlow columns but no vector columns
+        # 此时应只有 RAGFlow 标准列，不包含向量列。
         column_names = [c["name"] for c in columns]
         assert "id" in column_names
         assert "kb_id" in column_names
 
     def test_get_vector_fields(self):
-        """Test getting vector fields."""
+        """验证可以读取已识别的向量字段列表。"""
         converter = RAGFlowSchemaConverter()
 
         es_mapping = {
@@ -438,10 +450,10 @@ class TestRAGFlowSchemaConverterEdgeCases:
 
 
 class TestRAGFlowDataConverterEdgeCases:
-    """Test edge cases for RAGFlowDataConverter."""
+    """验证 `RAGFlowDataConverter` 的边界场景。"""
 
     def test_convert_empty_document(self):
-        """Test converting empty document."""
+        """验证空文档也能被转换。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {"_id": "empty_doc", "_source": {}}
@@ -450,7 +462,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert row["id"] == "empty_doc"
 
     def test_convert_document_without_source(self):
-        """Test converting document without _source."""
+        """验证缺少 `_source` 时的转换行为。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {"_id": "no_source", "id": "no_source", "kb_id": "kb_001"}
@@ -460,7 +472,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert row["kb_id"] == "kb_001"
 
     def test_convert_boolean_to_integer(self):
-        """Test converting boolean to integer."""
+        """验证布尔值会被转换为整数。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -477,7 +489,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert row["available_int"] == 1
 
     def test_convert_invalid_integer(self):
-        """Test converting invalid integer value."""
+        """验证非法整数输入会返回空值。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -494,7 +506,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert row["available_int"] is None
 
     def test_convert_float_field(self):
-        """Test converting float fields."""
+        """验证浮点字段的转换逻辑。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -503,7 +515,7 @@ class TestRAGFlowDataConverterEdgeCases:
                 "id": "float_doc",
                 "kb_id": "kb_001",
                 "weight_flt": 0.85,
-                "rank_flt": "0.95",  # String that should become float
+                "rank_flt": "0.95",  # 字符串形式的数值应被转成浮点数。
             },
         }
 
@@ -513,7 +525,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert row["rank_flt"] == 0.95
 
     def test_convert_array_with_special_characters(self):
-        """Test converting array with special characters."""
+        """验证带特殊字符的数组字段转换。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -527,13 +539,13 @@ class TestRAGFlowDataConverterEdgeCases:
 
         row = converter.convert_document(es_doc)
 
-        # Should be JSON string with escaped characters
+        # 结果应是包含转义字符的 JSON 字符串。
         assert isinstance(row["important_kwd"], str)
         parsed = json.loads(row["important_kwd"])
         assert len(parsed) == 2
 
     def test_convert_already_json_array(self):
-        """Test converting already JSON-encoded array."""
+        """验证已是 JSON 字符串的数组不会被重复处理。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -550,7 +562,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert row["important_kwd"] == '["already", "json"]'
 
     def test_convert_single_value_to_array(self):
-        """Test converting single value to array."""
+        """验证单值会被包装成数组。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -568,7 +580,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert parsed == ["single_keyword"]
 
     def test_detect_vector_fields_from_document(self):
-        """Test detecting vector fields from document."""
+        """验证可从文档中识别向量字段。"""
         converter = RAGFlowDataConverter()
 
         doc = {
@@ -582,7 +594,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert "q_1024_vec" in converter.vector_fields
 
     def test_convert_with_default_values(self):
-        """Test conversion uses default values."""
+        """验证转换时会补充默认值。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -590,17 +602,17 @@ class TestRAGFlowDataConverterEdgeCases:
             "_source": {
                 "id": "default_test",
                 "kb_id": "kb_001",
-                # available_int not provided, should get default
+                # 未提供 `available_int`，应回落到默认值。
             },
         }
 
         row = converter.convert_document(es_doc)
 
-        # available_int has default of 1
+        # `available_int` 的默认值应为 1。
         assert row.get("available_int") == 1
 
     def test_convert_list_content(self):
-        """Test converting list content to JSON."""
+        """验证列表内容会被转换为 JSON 字符串。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -619,7 +631,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert parsed == ["part1", "part2", "part3"]
 
     def test_convert_batch_empty(self):
-        """Test batch conversion with empty list."""
+        """验证空列表批量转换结果为空。"""
         converter = RAGFlowDataConverter()
 
         rows = converter.convert_batch([])
@@ -627,7 +639,7 @@ class TestRAGFlowDataConverterEdgeCases:
         assert rows == []
 
     def test_existing_extra_field_merged(self):
-        """Test that existing extra field is merged with unknown fields."""
+        """验证已有 `extra` 字段会与未知字段合并。"""
         converter = RAGFlowDataConverter()
 
         es_doc = {
@@ -642,6 +654,6 @@ class TestRAGFlowDataConverterEdgeCases:
 
         row = converter.convert_document(es_doc)
 
-        # extra should contain both existing and new fields
+        # `extra` 中应同时包含原有字段和新增未知字段。
         extra = json.loads(row["extra"])
         assert "custom_field" in extra

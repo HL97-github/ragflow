@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+版面识别器实现模块
+================================================================================
+
+【这个文件是干什么的？】
+  封装 DeepDoc 的版面分析能力，把模型检测框和 OCR 文本框对齐，得到标题、正文、图表、页眉页脚等页面结构标签。
+
+【在项目中的角色】
+  - 位于 DeepDoc 视觉识别层，负责版面模型推理后的布局清洗、文本对齐和区域补齐。
+  - 同时提供通用版、YOLOv10 版和昇腾版三条实现路径。
+
+【几个初学者需要知道的概念】
+  - 版面识别不只是检测框推理，还包括把 OCR 文本块绑定到布局类型上。
+  - 页眉、页脚、参考文献等区域会被视作垃圾布局并按规则过滤。
+
+【谁调用它？】
+  - 上层 PDF 解析器和调试脚本会调用 `LayoutRecognizer` 系列实现。
+  - 服务端的 `DLAAdapter` 也会通过这里执行版面推理。
+================================================================================
+"""
+
 import logging
 import math
 import os
@@ -31,6 +53,7 @@ from deepdoc.vision.operators import nms
 
 
 class LayoutRecognizer(Recognizer):
+    """版面识别器，把模型输出的布局框与 OCR 文本框对齐后生成页面结构结果。"""
     labels = [
         "_background_",
         "Text",
@@ -46,6 +69,7 @@ class LayoutRecognizer(Recognizer):
     ]
 
     def __init__(self, domain):
+        """初始化版面识别器，并在可用时优先连接远程 DLA 服务。"""
         self.garbage_layouts = ["footer", "header", "reference"]
         self.client = None
 
@@ -66,7 +90,9 @@ class LayoutRecognizer(Recognizer):
             super().__init__(self.labels, domain, model_dir)
 
     def __call__(self, image_list, ocr_res, scale_factor=3, thr=0.2, batch_size=16, drop=True):
+        """执行版面识别，并把布局结果回填到 OCR 文本框上。"""
         def __is_garbage(b):
+            """判断 OCR 文本是否属于应被丢弃的垃圾内容。"""
             patt = [r"\(cid\s*:\s*\d+\s*\)"]
             return any([re.search(p, b.get("text", "")) for p in patt])
 
@@ -74,9 +100,9 @@ class LayoutRecognizer(Recognizer):
             layouts = self.client.predict(image_list)
         else:
             layouts = super().__call__(image_list, thr, batch_size)
-        # save_results(image_list, layouts, self.labels, output_dir='output/', threshold=0.7)
+        # 如需可视化调试，可启用以下结果保存语句：save_results(image_list, layouts, self.labels, output_dir='output/', threshold=0.7)
         assert len(image_list) == len(ocr_res)
-        # Tag layout type
+        # 给 OCR 文本框回填版面类型标签
         boxes = []
         assert len(image_list) == len(layouts)
         garbages = {}
@@ -101,6 +127,7 @@ class LayoutRecognizer(Recognizer):
             page_layout.append(lts)
 
             def findLayout(ty):
+                """把指定布局类型的版面框逐个匹配到 OCR 文本框上，并在命中时回填 `layout_type`、`layoutno` 等标记。"""
                 nonlocal bxs, lts, self
                 lts_ = [lt for lt in lts if lt["type"] == ty]
                 i = 0
@@ -136,7 +163,7 @@ class LayoutRecognizer(Recognizer):
             for lt in ["footer", "header", "reference", "figure caption", "table caption", "title", "table", "text", "figure", "equation"]:
                 findLayout(lt)
 
-            # add box to figure layouts which has not text box
+            # 为没有文本框命中的图片或公式区域补一个空白布局框
             for i, lt in enumerate([lt for lt in lts if lt["type"] in ["figure", "equation"]]):
                 if lt.get("visited"):
                     continue
@@ -162,10 +189,12 @@ class LayoutRecognizer(Recognizer):
         return ocr_res, page_layout
 
     def forward(self, image_list, thr=0.7, batch_size=16):
+        """仅执行版面模型前向推理，不附加 OCR 对齐逻辑。"""
         return super().__call__(image_list, thr, batch_size)
 
 
 class LayoutRecognizer4YOLOv10(LayoutRecognizer):
+    """适配 YOLOv10 版面模型输入输出格式的版面识别器实现。"""
     labels = [
         "title",
         "Text",
@@ -180,6 +209,7 @@ class LayoutRecognizer4YOLOv10(LayoutRecognizer):
     ]
 
     def __init__(self, domain):
+        """初始化 YOLOv10 版面识别器，并设置输入缩放相关参数。"""
         domain = "layout"
         super().__init__(domain)
         self.auto = False
@@ -189,23 +219,24 @@ class LayoutRecognizer4YOLOv10(LayoutRecognizer):
         self.center = True
 
     def preprocess(self, image_list):
+        """把图像缩放、补边并转换为 YOLOv10 版面模型输入。"""
         inputs = []
-        new_shape = self.input_shape  # height, width
+        new_shape = self.input_shape  # 输入形状顺序为 `(height, width)`
         for img in image_list:
-            shape = img.shape[:2]  # current shape [height, width]
-            # Scale ratio (new / old)
+            shape = img.shape[:2]  # 当前图像形状为 `[height, width]`
+            # 计算新旧尺寸之间的缩放比例
             r = min(new_shape[0] / shape[0], new_shape[1] / shape[1])
-            # Compute padding
+            # 计算需要补齐的边距
             new_unpad = int(round(shape[1] * r)), int(round(shape[0] * r))
-            dw, dh = new_shape[1] - new_unpad[0], new_shape[0] - new_unpad[1]  # wh padding
-            dw /= 2  # divide padding into 2 sides
+            dw, dh = new_shape[1] - new_unpad[0], new_shape[0] - new_unpad[1]  # 宽高方向上的补边量
+            dw /= 2  # 把补边均分到两侧
             dh /= 2
             ww, hh = new_unpad
             img = np.array(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)).astype(np.float32)
             img = cv2.resize(img, new_unpad, interpolation=cv2.INTER_LINEAR)
             top, bottom = int(round(dh - 0.1)) if self.center else 0, int(round(dh + 0.1))
             left, right = int(round(dw - 0.1)) if self.center else 0, int(round(dw + 0.1))
-            img = cv2.copyMakeBorder(img, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114))  # add border
+            img = cv2.copyMakeBorder(img, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114))  # 补上固定颜色边框
             img /= 255.0
             img = img.transpose(2, 0, 1)
             img = img[np.newaxis, :, :, :].astype(np.float32)
@@ -214,6 +245,7 @@ class LayoutRecognizer4YOLOv10(LayoutRecognizer):
         return inputs
 
     def postprocess(self, boxes, inputs, thr):
+        """把 YOLOv10 原始检测输出还原成布局框列表。"""
         thr = 0.08
         boxes = np.squeeze(boxes)
         scores = boxes[:, 4]
@@ -243,6 +275,7 @@ class LayoutRecognizer4YOLOv10(LayoutRecognizer):
 
 
 class AscendLayoutRecognizer(Recognizer):
+    """基于昇腾推理会话实现的版面识别器。"""
     labels = [
         "title",
         "Text",
@@ -257,6 +290,7 @@ class AscendLayoutRecognizer(Recognizer):
     ]
 
     def __init__(self, domain):
+        """初始化昇腾版面识别器并创建推理会话。"""
         from ais_bench.infer.interface import InferSession
 
         model_dir = os.path.join(get_project_base_directory(), "rag/res/deepdoc")
@@ -267,10 +301,11 @@ class AscendLayoutRecognizer(Recognizer):
 
         device_id = int(os.getenv("ASCEND_LAYOUT_RECOGNIZER_DEVICE_ID", 0))
         self.session = InferSession(device_id=device_id, model_path=model_file_path)
-        self.input_shape = self.session.get_inputs()[0].shape[2:4]  # H,W
+        self.input_shape = self.session.get_inputs()[0].shape[2:4]  # 输入形状顺序为 `H, W`
         self.garbage_layouts = ["footer", "header", "reference"]
 
     def preprocess(self, image_list):
+        """把图像转换为昇腾版面模型需要的输入格式。"""
         inputs = []
         H, W = self.input_shape
         for img in image_list:
@@ -300,13 +335,14 @@ class AscendLayoutRecognizer(Recognizer):
         return inputs
 
     def postprocess(self, boxes, inputs, thr=0.25):
+        """把昇腾模型原始输出还原成布局框结果。"""
         arr = np.squeeze(boxes)
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
 
         results = []
         if arr.shape[1] == 6:
-            # [x1,y1,x2,y2,score,cls]
+            # 输出格式为 `[x1, y1, x2, y2, score, cls]`
             m = arr[:, 4] >= thr
             arr = arr[m]
             if arr.size == 0:
@@ -322,7 +358,7 @@ class AscendLayoutRecognizer(Recognizer):
                 xyxy[:, [1, 3]] -= dh
                 xyxy *= np.array([sx, sy, sx, sy], dtype=np.float32)
             else:
-                # backup
+                # 这里保留一条后备缩放路径
                 sx, sy = inputs["scale_factor"]
                 xyxy *= np.array([sx, sy, sx, sy], dtype=np.float32)
 
@@ -341,13 +377,14 @@ class AscendLayoutRecognizer(Recognizer):
         raise ValueError(f"Unexpected output shape: {arr.shape}")
 
     def __call__(self, image_list, ocr_res, scale_factor=3, thr=0.2, batch_size=16, drop=True):
+        """执行昇腾版面识别，并把布局标签回填到 OCR 文本框。"""
         import re
         from collections import Counter
 
         assert len(image_list) == len(ocr_res)
 
         images = [np.array(im) if not isinstance(im, np.ndarray) else im for im in image_list]
-        layouts_all_pages = []  # list of list[{"type","score","bbox":[x1,y1,x2,y2]}]
+        layouts_all_pages = []  # 每页对应一个布局列表，列表元素包含类型、分数和边框
 
         conf_thr = max(thr, 0.08)
 
@@ -385,6 +422,7 @@ class AscendLayoutRecognizer(Recognizer):
                     layouts_all_pages.append(page_lts)
 
         def _is_garbage_text(box):
+            """判断文本框内容是否属于页码、项目符号等噪声文本。"""
             patt = [r"^•+$", r"^[0-9]{1,2} / ?[0-9]{1,2}$", r"^[0-9]{1,2} of [0-9]{1,2}$", r"^http://[^ ]{12,}", r"\(cid *: *[0-9]+ *\)"]
             return any(re.search(p, box.get("text", "")) for p in patt)
 
@@ -402,6 +440,7 @@ class AscendLayoutRecognizer(Recognizer):
             page_layout.append(lts)
 
             def _tag_layout(ty):
+                """在昇腾版布局流程中，把指定类型的版面框匹配回 OCR 文本框，并按垃圾布局规则决定是否丢弃文本块。"""
                 nonlocal bxs, lts
                 lts_of_ty = [lt for lt in lts if lt["type"] == ty]
                 i = 0

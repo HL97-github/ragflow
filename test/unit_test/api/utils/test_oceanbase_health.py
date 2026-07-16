@@ -14,7 +14,17 @@
 #  limitations under the License.
 #
 """
-Unit tests for OceanBase health check and performance monitoring functionality.
+模块概述：
+本模块收集 `test/unit_test/api/utils/test_oceanbase_health.py` 的单元测试，围绕 `oceanbase health` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import inspect
@@ -27,13 +37,13 @@ from api.utils.health_utils import get_oceanbase_status, check_oceanbase_health
 
 
 class TestOceanBaseHealthCheck:
-    """Test cases for OceanBase health check functionality."""
+    """归类 `TestOceanBaseHealthCheck` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("api.utils.health_utils.OBConnection")
     @patch.dict(os.environ, {"DOC_ENGINE": "oceanbase"})
     def test_get_oceanbase_status_success(self, mock_ob_class):
-        """Test successful OceanBase status retrieval."""
-        # Setup mock
+        """验证 `测试 get oceanbase status success` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         mock_ob_connection = Mock()
         mock_ob_connection.uri = "localhost:2881"
         mock_ob_connection.health.return_value = {"uri": "localhost:2881", "version_comment": "OceanBase 4.3.5.1", "status": "healthy", "connection": "connected"}
@@ -49,10 +59,10 @@ class TestOceanBaseHealthCheck:
         }
         mock_ob_class.return_value = mock_ob_connection
 
-        # Execute
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = get_oceanbase_status()
 
-        # Assert
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         assert result["status"] == "alive"
         assert "message" in result
         assert "health" in result["message"]
@@ -62,7 +72,7 @@ class TestOceanBaseHealthCheck:
 
     @patch.dict(os.environ, {"DOC_ENGINE": "elasticsearch"})
     def test_get_oceanbase_status_not_configured(self):
-        """Test OceanBase status when not configured."""
+        """验证 `测试 get oceanbase status 不 已配置` 场景的行为与断言结果保持一致。"""
         with pytest.raises(Exception) as exc_info:
             get_oceanbase_status()
         assert "OceanBase is not in use" in str(exc_info.value)
@@ -70,7 +80,7 @@ class TestOceanBaseHealthCheck:
     @patch("api.utils.health_utils.OBConnection")
     @patch.dict(os.environ, {"DOC_ENGINE": "oceanbase"})
     def test_get_oceanbase_status_connection_error(self, mock_ob_class):
-        """Test OceanBase status when connection fails."""
+        """验证 `测试 get oceanbase status connection 错误` 场景的行为与断言结果保持一致。"""
         mock_ob_class.side_effect = Exception("Connection failed")
 
         result = get_oceanbase_status()
@@ -81,7 +91,7 @@ class TestOceanBaseHealthCheck:
     @patch("api.utils.health_utils.OBConnection")
     @patch.dict(os.environ, {"DOC_ENGINE": "oceanbase"})
     def test_check_oceanbase_health_healthy(self, mock_ob_class):
-        """Test OceanBase health check returns healthy status."""
+        """验证 `测试 检查 oceanbase health healthy` 场景的行为与断言结果保持一致。"""
         mock_ob_connection = Mock()
         mock_ob_connection.health.return_value = {"uri": "localhost:2881", "version_comment": "OceanBase 4.3.5.1", "status": "healthy", "connection": "connected"}
         mock_ob_connection.get_performance_metrics.return_value = {
@@ -106,12 +116,12 @@ class TestOceanBaseHealthCheck:
     @patch("api.utils.health_utils.OBConnection")
     @patch.dict(os.environ, {"DOC_ENGINE": "oceanbase"})
     def test_check_oceanbase_health_degraded(self, mock_ob_class):
-        """Test OceanBase health check returns degraded status for high latency."""
+        """验证 `测试 检查 oceanbase health degraded` 场景的行为与断言结果保持一致。"""
         mock_ob_connection = Mock()
         mock_ob_connection.health.return_value = {"uri": "localhost:2881", "version_comment": "OceanBase 4.3.5.1", "status": "healthy", "connection": "connected"}
         mock_ob_connection.get_performance_metrics.return_value = {
             "connection": "connected",
-            "latency_ms": 1500.0,  # High latency > 1000ms
+            "latency_ms": 1500.0,  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
             "storage_used": "1.2MB",
             "storage_total": "100GB",
             "query_per_second": 50,
@@ -129,7 +139,7 @@ class TestOceanBaseHealthCheck:
     @patch("api.utils.health_utils.OBConnection")
     @patch.dict(os.environ, {"DOC_ENGINE": "oceanbase"})
     def test_check_oceanbase_health_unhealthy(self, mock_ob_class):
-        """Test OceanBase health check returns unhealthy status."""
+        """验证 `测试 检查 oceanbase health unhealthy` 场景的行为与断言结果保持一致。"""
         mock_ob_connection = Mock()
         mock_ob_connection.health.return_value = {"uri": "localhost:2881", "status": "unhealthy", "connection": "disconnected", "error": "Connection timeout"}
         mock_ob_connection.get_performance_metrics.return_value = {"connection": "disconnected", "error": "Connection timeout"}
@@ -143,7 +153,7 @@ class TestOceanBaseHealthCheck:
 
     @patch.dict(os.environ, {"DOC_ENGINE": "elasticsearch"})
     def test_check_oceanbase_health_not_configured(self):
-        """Test OceanBase health check when not configured."""
+        """验证 `测试 检查 oceanbase health 不 已配置` 场景的行为与断言结果保持一致。"""
         result = check_oceanbase_health()
 
         assert result["status"] == "not_configured"
@@ -152,22 +162,23 @@ class TestOceanBaseHealthCheck:
 
 
 class TestOBConnectionPerformanceMetrics:
-    """Test cases for OBConnection performance metrics methods."""
+    """归类 `TestOBConnectionPerformanceMetrics` 相关的测试场景，便于集中阅读断言意图。"""
 
     def _create_mock_connection(self):
-        """Create a mock OBConnection with actual methods."""
+        """构造 `创建 模拟 connection` 所需的测试数据或替身对象，便于复用场景搭建。"""
 
-        # Create a simple object and bind the real methods to it
+        # 创建 一个 对象 并且 真实 到 它
         class MockConn:
+            """提供 `MockConn` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
             pass
 
         conn = MockConn()
-        # Get the actual class from the singleton wrapper's closure
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         from rag.utils import ob_conn
 
-        # OBConnection is wrapped by @singleton decorator, so it's a function
-        # The original class is stored in the closure of the singleton function
-        # Find the class by checking all closure cells
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 原始 是 在 的
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         ob_connection_class = None
         if hasattr(ob_conn.OBConnection, "__closure__") and ob_conn.OBConnection.__closure__:
             for cell in ob_conn.OBConnection.__closure__:
@@ -179,7 +190,7 @@ class TestOBConnectionPerformanceMetrics:
         if ob_connection_class is None:
             raise ValueError("Could not find OBConnection class in closure")
 
-        # Bind the actual methods to our mock object
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         conn.get_performance_metrics = types.MethodType(ob_connection_class.get_performance_metrics, conn)
         conn._get_storage_info = types.MethodType(ob_connection_class._get_storage_info, conn)
         conn._get_connection_pool_stats = types.MethodType(ob_connection_class._get_connection_pool_stats, conn)
@@ -188,15 +199,15 @@ class TestOBConnectionPerformanceMetrics:
         return conn
 
     def test_get_performance_metrics_success(self):
-        """Test successful retrieval of performance metrics."""
-        # Create mock connection with actual methods
+        """验证 `测试 get performance metrics success` 场景的行为与断言结果保持一致。"""
+        # 创建 模拟 真实
         conn = self._create_mock_connection()
         mock_client = Mock()
         conn.client = mock_client
         conn.uri = "localhost:2881"
         conn.db_name = "test"
 
-        # Mock client methods - create separate mock results for each call
+        # 模拟 创建 模拟 用于 每个 调用
         mock_result1 = Mock()
         mock_result1.fetchone.return_value = (1,)
 
@@ -216,8 +227,9 @@ class TestOBConnectionPerformanceMetrics:
         mock_result6 = Mock()
         mock_result6.fetchone.return_value = (5,)
 
-        # Setup side_effect to return different mocks for different queries
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         def sql_side_effect(query):
+            """执行 `sql side effect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             if "SELECT 1" in query:
                 return mock_result1
             elif "information_schema.tables" in query:
@@ -237,7 +249,7 @@ class TestOBConnectionPerformanceMetrics:
         mock_client.perform_raw_text_sql.side_effect = sql_side_effect
         mock_client.pool_size = 300
 
-        # Mock logger
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         import logging
 
         conn.logger = logging.getLogger("test")
@@ -250,8 +262,8 @@ class TestOBConnectionPerformanceMetrics:
         assert "storage_total" in result
 
     def test_get_performance_metrics_connection_error(self):
-        """Test performance metrics when connection fails."""
-        # Create mock connection with actual methods
+        """验证 `测试 get performance metrics connection 错误` 场景的行为与断言结果保持一致。"""
+        # 创建 模拟 真实
         conn = self._create_mock_connection()
         mock_client = Mock()
         conn.client = mock_client
@@ -266,8 +278,8 @@ class TestOBConnectionPerformanceMetrics:
         assert "error" in result
 
     def test_get_storage_info_success(self):
-        """Test successful retrieval of storage information."""
-        # Create mock connection with actual methods
+        """验证 `测试 get 存储 info success` 场景的行为与断言结果保持一致。"""
+        # 创建 模拟 真实
         conn = self._create_mock_connection()
         mock_client = Mock()
         conn.client = mock_client
@@ -280,6 +292,7 @@ class TestOBConnectionPerformanceMetrics:
         mock_result2.fetchone.return_value = (100.0,)
 
         def sql_side_effect(query):
+            """执行 `sql side effect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             if "information_schema.tables" in query:
                 return mock_result1
             elif "__all_disk_stat" in query:
@@ -295,16 +308,17 @@ class TestOBConnectionPerformanceMetrics:
         assert "MB" in result["storage_used"]
 
     def test_get_storage_info_fallback(self):
-        """Test storage info with fallback when total space unavailable."""
-        # Create mock connection with actual methods
+        """验证 `测试 get 存储 info 回退` 场景的行为与断言结果保持一致。"""
+        # 创建 模拟 真实
         conn = self._create_mock_connection()
         mock_client = Mock()
         conn.client = mock_client
         conn.db_name = "test"
         conn.logger = Mock()
 
-        # First query succeeds, second fails
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         def side_effect(query):
+            """执行 `side effect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             if "information_schema.tables" in query:
                 mock_result = Mock()
                 mock_result.fetchone.return_value = (100.5,)
@@ -320,8 +334,8 @@ class TestOBConnectionPerformanceMetrics:
         assert "storage_total" in result
 
     def test_get_connection_pool_stats(self):
-        """Test retrieval of connection pool statistics."""
-        # Create mock connection with actual methods
+        """验证 `测试 get connection pool stats` 场景的行为与断言结果保持一致。"""
+        # 创建 模拟 真实
         conn = self._create_mock_connection()
         mock_client = Mock()
         conn.client = mock_client
@@ -335,6 +349,7 @@ class TestOBConnectionPerformanceMetrics:
         mock_result2.fetchone.return_value = ("max_connections", "300")
 
         def sql_side_effect(query):
+            """执行 `sql side effect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             if "SHOW PROCESSLIST" in query:
                 return mock_result1
             elif "SHOW VARIABLES LIKE 'max_connections'" in query:
@@ -350,8 +365,8 @@ class TestOBConnectionPerformanceMetrics:
         assert result["active_connections"] >= 0
 
     def test_get_slow_query_count(self):
-        """Test retrieval of slow query count."""
-        # Create mock connection with actual methods
+        """验证 `测试 get slow 查询 计数` 场景的行为与断言结果保持一致。"""
+        # 创建 模拟 真实
         conn = self._create_mock_connection()
         mock_client = Mock()
         conn.client = mock_client
@@ -367,8 +382,8 @@ class TestOBConnectionPerformanceMetrics:
         assert result >= 0
 
     def test_estimate_qps(self):
-        """Test QPS estimation."""
-        # Create mock connection with actual methods
+        """验证 `测试 estimate qps` 场景的行为与断言结果保持一致。"""
+        # 创建 模拟 真实
         conn = self._create_mock_connection()
         mock_client = Mock()
         conn.client = mock_client

@@ -14,7 +14,17 @@
 #  limitations under the License.
 
 """
-Unit tests for EmbeddingUtils module.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/test_embedding_utils.py` 的单元测试，围绕 `Embedding utils` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import numpy as np
@@ -23,10 +33,10 @@ from rag.svr.task_executor_refactor.embedding_utils import EmbeddingUtils
 
 
 class TestEmbeddingUtilsPrepareTexts:
-    """Tests for prepare_texts_for_embedding class method."""
+    """归类 `TestEmbeddingUtilsPrepareTexts` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_prepare_texts_basic(self):
-        """Test basic text preparation."""
+        """验证 `测试 prepare texts basic` 场景的行为与断言结果保持一致。"""
         docs = [
             {"docnm_kwd": "Title1", "content_with_weight": "Content1"},
             {"docnm_kwd": "Title2", "content_with_weight": "Content2"},
@@ -36,7 +46,7 @@ class TestEmbeddingUtilsPrepareTexts:
         assert contents == ["Content1", "Content2"]
 
     def test_prepare_texts_with_question_kwd(self):
-        """Test text preparation with question_kwd."""
+        """验证 `测试 prepare texts with question kwd` 场景的行为与断言结果保持一致。"""
         docs = [
             {"docnm_kwd": "Title1", "question_kwd": ["Q1", "Q2"], "content_with_weight": "Content1"},
         ]
@@ -45,7 +55,7 @@ class TestEmbeddingUtilsPrepareTexts:
         assert contents == ["Q1\nQ2"]
 
     def test_prepare_texts_with_empty_question_kwd(self):
-        """Test text preparation with empty question_kwd falls back to content."""
+        """验证 `测试 prepare texts with empty question kwd` 场景的行为与断言结果保持一致。"""
         docs = [
             {"docnm_kwd": "Title1", "question_kwd": [], "content_with_weight": "Content1"},
         ]
@@ -53,7 +63,7 @@ class TestEmbeddingUtilsPrepareTexts:
         assert contents == ["Content1"]
 
     def test_prepare_texts_with_missing_question_kwd(self):
-        """Test text preparation without question_kwd uses content."""
+        """验证 `测试 prepare texts with missing question kwd` 场景的行为与断言结果保持一致。"""
         docs = [
             {"docnm_kwd": "Title1", "content_with_weight": "Content1"},
         ]
@@ -61,16 +71,16 @@ class TestEmbeddingUtilsPrepareTexts:
         assert contents == ["Content1"]
 
     def test_prepare_texts_normalizes_table_html(self):
-        """Test that table HTML tags are normalized."""
+        """验证 `测试 prepare texts normalizes table html` 场景的行为与断言结果保持一致。"""
         docs = [
             {"docnm_kwd": "Title1", "content_with_weight": "<table><tr><td>Cell</td></tr></table>"},
         ]
         titles, contents = EmbeddingUtils.prepare_texts_for_embedding(docs)
-        # Table tags should be replaced with spaces
+        # 中文学习注释：这里验证表格结构、单元格合并或 HTML 转义结果是否稳定。
         assert "<table>" not in contents[0]
 
     def test_prepare_texts_whitespace_only_becomes_none(self):
-        """Test that whitespace-only content becomes 'None'."""
+        """验证 `测试 prepare texts whitespace 仅 becomes none` 场景的行为与断言结果保持一致。"""
         docs = [
             {"docnm_kwd": "Title1", "content_with_weight": "   \n\n  "},
         ]
@@ -78,7 +88,7 @@ class TestEmbeddingUtilsPrepareTexts:
         assert contents == ["None"]
 
     def test_prepare_texts_default_title(self):
-        """Test that missing docnm_kwd uses 'Title' as default."""
+        """验证 `测试 prepare texts 默认 title` 场景的行为与断言结果保持一致。"""
         docs = [
             {"content_with_weight": "Content1"},
         ]
@@ -86,7 +96,7 @@ class TestEmbeddingUtilsPrepareTexts:
         assert titles == ["Title"]
 
     def test_prepare_texts_without_question_kwd(self):
-        """Test text preparation with use_question_kwd=False."""
+        """验证 `测试 prepare texts 不依赖 question kwd` 场景的行为与断言结果保持一致。"""
         docs = [
             {"docnm_kwd": "Title1", "question_kwd": ["Q1"], "content_with_weight": "Content1"},
         ]
@@ -95,10 +105,10 @@ class TestEmbeddingUtilsPrepareTexts:
 
 
 class TestEmbeddingUtilsPrepareDataflowTexts:
-    """Tests for prepare_texts_for_dataflow_embedding class method."""
+    """归类 `TestEmbeddingUtilsPrepareDataflowTexts` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_prepare_dataflow_texts_with_questions(self):
-        """Test dataflow text preparation with questions field."""
+        """验证 `测试 prepare dataflow texts with questions` 场景的行为与断言结果保持一致。"""
         chunks = [
             {"questions": "Q1\nQ2"},
             {"questions": "Q3"},
@@ -107,7 +117,7 @@ class TestEmbeddingUtilsPrepareDataflowTexts:
         assert texts == ["Q1\nQ2", "Q3"]
 
     def test_prepare_dataflow_texts_with_summary(self):
-        """Test dataflow text preparation with summary field (no questions)."""
+        """验证 `测试 prepare dataflow texts with summary` 场景的行为与断言结果保持一致。"""
         chunks = [
             {"summary": "Summary1"},
         ]
@@ -115,7 +125,7 @@ class TestEmbeddingUtilsPrepareDataflowTexts:
         assert texts == ["Summary1"]
 
     def test_prepare_dataflow_texts_with_text(self):
-        """Test dataflow text preparation with text field (no questions/summary)."""
+        """验证 `测试 prepare dataflow texts with 文本` 场景的行为与断言结果保持一致。"""
         chunks = [
             {"text": "Text content"},
         ]
@@ -123,7 +133,7 @@ class TestEmbeddingUtilsPrepareDataflowTexts:
         assert texts == ["Text content"]
 
     def test_prepare_dataflow_texts_priority(self):
-        """Test field priority: questions > summary > text."""
+        """验证 `测试 prepare dataflow texts priority` 场景的行为与断言结果保持一致。"""
         chunks = [
             {"questions": "Q", "summary": "S", "text": "T"},
         ]
@@ -138,11 +148,11 @@ class TestEmbeddingUtilsPrepareDataflowTexts:
 
 
 class TestEmbeddingUtilsTruncateTexts:
-    """Tests for truncate_texts class method."""
+    """归类 `TestEmbeddingUtilsTruncateTexts` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("rag.svr.task_executor_refactor.embedding_utils.truncate")
     def test_truncate_texts_calls_truncate(self, mock_truncate):
-        """Test truncate_texts calls truncate with correct max_length."""
+        """验证 `测试 truncate texts 调用次数 truncate` 场景的行为与断言结果保持一致。"""
         mock_truncate.return_value = "truncated"
         texts = ["long text 1", "long text 2"]
         max_length = 100
@@ -150,12 +160,12 @@ class TestEmbeddingUtilsTruncateTexts:
         _ = EmbeddingUtils.truncate_texts(texts, max_length)
 
         assert mock_truncate.call_count == 2
-        # Should subtract 10 for safety margin
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         mock_truncate.assert_called_with("long text 2", 90)
 
     @patch("rag.svr.task_executor_refactor.embedding_utils.truncate")
     def test_truncate_texts_returns_list(self, mock_truncate):
-        """Test truncate_texts returns a list of same length."""
+        """验证 `测试 truncate texts 返回 列表` 场景的行为与断言结果保持一致。"""
         mock_truncate.return_value = "truncated"
         texts = ["text1", "text2", "text3"]
         result = EmbeddingUtils.truncate_texts(texts, 50)
@@ -163,10 +173,10 @@ class TestEmbeddingUtilsTruncateTexts:
 
 
 class TestEmbeddingUtilsStackVectors:
-    """Tests for stack_vectors class method."""
+    """归类 `TestEmbeddingUtilsStackVectors` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_stack_vectors_with_multiple_batches(self):
-        """Test stacking multiple vector batches."""
+        """验证 `测试 stack 向量 with multiple 分批` 场景的行为与断言结果保持一致。"""
         batch1 = np.array([[1.0, 2.0], [3.0, 4.0]])
         batch2 = np.array([[5.0, 6.0]])
         result = EmbeddingUtils.stack_vectors([batch1, batch2])
@@ -174,22 +184,22 @@ class TestEmbeddingUtilsStackVectors:
         np.testing.assert_array_equal(result, expected)
 
     def test_stack_vectors_with_empty_batches(self):
-        """Test stacking empty batches returns empty array."""
+        """验证 `测试 stack 向量 with empty 分批` 场景的行为与断言结果保持一致。"""
         result = EmbeddingUtils.stack_vectors([])
         assert result.size == 0
 
     def test_stack_vectors_with_single_batch(self):
-        """Test stacking a single batch."""
+        """验证 `测试 stack 向量 with 单个 批量` 场景的行为与断言结果保持一致。"""
         batch = np.array([[1.0, 2.0]])
         result = EmbeddingUtils.stack_vectors([batch])
         np.testing.assert_array_equal(result, batch)
 
 
 class TestEmbeddingUtilsAttachVectors:
-    """Tests for attach_vectors class method."""
+    """归类 `TestEmbeddingUtilsAttachVectors` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_attach_vectors_basic(self):
-        """Test attaching vectors to docs."""
+        """验证 `测试 attach 向量 basic` 场景的行为与断言结果保持一致。"""
         docs = [{"id": 1}, {"id": 2}]
         vectors = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
 
@@ -202,7 +212,7 @@ class TestEmbeddingUtilsAttachVectors:
         assert docs[1]["q_3_vec"] == [4.0, 5.0, 6.0]
 
     def test_attach_vectors_custom_key_template(self):
-        """Test attaching vectors with custom key template."""
+        """验证 `测试 attach 向量 custom key template` 场景的行为与断言结果保持一致。"""
         docs = [{"id": 1}]
         vectors = np.array([[1.0, 2.0]])
 
@@ -211,7 +221,7 @@ class TestEmbeddingUtilsAttachVectors:
         assert "vec_2" in docs[0]
 
     def test_attach_vectors_modifies_in_place(self):
-        """Test that attach_vectors modifies docs in place."""
+        """验证 `测试 attach 向量 modifies 在 place` 场景的行为与断言结果保持一致。"""
         docs = [{"id": 1}]
         vectors = np.array([[1.0, 2.0]])
         original_id = id(docs)
@@ -222,32 +232,32 @@ class TestEmbeddingUtilsAttachVectors:
 
 
 class TestEmbeddingUtilsCombineVectors:
-    """Tests for combine_title_content_vectors class method."""
+    """归类 `TestEmbeddingUtilsCombineVectors` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_combine_vectors_with_title_and_content(self):
-        """Test combining title and content vectors with weight."""
+        """验证 `测试 combine 向量 with title 并且 content` 场景的行为与断言结果保持一致。"""
         title_vecs = np.array([[1.0, 2.0], [3.0, 4.0]])
         content_vecs = np.array([[5.0, 6.0], [7.0, 8.0]])
 
         result = EmbeddingUtils.combine_title_content_vectors(title_vecs, content_vecs, title_weight=0.3)
 
-        # Expected: 0.3 * title + 0.7 * content
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         expected = 0.3 * title_vecs + 0.7 * content_vecs
         np.testing.assert_array_almost_equal(result, expected)
 
     def test_combine_vectors_with_default_weight(self):
-        """Test combining with default weight when not specified."""
+        """验证 `测试 combine 向量 with 默认 weight` 场景的行为与断言结果保持一致。"""
         title_vecs = np.array([[1.0, 2.0]])
         content_vecs = np.array([[5.0, 6.0]])
 
         result = EmbeddingUtils.combine_title_content_vectors(title_vecs, content_vecs)
 
-        # Expected: 0.1 * title + 0.9 * content (default weight is 0.1)
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         expected = 0.1 * title_vecs + 0.9 * content_vecs
         np.testing.assert_array_almost_equal(result, expected)
 
     def test_combine_vectors_with_none_title(self):
-        """Test combining when title vectors is None returns content."""
+        """验证 `测试 combine 向量 with none title` 场景的行为与断言结果保持一致。"""
         content_vecs = np.array([[5.0, 6.0]])
 
         result = EmbeddingUtils.combine_title_content_vectors(None, content_vecs, title_weight=0.3)
@@ -255,50 +265,50 @@ class TestEmbeddingUtilsCombineVectors:
         np.testing.assert_array_equal(result, content_vecs)
 
     def test_combine_vectors_with_mismatched_shapes(self):
-        """Test combining when shapes don't match returns content."""
+        """验证 `测试 combine 向量 with mismatched 形状` 场景的行为与断言结果保持一致。"""
         title_vecs = np.array([[1.0, 2.0]])
         content_vecs = np.array([[5.0, 6.0], [7.0, 8.0]])
 
         result = EmbeddingUtils.combine_title_content_vectors(title_vecs, content_vecs, title_weight=0.3)
 
-        # Should return content_vecs when shapes don't match
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         np.testing.assert_array_equal(result, content_vecs)
 
     def test_combine_vectors_with_zero_weight(self):
-        """Test combining when weight is 0 uses default 0.1."""
+        """验证 `测试 combine 向量 with zero weight` 场景的行为与断言结果保持一致。"""
         title_vecs = np.array([[1.0, 2.0]])
         content_vecs = np.array([[5.0, 6.0]])
 
         result = EmbeddingUtils.combine_title_content_vectors(title_vecs, content_vecs, title_weight=0)
 
-        # Should use default weight of 0.1
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         expected = 0.1 * title_vecs + 0.9 * content_vecs
         np.testing.assert_array_almost_equal(result, expected)
 
 
 class TestEmbeddingUtilsInternals:
-    """Tests for internal helper methods."""
+    """归类 `TestEmbeddingUtilsInternals` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_extract_content_with_question_kwd(self):
-        """Test _extract_content with question_kwd."""
+        """验证 `测试 extract content with question kwd` 场景的行为与断言结果保持一致。"""
         doc = {"question_kwd": ["Q1", "Q2"], "content_with_weight": "Content"}
         result = EmbeddingUtils._extract_content(doc, use_question_kwd=True)
         assert result == "Q1\nQ2"
 
     def test_extract_content_without_question_kwd(self):
-        """Test _extract_content without question_kwd."""
+        """验证 `测试 extract content 不依赖 question kwd` 场景的行为与断言结果保持一致。"""
         doc = {"content_with_weight": "Content"}
         result = EmbeddingUtils._extract_content(doc, use_question_kwd=True)
         assert result == "Content"
 
     def test_extract_content_with_use_question_false(self):
-        """Test _extract_content with use_question_kwd=False."""
+        """验证 `测试 extract content with 使用 question false` 场景的行为与断言结果保持一致。"""
         doc = {"question_kwd": ["Q1"], "content_with_weight": "Content"}
         result = EmbeddingUtils._extract_content(doc, use_question_kwd=False)
         assert result == "Content"
 
     def test_normalize_table_html(self):
-        """Test _normalize_table_html removes table tags."""
+        """验证 `测试 normalize table html` 场景的行为与断言结果保持一致。"""
         html = "<table><tr><td>Cell</td></tr></table>"
         result = EmbeddingUtils._normalize_table_html(html)
         assert "<table>" not in result
@@ -306,26 +316,26 @@ class TestEmbeddingUtilsInternals:
         assert "<td>" not in result
 
     def test_handle_whitespace(self):
-        """Test _handle_whitespace replaces whitespace-only with placeholder."""
+        """验证 `测试 handle whitespace` 场景的行为与断言结果保持一致。"""
         assert EmbeddingUtils._handle_whitespace("   \n  ") == "None"
         assert EmbeddingUtils._handle_whitespace("  text  ") == "  text  "
 
     def test_handle_whitespace_with_empty_string(self):
-        """Test _handle_whitespace with empty string."""
+        """验证 `测试 handle whitespace with empty 字符串` 场景的行为与断言结果保持一致。"""
         assert EmbeddingUtils._handle_whitespace("") == "None"
 
 
 class TestEmbeddingUtilsConstants:
-    """Tests for class constants."""
+    """归类 `TestEmbeddingUtilsConstants` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_default_title_weight(self):
-        """Test DEFAULT_TITLE_WEIGHT value."""
+        """验证 `测试 默认 title weight` 场景的行为与断言结果保持一致。"""
         assert EmbeddingUtils.DEFAULT_TITLE_WEIGHT == 0.1
 
     def test_default_title_placeholder(self):
-        """Test DEFAULT_TITLE_PLACEHOLDER value."""
+        """验证 `测试 默认 title placeholder` 场景的行为与断言结果保持一致。"""
         assert EmbeddingUtils.DEFAULT_TITLE_PLACEHOLDER == "Title"
 
     def test_content_placeholder_for_whitespace(self):
-        """Test CONTENT_PLACEHOLDER_FOR_WHITESPACE value."""
+        """验证 `测试 content placeholder 用于 whitespace` 场景的行为与断言结果保持一致。"""
         assert EmbeddingUtils.CONTENT_PLACEHOLDER_FOR_WHITESPACE == "None"

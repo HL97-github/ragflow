@@ -100,6 +100,7 @@ class GithubOAuthClient(OAuthClient):
             raise ValueError(f"Failed to fetch github user info: {e}")
 
     def normalize_user_info(self, user_info):
+        """规范化用户info。"""
         email = user_info.get("email")
         username = user_info.get("login", str(email).split("@")[0])
         nickname = user_info.get("name", username)

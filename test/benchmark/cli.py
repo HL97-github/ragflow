@@ -1,3 +1,17 @@
+"""
+模块说明：
+    提供聊天与检索基准测试的命令行参数解析和主执行流程。
+
+核心对象：
+    包含参数解析、资源准备、并发执行、结果打印与清理流程。
+
+阅读提示：
+    建议结合 `test/benchmark/cli.py` 或对应调用方一起阅读完整链路。
+
+注意事项：
+    这里只补充学习性中文注释，不改变任何基准测试行为或输出格式。
+"""
+
 import argparse
 import json
 import os
@@ -29,6 +43,7 @@ from .utils import eprint, load_json_arg, split_csv
 
 
 def _parse_args() -> argparse.Namespace:
+    """解析聊天与检索基准测试的命令行参数。"""
     base_parser = argparse.ArgumentParser(add_help=False)
     base_parser.add_argument(
         "--base-url",
@@ -55,7 +70,7 @@ def _parse_args() -> argparse.Namespace:
         help="Truncate printed response to N chars (0 = no limit)",
     )
 
-    # Auth/login options
+    # 认证/登录选项
     base_parser.add_argument("--login-email", default=os.getenv("RAGFLOW_EMAIL"), help="Login email")
     base_parser.add_argument("--login-nickname", default=os.getenv("RAGFLOW_NICKNAME"), help="Nickname for registration")
     base_parser.add_argument("--login-password", help="Login password (encrypted client-side)")
@@ -72,7 +87,7 @@ def _parse_args() -> argparse.Namespace:
     base_parser.add_argument("--tenant-asr-id", default=os.getenv("RAGFLOW_TENANT_ASR_ID", ""), help="Tenant ASR model ID")
     base_parser.add_argument("--tenant-tts-id", default=os.getenv("RAGFLOW_TENANT_TTS_ID"), help="Tenant TTS model ID")
 
-    # Dataset/doc options
+    # 知识库/文档选项
     base_parser.add_argument("--dataset-id", help="Existing dataset ID")
     base_parser.add_argument("--dataset-ids", help="Comma-separated dataset IDs")
     base_parser.add_argument("--dataset-name", default=os.getenv("RAGFLOW_DATASET_NAME"), help="Dataset name when creating")
@@ -114,6 +129,7 @@ def _parse_args() -> argparse.Namespace:
 
 
 def _load_paths(args: argparse.Namespace) -> List[str]:
+    """从重复参数或路径文件中汇总待上传文档路径。"""
     paths = []
     if args.document_path:
         paths.extend(args.document_path)
@@ -127,12 +143,14 @@ def _load_paths(args: argparse.Namespace) -> List[str]:
 
 
 def _truncate_text(text: str, max_chars: int) -> str:
+    """按最大字符数截断输出文本。"""
     if max_chars and len(text) > max_chars:
         return f"{text[:max_chars]}...[truncated]"
     return text
 
 
 def _format_chat_response(sample: ChatSample, max_chars: int) -> str:
+    """把单次聊天采样结果格式化为可打印文本。"""
     if sample.error:
         text = f"[error] {sample.error}"
         if sample.response_text:
@@ -145,6 +163,7 @@ def _format_chat_response(sample: ChatSample, max_chars: int) -> str:
 
 
 def _format_retrieval_response(sample: RetrievalSample, max_chars: int) -> str:
+    """把单次检索采样结果格式化为可打印文本。"""
     if sample.response is not None:
         text = json.dumps(sample.response, ensure_ascii=False, sort_keys=True)
         if sample.error:
@@ -168,6 +187,7 @@ def _chat_worker(
     messages: List[Dict[str, Any]],
     extra_body: Optional[Dict[str, Any]],
 ) -> ChatSample:
+    """在独立进程中执行一次聊天基准请求。"""
     client = HttpClient(
         base_url=base_url,
         api_version=api_version,
@@ -188,6 +208,7 @@ def _retrieval_worker(
     verify_ssl: bool,
     payload: Dict[str, Any],
 ) -> RetrievalSample:
+    """在独立进程中执行一次检索基准请求。"""
     client = HttpClient(
         base_url=base_url,
         api_version=api_version,
@@ -200,13 +221,7 @@ def _retrieval_worker(
 
 
 def _parse_model_id(model_id: str):
-    """Parse model_id into (model_name, model_instance, model_provider).
-
-    Accepted formats:
-      - model_name@instance@provider  -> (model_name, instance, provider)
-      - model_name@provider            -> (model_name, "default", provider)
-      - model_name                     -> (model_name, "default", "")
-    """
+    """把模型标识拆分为模型名、实例名与供应商名。"""
     parts = model_id.split("@")
     if len(parts) >= 3:
         return parts[0], parts[1], parts[-1]
@@ -216,7 +231,7 @@ def _parse_model_id(model_id: str):
         return model_id, "default", ""
 
 
-# Mapping from legacy CLI arg keys to API model_type values
+# 旧版 CLI 参数键到 API `model_type` 的映射
 _MODEL_TYPE_MAP = {
     "llm_id": "chat",
     "embd_id": "embedding",
@@ -227,7 +242,7 @@ _MODEL_TYPE_MAP = {
 
 
 def _set_default_models_from_args(client: HttpClient, args: argparse.Namespace) -> None:
-    """Set tenant default models from CLI arguments using the new PATCH /models/default API."""
+    """根据命令行参数批量设置租户默认模型。"""
     model_specs = [
         (args.tenant_llm_id, "llm_id"),
         (args.tenant_embd_id, "embd_id"),
@@ -244,6 +259,7 @@ def _set_default_models_from_args(client: HttpClient, args: argparse.Namespace) 
 
 
 def _ensure_auth(client: HttpClient, args: argparse.Namespace) -> None:
+    """确保客户端最终持有可用的 API Key 认证信息。"""
     if args.api_key:
         client.api_key = args.api_key
         return
@@ -288,6 +304,7 @@ def _prepare_dataset(
     needs_dataset: bool,
     document_paths: List[str],
 ) -> Dict[str, Any]:
+    """按需复用或创建知识库，并返回后续执行所需信息。"""
     created = {}
     dataset_ids = split_csv(args.dataset_ids) or []
     dataset_id = args.dataset_id
@@ -322,6 +339,7 @@ def _maybe_upload_and_parse(
     parse_timeout: float,
     parse_interval: float,
 ) -> List[str]:
+    """按需上传文档并等待解析完成。"""
     if not document_paths:
         return []
     docs = upload_documents(client, dataset_id, document_paths)
@@ -334,6 +352,7 @@ def _maybe_upload_and_parse(
 
 
 def _ensure_dataset_has_chunks(client: HttpClient, dataset_id: str) -> None:
+    """确认知识库中已存在可用于测试的解析分块。"""
     datasets = list_datasets(client, dataset_id=dataset_id)
     if not datasets:
         raise DatasetError("Dataset not found")
@@ -342,6 +361,7 @@ def _ensure_dataset_has_chunks(client: HttpClient, dataset_id: str) -> None:
 
 
 def _cleanup(client: HttpClient, created: Dict[str, str], teardown: bool) -> None:
+    """在启用清理开关时删除本次运行创建的资源。"""
     if not teardown:
         return
     chat_id = created.get("Created Chat ID")
@@ -359,6 +379,7 @@ def _cleanup(client: HttpClient, created: Dict[str, str], teardown: bool) -> Non
 
 
 def run_chat(client: HttpClient, args: argparse.Namespace) -> int:
+    """执行聊天基准主流程并输出统计结果。"""
     document_paths = _load_paths(args)
     needs_dataset = bool(document_paths)
     dataset_info = _prepare_dataset(client, args, needs_dataset, document_paths)
@@ -482,6 +503,7 @@ def run_chat(client: HttpClient, args: argparse.Namespace) -> int:
 
 
 def run_retrieval(client: HttpClient, args: argparse.Namespace) -> int:
+    """执行检索基准主流程并输出统计结果。"""
     document_paths = _load_paths(args)
     needs_dataset = True
     dataset_info = _prepare_dataset(client, args, needs_dataset, document_paths)
@@ -580,6 +602,7 @@ def run_retrieval(client: HttpClient, args: argparse.Namespace) -> int:
 
 
 def main() -> None:
+    """作为命令行入口校验参数并分发到具体子命令。"""
     args = _parse_args()
     if not args.base_url:
         raise SystemExit("Missing --base-url or HOST_ADDRESS")

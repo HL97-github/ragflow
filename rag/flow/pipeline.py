@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  多组件解析流水线的编排与执行逻辑。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import asyncio
 import datetime
 import json
@@ -26,7 +50,13 @@ from rag.utils.redis_conn import REDIS_CONN
 
 
 class Pipeline(Graph):
+    """
+    封装 Pipeline 相关的处理逻辑。
+    """
     def __init__(self, dsl: str | dict, tenant_id=None, doc_id=None, task_id=None, flow_id=None, language=None):
+        """
+        初始化Pipeline并准备运行所需状态。
+        """
         if isinstance(dsl, dict):
             dsl = json.dumps(dsl, ensure_ascii=False)
         super().__init__(dsl, tenant_id, task_id)
@@ -42,6 +72,9 @@ class Pipeline(Graph):
                 self._doc_id = None
 
     def callback(self, component_name: str, progress: float | int | None = None, message: str = "") -> None:
+        """
+        处理阶段性回调信息并记录运行进度。
+        """
         from common.exceptions import TaskCanceledException
 
         log_key = f"{self._flow_id}-{self.task_id}-logs"
@@ -106,6 +139,9 @@ class Pipeline(Graph):
             raise TaskCanceledException(message)
 
     def fetch_logs(self):
+        """
+        处理fetchlogs。
+        """
         log_key = f"{self._flow_id}-{self.task_id}-logs"
         try:
             bin = REDIS_CONN.get(log_key)
@@ -116,6 +152,9 @@ class Pipeline(Graph):
         return []
 
     async def run(self, **kwargs):
+        """
+        处理run。
+        """
         log_key = f"{self._flow_id}-{self.task_id}-logs"
         try:
             REDIS_CONN.set_obj(log_key, [], 60 * 10)
@@ -145,6 +184,9 @@ class Pipeline(Graph):
             cpn_obj = self.get_component_obj(self.path[idx])
 
             async def invoke():
+                """
+                触发当前组件运行并写入输出。
+                """
                 nonlocal last_cpn, cpn_obj
                 await cpn_obj.invoke(**last_cpn.output())
                 # if inspect.iscoroutinefunction(cpn_obj.invoke):

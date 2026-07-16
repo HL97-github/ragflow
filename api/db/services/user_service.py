@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   User / Tenant / UserTenant 的查询、登录凭证、成员角色。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  登录注册、权限校验
-
-【阅读建议】
+【几个初学者需要知道的概念】
   UserService、TenantService、UserTenantService
+
+【谁调用它？】
+  登录注册、权限校验
 ================================================================================
 """
 
@@ -67,6 +67,7 @@ class UserService(CommonService):
     @classmethod
     @DB.connection_context()
     def query(cls, cols=None, reverse=None, order_by=None, **kwargs):
+        """查询相关数据。"""
         if "access_token" in kwargs:
             access_token = kwargs["access_token"]
 
@@ -91,14 +92,7 @@ class UserService(CommonService):
     @classmethod
     @DB.connection_context()
     def filter_by_id(cls, user_id):
-        """Retrieve a user by their ID.
-
-        Args:
-            user_id: The unique identifier of the user.
-
-        Returns:
-            User object if found, None otherwise.
-        """
+        """过滤byid。"""
         try:
             user = cls.model.select().where(cls.model.id == user_id).get()
             return user
@@ -108,15 +102,7 @@ class UserService(CommonService):
     @classmethod
     @DB.connection_context()
     def query_user(cls, email, password):
-        """Authenticate a user with email and password.
-
-        Args:
-            email: User's email address.
-            password: User's password in plain text.
-
-        Returns:
-            User object if authentication successful, None otherwise.
-        """
+        """查询用户。"""
         user = cls.model.select().where((cls.model.email == email), (cls.model.status == StatusEnum.VALID.value)).first()
         if user and check_password_hash(str(user.password), password):
             return user
@@ -126,12 +112,14 @@ class UserService(CommonService):
     @classmethod
     @DB.connection_context()
     def query_user_by_email(cls, email):
+        """查询用户byemail。"""
         users = cls.model.select().where((cls.model.email == email))
         return list(users)
 
     @classmethod
     @DB.connection_context()
     def save(cls, **kwargs):
+        """保存相关数据。"""
         if "id" not in kwargs:
             kwargs["id"] = get_uuid()
         if "password" in kwargs:
@@ -150,12 +138,14 @@ class UserService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_user(cls, user_ids, update_user_dict):
+        """删除用户。"""
         with DB.atomic():
             cls.model.update({"status": 0}).where(cls.model.id.in_(user_ids)).execute()
 
     @classmethod
     @DB.connection_context()
     def update_user(cls, user_id, user_dict):
+        """更新用户。"""
         with DB.atomic():
             if user_dict:
                 user_dict["update_time"] = current_timestamp()
@@ -165,6 +155,7 @@ class UserService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_user_password(cls, user_id, new_password):
+        """更新用户password。"""
         with DB.atomic():
             update_dict = {"password": generate_password_hash(str(new_password)), "update_time": current_timestamp(), "update_date": datetime_format(datetime.now())}
             cls.model.update(update_dict).where(cls.model.id == user_id).execute()
@@ -172,11 +163,14 @@ class UserService(CommonService):
     @classmethod
     @DB.connection_context()
     def is_admin(cls, user_id):
+
+        """判断是否满足admin。"""
         return cls.model.select().where(cls.model.id == user_id, cls.model.is_superuser == 1).count() > 0
 
     @classmethod
     @DB.connection_context()
     def get_all_users(cls):
+        """获取all用户列表。"""
         users = cls.model.select().order_by(cls.model.email)
         return list(users)
 
@@ -198,6 +192,7 @@ class TenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_info_by(cls, user_id):
+        """获取infoby。"""
         fields = [
             cls.model.id.alias("tenant_id"),
             cls.model.name,
@@ -228,6 +223,7 @@ class TenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_joined_tenants_by_user_id(cls, user_id):
+        """获取joined租户列表by用户id。"""
         fields = [cls.model.id.alias("tenant_id"), cls.model.name, cls.model.llm_id, cls.model.embd_id, cls.model.asr_id, cls.model.img2txt_id, UserTenant.role]
         return list(
             cls.model.select(*fields)
@@ -241,6 +237,7 @@ class TenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def decrease(cls, user_id, num):
+        """处理decrease。"""
         num = cls.model.update(credit=cls.model.credit - num).where(cls.model.id == user_id).execute()
         if num == 0:
             raise LookupError("Tenant not found which is supposed to be there")
@@ -248,12 +245,14 @@ class TenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def user_gateway(cls, tenant_id):
+        """处理用户gateway。"""
         hash_obj = hashlib.sha256(tenant_id.encode("utf-8"))
         return int(hash_obj.hexdigest(), 16) % len(settings.MINIO)
 
     @classmethod
     @DB.connection_context()
     def get_null_tenant_model_id_rows(cls):
+        """获取null租户模型idrows。"""
         objs = cls.model.select().orwhere(
             cls.model.tenant_llm_id.is_null(),
             cls.model.tenant_embd_id.is_null(),
@@ -282,6 +281,7 @@ class UserTenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def filter_by_id(cls, user_tenant_id):
+        """过滤byid。"""
         try:
             user_tenant = cls.model.select().where((cls.model.id == user_tenant_id) & (cls.model.status == StatusEnum.VALID.value)).get()
             return user_tenant
@@ -291,6 +291,7 @@ class UserTenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def save(cls, **kwargs):
+        """保存相关数据。"""
         if "id" not in kwargs:
             kwargs["id"] = get_uuid()
         obj = cls.model(**kwargs).save(force_insert=True)
@@ -299,6 +300,7 @@ class UserTenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_tenant_id(cls, tenant_id):
+        """获取by租户id。"""
         fields = [
             cls.model.id,
             cls.model.user_id,
@@ -324,6 +326,7 @@ class UserTenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_tenants_by_user_id(cls, user_id):
+        """获取租户列表by用户id。"""
         fields = [cls.model.tenant_id, cls.model.role, User.nickname, User.email, User.avatar, User.update_date]
         return list(
             cls.model.select(*fields)
@@ -335,18 +338,21 @@ class UserTenantService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_user_tenant_relation_by_user_id(cls, user_id):
+        """获取用户租户relationby用户id。"""
         fields = [cls.model.id, cls.model.user_id, cls.model.tenant_id, cls.model.role]
         return list(cls.model.select(*fields).where(cls.model.user_id == user_id).dicts().dicts())
 
     @classmethod
     @DB.connection_context()
     def get_num_members(cls, user_id: str):
+        """获取nummembers。"""
         cnt_members = cls.model.select(peewee.fn.COUNT(cls.model.id)).where(cls.model.tenant_id == user_id).scalar()
         return cnt_members
 
     @classmethod
     @DB.connection_context()
     def filter_by_tenant_and_user_id(cls, tenant_id, user_id):
+        """过滤by租户and用户id。"""
         try:
             user_tenant = cls.model.select().where((cls.model.tenant_id == tenant_id) & (cls.model.status == StatusEnum.VALID.value) & (cls.model.user_id == user_id)).first()
             return user_tenant

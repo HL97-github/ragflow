@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+GitHub 仓库搜索工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装 GitHub 仓库搜索接口，用于按关键词查找公开仓库并提取简介、链接和热度信息。
+【在项目中的角色】
+它为 Agent 提供开源项目发现能力，适合做技术选型、代码仓库推荐和竞品调研。
+【几个初学者需要知道的概念】
+- 这里调用的是 GitHub 的公开搜索 API。
+- 搜索结果会按 stars 等指标排序。
+- 工具最终会转成内部统一的检索引用格式。
+【谁调用它？】
+通常由研发辅助 Agent、调研工作流，或 LLM 在用户要求找相关开源项目时调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -24,11 +42,10 @@ from common.http_client import DEFAULT_TIMEOUT
 
 
 class GitHubParam(ToolParamBase):
-    """
-    Define the GitHub component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "github_search",
             "description": """GitHub repository search is a feature that enables users to find specific repositories on the GitHub platform. This search functionality allows users to locate projects, codebases, and other content hosted on GitHub based on various criteria.""",
@@ -45,17 +62,21 @@ class GitHubParam(ToolParamBase):
         self.top_n = 10
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_positive_integer(self.top_n, "Top N")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}}
 
 
 class GitHub(ToolBase, ABC):
+    """实现 `GitHub` 相关功能。"""
     component_name = "GitHub"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("GitHub processing"):
             return
 
@@ -94,4 +115,5 @@ class GitHub(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Scanning GitHub repos related to `{}`.".format(self.get_input().get("query", "-_-!"))

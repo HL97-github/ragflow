@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装多家向量模型的文本编码能力，并统一错误处理与批量调用。
+
+=====
+【在项目中的角色】
+它位于检索召回链路的前端，是把文本转换成向量的核心适配层。
+
+=====
+【几个初学者需要知道的概念】
+1. Embedding 模型输出向量，是向量检索的基础。
+2. 批量编码可以减少请求次数，但要兼顾 token 限制。
+3. 不同提供商的返回格式不同，因此需要统一解析。
+
+=====
+【谁调用它？】
+索引构建、查询向量化、离线评测和任何需要把文本映射成向量的流程都会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -38,30 +57,51 @@ import base64
 
 logger = logging.getLogger(__name__)
 
-# Standard token ceiling for the common 8K-context embedding models (OpenAI
-# text-embedding-*, Mistral, Bedrock Titan, ...). Inputs are truncated to this
-# many tokens so boundary-sized chunks are not rejected by the provider.
+# 常见 8K 上下文 embedding 模型的标准 token 上限（如 OpenAI
+# `text-embedding-*`、Mistral、Bedrock Titan 等）。输入会先截断到这个
+# 范围内，避免临界长度的 chunk 被 provider 拒绝。
 DEFAULT_MAX_TOKENS = 8192
 
 
 class EmbeddingError(ModelException):
-    """Raised when an embedding provider fails to return usable embeddings.
+    """
+    做什么：
+    - 对接 `EmbeddingError` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    A single, deterministic exception type for every provider failure path so
-    callers see consistent behaviour regardless of which SDK raised underneath.
-    Subclasses ``ModelException`` so the API error handler (and its retry
-    semantics) treats embedding failures like any other model failure.
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
 
 def _sorted_by_index(items):
-    """Order OpenAI-style SDK embedding items by their ``.index`` so batched
-    results stay aligned with input order even if the provider returns them out
-    of order. Stable no-op when items carry no ``index`` attribute."""
+    """
+    做什么：
+    - 执行 `_sorted_by_index` 对应的核心逻辑，并把结果交给后续流程使用。
+
+    关键参数：
+    - `items`：参数 `items`，供当前函数内部逻辑使用。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     return sorted(items, key=lambda d: getattr(d, "index", 0))
 
 
 def _raise_model_exception_if_failed(resp):
+    """
+    做什么：
+    - 执行 `_raise_model_exception_if_failed` 对应的核心逻辑，并把结果交给后续流程使用。
+
+    关键参数：
+    - `resp`：HTTP 或 SDK 返回对象。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     status_code = resp.status_code
     if status_code >= 400:
         if status_code < 500 and status_code not in [408, 429]:
@@ -70,22 +110,29 @@ def _raise_model_exception_if_failed(resp):
 
 
 def _dashscope_base_url_for_log(base_url: str) -> str:
-    """Log host/path only (no query string) so secrets in URLs are not printed."""
+    """
+    做什么：
+    - 执行 `_dashscope_base_url_for_log` 对应的核心逻辑，并把结果交给后续流程使用。
+
+    关键参数：
+    - `base_url`：远端服务的基础地址。 类型提示为 `str`。
+
+    返回：
+    - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+    """
     return base_url.split("?", 1)[0].strip()[:256]
 
 
 def _dashscope_native_http_api_url(base_url: str | None) -> str | None:
     """
-    Resolve the DashScope *native* HTTP API root for Tongyi-Qianwen (Qwen) text embeddings.
+    做什么：
+    - 执行 `_dashscope_native_http_api_url` 对应的核心逻辑，并把结果交给后续流程使用。
 
-    RAGFlow often stores an OpenAI-compatible base URL (e.g. ``.../compatible-mode/v1``) for
-    the same provider. The ``dashscope`` Python SDK used by ``TextEmbedding.call`` does *not*
-    use that path; it expects ``https://<host>/api/v1`` instead.
+    关键参数：
+    - `base_url`：远端服务的基础地址。 类型提示为 `str | None`。
 
-    Users outside mainland China are directed to the international endpoint
-    (``dashscope-intl.aliyuncs.com``); domestic traffic uses ``dashscope.aliyuncs.com``.
-    When ``base_url`` already points at the native API root (ends with ``/api/v1``), it is
-    returned unchanged so custom or regional deployments keep working.
+    返回：
+    - 返回 `str | None` 类型结果，具体内容由实现逻辑决定。
     """
     if not base_url:
         return None
@@ -94,13 +141,13 @@ def _dashscope_native_http_api_url(base_url: str | None) -> str | None:
     if u.endswith("/api/v1"):
         logger.debug("DashScope Tongyi-Qianwen embedding: using native API base as configured (%s)", safe)
         return u
-    # Compare against the URL's hostname (not a substring of the full URL),
-    # so a base_url like https://attacker.example/?u=dashscope-intl.aliyuncs.com
-    # doesn't accidentally match. urlparse() requires a scheme; if the
-    # configured base_url is bare, treat the whole string as a hostname.
+    # 这里按 URL 的主机名比较，而不是在整条 URL 字符串里做模糊匹配，
+    # 这样像 `https://attacker.example/?u=dashscope-intl.aliyuncs.com` 这种
+    # 地址就不会被误判。`urlparse()` 需要协议头；如果
+    # 配置里的 `base_url` 只是裸主机名，就把整段字符串当作主机名处理。
     parsed = urlparse(u if "://" in u else "http://" + u)
     host = (parsed.hostname or "").lower()
-    # International (Singapore) DashScope — required for overseas Tongyi-Qianwen accounts.
+    # 国际版（新加坡）DashScope 地址，适用于海外通义千问账户。
     if host == "dashscope-intl.aliyuncs.com" or host.endswith(".dashscope-intl.aliyuncs.com"):
         resolved = "https://dashscope-intl.aliyuncs.com/api/v1"
         logger.info(
@@ -109,7 +156,7 @@ def _dashscope_native_http_api_url(base_url: str | None) -> str | None:
             resolved,
         )
         return resolved
-    # China mainland DashScope default host.
+    # 中国大陆默认 DashScope 主机。
     if host == "dashscope.aliyuncs.com" or host.endswith(".dashscope.aliyuncs.com"):
         resolved = "https://dashscope.aliyuncs.com/api/v1"
         logger.info(
@@ -128,8 +175,14 @@ def _dashscope_native_http_api_url(base_url: str | None) -> str | None:
 @contextmanager
 def _dashscope_native_api_url_scope(url: str | None):
     """
-    Temporarily set ``dashscope.base_http_api_url`` for the duration of a single SDK call,
-    then restore the previous value. Narrows the window where concurrent threads see a mismatch.
+    做什么：
+    - 执行 `_dashscope_native_api_url_scope` 对应的核心逻辑，并把结果交给后续流程使用。
+
+    关键参数：
+    - `url`：参数 `url`，供当前函数内部逻辑使用。 类型提示为 `str | None`。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
     """
     if not url:
         yield
@@ -143,43 +196,71 @@ def _dashscope_native_api_url_scope(url: str | None):
 
 
 class Base(ABC):
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key, model_name, **kwargs):
         """
-        Constructor for abstract base class.
-        Parameters are accepted for interface consistency but are not stored.
-        Subclasses should implement their own initialization as needed.
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
         """
         pass
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         raise NotImplementedError("Please implement encode method!")
 
     def encode_queries(self, text: str):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。 类型提示为 `str`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         raise NotImplementedError("Please implement encode method!")
 
     def _batched_encode(self, texts: list, call_fn, *, batch_size: int, truncate_to: int | None = None):
-        """Drive an embedding provider over ``texts`` in batches.
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_batched_encode` 对应的具体模型交互逻辑。
 
-        This is the shared template behind the OpenAI-style providers. It owns:
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+        - `call_fn`：参数 `call_fn`，供当前函数内部逻辑使用。
+        - `batch_size`：参数 `batch_size`，供当前函数内部逻辑使用。 类型提示为 `int`。
+        - `truncate_to`：参数 `truncate_to`，供当前函数内部逻辑使用。 类型提示为 `int | None`。
 
-        * optional per-text truncation to ``truncate_to`` tokens (skipped when
-          ``None``) so oversized inputs do not get rejected by the provider;
-        * the batch loop, issuing ``ceil(len(texts) / batch_size)`` calls;
-        * accumulation of the per-text vectors into a single ``np.ndarray``;
-        * summation of the per-batch token counts;
-        * one deterministic, informative error path.
-
-        ``call_fn`` is a provider-supplied closure ``call_fn(batch) ->
-        (embeddings, token_count)``. It performs the SDK/HTTP request *and*
-        parses the response (so a malformed/error response surfaces here), and
-        must not assume any particular response shape — the helper never touches
-        the raw response object. ``embeddings`` is a sequence of per-text
-        vectors; ``token_count`` is the real token usage for that batch.
-
-        Any exception raised by ``call_fn`` is wrapped in a single
-        :class:`EmbeddingError` that includes the underlying detail. We log and
-        raise here directly instead of relying on ``log_exception``'s implicit
-        raise (whose surfaced exception varies by SDK response shape).
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         if truncate_to is not None:
             texts = [truncate(t, truncate_to) for t in texts]
@@ -190,7 +271,7 @@ class Base(ABC):
             try:
                 embeddings, tokens = call_fn(batch)
             except ModelException:
-                # Already a structured (and possibly retryable) model error; keep it.
+                # 这里已经是结构化的模型异常（而且可能可重试），直接继续向上抛。
                 raise
             except Exception as e:
                 logger.exception("%s embedding request failed", type(self).__name__)
@@ -201,24 +282,38 @@ class Base(ABC):
 
     @staticmethod
     def _openai_http_embeddings(response):
-        """Parse an OpenAI-compatible HTTP embeddings ``requests`` response.
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_openai_http_embeddings` 对应的具体模型交互逻辑。
 
-        Returns ``(embeddings, token_count)``. Raises a retryable-aware
-        :class:`ModelException` on a bad HTTP status, or surfaces the response
-        body (via :class:`EmbeddingError`) when the payload is not a successful
-        ``{"data": [...]}`` response.
+        关键参数：
+        - `response`：HTTP 或 SDK 返回对象。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         _raise_model_exception_if_failed(response)
         res = response.json()
         if not isinstance(res, dict) or "data" not in res:
             raise ValueError(f"unexpected embeddings response (status {getattr(response, 'status_code', '?')}): {res}")
-        # Keep results aligned with input order: OpenAI-compatible responses carry
-        # a per-item `index`; sorting by it is a no-op (stable) when it is absent.
+        # 保持结果顺序与输入一致：OpenAI 兼容返回里通常会带
+        # 每项的 `index`，按它排序后在缺失场景下也只是稳定空操作。
         data = sorted(res["data"], key=lambda d: d.get("index", 0))
         return [d["embedding"] for d in data], total_token_count_from_response(res)
 
 
 class BuiltinEmbed(Base):
+    """
+    做什么：
+    - 对接 `BuiltinEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Builtin"
     MAX_TOKENS = {"Qwen/Qwen3-Embedding-0.6B": 30000, "BAAI/bge-m3": 8000, "BAAI/bge-small-en-v1.5": 500}
     _model = None
@@ -227,6 +322,18 @@ class BuiltinEmbed(Base):
     _model_lock = threading.Lock()
 
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         logging.info(f"Initialize BuiltinEmbed according to settings.EMBEDDING_CFG: {settings.EMBEDDING_CFG}")
         embedding_cfg = settings.EMBEDDING_CFG
         if not BuiltinEmbed._model and "tei-" in os.getenv("COMPOSE_PROFILES", ""):
@@ -239,6 +346,16 @@ class BuiltinEmbed(Base):
         self._max_tokens = BuiltinEmbed._max_tokens
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         batch_size = 16
         # TEI is able to auto truncate inputs according to https://github.com/huggingface/text-embeddings-inference.
         token_count = 0
@@ -251,13 +368,46 @@ class BuiltinEmbed(Base):
         return ress, token_count
 
     def encode_queries(self, text: str):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。 类型提示为 `str`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._model.encode_queries(text)
 
 
 class OpenAIEmbed(Base):
+    """
+    做什么：
+    - 对接 `OpenAIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenAI"
 
     def __init__(self, key, model_name="text-embedding-ada-002", base_url="https://api.openai.com/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.openai.com/v1"
         self.base_url = ensure_v1(base_url)
@@ -265,22 +415,75 @@ class OpenAIEmbed(Base):
         self.model_name = model_name
 
     def _call(self, batch):
+        """
+        做什么：
+        - 为 `OpenAIEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.client.embeddings.create(input=batch, model=self.model_name, encoding_format="float", extra_body={"drop_params": True})
         return [d.embedding for d in _sorted_by_index(res.data)], total_token_count_from_response(res)
 
     def encode(self, texts: list):
         # OpenAI requires batch size <=16; 8191 is the documented per-input token ceiling.
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16, truncate_to=8191)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self._batched_encode([text], self._call, batch_size=16, truncate_to=8191)
         return vectors[0], token_count
 
 
 class LocalAIEmbed(Base):
+    """
+    做什么：
+    - 对接 `LocalAIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LocalAI"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local embedding model url cannot be None")
         base_url = ensure_v1(base_url)
@@ -288,6 +491,16 @@ class LocalAIEmbed(Base):
         self.model_name = model_name.split("___")[0]
 
     def _call(self, batch):
+        """
+        做什么：
+        - 为 `LocalAIEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.client.embeddings.create(input=batch, model=self.model_name)
         # Local servers (LocalAI / LM Studio) usually omit usage data; fall back
         # to a local tiktoken count rather than fabricating a fixed number.
@@ -297,14 +510,44 @@ class LocalAIEmbed(Base):
         return [d.embedding for d in _sorted_by_index(res.data)], tokens
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self._batched_encode([text], self._call, batch_size=16)
         return vectors[0], token_count
 
 
 def _resolve_azure_credentials(key):
+    """
+    做什么：
+    - 获取 `_resolve_azure_credentials` 相关的数据、配置或中间结果。
+
+    关键参数：
+    - `key`：模型密钥或认证配置。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     try:
         key_obj = json.loads(key)
         if isinstance(key_obj, dict):
@@ -316,9 +559,32 @@ def _resolve_azure_credentials(key):
 
 
 class AzureEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `AzureEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Azure-OpenAI"
 
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from openai.lib.azure import AzureOpenAI
 
         api_key, api_version = _resolve_azure_credentials(key)
@@ -329,27 +595,96 @@ class AzureEmbed(OpenAIEmbed):
 
 
 class AstraflowEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `AstraflowEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Astraflow"
 
     def __init__(self, key, model_name, base_url="https://api-us-ca.umodelverse.ai/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api-us-ca.umodelverse.ai/v1"
         super().__init__(key, model_name, base_url)
 
 
 class AstraflowCNEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `AstraflowCNEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Astraflow-CN"
 
     def __init__(self, key, model_name, base_url="https://api.modelverse.cn/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.modelverse.cn/v1"
         super().__init__(key, model_name, base_url)
 
 
 class FuturMixEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `FuturMixEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "FuturMix"
 
     def __init__(self, key, model_name="text-embedding-3-small", base_url="https://futurmix.ai/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://futurmix.ai/v1"
         super().__init__(key, model_name, base_url)
@@ -357,9 +692,32 @@ class FuturMixEmbed(OpenAIEmbed):
 
 
 class BaiChuanEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `BaiChuanEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "BaiChuan"
 
     def __init__(self, key, model_name="Baichuan-Text-Embedding", base_url="https://api.baichuan-ai.com/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.baichuan-ai.com/v1"
         super().__init__(key, model_name, base_url)
@@ -367,22 +725,49 @@ class BaiChuanEmbed(OpenAIEmbed):
 
 class QWenEmbed(Base):
     """
-    Embeddings for Alibaba Tongyi-Qianwen via the DashScope ``TextEmbedding`` API.
+    做什么：
+    - 对接 `QWenEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    ``base_url`` comes from the user's embedding-model configuration (often the same host
-    as the OpenAI-compatible chat endpoint). This class maps known DashScope hosts to the
-    native ``/api/v1`` base URL so international and China endpoints both work.
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     _FACTORY_NAME = "Tongyi-Qianwen"
 
     def __init__(self, key, model_name="text_embedding_v2", base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.key = key
         self.model_name = model_name
         # Native API root for the SDK; None if base_url is absent or not a known DashScope host.
         self._dashscope_http_api_url = _dashscope_native_http_api_url(base_url)
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         import time
 
         import dashscope
@@ -419,6 +804,16 @@ class QWenEmbed(Base):
         return np.array(res), token_count
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         with _dashscope_native_api_url_scope(self._dashscope_http_api_url):
             resp = dashscope.TextEmbedding.call(model=self.model_name, input=text[:2048], api_key=self.key, text_type="query")
         status_code = resp.status_code
@@ -433,15 +828,48 @@ class QWenEmbed(Base):
 
 
 class ZhipuEmbed(Base):
+    """
+    做什么：
+    - 对接 `ZhipuEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "ZHIPU-AI"
 
     def __init__(self, key, model_name="embedding-2", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.client = ZhipuAI(api_key=key)
         self.model_name = model_name
 
     def _max_len(self):
         # Per-model input ceilings; fall back to the standard 8K limit for any
         # other model rather than leaving oversized inputs untruncated.
+        """
+        做什么：
+        - 为 `ZhipuEmbed` 适配器执行 `_max_len` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if self.model_name.lower() == "embedding-2":
             return 512
         if self.model_name.lower() == "embedding-3":
@@ -452,23 +880,76 @@ class ZhipuEmbed(Base):
         # Batch like the other OpenAI-style providers: one request per batch
         # instead of one request per text. Sort by index so the batched results
         # stay aligned with input order.
+        """
+        做什么：
+        - 为 `ZhipuEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.client.embeddings.create(input=batch, model=self.model_name)
         return [d.embedding for d in _sorted_by_index(res.data)], total_token_count_from_response(res)
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16, truncate_to=self._max_len())
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self._batched_encode([text], self._call, batch_size=16, truncate_to=self._max_len())
         return vectors[0], token_count
 
 
 class OllamaEmbed(Base):
+    """
+    做什么：
+    - 对接 `OllamaEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Ollama"
 
     _special_tokens = ["<|endoftext|>"]
 
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.base_url = ensure_v1(kwargs["base_url"])
         self.client = Client(host=self.base_url) if not key or key == "x" else Client(host=self.base_url, headers={"Authorization": f"Bearer {key}"})
         self.model_name = model_name
@@ -476,6 +957,16 @@ class OllamaEmbed(Base):
 
     @classmethod
     def _strip_special(cls, text: str) -> str:
+        """
+        做什么：
+        - 为 `OllamaEmbed` 适配器执行 `_strip_special` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。 类型提示为 `str`。
+
+        返回：
+        - 返回 `str` 类型结果，具体内容由实现逻辑决定。
+        """
         for token in cls._special_tokens:
             text = text.replace(token, "")
         return text
@@ -485,6 +976,16 @@ class OllamaEmbed(Base):
         # client.embeddings request per text. `truncate=True` lets Ollama clip
         # oversized inputs to the model's real context length server-side, which
         # is more accurate than a client-side cl100k estimate.
+        """
+        做什么：
+        - 为 `OllamaEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         cleaned = [self._strip_special(t) for t in batch]
         res = self.client.embed(model=self.model_name, input=cleaned, truncate=True, options={"use_mmap": True}, keep_alive=self.keep_alive)
         # Ollama reports real prompt token usage in `prompt_eval_count`; fall
@@ -496,41 +997,147 @@ class OllamaEmbed(Base):
 
     def encode(self, texts: list):
         # No client-side truncation: Ollama truncates to the model context above.
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self._batched_encode([text], self._call, batch_size=16)
         return vectors[0], token_count
 
 
 class XinferenceEmbed(Base):
+    """
+    做什么：
+    - 对接 `XinferenceEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xinference"
 
     def __init__(self, key, model_name="", base_url=""):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         base_url = ensure_v1(base_url)
         self.client = OpenAI(api_key=key, base_url=base_url)
         self.model_name = model_name
 
     def _call(self, batch):
+        """
+        做什么：
+        - 为 `XinferenceEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.client.embeddings.create(input=batch, model=self.model_name)
         return [d.embedding for d in _sorted_by_index(res.data)], total_token_count_from_response(res)
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self._batched_encode([text], self._call, batch_size=16)
         return vectors[0], token_count
 
 
 class YoudaoEmbed(Base):
+    """
+    做什么：
+    - 对接 `YoudaoEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Youdao"
     _client = None
 
     def __init__(self, key=None, model_name="maidalun1020/bce-embedding-base_v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         pass
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         batch_size = 10
         res = []
         token_count = 0
@@ -542,20 +1149,63 @@ class YoudaoEmbed(Base):
         return np.array(res), token_count
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         embds = YoudaoEmbed._client.encode([text])
         return np.array(embds[0]), num_tokens_from_string(text)
 
 
 class JinaMultiVecEmbed(Base):
+    """
+    做什么：
+    - 对接 `JinaMultiVecEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Jina"
 
     def __init__(self, key, model_name="jina-embeddings-v4", base_url="https://api.jina.ai/v1/embeddings"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.base_url = "https://api.jina.ai/v1/embeddings"
         self.headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
         self.model_name = model_name
 
     @staticmethod
     def _as_input_item(text):
+        """
+        做什么：
+        - 为 `JinaMultiVecEmbed` 适配器执行 `_as_input_item` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(text, str):
             return {"text": text}
         # bytes -> base64 encoded image
@@ -566,7 +1216,28 @@ class JinaMultiVecEmbed(Base):
             return {"image": base64.b64encode(text).decode("utf8")}
 
     def encode(self, texts: list[str | bytes], task="retrieval.passage"):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list[str | bytes]`。
+        - `task`：参数 `task`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         def _call(batch):
+            """
+            做什么：
+            - 为 `JinaMultiVecEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             data = {"model": self.model_name, "input": [self._as_input_item(t) for t in batch]}
             if "v4" in self.model_name:
                 data["return_multivector"] = True
@@ -588,20 +1259,63 @@ class JinaMultiVecEmbed(Base):
         return self._batched_encode(texts, _call, batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self.encode([text], task="retrieval.query")
         return vectors[0], token_count
 
 
 class MistralEmbed(Base):
+    """
+    做什么：
+    - 对接 `MistralEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Mistral"
 
     def __init__(self, key, model_name="mistral-embed", base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from mistralai.client import MistralClient
 
         self.client = MistralClient(api_key=key)
         self.model_name = model_name
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         import time
         import random
 
@@ -627,6 +1341,16 @@ class MistralEmbed(Base):
         return np.array(ress), token_count
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         import time
         import random
 
@@ -645,9 +1369,32 @@ class MistralEmbed(Base):
 
 
 class BedrockEmbed(Base):
+    """
+    做什么：
+    - 对接 `BedrockEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Bedrock"
 
     def __init__(self, key, model_name, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import boto3
 
         # `key` protocol (backend stores as JSON string in `api_key`):
@@ -690,13 +1437,43 @@ class BedrockEmbed(Base):
 
     def _extract_vector(self, model_response):
         # Titan returns {"embedding": [...]}; Cohere returns {"embeddings": [[...]]}.
+        """
+        做什么：
+        - 解析或提取 `_extract_vector` 相关信息。
+
+        关键参数：
+        - `model_response`：参数 `model_response`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if self.is_cohere:
             return model_response["embeddings"][0]
         return model_response["embedding"]
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         def _call(batch):
             # Titan accepts a single input per call, so batch_size is 1.
+            """
+            做什么：
+            - 为 `BedrockEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             text = batch[0]
             if self.is_amazon:
                 body = {"inputText": text}
@@ -710,6 +1487,16 @@ class BedrockEmbed(Base):
         return self._batched_encode(texts, _call, batch_size=1, truncate_to=DEFAULT_MAX_TOKENS)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         text = truncate(text, DEFAULT_MAX_TOKENS)
         token_count = num_tokens_from_string(text)
         if self.is_amazon:
@@ -726,9 +1513,32 @@ class BedrockEmbed(Base):
 
 
 class GeminiEmbed(Base):
+    """
+    做什么：
+    - 对接 `GeminiEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Gemini"
 
     def __init__(self, key, model_name="gemini-embedding-001", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from google import genai
         from google.genai import types
 
@@ -739,6 +1549,16 @@ class GeminiEmbed(Base):
 
     @staticmethod
     def _parse_embedding_vector(embedding):
+        """
+        做什么：
+        - 解析或提取 `_parse_embedding_vector` 相关信息。
+
+        关键参数：
+        - `embedding`：参数 `embedding`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(embedding, dict):
             values = embedding.get("values")
             if values is None:
@@ -756,6 +1576,16 @@ class GeminiEmbed(Base):
 
     @classmethod
     def _parse_embedding_response(cls, response):
+        """
+        做什么：
+        - 解析或提取 `_parse_embedding_response` 相关信息。
+
+        关键参数：
+        - `response`：HTTP 或 SDK 返回对象。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if response is None:
             raise ValueError("Embedding response is empty")
 
@@ -769,6 +1599,16 @@ class GeminiEmbed(Base):
         return [cls._parse_embedding_vector(item) for item in embeddings]
 
     def _build_embedding_config(self):
+        """
+        做什么：
+        - 构造 `_build_embedding_config` 对应的结果结构。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         task_type = "RETRIEVAL_DOCUMENT"
         if hasattr(self.types, "TaskType"):
             task_type = getattr(self.types.TaskType, "RETRIEVAL_DOCUMENT", task_type)
@@ -779,9 +1619,29 @@ class GeminiEmbed(Base):
             return self.types.EmbedContentConfig(task_type=task_type)
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         config = self._build_embedding_config()
 
         def _call(batch):
+            """
+            做什么：
+            - 为 `GeminiEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             result = self.client.models.embed_content(model=self.model_name, contents=batch, config=config)
             # Gemini embeddings do not report token usage; count locally.
             return self._parse_embedding_response(result), sum(num_tokens_from_string(t) for t in batch)
@@ -789,6 +1649,16 @@ class GeminiEmbed(Base):
         return self._batched_encode(texts, _call, batch_size=16, truncate_to=2048)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         config = self._build_embedding_config()
         token_count = num_tokens_from_string(text)
         try:
@@ -804,9 +1674,32 @@ class GeminiEmbed(Base):
 
 
 class NvidiaEmbed(Base):
+    """
+    做什么：
+    - 对接 `NvidiaEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "NVIDIA"
 
     def __init__(self, key, model_name, base_url="https://integrate.api.nvidia.com/v1/embeddings"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://integrate.api.nvidia.com/v1/embeddings"
         self.api_key = key
@@ -824,6 +1717,17 @@ class NvidiaEmbed(Base):
             self.base_url = "https://ai.api.nvidia.com/v1/retrieval/snowflake/arctic-embed-l/embeddings"
 
     def _call(self, batch, input_type="query"):
+        """
+        做什么：
+        - 为 `NvidiaEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+        - `input_type`：参数 `input_type`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         payload = {
             "input": batch,
             "input_type": input_type,
@@ -836,17 +1740,60 @@ class NvidiaEmbed(Base):
 
     def encode(self, texts: list):
         # NVIDIA NIM expects "passage" for documents (indexing) and "query" for retrieval.
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, lambda b: self._call(b, "passage"), batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self._batched_encode([text], lambda b: self._call(b, "query"), batch_size=16)
         return vectors[0], token_count
 
 
 class LmStudioEmbed(LocalAIEmbed):
+    """
+    做什么：
+    - 对接 `LmStudioEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LM-Studio"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local llm url cannot be None")
         base_url = ensure_v1(base_url)
@@ -855,9 +1802,32 @@ class LmStudioEmbed(LocalAIEmbed):
 
 
 class OpenAI_APIEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `OpenAI_APIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = ["VLLM", "OpenAI-API-Compatible"]
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         base_url = ensure_v1(base_url)
@@ -866,15 +1836,48 @@ class OpenAI_APIEmbed(OpenAIEmbed):
 
 
 class CoHereEmbed(Base):
+    """
+    做什么：
+    - 对接 `CoHereEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Cohere"
 
     def __init__(self, key, model_name, base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from cohere import Client
 
         self.client = Client(api_key=key)
         self.model_name = model_name
 
     def _call(self, batch):
+        """
+        做什么：
+        - 为 `CoHereEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.client.embed(
             texts=batch,
             model=self.model_name,
@@ -885,9 +1888,29 @@ class CoHereEmbed(Base):
         return list(res.embeddings.float), total_token_count_from_response(res)
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             res = self.client.embed(
                 texts=[text],
@@ -903,36 +1926,128 @@ class CoHereEmbed(Base):
 
 
 class TogetherAIEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `TogetherAIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "TogetherAI"
 
     def __init__(self, key, model_name, base_url="https://api.together.xyz/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.together.xyz/v1"
         super().__init__(key, model_name, base_url=base_url)
 
 
 class PerfXCloudEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `PerfXCloudEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "PerfXCloud"
 
     def __init__(self, key, model_name, base_url="https://cloud.perfxlab.cn/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://cloud.perfxlab.cn/v1"
         super().__init__(key, model_name, base_url)
 
 
 class UpstageEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `UpstageEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Upstage"
 
     def __init__(self, key, model_name, base_url="https://api.upstage.ai/v1/solar"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.upstage.ai/v1/solar"
         super().__init__(key, model_name, base_url)
 
 
 class SILICONFLOWEmbed(Base):
+    """
+    做什么：
+    - 对接 `SILICONFLOWEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "SILICONFLOW"
 
     def __init__(self, key, model_name, base_url="https://api.siliconflow.cn/v1/embeddings"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         normalized_base_url = (base_url or "").strip()
         if not normalized_base_url:
             normalized_base_url = "https://api.siliconflow.cn/v1/embeddings"
@@ -947,12 +2062,32 @@ class SILICONFLOWEmbed(Base):
         self.model_name = model_name
 
     def _clean_batch(self, batch):
+        """
+        做什么：
+        - 为 `SILICONFLOWEmbed` 适配器执行 `_clean_batch` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if self.model_name in ["BAAI/bge-large-zh-v1.5", "BAAI/bge-large-en-v1.5"]:
             # limit 512, 340 is almost safe
             return [" " if not text.strip() else truncate(text, 256) for text in batch]
         return [" " if not text.strip() else text for text in batch]
 
     def _call(self, batch):
+        """
+        做什么：
+        - 为 `SILICONFLOWEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         payload = {
             "model": self.model_name,
             "input": self._clean_batch(batch),
@@ -962,23 +2097,76 @@ class SILICONFLOWEmbed(Base):
         return self._openai_http_embeddings(response)
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         vectors, token_count = self._batched_encode([text], self._call, batch_size=16)
         return vectors[0], token_count
 
 
 class ReplicateEmbed(Base):
+    """
+    做什么：
+    - 对接 `ReplicateEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Replicate"
 
     def __init__(self, key, model_name, base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from replicate.client import Client
 
         self.model_name = model_name
         self.client = Client(api_token=_normalize_replicate_key(key))
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         batch_size = 16
         token_count = sum([num_tokens_from_string(text) for text in texts])
         ress = []
@@ -988,14 +2176,47 @@ class ReplicateEmbed(Base):
         return np.array(ress), token_count
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.client.embed(self.model_name, input={"texts": [text]})
         return np.array(res), num_tokens_from_string(text)
 
 
 class BaiduYiyanEmbed(Base):
+    """
+    做什么：
+    - 对接 `BaiduYiyanEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "BaiduYiyan"
 
     def __init__(self, key, model_name, base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import qianfan
 
         key = json.loads(key)
@@ -1005,6 +2226,17 @@ class BaiduYiyanEmbed(Base):
         self.model_name = model_name
 
     def encode(self, texts: list, batch_size=16):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+        - `batch_size`：参数 `batch_size`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             res = self.client.do(model=self.model_name, texts=texts).body
             return (
@@ -1016,6 +2248,16 @@ class BaiduYiyanEmbed(Base):
             raise EmbeddingError(f"Embedding request failed for BaiduYiyanEmbed. Error: {_e}") from _e
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             res = self.client.do(model=self.model_name, texts=[text]).body
             return (
@@ -1028,24 +2270,77 @@ class BaiduYiyanEmbed(Base):
 
 
 class VoyageEmbed(Base):
+    """
+    做什么：
+    - 对接 `VoyageEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Voyage AI"
 
     def __init__(self, key, model_name, base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import voyageai
 
         self.client = voyageai.Client(api_key=key)
         self.model_name = model_name
 
     def _call(self, batch):
+        """
+        做什么：
+        - 为 `VoyageEmbed` 适配器执行 `_call` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `batch`：参数 `batch`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         res = self.client.embed(texts=batch, model=self.model_name, input_type="document")
         # `_batched_encode` accumulates these per-batch vectors and returns a
         # single np.ndarray, so encode() keeps the np.ndarray contract.
         return res.embeddings, res.total_tokens
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._batched_encode(texts, self._call, batch_size=16)
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             res = self.client.embed(texts=text, model=self.model_name, input_type="query")
             return np.array(res.embeddings)[0], res.total_tokens
@@ -1055,9 +2350,33 @@ class VoyageEmbed(Base):
 
 
 class HuggingFaceEmbed(Base):
+    """
+    做什么：
+    - 对接 `HuggingFaceEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "HuggingFace"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not model_name:
             raise ValueError("Model name cannot be None")
         self.key = key
@@ -1065,21 +2384,64 @@ class HuggingFaceEmbed(Base):
         self.base_url = base_url or "http://127.0.0.1:8080"
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         response = requests.post(f"{self.base_url}/embed", json={"inputs": texts}, headers={"Content-Type": "application/json"}, timeout=30)
         _raise_model_exception_if_failed(response)
         # TEI auto-truncates oversized inputs, so no client-side truncation is needed.
         return np.array(response.json()), sum([num_tokens_from_string(text) for text in texts])
 
     def encode_queries(self, text: str):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。 类型提示为 `str`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         response = requests.post(f"{self.base_url}/embed", json={"inputs": text}, headers={"Content-Type": "application/json"}, timeout=30)
         _raise_model_exception_if_failed(response)
         return np.array(response.json()[0]), num_tokens_from_string(text)
 
 
 class VolcEngineEmbed(Base):
+    """
+    做什么：
+    - 对接 `VolcEngineEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "VolcEngine"
 
     def __init__(self, key, model_name, base_url="https://ark.cn-beijing.volces.com/api/v3"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://ark.cn-beijing.volces.com/api/v3"
         self.base_url = base_url
@@ -1093,6 +2455,16 @@ class VolcEngineEmbed(Base):
 
     @staticmethod
     def _extract_embedding(result: dict) -> list[float]:
+        """
+        做什么：
+        - 解析或提取 `_extract_embedding` 相关信息。
+
+        关键参数：
+        - `result`：参数 `result`，供当前函数内部逻辑使用。 类型提示为 `dict`。
+
+        返回：
+        - 返回 `list[float]` 类型结果，具体内容由实现逻辑决定。
+        """
         if not isinstance(result, dict):
             raise TypeError(f"Unexpected response type: {type(result)}")
 
@@ -1116,6 +2488,16 @@ class VolcEngineEmbed(Base):
         return item["embedding"]
 
     def _encode_texts(self, texts: list[str]):
+        """
+        做什么：
+        - 为 `VolcEngineEmbed` 适配器执行 `_encode_texts` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list[str]`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from common.http_client import sync_request
 
         url = f"{self.base_url}/embeddings/multimodal"
@@ -1139,17 +2521,60 @@ class VolcEngineEmbed(Base):
         return np.array(ress), total_tokens
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self._encode_texts(texts)
 
     def encode_queries(self, text: str):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。 类型提示为 `str`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         embeddings, tokens = self._encode_texts([text])
         return embeddings[0], tokens
 
 
 class GPUStackEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `GPUStackEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GPUStack"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         base_url = ensure_v1(base_url)
@@ -1159,63 +2584,224 @@ class GPUStackEmbed(OpenAIEmbed):
 
 
 class NovitaEmbed(SILICONFLOWEmbed):
+    """
+    做什么：
+    - 对接 `NovitaEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "NovitaAI"
 
     def __init__(self, key, model_name, base_url="https://api.novita.ai/v3/openai/embeddings"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.novita.ai/v3/openai/embeddings"
         super().__init__(key, model_name, base_url)
 
 
 class GiteeEmbed(SILICONFLOWEmbed):
+    """
+    做什么：
+    - 对接 `GiteeEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GiteeAI"
 
     def __init__(self, key, model_name, base_url="https://ai.gitee.com/v1/embeddings"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://ai.gitee.com/v1/embeddings"
         super().__init__(key, model_name, base_url)
 
 
 class DeepInfraEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `DeepInfraEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "DeepInfra"
 
     def __init__(self, key, model_name, base_url="https://api.deepinfra.com/v1/openai"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.deepinfra.com/v1/openai"
         super().__init__(key, model_name, base_url)
 
 
 class Ai302Embed(Base):
+    """
+    做什么：
+    - 对接 `Ai302Embed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "302.AI"
 
     def __init__(self, key, model_name, base_url="https://api.302.ai/v1/embeddings"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.302.ai/v1/embeddings"
         super().__init__(key, model_name, base_url)
 
 
 class CometAPIEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `CometAPIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "CometAPI"
 
     def __init__(self, key, model_name, base_url="https://api.cometapi.com/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.cometapi.com/v1"
         super().__init__(key, model_name, base_url)
 
 
 class DeerAPIEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `DeerAPIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "DeerAPI"
 
     def __init__(self, key, model_name, base_url="https://api.deerapi.com/v1"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.deerapi.com/v1"
         super().__init__(key, model_name, base_url)
 
 
 class JiekouAIEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `JiekouAIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Jiekou.AI"
 
     def __init__(self, key, model_name, base_url="https://api.jiekou.ai/openai/v1/embeddings"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.jiekou.ai/openai/v1/embeddings"
         super().__init__(key, model_name, base_url)
@@ -1223,14 +2809,32 @@ class JiekouAIEmbed(OpenAIEmbed):
 
 class RAGconEmbed(OpenAIEmbed):
     """
-    RAGcon Embedding Provider - routes through LiteLLM proxy
+    做什么：
+    - 对接 `RAGconEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    Default Base URL: https://connect.ragcon.ai/v1
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     _FACTORY_NAME = "RAGcon"
 
     def __init__(self, key, model_name="text-embedding-3-small", base_url=None):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://connect.ragcon.com/v1"
 
@@ -1238,9 +2842,32 @@ class RAGconEmbed(OpenAIEmbed):
 
 
 class PerplexityEmbed(Base):
+    """
+    做什么：
+    - 对接 `PerplexityEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Perplexity"
 
     def __init__(self, key, model_name="pplx-embed-v1-0.6b", base_url="https://api.perplexity.ai"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.perplexity.ai"
         self.base_url = base_url.rstrip("/")
@@ -1253,13 +2880,43 @@ class PerplexityEmbed(Base):
 
     @staticmethod
     def _decode_base64_int8(b64_str):
+        """
+        做什么：
+        - 为 `PerplexityEmbed` 适配器执行 `_decode_base64_int8` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `b64_str`：参数 `b64_str`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         raw = base64.b64decode(b64_str)
         return np.frombuffer(raw, dtype=np.int8).astype(np.float32)
 
     def _is_contextualized(self):
+        """
+        做什么：
+        - 判断 `_is_contextualized` 对应的条件是否成立。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return "context" in self.model_name
 
     def encode(self, texts: list):
+        """
+        做什么：
+        - 把输入内容编码成模型可用的向量表示。
+
+        关键参数：
+        - `texts`：待批量处理的文本列表。 类型提示为 `list`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         batch_size = 512
         ress = []
         token_count = 0
@@ -1307,14 +2964,47 @@ class PerplexityEmbed(Base):
         return np.array(ress), token_count
 
     def encode_queries(self, text):
+        """
+        做什么：
+        - 把查询文本编码成检索阶段可直接使用的向量。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         embds, cnt = self.encode([text])
         return np.array(embds[0]), cnt
 
 
 class NewAPIEmbed(OpenAIEmbed):
+    """
+    做什么：
+    - 对接 `NewAPIEmbed` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "New API"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         self.client = OpenAI(api_key=key, base_url=base_url)

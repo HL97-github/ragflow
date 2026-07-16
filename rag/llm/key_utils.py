@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+处理模型密钥配置的规范化转换。
+
+=====
+【在项目中的角色】
+它是小型工具模块，负责把字符串或 JSON 形式的密钥载荷整理成统一格式。
+
+=====
+【几个初学者需要知道的概念】
+1. 有些模型配置在 UI 和后端之间会以 JSON 字符串传递。
+2. 规范化密钥格式有利于下游 provider 复用。
+3. 工具函数虽然小，但能减少重复解析代码。
+
+=====
+【谁调用它？】
+`rag.llm` 下多个 provider 适配类会调用它。
+"""
+
 #
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -17,6 +36,16 @@ import json
 
 
 def _normalize_replicate_key(key):
+    """
+    做什么：
+    - 对输入数据执行 `_normalize_replicate_key` 对应的整理或转换。
+
+    关键参数：
+    - `key`：模型密钥或认证配置。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     if isinstance(key, dict):
         if "api_key" in key:
             return key.get("api_key")

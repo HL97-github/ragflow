@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  说明书与手册文档的分段切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import copy
 import re
@@ -31,11 +55,20 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Pdf(PdfParser):
+    """
+    封装 manual 模块中的 Pdf 解析与切分行为。
+    """
     def __init__(self):
+        """
+        初始化Pdf并准备运行所需状态。
+        """
         self.model_species = ParserType.MANUAL.value
         super().__init__()
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None):
+        """
+        执行Pdf的核心处理流程。
+        """
         from timeit import default_timer as timer
 
         start = timer()
@@ -60,7 +93,7 @@ class Pdf(PdfParser):
         self._filter_forpages()
         callback(0.68, "Text merged ({:.2f}s)".format(timer() - start))
 
-        # clean mess
+        # 清理杂乱内容
         for b in self.boxes:
             b["text"] = re.sub(r"([\t 　]|\u3000){2,}", " ", b["text"].strip())
 
@@ -68,10 +101,19 @@ class Pdf(PdfParser):
 
 
 class Docx(DocxParser):
+    """
+    封装 manual 模块中的 Docx 解析与切分行为。
+    """
     def __init__(self):
+        """
+        初始化Docx并准备运行所需状态。
+        """
         pass
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, callback=None):
+        """
+        执行Docx的核心处理流程。
+        """
         self.doc = Document(filename) if not binary else Document(BytesIO(binary))
         pn = 0
         last_answer, last_image = "", None
@@ -136,14 +178,14 @@ class Docx(DocxParser):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Only pdf is supported.
+    按当前策略解析输入并产出分块结果。
     """
     parser_config = kwargs.get("parser_config", {"chunk_token_num": 512, "delimiter": "\n!?。；！？", "layout_recognize": "DeepDOC"})
     pdf_parser = None
     doc = {"docnm_kwd": filename}
     doc["title_tks"] = rag_tokenizer.tokenize(re.sub(r"\.[a-zA-Z]+$", "", doc["docnm_kwd"]))
     doc["title_sm_tks"] = rag_tokenizer.fine_grained_tokenize(doc["title_tks"])
-    # is it English
+    # 判断是否为英文
     eng = lang.lower() == "english"  # pdf_parser.is_english
     if re.search(r"\.pdf$", filename, re.IGNORECASE):
         layout_recognizer, parser_model_name = normalize_layout_recognizer(parser_config.get("layout_recognize", "DeepDOC"))
@@ -173,7 +215,10 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
         )
 
         def _normalize_section(section):
-            # pad section to length 3: (txt, sec_id, poss)
+            # 将 section 补齐到长度 3，格式为 (txt, sec_id, poss)
+            """
+            将分段数据规整成统一的三元组结构。
+            """
             if len(section) == 1:
                 section = (section[0], "", [])
             elif len(section) == 2:
@@ -237,6 +282,9 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
             sections.append((rows if isinstance(rows, str) else rows[0], -1, [(p[0] + 1 - from_page, p[1], p[2], p[3], p[4]) for p in poss]))
 
         def tag(pn, left, right, top, bottom):
+            """
+            把位置信息编码成可拼接的定位标签。
+            """
             if pn + left + right + top + bottom == 0:
                 return ""
             return "@@{}\t{:.1f}\t{:.1f}\t{:.1f}\t{:.1f}##".format(pn, left, right, top, bottom)
@@ -296,6 +344,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], callback=dummy)

@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   系统画布模板与用户画布（Agent/DataFlow）的 CRUD、列表与删除。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  canvas_app、agent 相关 API
-
-【阅读建议】
+【几个初学者需要知道的概念】
   CanvasTemplateService、UserCanvasService
+
+【谁调用它？】
+  canvas_app、agent 相关 API
 ================================================================================
 """
 
@@ -75,6 +75,7 @@ class UserCanvasService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_list(cls, tenant_id, page_number, items_per_page, orderby, desc, id, title, canvas_category=CanvasCategory.Agent):
+        """获取list。"""
         agents = cls.model.select()
         if id:
             agents = agents.where(cls.model.id == id)
@@ -95,6 +96,7 @@ class UserCanvasService(CommonService):
     @DB.connection_context()
     def get_all_agents_by_tenant_ids(cls, tenant_ids, user_id):
         # 会获取所有有权限访问的 Agent，请谨慎使用
+        """获取all智能体列表by租户ids。"""
         fields = [cls.model.id, cls.model.avatar, cls.model.title, cls.model.permission, cls.model.canvas_type, cls.model.canvas_category]
         # 查找团队 Agent 和自有 Agent
         agents = cls.model.select(*fields).where((cls.model.user_id.in_(tenant_ids) & (cls.model.permission == TenantPermission.TEAM.value)) | (cls.model.user_id == user_id))
@@ -115,6 +117,7 @@ class UserCanvasService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_canvas_id(cls, pid):
+        """获取by画布id。"""
         try:
             fields = [
                 cls.model.id,
@@ -142,6 +145,7 @@ class UserCanvasService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_basic_info_by_canvas_ids(cls, canvas_id):
+        """获取basicinfoby画布ids。"""
         fields = [cls.model.id, cls.model.avatar, cls.model.user_id, cls.model.title, cls.model.permission, cls.model.canvas_category]
         return cls.model.select(*fields).where(cls.model.id.in_(canvas_id)).dicts()
 
@@ -160,6 +164,7 @@ class UserCanvasService(CommonService):
         tags=None,
         canvas_type=None,
     ):
+        """获取by租户ids。"""
         fields = [
             cls.model.id,
             cls.model.avatar,
@@ -256,7 +261,7 @@ class UserCanvasService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_tags(cls, canvas_id, tags):
-        """Persist a normalized comma-separated tag string for the given canvas."""
+        """更新tags。"""
         if isinstance(tags, (list, tuple)):
             cleaned = [str(t).replace(",", " ").strip() for t in tags if t and str(t).strip()]
         else:
@@ -290,6 +295,7 @@ class UserCanvasService(CommonService):
     @classmethod
     @DB.connection_context()
     def accessible(cls, canvas_id, tenant_id):
+        """处理accessible。"""
         from api.db.services.user_service import UserTenantService
 
         e, c = UserCanvasService.get_by_canvas_id(canvas_id)
@@ -307,6 +313,7 @@ class UserCanvasService(CommonService):
 
     @classmethod
     def get_agent_dsl_with_release(cls, agent_id, release_mode=False, tenant_id=None):
+        """获取智能体dslwithrelease。"""
         e, cvs = cls.get_by_id(agent_id)
         if not e:
             raise LookupError("Agent not found.")
@@ -326,6 +333,7 @@ class UserCanvasService(CommonService):
 
 
 async def completion(tenant_id, agent_id, session_id=None, **kwargs):
+    """处理补全。"""
     query = kwargs.get("query", "") or kwargs.get("question", "")
     files = kwargs.get("files", [])
     inputs = kwargs.get("inputs", {})
@@ -398,6 +406,7 @@ async def completion(tenant_id, agent_id, session_id=None, **kwargs):
 
 
 async def completion_openai(tenant_id, agent_id, question, session_id=None, stream=True, **kwargs):
+    """处理补全OpenAI。"""
     tiktoken_encoder = tiktoken.get_encoding("cl100k_base")
     prompt_tokens = len(tiktoken_encoder.encode(str(question)))
     user_id = kwargs.get("user_id", "")

@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   厂商目录与租户 API Key / 模型实例的维护与解码。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  模型设置页、tenant_model_service
-
-【阅读建议】
+【几个初学者需要知道的概念】
   TenantLLMService、LLMFactoriesService
+
+【谁调用它？】
+  模型设置页、tenant_model_service
 ================================================================================
 """
 
@@ -61,6 +61,7 @@ class TenantLLMService(CommonService):
 
     @staticmethod
     def _decode_api_key_config(raw_api_key: str) -> tuple[str, bool | None, str | None]:
+        """解码API密钥配置。"""
         if not raw_api_key:
             return raw_api_key, None, None
 
@@ -80,6 +81,7 @@ class TenantLLMService(CommonService):
 
     @staticmethod
     def _encode_api_key_config(raw_api_key: str, is_tools: bool | None) -> str:
+        """编码API密钥配置。"""
         if is_tools is None:
             return raw_api_key
 
@@ -98,6 +100,7 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_api_key(cls, tenant_id, model_name, model_type=None):
+        """获取API密钥。"""
         mdlnm, fid = TenantLLMService.split_model_name_and_factory(model_name)
         model_type_val = model_type.value if hasattr(model_type, "value") else model_type
         query_kwargs = {"tenant_id": tenant_id, "llm_name": mdlnm}
@@ -126,6 +129,7 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_my_llms(cls, tenant_id):
+        """获取myllms。"""
         fields = [cls.model.id, cls.model.llm_factory, LLMFactories.logo, LLMFactories.tags, cls.model.model_type, cls.model.llm_name, cls.model.used_tokens, cls.model.status]
         objs = cls.model.select(*fields).join(LLMFactories, on=(cls.model.llm_factory == LLMFactories.name)).where(cls.model.tenant_id == tenant_id, ~cls.model.api_key.is_null()).dicts()
 
@@ -133,6 +137,7 @@ class TenantLLMService(CommonService):
 
     @staticmethod
     def split_model_name_and_factory(model_name):
+        """拆分模型名称and工厂。"""
         arr = model_name.split("@")
         if len(arr) < 2:
             return model_name, None
@@ -153,6 +158,7 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_model_config(cls, tenant_id, llm_type, llm_name=None):
+        """获取模型配置。"""
         from api.db.services.llm_service import LLMService
 
         e, tenant = TenantService.get_by_id(tenant_id)
@@ -206,6 +212,7 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def model_instance(cls, model_config: dict, lang="Chinese", **kwargs):
+        """处理模型instance。"""
         if not model_config:
             raise LookupError("Model config is required")
         from rag.llm import ChatModel, CvModel, EmbeddingModel, OcrModel, RerankModel, Seq2txtModel, TTSModel
@@ -267,6 +274,7 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def increase_usage(cls, tenant_id, llm_type, used_tokens, llm_name=None):
+        """处理increaseusage。"""
         e, tenant = TenantService.get_by_id(tenant_id)
         if not e:
             logging.error(f"Tenant not found: {tenant_id}")
@@ -304,6 +312,7 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def increase_usage_by_id(cls, tenant_model_id: int, used_tokens: int):
+        """处理increaseusagebyid。"""
         try:
             update_cnt = cls.model.update(used_tokens=cls.model.used_tokens + used_tokens).where(cls.model.id == tenant_model_id).execute()
         except Exception as e:
@@ -314,11 +323,13 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_openai_models(cls):
+        """获取OpenAI模型列表。"""
         objs = cls.model.select().where((cls.model.llm_factory == "OpenAI"), ~(cls.model.llm_name == "text-embedding-3-small"), ~(cls.model.llm_name == "text-embedding-3-large")).dicts()
         return list(objs)
 
     @classmethod
     def _collect_mineru_env_config(cls) -> dict | None:
+        """收集mineruenv配置。"""
         cfg = MINERU_DEFAULT_CONFIG
         found = False
         for key in MINERU_ENV_KEYS:
@@ -342,6 +353,7 @@ class TenantLLMService(CommonService):
         saved_mineru_models = cls.query(tenant_id=tenant_id, llm_factory="MinerU", model_type=LLMType.OCR.value)
 
         def _parse_api_key(raw: str) -> dict:
+            """解析API密钥。"""
             try:
                 return json.loads(raw or "{}")
             except Exception:
@@ -381,6 +393,7 @@ class TenantLLMService(CommonService):
 
     @classmethod
     def _collect_paddleocr_env_config(cls) -> dict | None:
+        """收集paddleocrenv配置。"""
         cfg = PADDLEOCR_DEFAULT_CONFIG
         found = False
         for key in PADDLEOCR_ENV_KEYS:
@@ -404,6 +417,7 @@ class TenantLLMService(CommonService):
         saved_paddleocr_models = cls.query(tenant_id=tenant_id, llm_factory="PaddleOCR", model_type=LLMType.OCR.value)
 
         def _parse_api_key(raw: str) -> dict:
+            """解析API密钥。"""
             try:
                 return json.loads(raw or "{}")
             except Exception:
@@ -443,6 +457,7 @@ class TenantLLMService(CommonService):
 
     @classmethod
     def _collect_opendataloader_env_config(cls) -> dict | None:
+        """收集opendataloaderenv配置。"""
         cfg = dict(OPENDATALOADER_DEFAULT_CONFIG)
         found = False
         for key in OPENDATALOADER_ENV_KEYS:
@@ -466,6 +481,7 @@ class TenantLLMService(CommonService):
         saved_models = cls.query(tenant_id=tenant_id, llm_factory="OpenDataLoader", model_type=LLMType.OCR.value)
 
         def _parse_api_key(raw: str) -> dict:
+            """解析API密钥。"""
             try:
                 return json.loads(raw or "{}")
             except Exception:
@@ -505,10 +521,13 @@ class TenantLLMService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_tenant_id(cls, tenant_id):
+
+        """删除by租户id。"""
         return cls.model.delete().where(cls.model.tenant_id == tenant_id).execute()
 
     @staticmethod
     def llm_id2llm_type(llm_id: str) -> str | None:
+        """处理LLMid2llmtype。"""
         from api.db.services.llm_service import LLMService
 
         llm_id, *_ = TenantLLMService.split_model_name_and_factory(llm_id)
@@ -533,6 +552,7 @@ class LLM4Tenant:
     """租户侧模型调用的轻量封装。"""
 
     def __init__(self, tenant_id: str, model_config: dict, lang="Chinese", **kwargs):
+        """初始化实例。"""
         self.trace_context = kwargs.pop("trace_context", None) or {}
         self.langfuse_session_id = kwargs.pop("langfuse_session_id", None)
         self.tenant_id = tenant_id

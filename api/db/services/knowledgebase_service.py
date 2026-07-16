@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   知识库创建、权限校验、文档数量与解析器/Embedding 配置。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  kb_app、dataset API
-
-【阅读建议】
+【几个初学者需要知道的概念】
   KnowledgebaseService
+
+【谁调用它？】
+  kb_app、dataset API
 ================================================================================
 """
 
@@ -151,6 +151,7 @@ class KnowledgebaseService(CommonService):
         # 返回：
         #     如果所有文档都已解析成功，则返回 (True, None)
         #     如果任一文档尚未完成解析，则返回 (False, error_message)
+        """判断是否满足parseddone。"""
         from common.constants import TaskStatus
         from api.db.services.document_service import DocumentService
 
@@ -182,6 +183,7 @@ class KnowledgebaseService(CommonService):
         #     kb_ids: 数据集 ID 列表
         # 返回：
         #     文档 ID 列表
+        """列出文档列表byids。"""
         doc_ids = cls.model.select(Document.id.alias("document_id")).join(Document, on=(cls.model.id == Document.kb_id)).where(cls.model.id.in_(kb_ids))
         doc_ids = list(doc_ids.dicts())
         doc_ids = [doc["document_id"] for doc in doc_ids]
@@ -202,6 +204,7 @@ class KnowledgebaseService(CommonService):
         #     parser_id: 可选的 parser ID 过滤条件
         # 返回：
         #     (knowledge_base_list, total_count) 元组
+        """获取by租户ids。"""
         fields = [
             cls.model.id,
             cls.model.avatar,
@@ -254,6 +257,7 @@ class KnowledgebaseService(CommonService):
     @DB.connection_context()
     def get_all_kb_by_tenant_ids(cls, tenant_ids, user_id):
         # 会获取所有有权限访问的知识库，请谨慎使用。
+        """获取allkbby租户ids。"""
         fields = [
             cls.model.name,
             cls.model.avatar,
@@ -290,6 +294,7 @@ class KnowledgebaseService(CommonService):
         #     tenant_id: 租户 ID
         # 返回：
         #     数据集 ID 列表
+        """获取kbids。"""
         fields = [
             cls.model.id,
         ]
@@ -305,6 +310,7 @@ class KnowledgebaseService(CommonService):
         #     kb_id: 知识库 ID
         # 返回：
         #     包含数据集详情的字典
+        """获取detail。"""
         fields = [
             cls.model.id,
             cls.model.embd_id,
@@ -352,12 +358,14 @@ class KnowledgebaseService(CommonService):
         # 参数：
         #     id: Knowledge base ID
         #     config: 新的解析器配置
+        """更新parser配置。"""
         e, m = cls.get_by_id(id)
         if not e:
             raise LookupError(f"dataset({id}) not found.")
 
         def dfs_update(old, new):
             # 深度更新嵌套配置
+            """处理dfsupdate。"""
             for k, v in new.items():
                 if k not in old:
                     old[k] = v
@@ -377,6 +385,7 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_field_map(cls, id):
+        """删除fieldmap。"""
         e, m = cls.get_by_id(id)
         if not e:
             raise LookupError(f"dataset({id}) not found.")
@@ -392,6 +401,7 @@ class KnowledgebaseService(CommonService):
         #     ids: 数据集 ID 列表
         # 返回：
         #     字段映射字典
+        """获取fieldmap。"""
         conf = {}
         for k in cls.get_by_ids(ids):
             if k.parser_config and "field_map" in k.parser_config:
@@ -407,6 +417,7 @@ class KnowledgebaseService(CommonService):
         #     tenant_id: 租户 ID
         # 返回：
         #     (exists, knowledge_base) 元组
+        """获取by名称。"""
         kb = cls.model.select().where((cls.model.name == kb_name) & (cls.model.tenant_id == tenant_id) & (cls.model.status == StatusEnum.VALID.value))
         if kb:
             return True, kb[0]
@@ -418,6 +429,8 @@ class KnowledgebaseService(CommonService):
         # 获取所有数据集 ID
         # 返回：
         #     所有数据集 ID 列表
+
+        """获取allids。"""
         return [m["id"] for m in cls.model.select(cls.model.id).dicts()]
 
     @classmethod
@@ -489,6 +502,7 @@ class KnowledgebaseService(CommonService):
         # 返回：
         #     知识库列表
         #     知识库总数
+        """获取list。"""
         kbs = cls.model.select()
         if id:
             kbs = kbs.where(cls.model.id == id)
@@ -520,6 +534,7 @@ class KnowledgebaseService(CommonService):
         #     user_id: 用户 ID
         # 返回：
         #     表示是否可访问的布尔值
+        """处理accessible。"""
         e, kb = cls.get_by_id(kb_id)
         if not e:
             return False
@@ -545,6 +560,7 @@ class KnowledgebaseService(CommonService):
         #     user_id: 用户 ID
         # 返回：
         #     包含数据集信息的列表
+        """获取kbbyid。"""
         e, kb = cls.get_by_id(kb_id)
         if not e or not cls.accessible(kb_id, user_id):
             return []
@@ -559,6 +575,7 @@ class KnowledgebaseService(CommonService):
         #     user_id: 用户 ID
         # 返回：
         #     包含数据集信息的列表
+        """获取kbby名称。"""
         kbs = cls.query(name=kb_name, status=StatusEnum.VALID.value)
         for kb in kbs:
             if cls.accessible(kb.id, user_id):
@@ -568,6 +585,7 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def atomic_increase_doc_num_by_id(cls, kb_id):
+        """处理atomicincrease文档numbyid。"""
         data = {}
         data["update_time"] = current_timestamp()
         data["update_date"] = datetime_format(datetime.now())
@@ -604,6 +622,7 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def decrease_document_num_in_delete(cls, kb_id, doc_num_info: dict):
+        """处理decrease文档numindelete。"""
         kb_row = cls.model.get_by_id(kb_id)
         if not kb_row:
             raise RuntimeError(f"kb_id {kb_id} does not exist")
@@ -619,6 +638,7 @@ class KnowledgebaseService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_null_tenant_embd_id_row(cls):
+        """获取null租户embdidrow。"""
         fields = [cls.model.id, cls.model.tenant_id, cls.model.embd_id]
         objs = cls.model.select(*fields).where(cls.model.tenant_embd_id.is_null())
         return list(objs)

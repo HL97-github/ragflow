@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+功能概述：负责 RAPTOR/Psi 树式摘要索引的构建逻辑，用于把原始分块组…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责 RAPTOR/Psi 树式摘要索引的构建逻辑，用于把原始分块组织成可递归检索的多层树结构。
+  核心流程：主要流程包括向量聚类、分层摘要、Psi 合并树构建、节点重平衡以及最终树结构物化。
+  关键对象：核心对象包括 `RecursiveAbstractiveProcessing4TreeOrganizedRetrieval`、Psi 节点结构与并查集辅助实现。
+  阅读提示：阅读本文件时可先看公开调用入口，再分别理解经典 RAPTOR 分层构建路径与 Psi 树构建路径。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 import asyncio
 from dataclasses import dataclass, field
 import logging
@@ -43,33 +65,33 @@ from rag.utils.raptor_utils import (
     SUPPORTED_TREE_BUILDERS,
 )
 
-# Regularization added to GMM covariance diagonals; keeps components
-# from collapsing on singleton/near-identical reduced points.
+# 给 GMM 协方差对角线加入正则项，用于避免组件
+# 在单点或近乎重复的降维样本上塌缩。
 _GMM_REG_COVAR = 1e-4
 
 
 @dataclass
 class _PsiTreeNode:
-    """Node used to represent the in-memory Psi merge tree."""
+    """封装 `_PsiTreeNode` 的内部辅助能力，用于支撑当前模块的主流程实现。"""
 
     index: int
     text: str = ""
     embedding: np.ndarray | None = None
     children: list["_PsiTreeNode"] = field(default_factory=list)
     parent: "_PsiTreeNode | None" = None
-    # Original (leaf-level) chunk ids that contributed to this node. On
-    # a leaf this is a single-element list with the leaf's own id; on an
-    # internal node it's the order-preserving deduped union of its
-    # children's lists. Carried up through the merge tree so each
-    # produced summary knows which source chunks it covers.
+    # 这里记录参与构成当前节点的原始叶子分块 ID。
+    # 对叶子节点来说，它通常只包含当前叶子的单个分块 ID；
+    # 对内部节点来说，它是所有子节点 `source_chunk_ids` 的有序去重并集。
+    # 这些来源信息会沿着合并树一路向上带出，
+    # 让最终摘要节点知道自己覆盖了哪些原始分块。
     source_chunk_ids: list[str] = field(default_factory=list)
 
 
 class _PsiUnionFind:
-    """Build parent links for the Psi merge tree from ranked leaf pairs."""
+    """封装 `_PsiUnionFind` 的内部辅助能力，用于支撑当前模块的主流程实现。"""
 
     def __init__(self, n: int):
-        """Initialize the union-find state for n leaf nodes."""
+        """初始化 `_PsiUnionFind` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self._rank = [0 for _ in range(n)]
         self._parent_chains = [[] for _ in range(n)]
         self._node_ids = [[i] for i in range(n)]
@@ -78,13 +100,13 @@ class _PsiUnionFind:
 
     @staticmethod
     def _ordered_extend(target: list[int], values: list[int]):
-        """Append unseen values while preserving their original order."""
+        """处理 `_ordered_extend` 的内部逻辑，围绕 ordered、extend 完成当前步骤需要的转换或编排。"""
         for value in values:
             if value not in target:
                 target.append(value)
 
     def _find(self, i: int) -> list[int]:
-        """Return the parent chain for a leaf, extending it lazily."""
+        """处理 `_find` 的内部逻辑，围绕 find 完成当前步骤需要的转换或编排。"""
         chain = self._parent_chains[i]
         if not chain or (len(chain) == 1 and chain[0] == i):
             return [i]
@@ -95,14 +117,14 @@ class _PsiUnionFind:
         return chain
 
     def _rank_bisect_right(self, chain: list[int], rank: int) -> int:
-        """Return the first chain index whose rank is greater than rank."""
+        """处理 `_rank_bisect_right` 的内部逻辑，围绕 rank、bisect、right 完成当前步骤需要的转换或编排。"""
         idx = 0
         while idx < len(chain) and self._rank[chain[idx]] <= rank:
             idx += 1
         return idx
 
     def _build(self, i: int, j: int, insert_point: int | None = None):
-        """Record a merge edge in the compact parent array."""
+        """处理 `_build` 的内部逻辑，围绕 build 完成当前步骤需要的转换或编排。"""
         if insert_point is not None:
             parent_ids = self._node_ids[insert_point]
             parent_rank_idx = self._rank[i] + 1
@@ -122,7 +144,7 @@ class _PsiUnionFind:
         self._next_id += 1
 
     def union(self, i: int, j: int) -> bool:
-        """Merge two ranked leaves and return whether a new edge was added."""
+        """处理 `union` 的内部逻辑，围绕 union 完成当前步骤需要的转换或编排。"""
         root_i = self._find(i)[-1]
         root_j = self._find(j)[-1]
         if root_i == root_j:
@@ -158,12 +180,12 @@ class _PsiUnionFind:
 
     @property
     def tree(self) -> list[int]:
-        """Return the compact child-to-parent array for constructed nodes."""
+        """处理 `tree` 的内部逻辑，围绕 树 完成当前步骤需要的转换或编排。"""
         return self._tree[: self._next_id]
 
 
 class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
-    """Build RAPTOR summary layers with the classic or Psi tree strategy."""
+    """封装 RAPTOR 与 Psi 两类树构建策略，用于逐层聚类、摘要与组织检索树。"""
 
     def __init__(
         self,
@@ -180,7 +202,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         psi_exact_max_leaves=4096,
         psi_bucket_size=1024,
     ):
-        """Configure RAPTOR summarization, clustering, and Psi limits."""
+        """初始化 `RecursiveAbstractiveProcessing4TreeOrganizedRetrieval` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self._max_cluster = max_cluster
         self._small_layer_collapse = small_layer_collapse
         self._llm_model = llm_model
@@ -200,7 +222,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         self._psi_bucket_size = min(max(2, int(psi_bucket_size or 1024)), self._psi_exact_max_leaves)
 
     def _check_task_canceled(self, task_id: str, message: str = ""):
-        """Raise if the current document task was canceled."""
+        """处理 `_check_task_canceled` 的内部逻辑，围绕 check、task、canceled 完成当前步骤需要的转换或编排。"""
         if task_id and has_canceled(task_id):
             log_msg = f"Task {task_id} cancelled during RAPTOR {message}."
             logging.info(log_msg)
@@ -208,7 +230,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @timeout(60 * 20)
     async def _chat(self, system, history, gen_conf):
-        """Call the configured LLM with caching and short retries."""
+        """处理 `_chat` 的内部逻辑，围绕 对话 完成当前步骤需要的转换或编排。"""
         cached = await thread_pool_exec(get_llm_cache, self._llm_model.llm_name, system, history, gen_conf)
         if cached:
             return cached
@@ -232,7 +254,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @timeout(20)
     async def _embedding_encode(self, txt):
-        """Encode text with the configured embedding model and cache result."""
+        """处理 `_embedding_encode` 的内部逻辑，围绕 向量、encode 完成当前步骤需要的转换或编排。"""
         response = await thread_pool_exec(get_embed_cache, self._embd_model.llm_name, txt)
         if response is not None:
             return response
@@ -244,7 +266,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         return embds
 
     def _get_optimal_clusters(self, embeddings: np.ndarray, random_state: int, task_id: str = ""):
-        """Choose the GMM cluster count with the lowest BIC score."""
+        """获取optimal、clusters相关信息，供当前流程继续使用。"""
         max_clusters = min(self._max_cluster, len(embeddings))
         if max_clusters <= 1:
             logging.info(
@@ -265,7 +287,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         return int(optimal_clusters)
 
     def _get_clusters_ahc(self, embeddings: np.ndarray, task_id: str = "") -> np.ndarray:
-        """Cluster embeddings with Ward-linkage AHC and a dendrogram gap heuristic."""
+        """获取clusters、ahc相关信息，供当前流程继续使用。"""
         n = len(embeddings)
         if n <= 1:
             return np.zeros(n, dtype=int)
@@ -298,7 +320,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         return clustering.fit_predict(embeddings)
 
     def _adjust_tree_nodes(self, embeddings: np.ndarray, labels: np.ndarray, max_iter: int = 5) -> np.ndarray:
-        """Refine AHC assignments by reassigning nodes to nearest centroids."""
+        """处理 `_adjust_tree_nodes` 的内部逻辑，围绕 adjust、树、节点 完成当前步骤需要的转换或编排。"""
         labels = labels.copy()
         for _ in range(max_iter):
             unique_labels = np.unique(labels)
@@ -317,12 +339,12 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         return labels
 
     def clustering(self, embeddings, random_state: int, task_id: str = "") -> tuple[int, list[int]]:
-        """Cluster one RAPTOR layer and return contiguous labels."""
+        """处理 `clustering` 的内部逻辑，围绕 clustering 完成当前步骤需要的转换或编排。"""
         reduced_embeddings = np.asarray(embeddings, dtype=np.float64)
         if len(reduced_embeddings) == 0:
             return 0, []
 
-        # Degrade too much ??
+        # 这里先做降维聚类；如果样本规模过小，降维收益会明显下降。
         n_neighbors = min(int((len(embeddings) - 1) ** 0.8), 100)
         import umap
 
@@ -373,7 +395,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @timeout(60 * 20)
     async def _summarize_texts(self, texts: list[str], callback=None, task_id: str = ""):
-        """Summarize a cluster and return text plus embedding when successful."""
+        """处理 `_summarize_texts` 的内部逻辑，围绕 summarize、texts 完成当前步骤需要的转换或编排。"""
         self._check_task_canceled(task_id, "summarization")
 
         len_per_chunk = int((self._llm_model.max_length - self._max_token) / len(texts))
@@ -390,7 +412,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
                             "content": "Beside the summarization, give a title at the first line of your summarization. Must be in the same language as the paragraphs.",
                         }
                     ],
-                    {"max_tokens": max(self._max_token, 512)},  # fix issue:  #10235
+                    {"max_tokens": max(self._max_token, 512)},  # 说明：fix issue: #10235
                 )
                 cnt = re.sub(
                     "(······\n由于长度的原因，回答被截断了，要继续吗？|For the content length reason, it stopped, continue?)",
@@ -417,13 +439,13 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @staticmethod
     def _root(node: _PsiTreeNode) -> _PsiTreeNode:
-        """Return the current root for a Psi tree node."""
+        """处理 `_root` 的内部逻辑，围绕 root 完成当前步骤需要的转换或编排。"""
         while node.parent is not None:
             node = node.parent
         return node
 
     def _rank_leaf_pairs(self, leaves: list[_PsiTreeNode]) -> np.ndarray:
-        """Rank all leaf pairs by original embedding-space cosine similarity."""
+        """处理 `_rank_leaf_pairs` 的内部逻辑，围绕 rank、leaf、pairs 完成当前步骤需要的转换或编排。"""
         node_embeddings = np.asarray([leaf.embedding for leaf in leaves], dtype=np.float64)
         node_embeddings = self._normalize_embeddings(node_embeddings)
         similarities = node_embeddings @ node_embeddings.T
@@ -433,13 +455,13 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @staticmethod
     def _normalize_embeddings(node_embeddings: np.ndarray) -> np.ndarray:
-        """Normalize embeddings for cosine operations while tolerating zero vectors."""
+        """规范化embeddings相关内容，服务当前模块的内部流程。"""
         node_embeddings = np.asarray(node_embeddings, dtype=np.float64)
         norms = np.linalg.norm(node_embeddings, axis=1, keepdims=True)
         return node_embeddings / np.maximum(norms, 1e-12)
 
     def _split_psi_buckets(self, nodes: list[_PsiTreeNode]) -> list[list[_PsiTreeNode]]:
-        """Split large Psi inputs so exact pair ranking is bounded per bucket."""
+        """处理 `_split_psi_buckets` 的内部逻辑，围绕 split、Psi、buckets 完成当前步骤需要的转换或编排。"""
         if len(nodes) <= self._psi_bucket_size:
             return [nodes]
 
@@ -480,7 +502,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         return [[nodes[idx] for idx in bucket] for bucket in buckets]
 
     def _assign_prototype_embeddings(self, node: _PsiTreeNode) -> np.ndarray:
-        """Assign mean child embeddings to internal Psi nodes for bucket-level ranking."""
+        """处理 `_assign_prototype_embeddings` 的内部逻辑，围绕 assign、prototype、embeddings 完成当前步骤需要的转换或编排。"""
         if not node.children:
             return np.asarray(node.embedding, dtype=np.float64)
         embeddings = np.asarray([self._assign_prototype_embeddings(child) for child in node.children], dtype=np.float64)
@@ -489,7 +511,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @staticmethod
     def _iter_nodes(root: _PsiTreeNode):
-        """Yield nodes in a Psi tree using a stack traversal."""
+        """处理 `_iter_nodes` 的内部逻辑，围绕 iter、节点 完成当前步骤需要的转换或编排。"""
         stack = [root]
         while stack:
             node = stack.pop()
@@ -497,18 +519,18 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
             stack.extend(node.children)
 
     def _create_psi_parent(self, index: int, children: list[_PsiTreeNode]) -> _PsiTreeNode:
-        """Create a parent node and attach the provided children to it."""
+        """创建Psi、parent相关内容，服务当前模块的内部流程。"""
         parent = _PsiTreeNode(index=index, children=children)
         for child in children:
             child.parent = parent
         return parent
 
     def _rebalance_psi_tree(self, root: _PsiTreeNode, next_index: int) -> tuple[_PsiTreeNode, int]:
-        """Group oversized Psi tree nodes so fanout stays within max_cluster."""
+        """处理 `_rebalance_psi_tree` 的内部逻辑，围绕 rebalance、Psi、树 完成当前步骤需要的转换或编排。"""
         max_children = max(2, int(self._max_cluster or 2))
 
         def rebalance(node: _PsiTreeNode):
-            """Recursively group children when a Psi node exceeds fanout."""
+            """处理 `rebalance` 的内部逻辑，围绕 rebalance 完成当前步骤需要的转换或编排。"""
             nonlocal next_index
 
             for child in list(node.children):
@@ -544,7 +566,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         next_index: int,
         task_id: str = "",
     ) -> tuple[_PsiTreeNode, int, int]:
-        """Build an exact Psi subtree for a bounded node set."""
+        """构建exact、Psi、structure相关内容，服务当前模块的内部流程。"""
         if len(nodes) == 1:
             return nodes[0], next_index, 0
 
@@ -588,7 +610,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         next_index: int,
         task_id: str = "",
     ) -> tuple[_PsiTreeNode, int, int]:
-        """Build large Psi trees by exact-ranking bounded buckets, then bucket roots."""
+        """构建bucketed、Psi、structure相关内容，服务当前模块的内部流程。"""
         buckets = self._split_psi_buckets(nodes)
         logging.info(
             "RAPTOR Psi bucketed build: nodes=%d buckets=%d bucket_size=%d exact_max_leaves=%d",
@@ -618,19 +640,13 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         next_index: int,
         task_id: str = "",
     ) -> tuple[_PsiTreeNode, int, int]:
-        """Build Psi structure exactly for small sets and bucket large sets."""
+        """构建Psi、structure、from、节点相关内容，服务当前模块的内部流程。"""
         if len(nodes) <= self._psi_exact_max_leaves:
             return self._build_exact_psi_structure(nodes, next_index, task_id)
         return self._build_bucketed_psi_structure(nodes, next_index, task_id)
 
     def _build_psi_structure(self, chunks, task_id: str = "") -> tuple[_PsiTreeNode, list[_PsiTreeNode]]:
-        """Build the Psi merge tree from original chunk embeddings.
-
-        ``chunks`` is expected in the normalized 3-tuple shape
-        ``(text, vec, source_chunk_ids)`` — leaves are seeded with
-        their own source ids, internal nodes get their ids set during
-        layer materialization in ``_build_psi_layers``.
-        """
+        """构建Psi、structure相关内容，服务当前模块的内部流程。"""
         leaves = [
             _PsiTreeNode(
                 index=i,
@@ -655,11 +671,11 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @staticmethod
     def _psi_layers(root: _PsiTreeNode) -> dict[int, list[_PsiTreeNode]]:
-        """Collect non-leaf Psi nodes by height for bottom-up summarization."""
+        """处理 `_psi_layers` 的内部逻辑，围绕 Psi、layers 完成当前步骤需要的转换或编排。"""
         layers = {}
 
         def height(node: _PsiTreeNode) -> int:
-            """Return node height while collecting internal nodes by layer."""
+            """处理 `height` 的内部逻辑，围绕 height 完成当前步骤需要的转换或编排。"""
             if not node.children:
                 return 0
             node_height = max(height(child) for child in node.children) + 1
@@ -670,7 +686,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         return layers
 
     async def _build_psi_layers(self, chunks, callback=None, task_id: str = ""):
-        """Materialize Psi tree layers as summary chunks."""
+        """构建Psi、layers相关内容，服务当前模块的内部流程。"""
         layers = [(0, len(chunks))]
         root, _ = self._build_psi_structure(chunks, task_id=task_id)
 
@@ -678,16 +694,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
             layer_start = len(chunks)
 
             async def summarize_node(node: _PsiTreeNode):
-                """Summarize one Psi internal node if its children have text.
-
-                Also propagates leaf provenance: the node's
-                ``source_chunk_ids`` becomes the order-preserving deduped
-                union of every child's ``source_chunk_ids``. Because
-                children at this layer have already been processed (leaves
-                first, then bottom-up), each child carries the full set
-                of leaf ids underneath it — so the union here is the
-                complete leaf set this summary covers.
-                """
+                """处理 `summarize_node` 的内部逻辑，围绕 summarize、节点 完成当前步骤需要的转换或编排。"""
                 texts = [child.text for child in node.children if child.text]
                 if not texts:
                     logging.warning("RAPTOR Psi node %s skipped because it has no child text to summarize", node.index)
@@ -745,34 +752,14 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         task_id: str = "",
         is_tree: bool = False,
     ):
-        """Build summary chunks and layer boundaries for RAPTOR retrieval.
-
-        ``chunks`` accepts either the legacy 2-tuple shape
-        ``(text, vec)`` or the provenance-carrying 3-tuple shape
-        ``(text, vec, source_chunk_ids)`` where ``source_chunk_ids`` is
-        the list of original chunk ids that produced this entry. Output
-        always uses the 3-tuple shape so every appended summary carries
-        its leaves' ids. ``[]`` is left in the slot for a leaf whose id
-        was missing — see the caller for the normalization rules.
-
-        Return shapes:
-          * ``is_tree=False`` (default) — original behavior: returns
-            ``(chunks, layers)`` where ``chunks`` is the flat list
-            (originals + summaries) and ``layers`` is the per-level
-            index range ``[(start, end), ...]``.
-          * ``is_tree=True`` — returns a hierarchical tree dict via
-            ``_materialize_tree``. Supported for the classic builder
-            only; raises ``NotImplementedError`` for PSI_TREE_BUILDER
-            (PSI's hyperedge-driven summarization doesn't form a strict
-            parent-of relation). Returns ``None`` when there's nothing
-            to materialize.
-        """
+        """执行 `RecursiveAbstractiveProcessing4TreeOrganizedRetrieval` 的主入口逻辑，并返回本轮处理结果。"""
         if len(chunks) <= 1:
             return None if is_tree else ([], [])
 
-        # Normalize input to the 3-tuple shape. Reject empties / bad
-        # vectors at the same time the legacy path used to.
+        # 先把输入统一规范成三元组结构，
+        # 同时沿用旧路径的规则，过滤空文本和非法向量。
         def _normalize(item):
+            """处理 `_normalize` 的内部逻辑，围绕 normalize 完成当前步骤需要的转换或编排。"""
             if len(item) >= 3:
                 text, vec, src = item[0], item[1], item[2]
             else:
@@ -780,8 +767,8 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
                 src = []
             if not text or vec is None or len(vec) <= 0:
                 return None
-            # Defensive: a leaf should carry a list of strings. Drop
-            # falsy entries so we don't propagate empty ids upward.
+            # 防御性处理：叶子节点应携带字符串列表。
+            # 这里顺手清掉空值，避免把空 ID 一路向上传播。
             if isinstance(src, (list, tuple)):
                 src = [s for s in src if s]
             else:
@@ -801,10 +788,10 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
             logging.info("RAPTOR: using %s tree builder for %d chunks", self._tree_builder, len(chunks))
             return await self._build_psi_layers(chunks, callback, task_id)
 
-        # ``parent_child_map`` records each summary's immediate
-        # children so ``_materialize_tree`` can walk back into a tree
-        # when ``is_tree`` is set. Always populated (cheap) so the
-        # tree path is just a return-shape choice at the end.
+        # `parent_child_map` 会记录每个摘要节点的直接子节点。
+        # 这样在 `is_tree=True` 时，`_materialize_tree` 就能反向还原出树结构。
+        # 这份映射始终都会顺手维护，代价很低，
+        # 因而树形返回只是在最终返回形态上的一次选择。
         parent_child_map: dict[int, list[int]] = {}
         n_originals = len(chunks)
 
@@ -813,21 +800,14 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
         @timeout(60 * 20)
         async def summarize(ck_idx: list[int]):
-            """Summarize one classic RAPTOR cluster into the chunk list.
-
-            On success appends ``(summary_text, summary_vec, src_ids)``
-            where ``src_ids`` is the order-preserving deduped union of
-            the ``source_chunk_ids`` of every chunk indexed in
-            ``ck_idx`` — i.e. the full leaf set that contributed to
-            the cluster, even through nested summaries.
-            """
+            """处理 `summarize` 的内部逻辑，围绕 summarize 完成当前步骤需要的转换或编排。"""
             nonlocal chunks
 
             texts = [chunks[i][0] for i in ck_idx]
             result = await self._summarize_texts(texts, callback, task_id)
             if result is not None:
-                # ``dict.fromkeys`` is the cheapest way to de-dup a
-                # list of strings while preserving first-seen order.
+                # `dict.fromkeys` 是这里最省事的做法，
+                # 可以在保持首次出现顺序的同时完成字符串列表去重。
                 merged_ids: list[str] = []
                 seen: set[str] = set()
                 for i in ck_idx:
@@ -837,25 +817,23 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
                             merged_ids.append(src)
                 summary_ti, summary_text, summary_vec = result
                 chunks.append((summary_text, summary_vec, merged_ids, summary_ti))
-                # Index of the just-appended summary; map it to its
-                # immediate children for the tree materializer below.
+                # 这里取到刚刚追加的摘要索引，
+                # 并把它映射到直接子节点，供后面的树物化逻辑使用。
                 parent_child_map[len(chunks) - 1] = list(ck_idx)
 
         while end - start > 1:
             self._check_task_canceled(task_id, "layer processing")
 
-            # ``chunks`` is a mix of 3-tuples (layer-0 originals from
-            # _normalize) and 4-tuples (summaries appended by
-            # summarize). Vector is always at index 1 in both shapes,
-            # so use positional access — the older ``_, embd, _, _``
-            # form crashed on layer-0 entries.
+            # 这里的 `chunks` 同时混有两种结构：
+            # 一类是 `_normalize` 生成的三元组原始分块，
+            # 另一类是 `summarize` 追加的四元组摘要节点。
+            # 两种结构的向量都固定放在下标 1，因此统一按位置读取，
+            # 避免旧版 `_, embd, _, _` 形式在第 0 层原始分块上崩掉。
             embeddings = [entry[1] for entry in chunks[start:end]]
             if end - start <= self._small_layer_collapse:
-                # Too few nodes for meaningful sub-clustering. Skip the
-                # clustering pass entirely and summarize the whole layer
-                # into one parent, so the upper tree doesn't descend one
-                # node per layer (N -> N-1 -> N-2 -> ... each a full
-                # clustering + summarize pass).
+                # 如果节点太少，继续做子聚类的收益很低。
+                # 这里直接把整层汇总成一个父节点，避免上层树结构
+                # 退化成每层只减少一个节点的低效链式过程。
                 await summarize(list(range(start, end)))
                 produced = len(chunks) - end
                 if produced == 0:
@@ -876,19 +854,12 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
                 task_id=task_id,
             )
 
-            # Loop-termination guarantee. The outer ``while end - start > 1``
-            # relies on each layer strictly shrinking the input count. If
-            # the clusterer degenerates and returns one cluster per input,
-            # every "cluster" is a single chunk, ``summarize()`` produces
-            # one summary per input, and ``produced == end - start`` —
-            # the same count carries into the next iteration and the loop
-            # spins forever, logging "Cluster one layer: N -> N".
-            #
-            # Collapse everything at this level into a single cluster so
-            # the layer produces exactly one summary. The tree gets a
-            # taller-than-usual "single trunk" segment at this depth
-            # instead of an infinite loop; downstream consumers only care
-            # that ``layers`` is monotonically shrinking.
+            # 这里要保证外层循环一定收敛。
+            # `while end - start > 1` 的前提是每一层都必须让输入规模变小。
+            # 如果聚类器退化成“每个输入都单独成簇”，那么 `summarize()`
+            # 也只会产出同样数量的摘要，下一轮仍然是相同规模，循环就会卡死。
+            # 因此一旦出现这种情况，就把整层强行压成单个簇，
+            # 让这一层只产出一个摘要，哪怕树干比平时更高，也比死循环更可控。
             if n_clusters >= len(embeddings):
                 logging.warning(
                     "RAPTOR clustering did not reduce input count (%d inputs → %d clusters); collapsing this layer into a single summary to prevent a non-terminating loop",
@@ -937,10 +908,7 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
 
     @staticmethod
     def _materialize_tree(chunks, layers, parent_child_map, n_originals):
-        """Walk ``parent_child_map`` from the top layer down to layer-1
-        and emit the user-facing tree dict. See ``__call__``'s
-        ``is_tree=True`` contract for the shape.
-        chunks: [(summary_text, summary_vec, merged_ids, summary_ti)]"""
+        """处理 `_materialize_tree` 的内部逻辑，围绕 materialize、树 完成当前步骤需要的转换或编排。"""
         if not layers or len(chunks) == 0:
             return None
         top_start, top_end = layers[-1]
@@ -948,20 +916,21 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
             return None
 
         def _title_at(idx: int) -> str:
-            # Summary tuples are (text, vec, merged_ids, summary_ti)
-            # — title is the 4th slot. Layer-0 originals are 3-tuples
-            # and don't appear as tree nodes themselves (they collapse
-            # into source_chunk_ids on their layer-1 parent).
+            # 摘要节点元组的结构是 `(text, vec, merged_ids, summary_ti)`，
+            # 其中标题位于第 4 个槽位。第 0 层原始分块只有三元组结构，
+            # 它们不会直接作为树节点暴露，而是折叠进上一层节点的 `source_chunk_ids`。
+            """处理 `_title_at` 的内部逻辑，围绕 标题、at 完成当前步骤需要的转换或编排。"""
             return chunks[idx][3] if len(chunks[idx]) >= 4 else ""
 
         def _desc_at(idx: int) -> str:
+            """处理 `_desc_at` 的内部逻辑，围绕 desc、at 完成当前步骤需要的转换或编排。"""
             return chunks[idx][0] if chunks[idx] else ""
 
         def _build_node(idx: int) -> dict:
+            """构建节点相关内容，服务当前模块的内部流程。"""
             children_idx = parent_child_map.get(idx, [])
-            # If every immediate child is a layer-0 original, this
-            # node is a "leaf" in the tree contract — collapse to
-            # source_chunk_ids.
+            # 如果一个节点的直接子节点全是第 0 层原始分块，
+            # 那么它在对外树结构里就应视作叶子节点，直接折叠成 `source_chunk_ids`。
             if children_idx and all(c < n_originals for c in children_idx):
                 ids: list[str] = []
                 seen: set[str] = set()
@@ -976,7 +945,6 @@ class RecursiveAbstractiveProcessing4TreeOrganizedRetrieval:
         top_nodes = [_build_node(i) for i in range(top_start, top_end)]
         if len(top_nodes) == 1:
             return top_nodes[0]
-        # Multiple top-layer summaries — clustering didn't collapse to
-        # a single root. Wrap in a synthetic root so the caller always
-        # sees one dict.
+        # 如果顶层仍有多个摘要，说明聚类没有自然收缩成单根。
+        # 这里补一个合成根节点，确保调用方始终拿到单个根字典。
         return {"title": "(root)", "children": top_nodes}

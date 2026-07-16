@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  按标题分组的切块实现。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 from common.token_utils import num_tokens_from_string
 from rag.flow.chunker.title_chunker.common import (
     BaseTitleChunker,
@@ -24,6 +48,9 @@ MAX_GROUP_TOKENS = 1024
 
 
 def _build_section_ids(levels, target_level):
+    """
+    构建分段ids。
+    """
     sec_ids = []
     sid = 0
     for i, level in enumerate(levels):
@@ -34,18 +61,30 @@ def _build_section_ids(levels, target_level):
 
 
 def _resolve_group_target_level(levels, hierarchy, most_level):
+    """
+    解析并确定分组targetlevel。
+    """
     if hierarchy and int(hierarchy) > 0:
         return resolve_target_level(levels, hierarchy)
     return most_level
 
 
 class GroupTitleChunker(BaseTitleChunker):
+    """
+    封装 GroupTitleChunker 相关的处理逻辑。
+    """
     start_message = "Start to group by title levels."
 
     def resolve_levels(self, line_records):
+        """
+        解析并确定levels。
+        """
         return self.resolve_title_levels(line_records)
 
     def build_chunks(self, line_records, resolved):
+        """
+        构建分块集。
+        """
         target_level = _resolve_group_target_level(
             resolved["levels"],
             self.param.hierarchy,

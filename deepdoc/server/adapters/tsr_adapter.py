@@ -1,4 +1,24 @@
-"""TSR adapter — wraps TableStructureRecognizer and converts output to wire format."""
+"""
+================================================================================
+表格结构服务适配器模块
+================================================================================
+
+【这个文件是干什么的？】
+  把表格结构识别能力封装成服务端适配器，负责接收裁剪后的表格图片并输出统一的结构框格式。
+
+【在项目中的角色】
+  - 位于 DeepDoc 服务端适配层，承担 TSR 模型结果到服务协议结构的映射。
+  - 同时维护表格结构标签到服务端类别索引的对应关系。
+
+【几个初学者需要知道的概念】
+  - TSR 输出的是表格元素框而不是文本内容，所以适配层重点在类型映射和坐标规范化。
+  - 这里的类别编号也必须与 Go 侧协议保持一致。
+
+【谁调用它？】
+  - `TSREndpoint` 会创建并调用 `TSRAdapter`。
+  - 统一服务启动器会通过端点间接把它挂到 `/predict/tsr`。
+================================================================================
+"""
 
 import io
 import logging
@@ -10,8 +30,8 @@ from deepdoc.vision.table_structure_recognizer import TableStructureRecognizer
 
 logger = logging.getLogger(__name__)
 
-# OSS model label → Go tsrLabels index (labels are identical)
-# Go-side (internal/parser/deepdoc.go):
+# 开源模型标签到 Go 侧 `tsrLabels` 索引的映射，两边标签文本一致
+# Go 侧定义位于 `internal/parser/deepdoc.go`：
 #   var tsrLabels = []string{
 #       "table", "table column", "table row",
 #       "table column header", "table projected row header",
@@ -28,25 +48,23 @@ TSR_CLASS_MAP = {
 
 
 class TSRAdapter:
-    """Calls TableStructureRecognizer and converts elements to wire format."""
+    """表格结构服务适配器，把结构识别结果转换成服务协议格式。"""
+
 
     def __init__(self, model_dir: str, thr: float = 0.2):
+        """记录模型目录、阈值，并延迟创建底层 TSR 运行时。"""
         self.model_dir = model_dir
         self.thr = thr
         self._tsr: TableStructureRecognizer | None = None
 
     def load(self):
-        """Initialize the TSR model. Called once per worker."""
+        """加载表格结构识别器，供工作进程复用。"""
+
         self._tsr = TableStructureRecognizer()
 
     def __call__(self, image_data: bytes) -> List[List[float]]:
-        """
-        Args:
-            image_data: JPEG image bytes (cropped table region).
+        """执行表格结构识别，并把结果转换成线协议需要的框格式。"""
 
-        Returns:
-            List of [x0, y0, x1, y1, score, class_id] for each structural element.
-        """
         if self._tsr is None:
             raise RuntimeError("TSRAdapter.load() must be called before inference")
 

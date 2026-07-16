@@ -23,16 +23,16 @@
   Task 表（文档解析子任务）的 CRUD、进度更新、取消标记，
   以及把文档拆成多个 Task 写入 Redis 队列（queue_tasks / queue_dataflow）。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/；对接 Redis 队列与 task_executor 进程。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  TaskService.get_task / update_progress 看状态机；queue_tasks 看如何分页拆任务。
+
+【谁调用它？】
   - document_service（开始解析时入队）
   - task_executor（取任务、回写进度）
   - 取消解析相关 API
-
-【阅读建议】
-  TaskService.get_task / update_progress 看状态机；queue_tasks 看如何分页拆任务。
 ================================================================================
 """
 import logging
@@ -64,18 +64,25 @@ DOC_CHUNKING_COUNTER_TTL_SECONDS = 7 * 24 * 3600
 
 
 def _doc_chunking_pending_key(doc_id: str) -> str:
+
+    """处理文档chunkingpending密钥。"""
     return f"doc:chunking_pending:{doc_id}"
 
 
 def _doc_chunking_aborted_key(doc_id: str) -> str:
+
+    """处理文档chunkingaborted密钥。"""
     return f"doc:chunking_aborted:{doc_id}"
 
 
 def _doc_chunking_done_key(task_id: str) -> str:
+
+    """处理文档chunkingdone密钥。"""
     return f"doc:chunking_done:{task_id}"
 
 
 def seed_doc_chunking_counter(doc_id: str, pending_count: int) -> bool:
+    """处理seed文档chunkingcounter。"""
     if not doc_id or pending_count <= 0:
         return False
     try:
@@ -91,6 +98,7 @@ def seed_doc_chunking_counter(doc_id: str, pending_count: int) -> bool:
 
 
 def clear_doc_chunking_counter(doc_id: str) -> None:
+    """清理文档chunkingcounter。"""
     if not doc_id:
         return
     try:
@@ -100,6 +108,7 @@ def clear_doc_chunking_counter(doc_id: str) -> None:
 
 
 def abort_doc_chunking_counter(doc_id: str) -> None:
+    """处理abort文档chunkingcounter。"""
     if not doc_id:
         return
     try:
@@ -114,6 +123,7 @@ def abort_doc_chunking_counter(doc_id: str) -> None:
 
 
 def is_doc_chunking_aborted(doc_id: str) -> bool:
+    """判断是否满足文档chunkingaborted。"""
     if not doc_id:
         return False
     try:
@@ -124,12 +134,7 @@ def is_doc_chunking_aborted(doc_id: str) -> bool:
 
 
 def credit_doc_chunking_task(doc_id: str, task_id: str) -> int | None:
-    """Credit one completed standard chunking task.
-
-    Returns the post-decrement pending count when this task was credited for
-    the first time. Returns a positive value when this task was already
-    credited, so callers treat retries as not-last.
-    """
+    """处理credit文档chunking任务。"""
     if not doc_id or not task_id:
         return None
     try:
@@ -156,6 +161,7 @@ def trim_header_by_lines(text: str, max_length) -> str:
     #     max_length: 允许的最大长度
     # 返回：
     #     裁剪后的文本
+    """处理trimheaderbylines。"""
     len_text = len(text)
     if len_text <= max_length:
         return text
@@ -476,6 +482,7 @@ def queue_tasks(doc: dict, bucket: str, name: str, priority: int):
     """
 
     def new_task():
+        """处理new任务。"""
         return {
             "id": get_uuid(),
             "doc_id": doc["id"],
@@ -617,6 +624,7 @@ def reuse_prev_task_chunks(task: dict, prev_tasks: list[dict], chunking_config: 
 
 
 def cancel_all_task_of(doc_id):
+    """处理cancelall任务of。"""
     abort_doc_chunking_counter(doc_id)
     for t in TaskService.query(doc_id=doc_id):
         try:
@@ -626,6 +634,7 @@ def cancel_all_task_of(doc_id):
 
 
 def has_canceled(task_id):
+    """判断是否满足canceled。"""
     try:
         if REDIS_CONN.get(f"{task_id}-cancel"):
             logging.info(f"Task: {task_id} has been canceled")

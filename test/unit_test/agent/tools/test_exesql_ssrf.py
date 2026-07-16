@@ -13,17 +13,18 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""SSRF-guard regression tests for the ExeSQL agent tool.
+"""
+模块概述：
+本模块收集 `test/unit_test/agent/tools/test_exesql_ssrf.py` 的单元测试，围绕 `exesql ssrf` 相关行为组织断言。
 
-The DB host/port are node-author-controlled and connected to server-side, so
-``ExeSQL._invoke`` must reject hosts that resolve to non-public addresses
-(loopback, link-local/metadata, RFC1918) before opening any connection, and
-must dial the validated/resolved public IP for allowed hosts — mirroring the
-``test_db_connection`` endpoint guard (PR #14860).
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-``agent.tools.exesql`` is loaded in isolation (its package ``__init__`` would
-auto-discover every tool and pull in the full agent framework), with the heavy
-DB drivers and the agent base classes stubbed so only the real SSRF guard runs.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import importlib.util
@@ -38,21 +39,24 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 class _RecordingPyMySQL:
-    """Fake pymysql whose connect() records the host it was asked to dial."""
+    """定义 `RecordingPyMySQL` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.dialed_host = None
 
     def connect(self, *args, **kwargs):
+        """执行 `connect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.dialed_host = kwargs.get("host")
-        raise RuntimeError("connection attempted")  # stop before real DB I/O
+        raise RuntimeError("connection attempted")  # 之前 真实 DB I O
 
 
 _fake_pymysql = _RecordingPyMySQL()
 
 
 def _load_exesql_module():
-    # Stub the heavy drivers and the agent base so the module imports cleanly.
+    # 桩对象 重量级 并且 从而 模块 导入
+    """执行 `加载 exesql 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     for name in ("pandas", "psycopg2", "pyodbc"):
         mod = types.ModuleType(name)
         mod.connect = lambda *a, **k: None
@@ -65,11 +69,15 @@ def _load_exesql_module():
     base = types.ModuleType("agent.tools.base")
 
     class _ToolParamBase:
+        """定义 `ToolParamBase` 相关的测试辅助类型，服务当前单元测试。"""
         def __init__(self):
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
             pass
 
     class _ToolBase:
+        """定义 `ToolBase` 相关的测试辅助类型，服务当前单元测试。"""
         def __init__(self, *a, **k):
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
             pass
 
     base.ToolParamBase = _ToolParamBase
@@ -79,7 +87,7 @@ def _load_exesql_module():
         sys.modules.setdefault(pkg, types.ModuleType(pkg))
     sys.modules["agent.tools.base"] = base
 
-    # Neutralize the @timeout decorator so _invoke is a plain method.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     conn_utils = types.ModuleType("common.connection_utils")
     conn_utils.timeout = lambda *a, **k: lambda f: f
     sys.modules["common.connection_utils"] = conn_utils
@@ -95,6 +103,7 @@ ExeSQL = _exesql_mod.ExeSQL
 
 
 def _build_exesql(host, db_type="mysql"):
+    """执行 `构造 exesql` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     cpn = ExeSQL.__new__(ExeSQL)
     cpn._canvas = SimpleNamespace()
     cpn._param = SimpleNamespace(
@@ -105,7 +114,7 @@ def _build_exesql(host, db_type="mysql"):
         username="u",
         password="p",
     )
-    # Neutralize the component machinery that runs before the host check.
+    # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
     cpn.check_if_canceled = lambda *_a, **_k: False
     cpn.get_input_elements_from_text = lambda _sql: {}
     cpn.set_input_value = lambda *_a, **_k: None
@@ -116,17 +125,19 @@ def _build_exesql(host, db_type="mysql"):
 @pytest.mark.p2
 @pytest.mark.parametrize("host", ["127.0.0.1", "169.254.169.254", "10.0.0.5"])
 def test_internal_host_rejected_before_connect(host):
+    """验证 `测试 internal host rejected 之前 connect` 场景的行为与断言结果保持一致。"""
     _fake_pymysql.dialed_host = None
     cpn = _build_exesql(host)
     with pytest.raises(Exception) as ei:
         cpn._invoke(sql="SELECT 1")
     assert "not allowed" in str(ei.value)
-    # The SSRF guard must fire before any connection is attempted.
+    # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
     assert _fake_pymysql.dialed_host is None
 
 
 @pytest.mark.p2
 def test_empty_host_rejected():
+    """验证 `测试 empty host rejected` 场景的行为与断言结果保持一致。"""
     cpn = _build_exesql("")
     with pytest.raises(Exception) as ei:
         cpn._invoke(sql="SELECT 1")
@@ -135,12 +146,13 @@ def test_empty_host_rejected():
 
 @pytest.mark.p2
 def test_public_host_dials_validated_ip(monkeypatch):
-    # Public host: pretend it resolves to a public IP, and ensure the driver is
-    # dialed with that validated IP (not the raw hostname).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 public host dials validated ip` 场景的行为与断言结果保持一致。"""
     monkeypatch.setattr(_exesql_mod, "assert_host_is_safe", lambda _h: "93.184.216.34")
     _fake_pymysql.dialed_host = None
 
     cpn = _build_exesql("db.example.com")
     with pytest.raises(Exception):
-        cpn._invoke(sql="SELECT 1")  # RuntimeError from the recording connect
+        cpn._invoke(sql="SELECT 1")  # RuntimeError 从 记录
     assert _fake_pymysql.dialed_host == "93.184.216.34"

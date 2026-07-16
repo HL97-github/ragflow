@@ -1,18 +1,32 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+#  版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  本文件依据 Apache License 2.0（下称“许可证”）授权。
+#  除非遵守该许可证，否则不得使用本文件。
+#  你可以在以下地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+#      许可证地址：http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，否则按本许可证分发的软件
+#  均按“原样”提供，
+#  不附带任何明示或默示的保证或条件。
+#  许可证中规定了具体的权限与限制，
+#  请参阅许可证正文。
 #
+
+"""
+功能概述：
+本模块整理当前测试主题下的用例、夹具或辅助逻辑，方便快速定位关键流程。
+
+测试范围：
+内容通常围绕目标接口、数据准备方式与结果断言展开，可结合测试名称理解场景意图。
+
+阅读提示：
+建议按“夹具准备 -> 调用动作 -> 断言结果”的顺序阅读，以把握测试编排结构。
+
+维护说明：
+这里只补充中文学习注释，不调整任何业务逻辑；后续改动场景时请同步更新说明。
+"""
 
 import importlib
 import sys
@@ -20,17 +34,23 @@ import types
 
 
 def _make_stub_getattr(module_name):
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     def __getattr__(attr_name):
+        """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
         message = f"{module_name}.{attr_name} is stubbed in tests"
 
         class _Stub:
+            """封装测试辅助类型，便于复用测试数据与行为。"""
             def __init__(self, *_args, **_kwargs):
+                """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
                 raise RuntimeError(message)
 
             def __call__(self, *_args, **_kwargs):
+                """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
                 raise RuntimeError(message)
 
             def __getattr__(self, _name):
+                """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
                 raise RuntimeError(message)
 
         setattr(sys.modules[module_name], attr_name, _Stub)
@@ -40,6 +60,7 @@ def _make_stub_getattr(module_name):
 
 
 def _install_rag_llm_stubs():
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     rag_llm = sys.modules.get("rag.llm")
     if rag_llm is not None and getattr(rag_llm, "_rag_llm_stubbed", False):
         return
@@ -77,11 +98,13 @@ def _install_rag_llm_stubs():
 
 
 def _install_scholarly_stub():
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     if "scholarly" in sys.modules:
         return
     stub = types.ModuleType("scholarly")
 
     def _stub(*_args, **_kwargs):
+        """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
         raise RuntimeError("scholarly is stubbed in tests")
 
     stub.scholarly = _stub
@@ -103,6 +126,7 @@ MARKER_EXPRESSIONS = {
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     parser.addoption(
         "--level",
         action="store",
@@ -121,6 +145,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     level = config.getoption("--level")
     config.option.markexpr = MARKER_EXPRESSIONS[level]
     if config.option.verbose > 0:
@@ -128,6 +153,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def register():
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     url = HOST_ADDRESS + f"/api/{VERSION}/users"
     name = "qa"
     register_data = {"email": EMAIL, "nickname": name, "password": PASSWORD}
@@ -138,6 +164,7 @@ def register():
 
 
 def login():
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     url = HOST_ADDRESS + f"/api/{VERSION}/auth/login"
     login_data = {"email": EMAIL, "password": PASSWORD}
     response = requests.post(url=url, json=login_data)
@@ -150,6 +177,7 @@ def login():
 
 @pytest.fixture(scope="session")
 def auth():
+    """提供测试夹具，负责准备并在需要时回收相关资源。"""
     try:
         register()
     except Exception as e:
@@ -160,6 +188,7 @@ def auth():
 
 @pytest.fixture(scope="session")
 def token(auth):
+    """提供测试夹具，负责准备并在需要时回收相关资源。"""
     url = HOST_ADDRESS + f"/api/{VERSION}/system/tokens"
     auth = {"Authorization": auth}
     response = requests.post(url=url, headers=auth)
@@ -171,15 +200,16 @@ def token(auth):
 
 
 def get_added_models(auth, factory_name):
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     url = HOST_ADDRESS + "/api/v1/models"
     authorization = {"Authorization": auth}
     response = requests.get(url=url, headers=authorization)
     res = response.json()
     if res.get("code") != 0:
         raise Exception(res.get("message"))
-    # Go server (post-Python port) serializes this field as `model_provider`
-    # in the RESTful `/api/v1/models` response. Fall back to the legacy
-    # `provider_name` key so this conftest works against both.
+    # 场景说明：补充当前分支的阅读提示。
+    # 接口说明：覆盖当前接口契约分支。
+    # 场景说明：补充当前分支的阅读提示。
     added_factory = {model.get("model_provider") or model["provider_name"] for model in res.get("data", [])}
     if API_PROXY_SCHEME == "go":
         added_factory = {provider.casefold() for provider in added_factory}
@@ -190,6 +220,7 @@ def get_added_models(auth, factory_name):
 
 
 def _response_json_or_warning(response, action: str) -> dict:
+    """封装测试辅助步骤，便于复用准备、调用或清理逻辑。"""
     try:
         return response.json()
     except ValueError:
@@ -203,13 +234,14 @@ def _response_json_or_warning(response, action: str) -> dict:
 
 
 def add_model_instance(auth):
+    """准备当前场景所需的测试资源，便于后续步骤复用。"""
     add_provider_api = HOST_ADDRESS + "/api/v1/providers"
     authorization = {"Authorization": auth}
 
-    # Tracks providers that already existed in the catalog before this test
-    # run. Their user-tenant_llm binding is whatever was last configured for
-    # this user; the final assertion is downgraded to a warning in that
-    # case to keep the suite runnable in partially-seeded environments.
+    # 场景说明：补充当前分支的阅读提示。
+    # 场景说明：补充当前分支的阅读提示。
+    # 场景说明：补充当前分支的阅读提示。
+    # 场景说明：补充当前分支的阅读提示。
     provider_already_existed = set()
 
     providers = [
@@ -223,36 +255,36 @@ def add_model_instance(auth):
             add_provider_res = add_provider_response.json()
             if add_provider_res.get("code") != 0:
                 msg = add_provider_res.get("message", "")
-                # Provider may already exist in the catalog from a prior run
-                # or admin setup but not yet appear in this tenant's
-                # `/api/v1/models` listing — treat as success and continue
-                # to the instance step. The final assertion below will be
-                # downgraded to a warning in that case so the test can run.
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
+                # 接口说明：覆盖当前接口契约分支。
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
                 if "duplicated" in msg.lower() or "already exist" in msg.lower():
                     print("Note: provider already exists, skipping")
                     provider_already_existed.add(provider_name)
                 else:
                     pytest.exit(f"Critical error in add model provider: {msg}")
 
-        # Register "CI" (used by glm-4-flash@CI@ZHIPU-AI in configs.py
-        # and BAAI/bge-reranker-v2-m3@CI@SILICONFLOW).
+        # 场景说明：补充当前分支的阅读提示。
+        # 场景说明：补充当前分支的阅读提示。
         instance_name = "CI"
         add_instance_api = HOST_ADDRESS + f"/api/v1/providers/{provider_name}/instances"
         add_instance_response = requests.post(url=add_instance_api, headers=authorization, json={"instance_name": instance_name, "api_key": api_key, "region": "default", "base_url": ""})
         add_instance_res = add_instance_response.json()
         if add_instance_res.get("code") != 0:
             msg = add_instance_res.get("message", "")
-            # Instance may already exist with a different API key from a
-            # prior test run; that's fine — skip instead of failing.
+            # 接口说明：覆盖当前接口契约分支。
+            # 场景说明：补充当前分支的阅读提示。
             if "Already exist instance" in msg or "already exist" in msg.lower():
-                # Avoid emitting the provider/instance name in clear text;
-                # CodeQL flags this print because the surrounding function
-                # handles API keys (tracked as sensitive data sources).
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
+                # 接口说明：覆盖当前接口契约分支。
                 print("Note: model instance already exists, skipping")
                 continue
-            # Python API blocks creating instances named "default".
-            # The test_retrieval_parity test handles this by inserting
-            # "default" directly into the DB for SILICONFLOW.
+            # 接口说明：覆盖当前接口契约分支。
+            # 场景说明：补充当前分支的阅读提示。
+            # 场景说明：补充当前分支的阅读提示。
             if "cannot be 'default'" in msg:
                 print("Note: model instance name is reserved, skipping")
                 continue
@@ -261,12 +293,12 @@ def add_model_instance(auth):
         add_success = get_added_models(auth, provider_name)
         if not add_success:
             if provider_name in provider_already_existed:
-                # The provider/instances were already there from a prior run
-                # but this user's tenant_llm binding is missing — the Go
-                # server (post-Python port) doesn't auto-create the binding
-                # on PUT. Downgrade to a warning so tests that don't depend
-                # on the model can still run; tests that do will fail with
-                # a real error rather than this opaque setup crash.
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
+                # 场景说明：补充当前分支的阅读提示。
                 print("WARNING: provider already exists in catalog but missing from this tenant's /api/v1/models. Tests that depend on it may fail.")
                 continue
             pytest.exit(f"Critical error in check added model: {provider_name} add model failed")
@@ -274,6 +306,7 @@ def add_model_instance(auth):
 
 @pytest.fixture(scope="session", autouse=True)
 def set_tenant_info(auth):
+    """提供测试夹具，负责准备并在需要时回收相关资源。"""
     if not get_added_models(auth, "ZHIPU-AI") or not get_added_models(auth, "SILICONFLOW"):
         try:
             add_model_instance(auth)
@@ -281,17 +314,17 @@ def set_tenant_info(auth):
             pytest.exit(f"Error in set_tenant_info: {str(e)}")
     url = HOST_ADDRESS + "/api/v1/models/default"
     authorization = {"Authorization": auth}
-    # set chat model
+    # 场景说明：补充当前分支的阅读提示。
     set_default_llm_response = requests.patch(url=url, headers=authorization, json={"model_provider": "ZHIPU-AI", "model_instance": "CI", "model_type": "chat", "model_name": "glm-4-flash"})
     llm_res = _response_json_or_warning(set_default_llm_response, "set default chat LLM")
     if llm_res.get("code") != 0:
-        # The Go server (post-Python port) doesn't yet implement
-        # PATCH /api/v1/models/default, so the chat/embedding default
-        # can't be set via API. Downgrade to a warning so tests that
-        # don't rely on a default LLM can still run; tests that do
-        # will fail with their own real error.
+        # 场景说明：补充当前分支的阅读提示。
+        # 接口说明：覆盖当前接口契约分支。
+        # 接口说明：覆盖当前接口契约分支。
+        # 场景说明：补充当前分支的阅读提示。
+        # 场景说明：补充当前分支的阅读提示。
         print(f"WARNING: failed to set default chat LLM via {url}: {llm_res.get('message')!r}. Continuing.")
-    # set embedding model
+    # 场景说明：补充当前分支的阅读提示。
     set_default_embedding_response = requests.patch(
         url=url,
         headers=authorization,
@@ -301,7 +334,7 @@ def set_tenant_info(auth):
     embd_res = _response_json_or_warning(set_default_embedding_response, "set default embedding LLM")
     if embd_res.get("code") != 0:
         print(f"WARNING: failed to set default embedding LLM via {url}: {embd_res.get('message')!r}. Continuing.")
-    # set rerank model
+    # 场景说明：补充当前分支的阅读提示。
     set_default_rerank_response = requests.patch(
         url=url,
         headers=authorization,

@@ -2,8 +2,25 @@
 # Licensed under the MIT License
 
 """
-Reference:
- - [graphrag](https://github.com/microsoft/graphrag)
+================================================================================
+功能概述：负责 Light GraphRAG 风格的图谱抽取或调试辅助逻辑。
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责 Light GraphRAG 风格的图谱抽取或调试辅助逻辑。
+  核心流程：主要围绕轻量提示词、单批次抽取与验证脚本展开。
+  关键对象：关键对象通常包括 `graph_extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 import logging
@@ -22,13 +39,14 @@ from common.token_utils import num_tokens_from_string
 
 @dataclass
 class GraphExtractionResult:
-    """Unipartite graph extraction result class definition."""
+    """封装 图结构、extraction、result 相关能力，作为当前模块的核心对象之一。"""
 
     output: nx.Graph
     source_docs: dict[Any, Any]
 
 
 class GraphExtractor(Extractor):
+    """封装 图结构、extractor 相关能力，作为当前模块的核心对象之一。"""
     _max_gleanings: int
 
     def __init__(
@@ -39,6 +57,7 @@ class GraphExtractor(Extractor):
         example_number: int = 2,
         max_gleanings: int | None = None,
     ):
+        """初始化 `GraphExtractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         super().__init__(llm_invoker, language, entity_types)
         """Init method definition."""
         self._max_gleanings = max_gleanings if max_gleanings is not None else ENTITY_EXTRACTION_MAX_GLEANINGS
@@ -52,7 +71,7 @@ class GraphExtractor(Extractor):
             entity_types=",".join(self._entity_types),
             language=self._language,
         )
-        # add example's format
+        # 说明：add example's format
         examples = examples.format(**example_context_base)
 
         self._entity_extract_prompt = PROMPTS["entity_extraction"]
@@ -72,6 +91,7 @@ class GraphExtractor(Extractor):
         self._left_token_count = max(llm_invoker.max_length * 0.6, self._left_token_count)
 
     async def _process_single_content(self, chunk_key_dp: tuple[str, str], chunk_seq: int, num_chunks: int, out_results, task_id=""):
+        """处理single、content相关内容，服务当前模块的内部流程。"""
         token_count = 0
         chunk_key = chunk_key_dp[0]
         content = chunk_key_dp[1]

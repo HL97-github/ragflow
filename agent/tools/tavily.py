@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Tavily 搜索与提取工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件同时封装 Tavily 的搜索接口和网页正文提取接口，既能搜结果，也能按 URL 抽正文。
+【在项目中的角色】
+它在联网 Agent 体系里常作为“先搜再读”的组合工具，为 LLM 提供适合搜索增强问答的外部信息。
+【几个初学者需要知道的概念】
+- Tavily Search 负责找候选网页。
+- Tavily Extract 负责按 URL 拉取正文。
+- 两个工具共用同一套 API key 与重试机制，但参数和用途不同。
+【谁调用它？】
+通常由搜索增强型 Agent、信息调研工作流，或 LLM 根据任务阶段分别调用搜索和正文抽取能力。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -23,11 +41,10 @@ from common.connection_utils import timeout
 
 
 class TavilySearchParam(ToolParamBase):
-    """
-    Define the Retrieval component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "tavily_search",
             "description": """
@@ -70,7 +87,7 @@ When searching:
         }
         super().__init__()
         self.api_key = ""
-        self.search_depth = "basic"  # basic/advanced
+        self.search_depth = "basic"  # 搜索深度：basic / advanced
         self.max_results = 6
         self.days = 14
         self.include_answer = False
@@ -79,20 +96,24 @@ When searching:
         self.include_image_descriptions = False
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.topic, "Tavily topic: should be in 'general/news'", ["general", "news"])
         self.check_valid_value(self.search_depth, "Tavily search depth should be in 'basic/advanced'", ["basic", "advanced"])
         self.check_positive_integer(self.max_results, "Tavily max result number should be within [1， 20]")
         self.check_positive_integer(self.days, "Tavily days should be greater than 1")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}}
 
 
 class TavilySearch(ToolBase, ABC):
+    """实现 `TavilySearch` 相关功能。"""
     component_name = "TavilySearch"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("TavilySearch processing"):
             return
 
@@ -139,6 +160,7 @@ class TavilySearch(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return """
 Keywords: {}
 Looking for the most relevant articles.
@@ -146,11 +168,10 @@ Looking for the most relevant articles.
 
 
 class TavilyExtractParam(ToolParamBase):
-    """
-    Define the Retrieval component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "tavily_extract",
             "description": "Extract web page content from one or more specified URLs using Tavily Extract.",
@@ -180,24 +201,28 @@ class TavilyExtractParam(ToolParamBase):
         }
         super().__init__()
         self.api_key = ""
-        self.extract_depth = "basic"  # basic/advanced
+        self.extract_depth = "basic"  # 抽取深度：basic / advanced
         self.urls = []
         self.format = "markdown"
         self.include_images = False
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.extract_depth, "Tavily extract depth should be in 'basic/advanced'", ["basic", "advanced"])
         self.check_valid_value(self.format, "Tavily extract format should be in 'markdown/text'", ["markdown", "text"])
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"urls": {"name": "URLs", "type": "line"}}
 
 
 class TavilyExtract(ToolBase, ABC):
+    """实现 `TavilyExtract` 相关功能。"""
     component_name = "TavilyExtract"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("TavilyExtract processing"):
             return
 
@@ -233,4 +258,5 @@ class TavilyExtract(ToolBase, ABC):
         assert False, self.output()
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Opened {}—pulling out the main text…".format(self.get_input().get("urls", "-_-!"))

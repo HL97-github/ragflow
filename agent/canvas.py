@@ -13,6 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Agent Canvas 加载与调度执行器
+================================================================================
+
+【这个文件是干什么的？】
+  定义画布运行时最核心的 `Graph` / `Canvas`。它负责把 DSL 解析成组件对象，
+  维护执行路径、全局变量、历史消息、引用资料和运行状态，并按节点关系调度整个
+  工作流的执行。
+
+【在项目中的角色】
+  - 这是 Agent 画布工作流的总调度器。
+  - 上层 API 把 DSL 和运行参数交给 `Canvas`，它再驱动 Begin、LLM、Switch、
+    Loop、Message 等节点协同完成一次任务。
+
+【几个初学者需要知道的概念】
+  - DSL 描述“有哪些节点、节点怎么连、每个节点配置是什么”。
+  - `path` 是本次运行真正走过的节点路径，不一定等于整张图的全部节点。
+  - `globals` 保存 `sys.query`、`sys.files` 这类运行时全局变量。
+  - 某些节点会输出生成器（如流式 LLM），Canvas 需要边消费边向前端发事件。
+
+【谁调用它？】
+  - API 层的 Agent/Canvas 执行入口。
+  - 需要加载、恢复或运行工作流 DSL 的服务代码。
+================================================================================
+"""
 import asyncio
 import base64
 import contextvars
@@ -48,6 +74,8 @@ _logger = logging.getLogger(__name__)
 
 class Graph:
     """
+    Graph 是工作流 DSL 在内存中的基础表示。
+
     dsl = {
         "components": {
             "begin": {
@@ -88,10 +116,11 @@ class Graph:
     """
 
     def __init__(self, dsl: str, tenant_id=None, task_id=None, custom_header=None):
+        """初始化实例并准备运行所需状态。"""
         self.path = []
         self.components = {}
         self.error = ""
-        # Accept legacy DSL on read, but keep the in-memory canvas in the latest schema.
+        # 读取时兼容旧版 DSL，但内存中的画布对象始终归一化到最新结构。
         self.dsl = normalize_chunker_dsl(json.loads(dsl))
         self._tenant_id = tenant_id
         self.task_id = task_id if task_id else get_uuid()
@@ -100,6 +129,7 @@ class Graph:
         self.load()
 
     def load(self):
+        """加载当前对象所需的数据与状态。"""
         self.components = self.dsl["components"]
         cpn_nms = set([])
         for k, cpn in self.components.items():
@@ -117,6 +147,7 @@ class Graph:
         self.path = self.dsl["path"]
 
     def __str__(self):
+        """返回对象的字符串表示。"""
         self.dsl["path"] = self.path
         self.dsl["task_id"] = self.task_id
         dsl = {"components": {}}
@@ -143,6 +174,7 @@ class Graph:
                     dsl["components"][k][c] = cpn[c]
 
         def _serialize_default(obj):
+            """序列化`default`。"""
             if callable(obj):
                 return None
             logging.warning("Graph.__str__: JSON fallback via str() for type=%s", type(obj).__name__)
@@ -151,6 +183,7 @@ class Graph:
         return json.dumps(dsl, ensure_ascii=False, default=_serialize_default)
 
     def reset(self):
+        """重置当前对象的运行状态。"""
         self.path = []
         for k, cpn in self.components.items():
             self.components[k]["obj"].reset()
@@ -161,6 +194,7 @@ class Graph:
             logging.exception(e)
 
     def close(self):
+        """关闭当前对象并释放相关资源。"""
         from common.mcp_tool_call_conn import MCPToolCallSession
 
         seen = set()
@@ -176,32 +210,40 @@ class Graph:
                             pass
 
     def get_component_name(self, cid):
+        """获取`component name`。"""
         for n in self.dsl.get("graph", {}).get("nodes", []):
             if cid == n["id"]:
                 return n["data"]["name"]
         return ""
 
     def run(self, **kwargs):
+        """执行当前对象的主要流程。"""
         raise NotImplementedError()
 
     def get_component(self, cpn_id) -> Union[None, dict[str, Any]]:
+        """获取`component`。"""
         return self.components.get(cpn_id)
 
     def get_component_obj(self, cpn_id) -> ComponentBase:
+        """获取`component obj`。"""
         return self.components.get(cpn_id)["obj"]
 
     def get_component_type(self, cpn_id) -> str:
+        """获取`component type`。"""
         return self.components.get(cpn_id)["obj"].component_name
 
     def get_component_input_form(self, cpn_id) -> dict:
+        """获取`component input form`。"""
         return self.components.get(cpn_id)["obj"].get_input_form()
 
     def get_tenant_id(self):
+        """获取`tenant id`。"""
         return self._tenant_id
 
     def get_value_with_variable(self, value: str) -> Any:
-        # Reference the canonical pre-compiled regex from ComponentBase so
-        # the source-pattern and the runtime-pattern can never drift apart.
+        # 统一复用 `ComponentBase` 中预编译好的正则，避免“生成引用”和“解析引用”
+        # 使用两套不同规则后逐渐偏离。
+        """获取`value with variable`。"""
         pat = ComponentBase.variable_ref_patt_re
         out_parts = []
         last = 0
@@ -229,15 +271,13 @@ class Graph:
         return "".join(out_parts)
 
     def get_variable_value(self, exp: str) -> Any:
+        """获取`variable value`。"""
         exp = exp.strip("{").strip("}").strip(" ").strip("{").strip("}")
         if exp.find("@") < 0:
             return self.globals[exp]
-        # Split from the left with maxsplit=1 so the trailing var_nm can
-        # legitimately contain '@' characters (defensive: although the
-        # upstream regex in `get_value_with_variable` constrains `var_nm`
-        # to `[A-Za-z0-9_.-]+`, direct callers of this method may pass
-        # any string and should not raise `ValueError: too many values
-        # to unpack`). `cpn_id` is system-generated and never contains '@'.
+        # 这里从左侧只切一次，允许变量名尾部在极端情况下包含 `@`。
+        # 虽然正常模板正则已经限制了变量名字符集，但直接调用本方法的其他路径
+        # 不应因为额外的 `@` 而抛出 `ValueError`。
         cpn_id, var_nm = exp.split("@", 1)
         cpn = self.get_component(cpn_id)
         if not cpn:
@@ -252,6 +292,7 @@ class Graph:
         return self.get_variable_param_value(root_val, rest)
 
     def get_variable_param_value(self, obj: Any, path: str) -> Any:
+        """获取`variable param value`。"""
         cur = obj
         if not path:
             return cur
@@ -281,13 +322,13 @@ class Graph:
         return cur
 
     def set_variable_value(self, exp: str, value):
+        """设置`variable value`。"""
         exp = exp.strip("{").strip("}").strip(" ").strip("{").strip("}")
         if exp.find("@") < 0:
             self.globals[exp] = value
             return
-        # See `get_variable_value` above for rationale on `maxsplit=1`.
-        # Without it, a var_nm containing '@' would raise
-        # `ValueError: too many values to unpack` instead of being preserved.
+        # 与 `get_variable_value()` 同理，这里也只切一次，避免变量尾部包含 `@`
+        # 时被错误拆分。
         cpn_id, var_nm = exp.split("@", 1)
         cpn = self.get_component(cpn_id)
         if not cpn:
@@ -304,6 +345,7 @@ class Graph:
         cpn["obj"].set_output(root_key, self.set_variable_param_value(root_val, rest, value))
 
     def set_variable_param_value(self, obj: Any, path: str, value) -> Any:
+        """设置`variable param value`。"""
         cur = obj
         keys = path.split(".")
         if not path:
@@ -316,9 +358,11 @@ class Graph:
         return obj
 
     def is_canceled(self) -> bool:
+        """判断 `canceled` 是否满足条件。"""
         return has_canceled(self.task_id)
 
     def cancel_task(self) -> bool:
+        """取消`task`。"""
         try:
             REDIS_CONN.set(f"{self.task_id}-cancel", "x")
         except Exception as e:
@@ -328,7 +372,9 @@ class Graph:
 
 
 class Canvas(Graph):
+    """Graph 的可运行版本，增加历史、引用、事件流与节点调度能力。"""
     def __init__(self, dsl: str, tenant_id=None, task_id=None, canvas_id=None, custom_header=None):
+        """初始化实例并准备运行所需状态。"""
         self.globals = {
             "sys.query": "",
             "sys.user_id": tenant_id,
@@ -338,15 +384,14 @@ class Canvas(Graph):
             "sys.date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         }
         self.variables = {}
-        # Aggregated provider token usage (prompt/completion/total) across every LLM
-        # call in a single run — query rewriting, cross-language translation, tool
-        # reasoning and the final answer. Populated via the token_usage_sink context
-        # variable that each LLMBundle chat call writes to. Reset at run() start.
+        # 统计一次运行里所有 LLM 调用的 token 使用量，包括改写、翻译、工具推理和
+        # 最终回答。每次 run() 开始时会重置，并通过 ContextVar 汇总。
         self._run_token_usage: dict = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "calls": 0}
         super().__init__(dsl, tenant_id, task_id, custom_header=custom_header)
         self._id = canvas_id
 
     def load(self):
+        """加载当前对象所需的数据与状态。"""
         super().load()
         self.history = self.dsl["history"]
         if "globals" in self.dsl:
@@ -373,17 +418,20 @@ class Canvas(Graph):
         self.memory = self.dsl.get("memory", [])
 
     def __str__(self):
+        """返回对象的字符串表示。"""
         self.dsl["history"] = self.history
         self.dsl["retrieval"] = self.retrieval
         self.dsl["memory"] = self.memory
         return super().__str__()
 
     def clear_history(self):
+        """清空`history`。"""
         self.history = []
         if isinstance(self.globals.get("sys.history"), list):
             self.globals["sys.history"] = []
 
     def reset(self, mem=False):
+        """重置当前对象的运行状态。"""
         super().reset()
         if not mem:
             self.history = []
@@ -427,10 +475,9 @@ class Canvas(Graph):
                     self.globals[k] = ""
 
     async def run(self, **kwargs):
-        # Install a fresh per-run token usage sink and Langfuse correlation context,
-        # and guarantee both are torn down when the run ends (even on early return or
-        # exception) so later LLM calls in the same task never inherit a previous
-        # run's sink or session/user attributes.
+        # 为本次运行安装独立的 token 统计与 Langfuse 上下文，并确保无论正常结束、
+        # 提前返回还是抛异常，都能在 finally 中清理干净，避免污染后续调用。
+        """执行当前对象的主要流程。"""
         self._run_token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "calls": 0}
         _lf_attrs = {}
         _user_id = kwargs.get("user_id")
@@ -441,10 +488,8 @@ class Canvas(Graph):
             _lf_attrs["session_id"] = str(_session_id)[:200]
         sink_token = token_usage_sink.set(self._run_token_usage)
         attrs_token = langfuse_run_attrs.set(_lf_attrs)
-        # Forward the originating session/user to upstream LLM providers (as the
-        # OpenAI `user` field) for the duration of this run, and reset afterwards so
-        # the value never leaks to later calls in the same task. Reuse the same
-        # session/user already derived above so both integrations stay consistent.
+        # 把当前会话/用户信息在本次运行期间透传给上游 LLM 提供方（如 OpenAI 的
+        # `user` 字段），并在结束后立即恢复，避免同任务中的后续调用误继承。
         _req_ctx_token = set_llm_request_context(
             session_id=_session_id,
             user_id=_user_id,
@@ -453,8 +498,8 @@ class Canvas(Graph):
             async for ev in self._run_impl(**kwargs):
                 yield ev
         finally:
-            # reset() can raise if the generator is closed from a different context
-            # (e.g. client disconnect); fall back to clearing the values in that case.
+            # 如果生成器在其他上下文里被关闭（例如客户端断开连接），reset() 可能失败；
+            # 这时退化为直接清空 ContextVar，保证没有脏上下文残留。
             try:
                 token_usage_sink.reset(sink_token)
             except ValueError:
@@ -468,6 +513,7 @@ class Canvas(Graph):
             reset_llm_request_context(_req_ctx_token)
 
     async def _run_impl(self, **kwargs):
+        """执行内部运行流程。"""
         self.globals["sys.date"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         st = time.perf_counter()
         self._loop = asyncio.get_running_loop()
@@ -477,13 +523,9 @@ class Canvas(Graph):
         path_set = set(self.path)
         for k, cpn in self.components.items():
             if k in path_set:
-                # Begin is intentionally kept as `only_output=True` to preserve existing behavior.
-                # (Begin/UserFillUp may populate `_param.inputs` during invocation; we leave that unchanged here.)
-                # All other path components must clear both
-                # inputs and outputs so the next run resolves refs against
-                # this run's runtime values (e.g. Await-response capture
-                # propagating to a downstream Agent's user_prompt), not
-                # against stale values from the previous canvas run.
+                # Begin 故意只清 outputs，不清 inputs，以保持既有行为。
+                # 其他路径节点则必须同时清空 inputs/outputs，避免下一轮运行仍然引用
+                # 上一轮残留值，而不是本轮真正产生的运行时结果。
                 is_begin = self.components[k]["obj"].component_name.lower() == "begin"
                 self.components[k]["obj"].reset(only_output=is_begin)
 
@@ -516,10 +558,11 @@ class Canvas(Graph):
         is_resume = bool(self.path) and self.path[0].lower().find("userfillup") >= 0
 
         def decorate(event, dt):
+            """处理 `decorate` 相关逻辑。"""
             nonlocal created_at
             return {
                 "event": event,
-                # "conversation_id": "f3cc152b-24b0-4258-a1a1-7d5e9fc8a115",
+                # "conversation_id": "示例会话 ID",
                 "message_id": self.message_id,
                 "created_at": created_at,
                 "task_id": self.task_id,
@@ -544,6 +587,7 @@ class Canvas(Graph):
         self.retrieval.append({"chunks": {}, "doc_aggs": {}})
 
         async def _run_batch(f, t):
+            """执行内部运行流程。"""
             if self.is_canceled():
                 msg = f"Task {self.task_id} has been canceled during batch execution."
                 logging.info(msg)
@@ -555,14 +599,14 @@ class Canvas(Graph):
             sem = asyncio.Semaphore(max_concurrency)
 
             async def _invoke_one(cpn_obj, sync_fn, call_kwargs, use_async: bool):
+                """执行`one`。"""
                 async with sem:
                     if use_async:
                         await cpn_obj.invoke_async(**(call_kwargs or {}))
                         return
-                    # run_in_executor does not carry context variables into the worker
-                    # thread; copy the current context so the LLM request context (the
-                    # `user` forwarding), token usage sink, and Langfuse attributes set
-                    # by run() remain visible to sync components.
+                    # `run_in_executor` 不会自动把 ContextVar 带进工作线程，因此这里
+                    # 复制当前上下文，确保同步组件也能看到用户透传、token 统计和
+                    # Langfuse 属性等运行期信息。
                     bound_call = partial(sync_fn, **(call_kwargs or {}))
                     call_ctx = contextvars.copy_context()
                     await loop.run_in_executor(self._thread_pool, partial(call_ctx.run, bound_call))
@@ -606,6 +650,7 @@ class Canvas(Graph):
                 await asyncio.gather(*tasks)
 
         def _node_finished(cpn_obj):
+            """处理 `_node_finished` 相关逻辑。"""
             outputs = cpn_obj.output()
             _logger.debug(
                 "[Canvas] Component '%s' (%s) finished. Outputs: %s, Error: %s",
@@ -648,7 +693,7 @@ class Canvas(Graph):
                 )
             await _run_batch(idx, to)
             to = len(self.path)
-            # post-processing of components invocation
+            # 组件调用完成后的收尾处理：消息透传、分支选择、循环推进、错误分流等。
             for i in range(idx, to):
                 cpn = self.get_component(self.path[i])
                 cpn_obj = self.get_component_obj(self.path[i])
@@ -662,6 +707,7 @@ class Canvas(Graph):
                         stream = cpn_obj.output("content")()
 
                         async def _process_stream(m):
+                            """处理 `_process_stream` 相关逻辑。"""
                             nonlocal buff_m, _m, tts_mdl
                             if not m:
                                 return
@@ -731,6 +777,7 @@ class Canvas(Graph):
                         yield _node_finished(cpn_obj)
 
                 def _append_path(cpn_id):
+                    """追加`path`。"""
                     nonlocal other_branch
                     if other_branch:
                         return
@@ -739,6 +786,7 @@ class Canvas(Graph):
                     self.path.append(cpn_id)
 
                 def _extend_path(cpn_ids):
+                    """处理 `_extend_path` 相关逻辑。"""
                     nonlocal other_branch
                     if other_branch:
                         return
@@ -791,7 +839,7 @@ class Canvas(Graph):
                     "outputs": self.get_component_obj(self.path[-1]).output(),
                     "elapsed_time": time.perf_counter() - st,
                     "created_at": st,
-                    # Run-level total of all LLM calls — emitted once here.
+                    # 整次工作流的 LLM 总用量只在结束事件里发一次，避免重复累计。
                     "usage": self._run_usage_payload(),
                 },
             )
@@ -810,6 +858,7 @@ class Canvas(Graph):
             )
 
     def is_reff(self, exp: str) -> bool:
+        """判断 `reff` 是否满足条件。"""
         exp = exp.strip("{").strip("}")
         if exp.find("@") < 0:
             return exp in self.globals
@@ -821,7 +870,9 @@ class Canvas(Graph):
         return True
 
     def tts(self, tts_mdl, text):
+        """处理 `tts` 相关逻辑。"""
         def clean_tts_text(text: str) -> str:
+            """清理`tts text`。"""
             if not text:
                 return ""
 
@@ -851,6 +902,7 @@ class Canvas(Graph):
         return synthesize_with_cache(tts_mdl, text)
 
     def get_history(self, window_size):
+        """获取`history`。"""
         convs = []
         if window_size <= 0:
             return convs
@@ -862,12 +914,14 @@ class Canvas(Graph):
         return convs
 
     def add_user_input(self, question):
+        """添加`user input`。"""
         self.history.append(("user", question))
         rendered = json.dumps(question, ensure_ascii=False) if isinstance(question, dict) else question
         self.globals["sys.history"].append(f"{self.history[-1][0]}: {rendered}")
 
     @staticmethod
     def _is_input_field_satisfied(field: Any) -> bool:
+        """判断`input field satisfied`。"""
         if not isinstance(field, dict):
             return field is not None
 
@@ -884,31 +938,40 @@ class Canvas(Graph):
         return True
 
     def get_prologue(self):
+        """获取`prologue`。"""
         return self.components["begin"]["obj"]._param.prologue
 
     def get_mode(self):
+        """获取`mode`。"""
         return self.components["begin"]["obj"]._param.mode
 
     def get_sys_query(self):
+        """获取`sys query`。"""
         return self.globals.get("sys.query", "")
 
     def set_global_param(self, **kwargs):
+        """设置`global param`。"""
         self.globals.update(kwargs)
 
     def get_preset_param(self):
+        """获取`preset param`。"""
         return self.components["begin"]["obj"]._param.inputs
 
     def get_component_input_elements(self, cpnnm):
+        """获取`component input elements`。"""
         return self.components[cpnnm]["obj"].get_input_elements()
 
     async def get_files_async(self, files: Union[None, list[dict]], layout_recognize: str = None) -> list[str]:
+        """获取`files async`。"""
         if not files:
             return []
 
         def image_to_base64(file):
+            """处理 `image_to_base64` 相关逻辑。"""
             return "data:{};base64,{}".format(file["mime_type"], base64.b64encode(FileService.get_blob(file["created_by"], file["id"])).decode("utf-8"))
 
         def parse_file(file):
+            """解析`file`。"""
             blob = FileService.get_blob(file["created_by"], file["id"])
             return FileService.parse(file["name"], blob, True, file["created_by"], layout_recognize)
 
@@ -923,7 +986,7 @@ class Canvas(Graph):
 
     def get_files(self, files: Union[None, list[dict]], layout_recognize: str = None) -> list[str]:
         """
-        Synchronous wrapper for get_files_async, used by sync component invoke paths.
+        `get_files_async()` 的同步包装，供同步组件调用路径复用。
         """
         loop = getattr(self, "_loop", None)
         if loop and loop.is_running():
@@ -932,6 +995,7 @@ class Canvas(Graph):
         return asyncio.run(self.get_files_async(files, layout_recognize))
 
     def tool_use_callback(self, agent_id: str, func_name: str, params: dict, result: Any, elapsed_time=None):
+        """处理 `tool_use_callback` 相关逻辑。"""
         agent_ids = agent_id.split("-->")
         agent_name = self.get_component_name(agent_ids[0])
         path = agent_name if len(agent_ids) < 2 else agent_name + "-->" + "-->".join(agent_ids[1:])
@@ -950,13 +1014,14 @@ class Canvas(Graph):
             logging.exception(e)
 
     def add_reference(self, chunks: list[object], doc_infos: list[object]):
+        """添加`reference`。"""
         if not self.retrieval:
             self.retrieval = [{"chunks": {}, "doc_aggs": {}}]
 
         r = self.retrieval[-1]
         for ck in chunks_format({"chunks": chunks}):
             cid = hash_str2int(ck["id"], 500)
-            # cid = uuid.uuid5(uuid.NAMESPACE_DNS, ck["id"])
+            # 这里只保留短整数 ID 作为引用键，注释掉的 UUID 方案不再使用。
             if cid not in r:
                 r["chunks"][cid] = ck
 
@@ -965,17 +1030,20 @@ class Canvas(Graph):
                 r["doc_aggs"][doc["doc_name"]] = doc
 
     def get_reference(self):
+        """获取`reference`。"""
         if not self.retrieval:
             return {"chunks": {}, "doc_aggs": {}}
         return self.retrieval[-1]
 
     def _has_reference(self) -> bool:
+        """判断`reference`。"""
         ref = self.get_reference()
         if not isinstance(ref, dict):
             return False
         return bool(ref.get("chunks") or ref.get("doc_aggs"))
 
     def _build_message_end(self, cpn_obj) -> dict:
+        """构建内部结果结构。"""
         message_end = {}
         if cpn_obj.get_param("status"):
             message_end["status"] = cpn_obj.get_param("status")
@@ -983,13 +1051,13 @@ class Canvas(Graph):
             message_end["attachment"] = cpn_obj.output("attachment")
         if self._has_reference():
             message_end["reference"] = self.get_reference()
-        # NOTE: aggregated run token usage is intentionally NOT attached here.
-        # _build_message_end runs once per Message component, so a multi-Message graph
-        # would emit cumulative usage repeatedly and double count. The run total is
-        # emitted exactly once on the terminal workflow_finished event instead.
+        # 注意：这里故意不附带整次运行的 token 总量。
+        # `_build_message_end()` 会被每个 Message 节点调用，多 Message 工作流若都带上
+        # 累计值会造成重复上报；真正的总量只在 `workflow_finished` 事件里发送一次。
         return message_end
 
     def _run_usage_payload(self) -> dict:
+        """执行内部运行流程。"""
         usage = getattr(self, "_run_token_usage", None) or {}
         return {
             "prompt_tokens": usage.get("prompt_tokens", 0),
@@ -999,10 +1067,13 @@ class Canvas(Graph):
         }
 
     def add_memory(self, user: str, assist: str, summ: str):
+        """添加`memory`。"""
         self.memory.append((user, assist, summ))
 
     def get_memory(self) -> list[Tuple]:
+        """获取`memory`。"""
         return self.memory
 
     def get_component_thoughts(self, cpn_id) -> str:
+        """获取`component thoughts`。"""
         return self.components.get(cpn_id)["obj"].thoughts()

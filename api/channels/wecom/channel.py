@@ -65,6 +65,7 @@ class _SharedWebhookServer:
     """所有 `WeComChannel` 实例共享的单个 aiohttp webhook 服务。"""
 
     def __init__(self, host: str, port: int) -> None:
+        """初始化实例。"""
         self.host = host
         self.port = port
         self.app = web.Application()
@@ -75,6 +76,7 @@ class _SharedWebhookServer:
         self.channels: Dict[str, "WeComChannel"] = {}
 
     async def start(self) -> None:
+        """处理start。"""
         if self.runner is not None:
             return
         self.runner = web.AppRunner(self.app)
@@ -88,6 +90,7 @@ class _SharedWebhookServer:
         )
 
     async def stop(self) -> None:
+        """处理stop。"""
         if self.site is not None:
             await self.site.stop()
         if self.runner is not None:
@@ -96,6 +99,7 @@ class _SharedWebhookServer:
         self.site = None
 
     async def _handle_request(self, request: web.Request) -> web.Response:
+        """处理handle请求。"""
         account_id = request.match_info.get("account_id", "")
         try:
             channel = self.channels.get(account_id)
@@ -142,6 +146,7 @@ _active_per_server: Dict[Tuple[str, int], int] = {}
 
 
 async def _acquire_server(host: str, port: int) -> _SharedWebhookServer:
+    """处理acquireserver。"""
     key = (host, port)
     server = _servers.get(key)
     if server is None:
@@ -153,6 +158,7 @@ async def _acquire_server(host: str, port: int) -> _SharedWebhookServer:
 
 
 async def _release_server(host: str, port: int) -> None:
+    """处理releaseserver。"""
     key = (host, port)
     remaining = _active_per_server.get(key, 0) - 1
     _active_per_server[key] = remaining
@@ -167,6 +173,7 @@ class WeComChannel(Channel):
     channel_id = "wecom"
 
     def __init__(self, account: WeComAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
@@ -183,6 +190,7 @@ class WeComChannel(Channel):
         self._stop_requested = False
 
     async def start(self) -> None:
+        """处理start。"""
         self._stop_requested = False
         if self.connection_type == "websocket":
             if self._ws_task and not self._ws_task.done():
@@ -209,6 +217,7 @@ class WeComChannel(Channel):
         )
 
     async def stop(self) -> None:
+        """处理stop。"""
         self._stop_requested = True
         if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()
@@ -245,6 +254,7 @@ class WeComChannel(Channel):
         raw: Any,
         chat_type: str = "p2p",
     ) -> None:
+        """处理handletext消息。"""
         try:
             if not (text or "").strip():
                 return
@@ -268,6 +278,7 @@ class WeComChannel(Channel):
 
     async def handle_decrypted_message(self, msg) -> None:
         # 处理短连接 webhook 模式下、已解密完成的消息。
+        """处理handledecrypted消息。"""
         try:
             if getattr(msg, "type", "") != "text":
                 return
@@ -290,6 +301,7 @@ class WeComChannel(Channel):
             )
 
     async def _run_websocket(self) -> None:
+        """运行websocket。"""
         while not self._stop_requested:
             try:
                 async with aiohttp.ClientSession() as session:
@@ -345,6 +357,7 @@ class WeComChannel(Channel):
                 await asyncio.sleep(3)
 
     async def _heartbeat_loop(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """处理heartbeatloop。"""
         try:
             while not self._stop_requested and not ws.closed:
                 await asyncio.sleep(25)
@@ -356,6 +369,7 @@ class WeComChannel(Channel):
             LOGGER.error("[wecom:%s] websocket heartbeat failed", self.account_id, exc_info=True)
 
     async def _subscribe_websocket(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """处理subscribewebsocket。"""
         if not self.account.bot_id:
             raise RuntimeError(f"wecom account '{self.account_id}' missing bot_id")
         payload = {
@@ -388,6 +402,7 @@ class WeComChannel(Channel):
         LOGGER.info("[wecom:%s] websocket subscribed", self.account_id)
 
     async def _handle_ws_payload(self, payload: str) -> None:
+        """处理handlewspayload。"""
         if not payload:
             return
         try:
@@ -418,6 +433,7 @@ class WeComChannel(Channel):
         LOGGER.debug("[wecom:%s] websocket ignored cmd=%s", self.account_id, cmd)
 
     async def _handle_ws_message(self, headers: Any, body: Any, raw: Any) -> None:
+        """处理handlews消息。"""
         if not isinstance(body, dict):
             return
         msgtype = str(body.get("msgtype") or "")
@@ -441,6 +457,7 @@ class WeComChannel(Channel):
         )
 
     async def _handle_ws_event(self, headers: Any, body: Any, raw: Any) -> None:
+        """处理handlews事件。"""
         if not isinstance(body, dict):
             return
         event = body.get("event") or {}
@@ -460,6 +477,7 @@ class WeComChannel(Channel):
         # 其他事件只记录并接受，不会触发 RAG 对话处理链路。
 
     async def _get_access_token(self) -> str:
+        """获取访问权限令牌。"""
         async with self._access_token_lock:
             now = time.time()
             if self._access_token and now < self._access_token_expires_at:
@@ -479,6 +497,7 @@ class WeComChannel(Channel):
             return self._access_token
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         if self.connection_type == "websocket":
             await self._send_websocket_message(message)
             return
@@ -519,6 +538,7 @@ class WeComChannel(Channel):
             LOGGER.error("[wecom:%s] send failed: %s", self.account_id, data)
 
     async def _send_websocket_message(self, message: OutgoingMessage) -> None:
+        """发送websocket消息。"""
         if not message.text:
             LOGGER.error("[wecom:%s] empty websocket reply text", self.account_id)
             return
@@ -549,6 +569,7 @@ class WeComChannel(Channel):
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     connection_type = str(cfg.get("connection_type") or "webhook").strip().lower()
     if connection_type == "websocket":
         required = ("bot_id", "secret")

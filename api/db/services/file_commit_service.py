@@ -998,6 +998,7 @@ def _build_hierarchical_tree(tree_state, root_folder_id):
         children_by_folder.setdefault(ppid, []).append(sfid)
 
     def _build_node(node_id):
+        """构建node。"""
         node = {
             "id": node_id,
             "name": _lookup_folder_name(node_id),

@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  问答对文档的切分与标注策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import re
 import csv
@@ -34,7 +58,13 @@ from common.float_utils import get_float
 
 
 class Excel(ExcelParser):
+    """
+    封装 qa 模块中的 Excel 解析与切分行为。
+    """
     def __call__(self, fnm, binary=None, callback=None):
+        """
+        执行Excel的核心处理流程。
+        """
         if not binary:
             wb = load_workbook(fnm)
         else:
@@ -71,7 +101,13 @@ class Excel(ExcelParser):
 
 
 class Pdf(PdfParser):
+    """
+    封装 qa 模块中的 Pdf 解析与切分行为。
+    """
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None):
+        """
+        执行Pdf的核心处理流程。
+        """
         start = timer()
         callback(msg="OCR started")
         self.__images__(filename if not binary else binary, zoomin, from_page, to_page, callback)
@@ -105,6 +141,9 @@ class Pdf(PdfParser):
         last_bull = None
 
         def sort_key(element):
+            """
+            生成排序时使用的辅助键。
+            """
             tbls_pn = element[1][0][0]
             tbls_top = element[1][0][3]
             return tbls_pn, tbls_top
@@ -160,6 +199,9 @@ class Pdf(PdfParser):
         return qai_list, tbls
 
     def get_tbls_info(self, tbls, tbl_index):
+        """
+        获取信息。
+        """
         if tbl_index >= len(tbls):
             return 1, 0, 0, 0, 0, "@@0\t0\t0\t0\t0##", ""
         tbl_pn = tbls[tbl_index][1][0][0] + 1
@@ -173,10 +215,19 @@ class Pdf(PdfParser):
 
 
 class Docx(DocxParser):
+    """
+    封装 qa 模块中的 Docx 解析与切分行为。
+    """
     def __init__(self):
+        """
+        初始化Docx并准备运行所需状态。
+        """
         pass
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, callback=None):
+        """
+        执行Docx的核心处理流程。
+        """
         self.doc = Document(filename) if not binary else Document(BytesIO(binary))
         pn = 0
         last_answer, last_image = "", None
@@ -238,10 +289,16 @@ class Docx(DocxParser):
 
 
 def rmPrefix(txt):
+    """
+    处理rmPrefix。
+    """
     return re.sub(r"^(问题|答案|回答|user|assistant|Q|A|Question|Answer|问|答)[\t:： ]+", "", txt.strip(), flags=re.IGNORECASE)
 
 
 def beAdocPdf(d, q, a, eng, image, poss):
+    """
+    处理beAdocPdf。
+    """
     qprefix = "Question: " if eng else "问题："
     aprefix = "Answer: " if eng else "回答："
     d["content_with_weight"] = "\t".join([qprefix + rmPrefix(q), aprefix + rmPrefix(a)])
@@ -255,6 +312,9 @@ def beAdocPdf(d, q, a, eng, image, poss):
 
 
 def beAdocDocx(d, q, a, eng, image, row_num=-1):
+    """
+    处理beAdocDocx。
+    """
     qprefix = "Question: " if eng else "问题："
     aprefix = "Answer: " if eng else "回答："
     d["content_with_weight"] = "\t".join([qprefix + rmPrefix(q), aprefix + rmPrefix(a)])
@@ -269,6 +329,9 @@ def beAdocDocx(d, q, a, eng, image, row_num=-1):
 
 
 def beAdoc(d, q, a, eng, row_num=-1):
+    """
+    处理beAdoc。
+    """
     qprefix = "Question: " if eng else "问题："
     aprefix = "Answer: " if eng else "回答："
     d["content_with_weight"] = "\t".join([qprefix + rmPrefix(q), aprefix + rmPrefix(a)])
@@ -280,21 +343,16 @@ def beAdoc(d, q, a, eng, row_num=-1):
 
 
 def mdQuestionLevel(s):
+    """
+    处理mdQuestionLevel。
+    """
     match = re.match(r"#*", s)
     return (len(match.group(0)), s.lstrip("#").lstrip()) if match else (0, s)
 
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Excel and csv(txt) format files are supported.
-    If the file is in Excel format, there should be 2 column question and answer without header.
-    And question column is ahead of answer column.
-    And it's O.K if it has multiple sheets as long as the columns are rightly composed.
-
-    If it's in csv format, it should be UTF-8 encoded. Use TAB as delimiter to separate question and answer.
-
-    All the deformed lines will be ignored.
-    Every pair of Q&A will be treated as a chunk.
+    按当前策略解析输入并产出分块结果。
     """
     eng = lang.lower() == "english"
     rag_tokenizer.tokenizer.set_language(lang)
@@ -433,6 +491,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], from_page=0, to_page=10, callback=dummy)

@@ -13,7 +13,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for agent session GET/DELETE (api/apps/restful_apis/agent_api.py)."""
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/restful_apis/test_get_agent_session.py` 的单元测试，围绕 `get agent session` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
 
 import importlib.util
 import sys
@@ -24,11 +36,14 @@ import pytest
 
 
 class _PassthroughManager:
+    """定义 `PassthroughManager` 相关的测试辅助类型，服务当前单元测试。"""
     def route(self, *_args, **_kwargs):
+        """执行 `route` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return lambda func: func
 
 
 def _stub(monkeypatch, name, **attrs):
+    """执行 `桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
@@ -37,10 +52,11 @@ def _stub(monkeypatch, name, **attrs):
 
 
 def _load_agent_api(monkeypatch, get_by_id_result, delete_calls=None):
-    """Load api/apps/restful_apis/agent_api.py with the minimum stubs required."""
+    """执行 `加载 agent API` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     delete_calls = delete_calls if delete_calls is not None else []
 
     def _delete_by_id(session_id):
+        """执行 `delete by id` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         delete_calls.append(session_id)
         return True
 
@@ -110,10 +126,11 @@ def _load_agent_api(monkeypatch, get_by_id_result, delete_calls=None):
 
 @pytest.mark.p1
 class TestGetAgentSession:
-    """Regression for missing sessions and IDOR on GET /agents/<id>/sessions/<sid>."""
+    """归类 `TestGetAgentSession` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.p1
     def test_returns_error_when_session_missing(self, monkeypatch):
+        """验证 `测试 返回 错误 when session missing` 场景的行为与断言结果保持一致。"""
         module, _ = _load_agent_api(monkeypatch, get_by_id_result=(False, None))
 
         result = module.get_agent_session(agent_id="agent-1", session_id="does-not-exist", tenant_id="tenant-1")
@@ -126,6 +143,7 @@ class TestGetAgentSession:
 
     @pytest.mark.p1
     def test_returns_session_dict_when_found(self, monkeypatch):
+        """验证 `测试 返回 session dict when found` 场景的行为与断言结果保持一致。"""
         conv = SimpleNamespace(dialog_id="agent-1", to_dict=lambda: {"id": "sess-1", "messages": []})
         module, _ = _load_agent_api(monkeypatch, get_by_id_result=(True, conv))
 
@@ -139,6 +157,7 @@ class TestGetAgentSession:
 
     @pytest.mark.p1
     def test_get_rejects_session_for_different_agent(self, monkeypatch):
+        """验证 `测试 get rejects session 用于 different agent` 场景的行为与断言结果保持一致。"""
         conv = SimpleNamespace(dialog_id="agent-victim", to_dict=lambda: {"id": "sess-1"})
         module, _ = _load_agent_api(monkeypatch, get_by_id_result=(True, conv))
 
@@ -150,10 +169,11 @@ class TestGetAgentSession:
 
 @pytest.mark.p1
 class TestDeleteAgentSession:
-    """Regression for IDOR on DELETE /agents/<id>/sessions/<sid>."""
+    """归类 `TestDeleteAgentSession` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.p1
     def test_delete_rejects_session_for_different_agent(self, monkeypatch):
+        """验证 `测试 delete rejects session 用于 different agent` 场景的行为与断言结果保持一致。"""
         conv = SimpleNamespace(dialog_id="agent-victim")
         module, delete_calls = _load_agent_api(monkeypatch, get_by_id_result=(True, conv))
 
@@ -164,6 +184,7 @@ class TestDeleteAgentSession:
 
     @pytest.mark.p1
     def test_delete_succeeds_when_session_belongs_to_agent(self, monkeypatch):
+        """验证 `测试 delete 成功 when session belongs 到 agent` 场景的行为与断言结果保持一致。"""
         conv = SimpleNamespace(dialog_id="agent-1")
         module, delete_calls = _load_agent_api(monkeypatch, get_by_id_result=(True, conv))
 

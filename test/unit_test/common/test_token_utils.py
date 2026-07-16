@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/common/test_token_utils.py` 的单元测试，围绕 `token utils` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import hashlib
 import os
 
@@ -23,93 +37,93 @@ import pytest
 
 
 class TestNumTokensFromString:
-    """Test cases for num_tokens_from_string function"""
+    """归类 `TestNumTokensFromString` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_empty_string(self):
-        """Test that empty string returns zero tokens"""
+        """验证 `测试 empty 字符串` 场景的行为与断言结果保持一致。"""
         result = num_tokens_from_string("")
         assert result == 0
 
     def test_single_word(self):
-        """Test token count for a single word"""
-        # "hello" should be 1 token with cl100k_base encoding
+        """验证 `测试 单个 word` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = num_tokens_from_string("hello")
         assert result == 1
 
     def test_multiple_words(self):
-        """Test token count for multiple words"""
-        # "hello world" typically becomes 2 tokens
+        """验证 `测试 multiple words` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         result = num_tokens_from_string("hello world")
         assert result == 2
 
     def test_special_characters(self):
-        """Test token count with special characters"""
+        """验证 `测试 special 字符` 场景的行为与断言结果保持一致。"""
         result = num_tokens_from_string("hello, world!")
-        # Special characters may be separate tokens
+        # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
         assert result == 4
 
     def test_hanzi_characters(self):
-        """Test token count with special characters"""
+        """验证 `测试 hanzi 字符` 场景的行为与断言结果保持一致。"""
         result = num_tokens_from_string("世界")
-        # Special characters may be separate tokens
+        # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
         assert result > 0
 
     def test_unicode_characters(self):
-        """Test token count with unicode characters"""
+        """验证 `测试 unicode 字符` 场景的行为与断言结果保持一致。"""
         result = num_tokens_from_string("Hello 世界 🌍")
-        # Unicode characters typically require multiple tokens
+        # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
         assert result > 0
 
     def test_long_text(self):
-        """Test token count for longer text"""
+        """验证 `测试 long 文本` 场景的行为与断言结果保持一致。"""
         long_text = "This is a longer piece of text that should contain multiple sentences. It will help verify that the token counting works correctly for substantial input."
         result = num_tokens_from_string(long_text)
         assert result > 10
 
     def test_whitespace_only(self):
-        """Test token count for whitespace-only strings"""
+        """验证 `测试 whitespace 仅` 场景的行为与断言结果保持一致。"""
         result = num_tokens_from_string("   \n\t   ")
-        # Whitespace may or may not be tokens depending on the encoding
+        # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
         assert result >= 0
 
     def test_numbers(self):
-        """Test token count with numerical values"""
+        """验证 `测试 numbers` 场景的行为与断言结果保持一致。"""
         result = num_tokens_from_string("12345 678.90")
         assert result > 0
 
     def test_mixed_content(self):
-        """Test token count with mixed content types"""
+        """验证 `测试 mixed content` 场景的行为与断言结果保持一致。"""
         mixed_text = "Hello! 123 Main St. Price: $19.99 🎉"
         result = num_tokens_from_string(mixed_text)
         assert result > 0
 
     def test_encoding_error_handling(self):
-        """Test that function handles encoding errors gracefully"""
-        # This test verifies the exception handling in the function.
-        # The function should return 0 when encoding fails
-        # Note: We can't easily simulate encoding errors without mocking
+        """验证 `测试 encoding 错误 handling` 场景的行为与断言结果保持一致。"""
+        # 这里 测试 在
+        # 返回 0
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         pass
 
 
-# Additional parameterized tests for efficiency
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 @pytest.mark.parametrize(
     "input_string,expected_min_tokens",
     [
-        ("a", 1),  # Single character
-        ("test", 1),  # Single word
-        ("hello world", 2),  # Two words
-        ("This is a sentence.", 4),  # Short sentence
-        # ("A" * 100, 100),  # Repeated characters
+        ("a", 1),  # 单个 字符
+        ("test", 1),  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        ("hello world", 2),  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        ("This is a sentence.", 4),  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     ],
 )
 def test_token_count_ranges(input_string, expected_min_tokens):
-    """Parameterized test for various input strings"""
+    """验证 `测试 token 计数 ranges` 场景的行为与断言结果保持一致。"""
     result = num_tokens_from_string(input_string)
     assert result >= expected_min_tokens
 
 
 def test_consistency():
-    """Test that the same input produces consistent results"""
+    """验证 `测试 consistency` 场景的行为与断言结果保持一致。"""
     test_string = "Consistent token counting"
     first_result = num_tokens_from_string(test_string)
     second_result = num_tokens_from_string(test_string)
@@ -119,121 +133,122 @@ def test_consistency():
 
 
 def test_bundled_cl100k_cache_file_exists():
+    """验证 `测试 bundled cl100k cache 文件 存在` 场景的行为与断言结果保持一致。"""
     encoding_url = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
     cache_path = get_project_base_directory(hashlib.sha1(encoding_url.encode()).hexdigest())
     assert os.path.exists(cache_path)
 
 
 class TestTotalTokenCountFromResponse:
-    """Test cases for total_token_count_from_response function"""
+    """归类 `TestTotalTokenCountFromResponse` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_dict_with_usage_total_tokens(self):
-        """Test dictionary response with usage['total_tokens']"""
+        """验证 `测试 dict with usage total token` 场景的行为与断言结果保持一致。"""
         resp_dict = {"usage": {"total_tokens": 175}}
 
         result = total_token_count_from_response(resp_dict)
         assert result == 175
 
     def test_dict_with_usage_input_output_tokens(self):
-        """Test dictionary response with input_tokens and output_tokens in usage"""
+        """验证 `测试 dict with usage 输入 output token` 场景的行为与断言结果保持一致。"""
         resp_dict = {"usage": {"input_tokens": 100, "output_tokens": 50}}
 
         result = total_token_count_from_response(resp_dict)
         assert result == 150
 
     def test_dict_with_meta_tokens_input_output(self):
-        """Test dictionary response with meta.tokens.input_tokens and output_tokens"""
+        """验证 `测试 dict with meta token 输入 output` 场景的行为与断言结果保持一致。"""
         resp_dict = {"meta": {"tokens": {"input_tokens": 80, "output_tokens": 40}}}
 
         result = total_token_count_from_response(resp_dict)
         assert result == 120
 
     def test_priority_order_dict_usage_total_tokens_third(self):
-        """Test that dict['usage']['total_tokens'] is third in priority"""
+        """验证 `测试 priority 顺序 dict usage total token third` 场景的行为与断言结果保持一致。"""
         resp_dict = {"usage": {"total_tokens": 180, "input_tokens": 100, "output_tokens": 80}, "meta": {"tokens": {"input_tokens": 200, "output_tokens": 100}}}
 
         result = total_token_count_from_response(resp_dict)
-        assert result == 180  # Should use total_tokens from usage
+        assert result == 180  # Should 使用 token 从
 
     def test_priority_order_dict_usage_input_output_fourth(self):
-        """Test that dict['usage']['input_tokens'] + output_tokens is fourth in priority"""
+        """验证 `测试 priority 顺序 dict usage 输入 output fourth` 场景的行为与断言结果保持一致。"""
         resp_dict = {"usage": {"input_tokens": 120, "output_tokens": 60}, "meta": {"tokens": {"input_tokens": 200, "output_tokens": 100}}}
 
         result = total_token_count_from_response(resp_dict)
-        assert result == 180  # Should sum input_tokens + output_tokens from usage
+        assert result == 180  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
     def test_priority_order_meta_tokens_last(self):
-        """Test that meta.tokens is the last option in priority"""
+        """验证 `测试 priority 顺序 meta token last` 场景的行为与断言结果保持一致。"""
         resp_dict = {"meta": {"tokens": {"input_tokens": 90, "output_tokens": 30}}}
 
         result = total_token_count_from_response(resp_dict)
         assert result == 120
 
     def test_no_token_info_returns_zero(self):
-        """Test that function returns 0 when no token information is found"""
+        """验证 `测试 没有 token info 返回 zero` 场景的行为与断言结果保持一致。"""
         empty_resp = {}
         result = total_token_count_from_response(empty_resp)
         assert result == 0
 
     def test_partial_dict_usage_missing_output_tokens(self):
-        """Test dictionary with usage but missing output_tokens"""
+        """验证 `测试 partial dict usage missing output token` 场景的行为与断言结果保持一致。"""
         resp_dict = {
             "usage": {
                 "input_tokens": 100
-                # Missing output_tokens
+                # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
             }
         }
 
         result = total_token_count_from_response(resp_dict)
-        assert result == 0  # Should not match the condition and return 0
+        assert result == 0  # Should 不 并且 返回 0
 
     def test_partial_meta_tokens_missing_input_tokens(self):
-        """Test dictionary with meta.tokens but missing input_tokens"""
+        """验证 `测试 partial meta token missing 输入 token` 场景的行为与断言结果保持一致。"""
         resp_dict = {
             "meta": {
                 "tokens": {
                     "output_tokens": 50
-                    # Missing input_tokens
+                    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
                 }
             }
         }
 
         result = total_token_count_from_response(resp_dict)
-        assert result == 0  # Should not match the condition and return 0
+        assert result == 0  # Should 不 并且 返回 0
 
     def test_none_response(self):
-        """Test that function handles None response gracefully"""
+        """验证 `测试 none 响应` 场景的行为与断言结果保持一致。"""
         result = total_token_count_from_response(None)
         assert result == 0
 
     def test_invalid_response_type(self):
-        """Test that function handles invalid response types gracefully"""
+        """验证 `测试 invalid 响应 类型` 场景的行为与断言结果保持一致。"""
         result = total_token_count_from_response("invalid response")
         assert result == 0
 
-        # result = total_token_count_from_response(123)
-        # assert result == 0
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 class TestTruncate:
-    """Test cases for truncate function"""
+    """归类 `TestTruncate` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_empty_string(self):
-        """Test truncation of empty string"""
+        """验证 `测试 empty 字符串` 场景的行为与断言结果保持一致。"""
         result = truncate("", 5)
         assert result == ""
         assert isinstance(result, str)
 
     def test_string_shorter_than_max_len(self):
-        """Test string that is shorter than max_len"""
+        """验证 `测试 字符串 shorter than max len` 场景的行为与断言结果保持一致。"""
         original_string = "hello"
         result = truncate(original_string, 10)
         assert result == original_string
         assert len(encoder.encode(result)) <= 10
 
     def test_string_equal_to_max_len(self):
-        """Test string that exactly equals max_len in tokens"""
-        # Create a string that encodes to exactly 5 tokens
+        """验证 `测试 字符串 equal 到 max len` 场景的行为与断言结果保持一致。"""
+        # 创建 一个 字符串 该 到 完整地 5 token
         test_string = "hello world test"
         encoded = encoder.encode(test_string)
         exact_length = len(encoded)
@@ -243,7 +258,7 @@ class TestTruncate:
         assert len(encoder.encode(result)) == exact_length
 
     def test_string_longer_than_max_len(self):
-        """Test string that is longer than max_len"""
+        """验证 `测试 字符串 longer than max len` 场景的行为与断言结果保持一致。"""
         long_string = "This is a longer string that will be truncated"
         max_len = 5
 
@@ -252,29 +267,29 @@ class TestTruncate:
         assert result != long_string
 
     def test_truncation_preserves_beginning(self):
-        """Test that truncation preserves the beginning of the string"""
+        """验证 `测试 truncation preserves beginning` 场景的行为与断言结果保持一致。"""
         test_string = "The quick brown fox jumps over the lazy dog"
         max_len = 3
 
         result = truncate(test_string, max_len)
         encoded_result = encoder.encode(result)
 
-        # The truncated result should match the beginning of the original encoding
+        # 的 原始
         original_encoded = encoder.encode(test_string)
         assert encoded_result == original_encoded[:max_len]
 
     def test_unicode_characters(self):
-        """Test truncation with unicode characters"""
+        """验证 `测试 unicode 字符` 场景的行为与断言结果保持一致。"""
         unicode_string = "Hello 世界 🌍 测试"
         max_len = 4
 
         result = truncate(unicode_string, max_len)
         assert len(encoder.encode(result)) == max_len
-        # Should be a valid string
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert isinstance(result, str)
 
     def test_special_characters(self):
-        """Test truncation with special characters"""
+        """验证 `测试 special 字符` 场景的行为与断言结果保持一致。"""
         special_string = "Hello, world! @#$%^&*()"
         max_len = 3
 
@@ -282,7 +297,7 @@ class TestTruncate:
         assert len(encoder.encode(result)) == max_len
 
     def test_whitespace_string(self):
-        """Test truncation of whitespace-only string"""
+        """验证 `测试 whitespace 字符串` 场景的行为与断言结果保持一致。"""
         whitespace_string = "   \n\t   "
         max_len = 2
 
@@ -291,31 +306,31 @@ class TestTruncate:
         assert isinstance(result, str)
 
     def test_max_len_zero(self):
-        """Test truncation with max_len = 0"""
+        """验证 `测试 max len zero` 场景的行为与断言结果保持一致。"""
         test_string = "hello world"
         result = truncate(test_string, 0)
         assert result == ""
         assert len(encoder.encode(result)) == 0
 
     def test_max_len_one(self):
-        """Test truncation with max_len = 1"""
+        """验证 `测试 max len 一次` 场景的行为与断言结果保持一致。"""
         test_string = "hello world"
         result = truncate(test_string, 1)
         assert len(encoder.encode(result)) == 1
 
     def test_preserves_decoding_encoding_consistency(self):
-        """Test that truncation preserves encoding-decoding consistency"""
+        """验证 `测试 preserves decoding encoding consistency` 场景的行为与断言结果保持一致。"""
         test_string = "This is a test string for encoding consistency"
         max_len = 6
 
         result = truncate(test_string, max_len)
-        # Re-encoding the result should give the same token count
+        # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
         re_encoded = encoder.encode(result)
         assert len(re_encoded) == max_len
 
     def test_multibyte_characters_truncation(self):
-        """Test truncation with multibyte characters that span multiple tokens"""
-        # Some unicode characters may require multiple tokens
+        """验证 `测试 multibyte 字符 truncation` 场景的行为与断言结果保持一致。"""
+        # 中文学习注释：这里检查分块结果、token 预算与切分边界是否符合预期。
         multibyte_string = "🚀🌟🎉✨🔥💫"
         max_len = 3
 
@@ -323,7 +338,7 @@ class TestTruncate:
         assert len(encoder.encode(result)) == max_len
 
     def test_mixed_english_chinese_text(self):
-        """Test truncation with mixed English and Chinese text"""
+        """验证 `测试 mixed 英文 chinese 文本` 场景的行为与断言结果保持一致。"""
         mixed_string = "Hello 世界, this is a test 测试"
         max_len = 5
 
@@ -331,7 +346,7 @@ class TestTruncate:
         assert len(encoder.encode(result)) == max_len
 
     def test_numbers_and_symbols(self):
-        """Test truncation with numbers and symbols"""
+        """验证 `测试 numbers 并且 symbols` 场景的行为与断言结果保持一致。"""
         number_string = "12345 678.90 $100.00 @username #tag"
         max_len = 4
 

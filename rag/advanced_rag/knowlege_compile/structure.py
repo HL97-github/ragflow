@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+功能概述：负责高级索引中的结构化编译流程，用于把列表、集合、超图等结构知识抽取…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责高级索引中的结构化编译流程，用于把列表、集合、超图等结构知识抽取并写入索引。
+  核心流程：主要流程包括模板归一化、批量抽取、局部去重、ES 去重、链式约束校验以及文档级图摘要重建。
+  关键对象：核心对象包括结构抽取入口、去重合并入口、链式关系校验函数，以及一组围绕 ES 文档封装的内部工具函数。
+  阅读提示：阅读时建议先理解 `compile_structure_from_text` 与 `merge_compiled_structures`，再回看各类 `_struct_*` 辅助函数如何服务主流程。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 import datetime
 import asyncio
 import heapq
@@ -48,9 +70,10 @@ _ES_DEDUP_INSERT_BATCH_SIZE = 256
 
 
 class LLMCallPool:
-    """Task-scoped priority scheduler for actual chat-model calls."""
+    """封装 llmcall、连接池 相关能力，作为当前模块的核心对象之一。"""
 
     def __init__(self, max_concurrency: int = 10):
+        """初始化 `LLMCallPool` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self.max_concurrency = max(1, int(max_concurrency))
         self._active = 0
         self._ticket = 0
@@ -58,9 +81,11 @@ class LLMCallPool:
         self._condition = asyncio.Condition()
 
     def wrap(self, chat_mdl, *, priority: int, label: str, context: str | None = None):
+        """处理 `wrap` 的内部逻辑，围绕 wrap 完成当前步骤需要的转换或编排。"""
         return PooledChatModel(self, chat_mdl, priority=priority, label=label, context=context)
 
     async def call(self, fn, *, priority: int, label: str, context: str | None = None):
+        """处理 `call` 的内部逻辑，围绕 call 完成当前步骤需要的转换或编排。"""
         async with self._condition:
             ticket = (int(priority), self._ticket)
             self._ticket += 1
@@ -88,7 +113,9 @@ class LLMCallPool:
 
 
 class PooledChatModel:
+    """封装 pooled、对话、model 相关能力，作为当前模块的核心对象之一。"""
     def __init__(self, pool: LLMCallPool, chat_mdl, *, priority: int, label: str, context: str | None):
+        """初始化 `PooledChatModel` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         self._pool = pool
         self._chat_mdl = chat_mdl
         self._priority = priority
@@ -96,9 +123,11 @@ class PooledChatModel:
         self._context = context
 
     def __getattr__(self, name):
+        """处理 `__getattr__` 的内部逻辑，围绕 getattr 完成当前步骤需要的转换或编排。"""
         return getattr(self._chat_mdl, name)
 
     async def async_chat(self, system, history, gen_conf=None, **kwargs):
+        """提供 `async_chat` 对应的异步处理封装，便于当前流程调度。"""
         return await self._pool.call(
             lambda: self._chat_mdl.async_chat(system, history, gen_conf=gen_conf, **kwargs),
             priority=self._priority,
@@ -108,6 +137,7 @@ class PooledChatModel:
 
 
 def _struct_normalize_kind(kind) -> str:
+    """处理 `_struct_normalize_kind` 的内部逻辑，围绕 结构化编译、normalize、种类 完成当前步骤需要的转换或编排。"""
     if not isinstance(kind, str):
         return ""
     normalized = kind.strip().lower().replace("-", "_")
@@ -117,7 +147,7 @@ def _struct_normalize_kind(kind) -> str:
 
 
 def _struct_localize(value, language: str = "en") -> str:
-    """Render multilingual values to a single string (mirrors loader._localize_data)."""
+    """处理 `_struct_localize` 的内部逻辑，围绕 结构化编译、localize 完成当前步骤需要的转换或编排。"""
     if value is None:
         return ""
     if isinstance(value, str):
@@ -136,7 +166,7 @@ def _struct_localize(value, language: str = "en") -> str:
 
 
 def _struct_get(cfg: dict, *keys, default=None):
-    """Case-insensitive lookup against the first matching key."""
+    """处理 `_struct_get` 的内部逻辑，围绕 结构化编译、get 完成当前步骤需要的转换或编排。"""
     if not isinstance(cfg, dict):
         return default
     for k in keys:
@@ -150,6 +180,7 @@ def _struct_get(cfg: dict, *keys, default=None):
 
 
 def _struct_infer_type(parser_config: dict) -> str:
+    """处理 `_struct_infer_type` 的内部逻辑，围绕 结构化编译、infer、类型 完成当前步骤需要的转换或编排。"""
     explicit = _struct_get(parser_config, "compile_type")
     normalized_explicit = _struct_normalize_kind(explicit)
     if normalized_explicit in _STRUCT_TYPES:
@@ -165,6 +196,7 @@ def _struct_infer_type(parser_config: dict) -> str:
 
 
 def _struct_supported_type(parser_config: dict, autotype: str) -> bool:
+    """处理 `_struct_supported_type` 的内部逻辑，围绕 结构化编译、supported、类型 完成当前步骤需要的转换或编排。"""
     if autotype in _STRUCT_TYPES:
         return True
     kind = _struct_get(parser_config, "kind")
@@ -172,7 +204,7 @@ def _struct_supported_type(parser_config: dict, autotype: str) -> bool:
 
 
 def _struct_render_fields(fields: list, language: str) -> Tuple[str, str]:
-    """Return (bulleted field descriptions, JSON skeleton for one item)."""
+    """处理 `_struct_render_fields` 的内部逻辑，围绕 结构化编译、render、字段 完成当前步骤需要的转换或编排。"""
     lines = []
     skeleton_parts = []
     for f in fields or []:
@@ -197,13 +229,7 @@ def _struct_render_fields(fields: list, language: str) -> Tuple[str, str]:
 
 
 def _struct_render_type_fields(fields: list, language: str, *, kind: str) -> Tuple[str, str]:
-    """Render the new compilation-template field shape.
-
-    New templates define allowed item ``type`` values with descriptions/rules,
-    rather than arbitrary output field names. The extraction output keeps a
-    stable shape so downstream merge logic can compare concrete items instead
-    of collapsing every item into the template type.
-    """
+    """处理 `_struct_render_type_fields` 的内部逻辑，围绕 结构化编译、render、类型、字段 完成当前步骤需要的转换或编排。"""
     lines: list[str] = []
     type_values: list[str] = []
     for f in fields or []:
@@ -234,6 +260,7 @@ def _struct_render_type_fields(fields: list, language: str, *, kind: str) -> Tup
 
 
 def _struct_hypergraph_prompts(parser_config: dict, language: str = "en") -> Tuple[str, str]:
+    """处理 `_struct_hypergraph_prompts` 的内部逻辑，围绕 结构化编译、hypergraph、prompts 完成当前步骤需要的转换或编排。"""
     autotype = _struct_infer_type(parser_config)
     guideline = _struct_get(parser_config, "guideline", default={}) or {}
     output = _struct_get(parser_config, "output", default={}) or {}
@@ -306,6 +333,7 @@ def _struct_hypergraph_prompts(parser_config: dict, language: str = "en") -> Tup
 
 
 def _struct_entity_id_field(parser_config: dict) -> str:
+    """处理 `_struct_entity_id_field` 的内部逻辑，围绕 结构化编译、实体、标识、字段 完成当前步骤需要的转换或编排。"""
     if _struct_get(parser_config, "entity"):
         return "name"
     identifiers = _struct_get(parser_config, "identifiers", default={}) or {}
@@ -320,6 +348,7 @@ def _struct_entity_id_field(parser_config: dict) -> str:
 
 
 def _struct_unwrap_items(res) -> list:
+    """处理 `_struct_unwrap_items` 的内部逻辑，围绕 结构化编译、unwrap、items 完成当前步骤需要的转换或编排。"""
     if res is None:
         return []
     if isinstance(res, dict):
@@ -333,6 +362,7 @@ def _struct_unwrap_items(res) -> list:
 
 
 async def _struct_extract_hypergraph(text: str, parser_config: dict, chat_mdl, language: str) -> Tuple[list[dict], list[dict]]:
+    """处理 `_struct_extract_hypergraph` 的内部逻辑，围绕 结构化编译、extract、hypergraph 完成当前步骤需要的转换或编排。"""
     node_prompt, edge_prompt_template = _struct_hypergraph_prompts(parser_config, language)
 
     user_prompt = f"## Source Text:\n{text}\n\n## Output (JSON only):"
@@ -360,14 +390,14 @@ async def _struct_extract_hypergraph(text: str, parser_config: dict, chat_mdl, l
     return nodes, edges
 
 
-# Backwards-compat alias for the shared helper. New code should use
-# ``_common.encode`` directly; kept here so existing references inside this
-# module keep working without a wider rename.
+# 这是共享辅助函数的兼容别名。
+# 新代码应直接使用 `_common.encode`，这里只是为了避免
+# 模块内旧引用在大范围重命名之前失效。
 _struct_embed = _encode
 
 
 def _struct_payload_description(payload: dict) -> str:
-    """Concat string values of every non-description field (lists flattened)."""
+    """处理 `_struct_payload_description` 的内部逻辑，围绕 结构化编译、载荷、description 完成当前步骤需要的转换或编排。"""
     parts: list[str] = []
     for k, v in payload.items():
         if isinstance(v, (list, tuple)):
@@ -385,6 +415,7 @@ def _struct_payload_description(payload: dict) -> str:
 
 
 def _struct_load_payload(doc: dict) -> dict:
+    """处理 `_struct_load_payload` 的内部逻辑，围绕 结构化编译、load、载荷 完成当前步骤需要的转换或编排。"""
     try:
         payload = json.loads(doc.get("content_with_weight") or "{}")
     except Exception:
@@ -393,6 +424,7 @@ def _struct_load_payload(doc: dict) -> dict:
 
 
 def _struct_graph_entity(payload: dict, source_chunk_ids: list | None = None) -> dict | None:
+    """处理 `_struct_graph_entity` 的内部逻辑，围绕 结构化编译、图结构、实体 完成当前步骤需要的转换或编排。"""
     name = payload.get("name") or payload.get("text") or payload.get("term") or payload.get("title")
     name = str(name).strip() if name is not None else ""
     if not name:
@@ -420,6 +452,7 @@ def _struct_graph_entity(payload: dict, source_chunk_ids: list | None = None) ->
 
 
 def _struct_graph_relation(payload: dict) -> dict | None:
+    """处理 `_struct_graph_relation` 的内部逻辑，围绕 结构化编译、图结构、关系 完成当前步骤需要的转换或编排。"""
     src = payload.get("source") or payload.get("src") or payload.get("from")
     tgt = payload.get("target") or payload.get("tgt") or payload.get("to")
     src = str(src).strip() if src is not None else ""
@@ -435,6 +468,7 @@ def _struct_graph_relation(payload: dict) -> dict | None:
 
 
 def _struct_merge_graph_entities(entities: list[dict]) -> list[dict]:
+    """处理 `_struct_merge_graph_entities` 的内部逻辑，围绕 结构化编译、merge、图结构、实体 完成当前步骤需要的转换或编排。"""
     merged: dict[tuple[str, str], dict] = {}
     order: list[tuple[str, str]] = []
     for entity in entities:
@@ -459,13 +493,7 @@ def _struct_merge_graph_entities(entities: list[dict]) -> list[dict]:
 
 
 def _struct_relation_member_fields(parser_config: dict) -> Tuple:
-    """Return (source_field, target_field) for relation docs, or (None, None).
-
-    Looks at ``identifiers.relation_members`` first (dict form for graph-style
-    configs, e.g. ``{source: source, target: target}``); falls back to the
-    conventional ``source`` / ``target`` field names if both appear in the
-    relation schema.
-    """
+    """处理 `_struct_relation_member_fields` 的内部逻辑，围绕 结构化编译、关系、member、字段 完成当前步骤需要的转换或编排。"""
     identifiers = _struct_get(parser_config, "identifiers", default={}) or {}
     members = _struct_get(identifiers, "relation_members")
     if isinstance(members, dict):
@@ -503,21 +531,7 @@ def _struct_to_es_doc(
     compilation_template_id: str | None = None,
     compilation_template_kind: str | None = None,
 ) -> dict:
-    """Build one ES doc for an extracted entity or relation.
-
-    Args:
-        kind: ``"entity"`` or ``"relation"`` — written to ``knowledge_graph_kwd``.
-        src_field / target_field: when ``kind == "relation"`` and these field
-            names exist on the payload, the resolved values are written to
-            ``from_entity_kwd`` / ``to_entity_kwd``.
-        compilation_template_id / compilation_template_kind: stamped onto
-            every row so the document-structure endpoint can group by
-            template id and the UI can render one tab per template. The
-            id is stored as a single-element list under
-            ``compilation_template_ids`` because the same logical entity
-            *could* later be claimed by multiple templates during a
-            cross-template merge (rare, but the schema is forward-compat).
-    """
+    """处理 `_struct_to_es_doc` 的内部逻辑，围绕 结构化编译、to、ES、文档 完成当前步骤需要的转换或编排。"""
     content_with_weight = json.dumps(payload, ensure_ascii=False)
     if hasattr(vec, "tolist"):
         vec_list = vec.tolist()
@@ -529,9 +543,8 @@ def _struct_to_es_doc(
     description = _struct_payload_description(payload)
     content_ltks, content_sm_ltks = _tokenize_for_search(description)
 
-    # Mix the template id into the stable row id so two templates with the
-    # same compile_kwd don't collide on identical payloads (e.g. two
-    # different list-kind templates that each extract "headline X").
+    # 这里把模板 ID 混入稳定行 ID，避免两个拥有相同 `compile_kwd`
+    # 的模板在抽取到完全相同载荷时发生主键碰撞。
     row_seed_extras = [template_id_str] if template_id_str else []
     row_id = _stable_row_id(content_with_weight, doc_id_str, *row_seed_extras)
 
@@ -579,17 +592,7 @@ async def _struct_process_batch(
     compilation_template_id: str | None = None,
     compilation_template_kind: str | None = None,
 ) -> list[dict]:
-    """Process one packed batch end-to-end (extract → embed → ES docs).
-
-    ``packed`` is the per-batch shape produced by
-    ``_common.build_chunk_batches``: ``[{label, chunk_id, text}, ...]``.
-    The ``label`` field is unused here — structure uses ``---`` separators
-    instead of per-chunk labels — but ``chunk_id`` is collected so every
-    item produced by this batch carries the batch's source chunk ids.
-
-    The semaphore (if any) is taken around the entire batch's LLM +
-    embedding work to bound peak concurrency.
-    """
+    """处理 `_struct_process_batch` 的内部逻辑，围绕 结构化编译、process、批次 完成当前步骤需要的转换或编排。"""
     if not packed:
         return []
 
@@ -600,11 +603,10 @@ async def _struct_process_batch(
     src_field, target_field = _struct_relation_member_fields(parser_config)
 
     async def _run() -> list[dict]:
-        # For hypergraph, entity extraction MUST complete before edge extraction
-        # within the same batch, because the edge prompt's {known_nodes}
-        # placeholder is filled from this batch's extracted nodes — see
-        # _struct_extract_hypergraph. Parallelism across batches is fine; the
-        # two stages within one batch are strictly sequential.
+        # 在超图模式下，同一批次里必须先抽实体、再抽关系。
+        # 因为关系提示词里的 `{known_nodes}` 依赖本批次刚抽出的实体列表，
+        # 所以批次内部必须严格串行；但批次之间仍然可以并行。
+        """处理 `_run` 的内部逻辑，围绕 run 完成当前步骤需要的转换或编排。"""
         try:
             items, relations = await _struct_extract_hypergraph(combined_text, parser_config, chat_mdl, language)
         except Exception as e:
@@ -667,35 +669,7 @@ async def compile_structure_from_text(
     max_workers: int = 10,
     compilation_template_id: str | None = None,
 ) -> list[dict]:
-    """Extract list/set/hypergraph structures from text chunks and prepare ES docs.
-
-    Each chunk is processed independently — cross-chunk merging of entities and
-    relations is deferred to a separate pipeline stage and is intentionally not
-    performed here.
-
-    Args:
-        chunks: list of dicts; each must expose ``id`` and ``text`` (a
-            ``content_with_weight`` fallback is also accepted).
-        parser_config: dict already parsed from ``document.parser_config["knowledge_compilation"]`` or
-            the raw JSON string from the database.
-        chat_mdl: LLMBundle for chat (used via ``gen_json``).
-        embd_mdl: LLMBundle for embeddings (used via ``encode``).
-        doc_id: source document id, embedded into every ES doc.
-        language: language code for resolving multilingual config strings.
-        callback: optional progress callback ``(prog: float, msg: str)``.
-
-    Returns:
-        List of ES-ready dicts shaped as::
-
-            {
-                "content_with_weight": <json>,
-                "compile_kwd": "list" | "set" | "hypergraph",
-                "doc_id": <doc_id>,
-                "source_chunk_ids": [<chunk_id>, ...],
-                "q_<dim>_vec": [...],
-                "id": <xxhash>,
-            }
-    """
+    """从文本分块中抽取结构化知识，并整理成可写入检索存储的文档。"""
     if isinstance(parser_config, str):
         try:
             parser_config = json.loads(parser_config)
@@ -714,10 +688,9 @@ async def compile_structure_from_text(
     node_prompt, edge_prompt = _struct_hypergraph_prompts(parser_config, language)
     prompt_overhead = max(num_tokens_from_string(node_prompt), num_tokens_from_string(edge_prompt))
 
-    # ``kind`` for the row stamp follows the template's ``kind`` field if
-    # present (e.g. "timeline", "page_index"); we fall back to the
-    # inferred autotype ("list" / "set" / "hypergraph") so legacy
-    # configs without a kind still get a sensible label on the UI tab.
+    # 行级 `kind` 优先沿用模板中显式声明的 `kind`，例如 `timeline` 或 `page_index`。
+    # 如果旧配置没有这个字段，就退回到推断出的 `list` / `set` / `hypergraph`，
+    # 保证界面标签仍然有一个合理的默认值。
     template_kind = parser_config.get("kind") if isinstance(parser_config, dict) else None
     if not isinstance(template_kind, str) or not template_kind.strip():
         template_kind = autotype
@@ -731,7 +704,8 @@ async def compile_structure_from_text(
         return []
 
     async def _process_one(batch: list[dict], bi: int, total: int) -> list[dict]:
-        # The engine's semaphore already bounds concurrency.
+        # 引擎层的信号量已经限制了总体并发，这里无需再额外包一层。
+        """处理one相关内容，服务当前模块的内部流程。"""
         return await _struct_process_batch(
             packed=batch,
             batch_idx=bi,
@@ -749,6 +723,7 @@ async def compile_structure_from_text(
         )
 
     def _flatten(per_batch: list) -> list[dict]:
+        """处理 `_flatten` 的内部逻辑，围绕 flatten 完成当前步骤需要的转换或编排。"""
         out: list[dict] = []
         for br in per_batch or []:
             if br:
@@ -766,26 +741,18 @@ async def compile_structure_from_text(
 
 
 # ---------------------------------------------------------------------------
-# Structured-knowledge merging: local dedup + ES dedup
-# ---------------------------------------------------------------------------
+# 结构化知识合并分成两层：本地去重与 ES 去重。
 #
-# Pipeline (per spec):
-#   Phase 1 — Local dedup inside `docs`:
-#     - Group by (doc_id, compile_kwd, from_entity_kwd?, to_entity_kwd?).
-#     - Within each group, compute pairwise cosine similarity (sklearn) over
-#       q_<dim>_vec, and for each pair above ``similarity_threshold`` (0.9 by
-#       default) ask the LLM via _struct_merge_pair to decide if they're the
-#       same logical item; if yes, collapse in memory (union chunk_ids,
-#       regenerate vector + tokens off the merged payload).
-#   Phase 2 — ES dedup of the surviving docs:
-#     - For each, KNN-search ES with the same filter via MatchDenseExpr; if a
-#       top-1 hit comes back above ``similarity_threshold`` and the LLM judges
-#       it a duplicate, REPLACE the existing ES doc by its old ``id``
-#       (preserving src/target on relations and unioning chunk_ids). Else
-#       insert the new doc.
+# 第一层先在 `docs` 内部分组，对同组项目做向量相似度比较；
+# 命中阈值后，再由 `_struct_merge_pair` 让模型判断是否真的是同一逻辑项。
+# 如果确认重复，就在内存里合并来源分块、重算文本与向量。
 #
-# Merge is driven by the user-supplied prompts; a small decision instruction
-# is appended so we can branch on the LLM's verdict via gen_json.
+# 第二层再把幸存条目拿去 ES 做 KNN 检索。
+# 如果命中的旧文档相似度足够高，且模型也判断为重复，
+# 就沿用旧 `id` 回写更新后的文档；否则当成新数据插入。
+#
+# 整个合并判断仍由用户提供的提示词驱动，
+# 这里只额外补了一层决策指令，便于通过 `gen_json` 分支处理。
 
 MERGE_SYSTEM_PROMPT = """You are an intelligent data merging assistant.
 You will merge two JSON objects representing the same entity: Item A (existing) and Item B (incoming).
@@ -810,11 +777,7 @@ Return ONLY a JSON object with this exact structure (no markdown fences, no comm
 
 
 def _struct_doc_template_id(doc: dict) -> str | None:
-    """Pull the (single) compilation_template_id out of an ES row.
-
-    Stored as a list to leave room for future cross-template merges; this
-    helper just returns the first non-empty entry, or None.
-    """
+    """处理 `_struct_doc_template_id` 的内部逻辑，围绕 结构化编译、文档、template、标识 完成当前步骤需要的转换或编排。"""
     raw = doc.get("compilation_template_ids")
     if isinstance(raw, list):
         for v in raw:
@@ -826,9 +789,7 @@ def _struct_doc_template_id(doc: dict) -> str | None:
 
 
 def _struct_filter_key(doc: dict) -> tuple:
-    """Bucket key for dedup candidates. Includes the template id so two
-    templates that emit a relation with the same (from, to) endpoints
-    don't merge across template boundaries."""
+    """处理 `_struct_filter_key` 的内部逻辑，围绕 结构化编译、过滤、key 完成当前步骤需要的转换或编排。"""
     return (
         doc.get("doc_id"),
         doc.get("compile_kwd"),
@@ -838,18 +799,19 @@ def _struct_filter_key(doc: dict) -> tuple:
     )
 
 
-# Backwards-compat aliases for the shared helpers. New code should call
-# the ``_common`` versions directly.
+# 这里保留共享辅助函数的兼容别名。
+# 新代码应优先直接调用 `_common` 中的实现。
 _struct_doc_vec = _find_vec_field
 
 
 def _struct_union_chunk_ids(*chunk_id_lists) -> list:
-    """Order-preserving union (compat shim — prefer ``_common.union_ordered``)."""
+    """处理 `_struct_union_chunk_ids` 的内部逻辑，围绕 结构化编译、union、分块、标识 完成当前步骤需要的转换或编排。"""
     normalized = [[chunk_ids] if isinstance(chunk_ids, str) else chunk_ids for chunk_ids in chunk_id_lists]
     return _union_ordered(*normalized)
 
 
 def _struct_entity_name(doc_or_payload: dict) -> str:
+    """处理 `_struct_entity_name` 的内部逻辑，围绕 结构化编译、实体、名称 完成当前步骤需要的转换或编排。"""
     value = doc_or_payload.get("name") if isinstance(doc_or_payload, dict) else None
     if value is None and isinstance(doc_or_payload, dict):
         try:
@@ -860,6 +822,7 @@ def _struct_entity_name(doc_or_payload: dict) -> str:
 
 
 def _struct_resolve_entity_alias(name: str, aliases: dict[str, str]) -> str:
+    """处理 `_struct_resolve_entity_alias` 的内部逻辑，围绕 结构化编译、resolve、实体、别名 完成当前步骤需要的转换或编排。"""
     current = str(name).strip()
     seen = set()
     while current in aliases and current not in seen:
@@ -869,6 +832,7 @@ def _struct_resolve_entity_alias(name: str, aliases: dict[str, str]) -> str:
 
 
 def _struct_rewrite_relation_payload(payload: dict, aliases: dict[str, str]) -> bool:
+    """处理 `_struct_rewrite_relation_payload` 的内部逻辑，围绕 结构化编译、rewrite、关系、载荷 完成当前步骤需要的转换或编排。"""
     changed = False
     for fields in (("source", "src", "from"), ("target", "tgt", "to")):
         for field in fields:
@@ -883,6 +847,7 @@ def _struct_rewrite_relation_payload(payload: dict, aliases: dict[str, str]) -> 
 
 
 async def _struct_rewrite_relation_doc(doc: dict, aliases: dict[str, str], embd_mdl) -> dict:
+    """处理 `_struct_rewrite_relation_doc` 的内部逻辑，围绕 结构化编译、rewrite、关系、文档 完成当前步骤需要的转换或编排。"""
     if doc.get("knowledge_graph_kwd") != "relation" or not aliases:
         return doc
     try:
@@ -902,11 +867,7 @@ async def _struct_rewrite_relation_doc(doc: dict, aliases: dict[str, str], embd_
 
 
 async def _struct_merge_pair(existing: dict, incoming: dict, chat_mdl) -> dict | None:
-    """LLM-judged merge. Returns merged payload dict if duplicate, else None.
-
-    Operates on the payload (parsed ``content_with_weight``), not the ES doc
-    envelope. Caller is responsible for re-embedding and rebuilding the doc.
-    """
+    """处理 `_struct_merge_pair` 的内部逻辑，围绕 结构化编译、merge、pair 完成当前步骤需要的转换或编排。"""
     try:
         existing_payload = json.loads(existing.get("content_with_weight") or "{}")
         incoming_payload = json.loads(incoming.get("content_with_weight") or "{}")
@@ -933,9 +894,7 @@ async def _struct_merge_pair(existing: dict, incoming: dict, chat_mdl) -> dict |
 
 
 def _struct_apply_merge_invariants(existing: dict, merged_payload: dict) -> dict:
-    """For relations, force the source/target fields back to the existing payload's
-    values — from_entity_kwd / to_entity_kwd must not change across a merge.
-    """
+    """处理 `_struct_apply_merge_invariants` 的内部逻辑，围绕 结构化编译、apply、merge、invariants 完成当前步骤需要的转换或编排。"""
     if existing.get("knowledge_graph_kwd") != "relation":
         return merged_payload
     try:
@@ -960,9 +919,7 @@ def _struct_rebuild_es_doc(
     chunk_ids: list,
     preserve_id: bool = True,
 ) -> dict:
-    """Rebuild an ES doc from a merged payload using _struct_to_es_doc, then
-    overlay identity fields (id, from_entity_kwd, to_entity_kwd) from base_doc.
-    """
+    """处理 `_struct_rebuild_es_doc` 的内部逻辑，围绕 结构化编译、rebuild、ES、文档 完成当前步骤需要的转换或编排。"""
     kind = base_doc.get("knowledge_graph_kwd") or "entity"
     src_field = None
     target_field = None
@@ -989,7 +946,7 @@ def _struct_rebuild_es_doc(
     )
     if preserve_id and base_doc.get("id"):
         new_doc["id"] = base_doc["id"]
-    # The spec forbids changing from_entity_kwd / to_entity_kwd on a merge.
+    # 按当前约束，合并时不允许改动 `from_entity_kwd` / `to_entity_kwd`。
     for kwd in ("from_entity_kwd", "to_entity_kwd"):
         if kwd in base_doc and base_doc[kwd]:
             new_doc[kwd] = base_doc[kwd]
@@ -997,13 +954,14 @@ def _struct_rebuild_es_doc(
 
 
 async def _struct_reembed_payload(payload: dict, embd_mdl):
-    """Re-encode a merged payload's description with embd_mdl and return the vector."""
+    """处理 `_struct_reembed_payload` 的内部逻辑，围绕 结构化编译、reembed、载荷 完成当前步骤需要的转换或编排。"""
     text = _struct_payload_description(payload)
     vecs = await _struct_embed(embd_mdl, [text])
     return vecs[0] if vecs else None
 
 
 def _struct_es_dedup_condition(doc: dict) -> dict:
+    """处理 `_struct_es_dedup_condition` 的内部逻辑，围绕 结构化编译、ES、dedup、条件 完成当前步骤需要的转换或编排。"""
     condition = {
         "compile_kwd": [doc["compile_kwd"]],
         "doc_id": [doc["doc_id"]],
@@ -1030,7 +988,7 @@ async def _struct_es_knn_candidate(
     timing_context: str | None,
     item_index: int,
 ) -> dict | None:
-    """Run one KNN lookup; the caller controls concurrency."""
+    """处理 `_struct_es_knn_candidate` 的内部逻辑，围绕 结构化编译、ES、knn、候选项 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import MatchDenseExpr, OrderByExpr
 
@@ -1139,7 +1097,7 @@ Groups:
 
 
 async def _struct_judge_es_group_batch(group_specs: list[dict], chat_mdl) -> dict[str, set[int]]:
-    """Judge every incoming item independently without generating a merge."""
+    """处理 `_struct_judge_es_group_batch` 的内部逻辑，围绕 结构化编译、judge、ES、分组 完成当前步骤需要的转换或编排。"""
     prompt_groups = []
     for spec in group_specs:
         try:
@@ -1188,7 +1146,7 @@ async def _struct_judge_es_group_batch(group_specs: list[dict], chat_mdl) -> dic
 
 
 async def _struct_merge_es_group_batch(group_specs: list[dict], chat_mdl) -> dict[str, tuple[list[dict], dict | None]]:
-    """Judge multiple old_id groups in one LLM request."""
+    """处理 `_struct_merge_es_group_batch` 的内部逻辑，围绕 结构化编译、merge、ES、分组 完成当前步骤需要的转换或编排。"""
     prompt_groups = []
     for spec in group_specs:
         old_doc = spec["old_doc"]
@@ -1243,11 +1201,7 @@ async def _struct_merge_es_group_batch(group_specs: list[dict], chat_mdl) -> dic
 
 
 async def _struct_merge_es_group(old_doc: dict, incoming_docs: list[dict], chat_mdl) -> tuple[list[dict], dict | None]:
-    """Judge one ES candidate group with one LLM request.
-
-    Returns ``(non_duplicate_docs, merged_payload)``. The existing ES row is
-    updated only when ``merged_payload`` is a dict.
-    """
+    """处理 `_struct_merge_es_group` 的内部逻辑，围绕 结构化编译、merge、ES、分组 完成当前步骤需要的转换或编排。"""
     if len(incoming_docs) == 1:
         merged = await _struct_merge_pair(old_doc, incoming_docs[0], chat_mdl)
         return ([] if merged is not None else list(incoming_docs), merged)
@@ -1293,13 +1247,14 @@ async def _struct_es_dedup_batch(
     timing_context: str | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[int, int]:
-    """Batch ES dedup: concurrent KNN, parallel decisions, then grouped merges."""
+    """处理 `_struct_es_dedup_batch` 的内部逻辑，围绕 结构化编译、ES、dedup、批次 完成当前步骤需要的转换或编排。"""
     from common import settings
     from rag.nlp import search as _rag_search
 
     index = _rag_search.index_name(tenant_id)
 
     def _raise_if_canceled() -> None:
+        """处理 `_raise_if_canceled` 的内部逻辑，围绕 raise、if、canceled 完成当前步骤需要的转换或编排。"""
         if callable(cancel_check) and cancel_check():
             raise TaskCanceledException("Task was cancelled during ES dedup")
 
@@ -1316,11 +1271,12 @@ async def _struct_es_dedup_batch(
         "compilation_template_kind_kwd",
     ]
 
-    # One semaphore shared by all tasks; constructing it per task would not
-    # limit concurrency.
+    # 这里使用一个被所有任务共享的信号量。
+    # 如果为每个任务单独创建，就无法真正限制总体并发。
     knn_semaphore = asyncio.Semaphore(_ES_DEDUP_KNN_CONCURRENCY)
 
     async def run_knn_shared(item_index: int, doc: dict):
+        """处理 `run_knn_shared` 的内部逻辑，围绕 run、knn、shared 完成当前步骤需要的转换或编排。"""
         _raise_if_canceled()
         async with knn_semaphore:
             return doc, await _struct_es_knn_candidate(
@@ -1348,9 +1304,9 @@ async def _struct_es_dedup_batch(
             groups[old_id] = (old_doc, [])
         groups[old_id][1].append(doc)
 
-    # Stage 1 is deliberately read-only: every decision for an old_id uses
-    # the same KNN snapshot.  This lets sub-batches of one large group run in
-    # parallel without one completed request changing the input of another.
+    # 第一阶段刻意保持只读，每个 `old_id` 都基于同一份 KNN 快照决策。
+    # 这样同一大组拆出来的多个子批次就可以并行运行，
+    # 而不会因为某个请求先完成就影响另一个请求的输入。
     states = {
         old_id: {
             "old_doc": old_doc,
@@ -1394,6 +1350,7 @@ async def _struct_es_dedup_batch(
         decision_batches.append(current_batch)
 
     async def run_decision_batch(batch_no: int, batch_specs: list[dict]):
+        """处理 `run_decision_batch` 的内部逻辑，围绕 run、decision、批次 完成当前步骤需要的转换或编排。"""
         _raise_if_canceled()
         async with llm_semaphore:
             try:
@@ -1418,6 +1375,7 @@ async def _struct_es_dedup_batch(
                     state["separate"].append(doc)
 
     async def merge_one_group(old_id: str, state: dict):
+        """合并one、分组相关内容，服务当前模块的内部流程。"""
         _raise_if_canceled()
         duplicate_docs = state["duplicate_docs"]
         if not duplicate_docs:
@@ -1426,8 +1384,8 @@ async def _struct_es_dedup_batch(
         current_doc = dict(old_doc)
         current_chunk_ids = list(state["chunk_ids"])
         merged_payload = None
-        # A normal group gets exactly one merge request.  Only pathological
-        # groups are folded in <= batch-sized sequential pieces.
+        # 正常情况下，一个分组只会触发一次合并请求。
+        # 只有特别大的异常分组，才会按批次顺序折叠处理。
         for start in range(0, len(duplicate_docs), _ES_DEDUP_LLM_BATCH_SIZE):
             _raise_if_canceled()
             candidate_docs = duplicate_docs[start : start + _ES_DEDUP_LLM_BATCH_SIZE]
@@ -1479,7 +1437,7 @@ async def _struct_es_dedup_batch(
             }
         )
 
-    # Encode all merged groups in batches, independent of the LLM grouping.
+    # 这里按批次统一为已合并分组重算向量，与前面的 LLM 分组方式无关。
     for start in range(0, len(merged_jobs), _ES_DEDUP_EMBED_BATCH_SIZE):
         batch = merged_jobs[start : start + _ES_DEDUP_EMBED_BATCH_SIZE]
         texts = [_struct_payload_description(job["payload"]) for job in batch]
@@ -1520,7 +1478,7 @@ async def _struct_es_dedup_batch(
         except Exception:
             logging.exception("merge_compiled_structures: bulk insert failed for %d docs", len(batch))
 
-    # Only publish aliases after the canonical entity writes have completed.
+    # 只有在规范实体写入成功之后，才会正式公布对应的别名映射。
     entity_aliases.update(successful_entity_aliases)
     if entity_aliases:
         relation_fields = [
@@ -1613,7 +1571,7 @@ async def _struct_local_dedup(
     rewrite_relations: bool = True,
     return_aliases: bool = False,
 ) -> tuple[list[dict], int]:
-    """Single-pass dedup inside ``docs``. Returns (deduped, dropped_count)."""
+    """处理 `_struct_local_dedup` 的内部逻辑，围绕 结构化编译、本地、dedup 完成当前步骤需要的转换或编排。"""
     from sklearn.metrics.pairwise import cosine_similarity
 
     groups: dict = {}
@@ -1670,7 +1628,7 @@ async def _struct_local_dedup(
             )
             new_vec = await _struct_reembed_payload(merged_payload, embd_mdl)
             if new_vec is None:
-                # Re-embed failed: keep existing, drop incoming silently.
+                # 如果重新向量化失败，就保留已有项，并静默丢弃当前待并入项。
                 dropped += 1
                 continue
             rebuilt = _struct_rebuild_es_doc(
@@ -1680,7 +1638,7 @@ async def _struct_local_dedup(
                 merged_chunk_ids,
                 preserve_id=True,
             )
-            # Replace the kept entry that matched.
+            # 把命中的保留项替换成新的合并结果。
             for i, kd in enumerate(kept):
                 if kd is existing:
                     kept[i] = rebuilt
@@ -1712,7 +1670,7 @@ _LOCAL_DEDUP_GROUP_CONCURRENCY = 8
 
 
 def _struct_entity_candidate_groups(docs: list[dict], similarity_threshold: float) -> list[list[dict]]:
-    """Partition entity candidates into independent cosine-connected groups."""
+    """处理 `_struct_entity_candidate_groups` 的内部逻辑，围绕 结构化编译、实体、候选项、分组 完成当前步骤需要的转换或编排。"""
     from sklearn.metrics.pairwise import cosine_similarity
 
     buckets: dict[tuple, list[dict]] = {}
@@ -1732,12 +1690,14 @@ def _struct_entity_candidate_groups(docs: list[dict], similarity_threshold: floa
         parent = list(range(len(bucket)))
 
         def find(index: int) -> int:
+            """处理 `find` 的内部逻辑，围绕 find 完成当前步骤需要的转换或编排。"""
             while parent[index] != index:
                 parent[index] = parent[parent[index]]
                 index = parent[index]
             return index
 
         def union(left: int, right: int) -> None:
+            """处理 `union` 的内部逻辑，围绕 union 完成当前步骤需要的转换或编排。"""
             left_root, right_root = find(left), find(right)
             if left_root != right_root:
                 parent[right_root] = left_root
@@ -1769,7 +1729,7 @@ async def _struct_local_dedup_parallel(
     similarity_threshold: float,
     timing_context: str | None = None,
 ) -> tuple[list[dict], int]:
-    """Deduplicate entities and relations in dependency order with group concurrency."""
+    """处理 `_struct_local_dedup_parallel` 的内部逻辑，围绕 结构化编译、本地、dedup、并行 完成当前步骤需要的转换或编排。"""
     if not docs:
         return [], 0
 
@@ -1779,6 +1739,7 @@ async def _struct_local_dedup_parallel(
     group_semaphore = asyncio.Semaphore(_LOCAL_DEDUP_GROUP_CONCURRENCY)
 
     async def dedup_group(group: list[dict]):
+        """去重分组相关内容，服务当前模块的内部流程。"""
         async with group_semaphore:
             return await _struct_local_dedup(
                 group,
@@ -1824,9 +1785,7 @@ def _struct_graph_row_id(
     compile_kwd: str,
     compilation_template_id: str | None = None,
 ) -> str:
-    """Stable id per (doc, compile_kwd, template). Without the template
-    suffix, two templates sharing a compile_kwd (e.g. both ``list``)
-    would overwrite each other's per-doc graph JSON row."""
+    """处理 `_struct_graph_row_id` 的内部逻辑，围绕 结构化编译、图结构、记录、标识 完成当前步骤需要的转换或编排。"""
     tpl_part = compilation_template_id or ""
     return xxhash.xxh64(
         f"{doc_id}:structure_graph:{compile_kwd}:{tpl_part}".encode(
@@ -1843,6 +1802,7 @@ async def _struct_rebuild_graph_json(
     compile_kwd: str,
     compilation_template_id: str | None = None,
 ) -> dict:
+    """处理 `_struct_rebuild_graph_json` 的内部逻辑，围绕 结构化编译、rebuild、图结构、json 完成当前步骤需要的转换或编排。"""
     from common import settings
     from rag.nlp import search as _rag_search
     from common.doc_store.doc_store_base import OrderByExpr
@@ -1896,6 +1856,7 @@ async def _struct_upsert_graph_json(
     compile_kwd: str,
     compilation_template_id: str | None = None,
 ) -> None:
+    """处理 `_struct_upsert_graph_json` 的内部逻辑，围绕 结构化编译、upsert、图结构、json 完成当前步骤需要的转换或编排。"""
     from common import settings
     from rag.nlp import search as _rag_search
 
@@ -1932,8 +1893,7 @@ async def rebuild_structure_graph_json(
     compile_kwd: str,
     compilation_template_id: str | None = None,
 ) -> dict:
-    """Rebuild and persist the compact document-scoped structure graph,
-    scoped to one (doc, compile_kwd, template_id) triple."""
+    """按文档与模板范围重建结构化图摘要，并把图 JSON 回写到存储层。"""
     graph = await _struct_rebuild_graph_json(
         tenant_id,
         kb_id,
@@ -1953,21 +1913,21 @@ async def rebuild_structure_graph_json(
 
 
 # ---------------------------------------------------------------------------
-# Chain-shape validation for ``list`` / ``timeline`` kinds.
+# 说明：Chain-shape validation for ``list`` / ``timeline`` kinds.
 #
-# Both kinds model a strict linear chain of entities (one predecessor,
-# one successor, no cycles). The per-chunk extractor is happy to emit
-# branches / cycles when the source text supports multiple readings, so
-# we validate the relation set post-extraction and ask the LLM to pick
-# the correct chain out of the offenders. On any failure (timeout,
-# exception, malformed LLM output) the validator returns the input
-# untouched — correction is best-effort.
+# 说明：Both kinds model a strict linear chain of entities (one predecessor,
+# 说明：one successor, no cycles). The per-chunk extractor is happy to emit
+# 说明：branches / cycles when the source text supports multiple readings, so
+# 说明：we validate the relation set post-extraction and ask the LLM to pick
+# 说明：the correct chain out of the offenders. On any failure (timeout,
+# 说明：exception, malformed LLM output) the validator returns the input
+# 说明：untouched — correction is best-effort.
 # ---------------------------------------------------------------------------
 
-# Kinds whose relations must form a strict linear chain.
+# 说明：Kinds whose relations must form a strict linear chain.
 CHAIN_KINDS: tuple[str, ...] = ("list", "timeline")
 
-# Max source-chunk text length passed to the LLM in the correction prompt.
+# 说明：Max source-chunk text length passed to the LLM in the correction prompt.
 _CHAIN_CORRECTION_MAX_CHUNK_CHARS = 8196
 _CHAIN_CORRECTION_MAX_CHUNKS = 12
 _CHAIN_CORRECTION_MAX_RELATIONS = 16
@@ -2004,15 +1964,15 @@ commentary):
 
 
 def _chain_extract_edge(doc: dict) -> tuple[str, str] | None:
-    """Return ``(from_slug, to_slug)`` for a relation doc, or None."""
+    """处理 `_chain_extract_edge` 的内部逻辑，围绕 链式关系、extract、边 完成当前步骤需要的转换或编排。"""
     if doc.get("knowledge_graph_kwd") != "relation":
         return None
     src = doc.get("from_entity_kwd")
     tgt = doc.get("to_entity_kwd")
     if isinstance(src, str) and isinstance(tgt, str) and src.strip() and tgt.strip():
         return src.strip(), tgt.strip()
-    # Fallback: parse the payload — older relation docs may not have the
-    # *_entity_kwd columns set if the upstream extractor was permissive.
+    # 回退路径：直接解析载荷。
+    # 较老的关系文档在上游抽取较宽松时，可能没有写入 `*_entity_kwd` 字段。
     try:
         payload = json.loads(doc.get("content_with_weight") or "{}")
     except Exception:
@@ -2030,22 +1990,14 @@ def _chain_extract_edge(doc: dict) -> tuple[str, str] | None:
 def _chain_detect_violations(
     edges: list[tuple[str, str]],
 ) -> dict[tuple[str, str], list[str]]:
-    """Walk the edge list once and return ``{edge: [issue_strings]}`` for
-    every edge involved in any of:
-
-    * **self-loop** — ``from == to``.
-    * **fan-out** — multiple edges share the same ``from``.
-    * **fan-in** — multiple edges share the same ``to``.
-    * **cycle** — the edge participates in a directed cycle (size ≥ 2).
-
-    Edges with no issues are simply absent from the result dict.
-    """
+    """处理 `_chain_detect_violations` 的内部逻辑，围绕 链式关系、detect、violations 完成当前步骤需要的转换或编排。"""
     issues: dict[tuple[str, str], list[str]] = {}
 
     def _add(edge: tuple[str, str], reason: str) -> None:
+        """处理 `_add` 的内部逻辑，围绕 add 完成当前步骤需要的转换或编排。"""
         issues.setdefault(edge, []).append(reason)
 
-    # Self-loops + degree counts.
+    # 先检查自环，并统计每个节点的入度与出度。
     out_groups: dict[str, list[tuple[str, str]]] = {}
     in_groups: dict[str, list[tuple[str, str]]] = {}
     for e in edges:
@@ -2067,9 +2019,9 @@ def _chain_detect_violations(
             for e in group:
                 _add(e, reason)
 
-    # Cycle detection — Tarjan SCC. Any SCC of size ≥ 2 is a cycle; any
-    # self-loop already caught above is its own size-1 SCC and is
-    # excluded here.
+    # 这里用 Tarjan 强连通分量算法做环检测。
+    # 任何大小不小于 2 的强连通分量都表示存在有向环；
+    # 单节点自环已经在前面处理，这里不再重复统计。
     adj: dict[str, list[str]] = {}
     nodes: set[str] = set()
     for src, tgt in edges:
@@ -2085,6 +2037,7 @@ def _chain_detect_violations(
     sccs: list[set[str]] = []
 
     def _strongconnect(v: str) -> None:
+        """处理 `_strongconnect` 的内部逻辑，围绕 strongconnect 完成当前步骤需要的转换或编排。"""
         index[v] = index_counter[0]
         lowlink[v] = index_counter[0]
         index_counter[0] += 1
@@ -2112,8 +2065,8 @@ def _chain_detect_violations(
             try:
                 _strongconnect(n)
             except RecursionError:
-                # Pathologically deep relation graphs — skip cycle
-                # detection rather than crashing the whole flush.
+                # 如果关系图深度异常，宁可跳过这次环检测，
+                # 也不要让整次 flush 过程因为递归过深而崩掉。
                 logging.warning("chain validate: cycle detection hit recursion limit")
                 break
 
@@ -2129,9 +2082,7 @@ def _chain_gather_chunk_text(
     bad_docs: list[dict],
     chunks_by_id: dict[str, str],
 ) -> list[tuple[str, str]]:
-    """Collect (chunk_id, text) pairs for the LLM prompt — deduplicated,
-    capped at ``_CHAIN_CORRECTION_MAX_CHUNKS`` chunks, each trimmed to
-    ``_CHAIN_CORRECTION_MAX_CHUNK_CHARS`` characters."""
+    """处理 `_chain_gather_chunk_text` 的内部逻辑，围绕 链式关系、gather、分块、文本 完成当前步骤需要的转换或编排。"""
     seen: set[str] = set()
     out: list[tuple[str, str]] = []
     for doc in bad_docs:
@@ -2155,21 +2106,12 @@ async def validate_and_correct_chain(
     kind: str,
     callback=None,
 ) -> list[dict]:
-    """Ensure the chain-shape constraint on ``docs`` (a flush-time mixed
-    list of entity and relation docs). On finding a violation we ask the
-    LLM to pick the subset of the offending relations that should be
-    kept; the dropped offenders are removed from the returned list.
-
-    Best-effort: any exception during detection or LLM call results in
-    ``docs`` being returned verbatim, so a misbehaving model can never
-    block the merge phase. Callers are still responsible for wrapping
-    the call in their own timeout if they want a hard wall.
-    """
+    """校验链式结构的关系集合是否满足严格线性约束，并在必要时请求模型纠偏。"""
     if not docs or kind not in CHAIN_KINDS:
         return docs
 
     try:
-        # Bucket: relations keyed by edge for later removal.
+        # 先按边对关系做分桶，方便后续基于边批量移除。
         edge_to_docs: dict[tuple[str, str], list[dict]] = {}
         all_edges: list[tuple[str, str]] = []
         for d in docs:
@@ -2201,7 +2143,9 @@ async def validate_and_correct_chain(
     correction_semaphore = asyncio.Semaphore(_CHAIN_CORRECTION_CONCURRENCY)
 
     async def correct_batch(batch_no: int, batch_edges: list[tuple[str, str]]) -> set[tuple[str, str]]:
-        # Fail open for a failed or malformed batch: retain its relations.
+        # 这里采用 fail-open 策略：如果某个批次失败或返回格式异常，
+        # 就保留该批次的原始关系，不因为纠偏失败而误删数据。
+        """处理 `correct_batch` 的内部逻辑，围绕 correct、批次 完成当前步骤需要的转换或编排。"""
         batch_keep = set(batch_edges)
         batch_docs = [doc for edge in batch_edges for doc in edge_to_docs.get(edge, ())]
         batch_relations = [{"from": e[0], "to": e[1], "issue": "; ".join(violations.get(e, ("cross-batch conflict",)))} for e in batch_edges]
@@ -2239,9 +2183,10 @@ async def validate_and_correct_chain(
     for batch_keep in batch_keeps:
         keep_set.update(batch_keep)
 
-    # Independent corrections can be valid inside each request but conflict
-    # after their results are combined. Re-check the combined keep set and
-    # give the model one final decision over the remaining conflicts.
+    # 每个批次内部独立纠偏后，单批结果可能都成立，
+    # 但合并到一起仍可能彼此冲突。
+    # 因此这里会对合并后的保留集合再校验一次，
+    # 并把剩余冲突交给模型做最后一轮决策。
     combined_violations = _chain_detect_violations(list(keep_set))
     if combined_violations:
         conflict_edges = list(combined_violations)
@@ -2250,10 +2195,10 @@ async def validate_and_correct_chain(
         keep_set.update(final_keep)
 
     if keep_set == bad_edge_set:
-        # LLM kept everything → no correction applied.
+        # 如果模型把所有冲突关系都保留下来，就视为这轮没有产生修正。
         return docs
 
-    # Drop the bad-edge docs that the LLM didn't keep.
+    # 删除那些被判定为坏边、且模型最终没有保留的关系文档。
     dropped_doc_ids: set[str] = set()
     for edge in bad_edge_set - keep_set:
         for d in edge_to_docs.get(edge, ()):
@@ -2290,39 +2235,7 @@ async def merge_compiled_structures(
     es_waiter: Callable[[], Awaitable[None]] | None = None,
     es_releaser: Callable[[], Awaitable[None]] | None = None,
 ) -> dict:
-    """Merge ``docs`` (the output of ``compile_structure_from_text``) before
-    inserting them into ES.
-
-    Two phases:
-        1. **Local dedup**: bucket by (doc_id, compile_kwd, from_entity_kwd?,
-           to_entity_kwd?), pairwise cosine similarity over the q_<dim>_vec
-           field via ``sklearn.metrics.pairwise.cosine_similarity``; pairs
-           above ``similarity_threshold`` go through ``_struct_merge_pair``
-           (LLM-judged). On a duplicate verdict the surviving entry is
-           rebuilt from the merged payload (union of ``source_chunk_ids``,
-           re-embedded, src/target preserved on relations).
-        2. **ES dedup**: for each surviving doc, KNN-search ES with the same
-           filter via ``MatchDenseExpr`` (top1, similarity ≥ threshold). On a
-           hit + LLM duplicate verdict, the existing ES doc is replaced
-           **by its old id** (`settings.docStoreConn.update`). Otherwise the
-           doc is inserted as new.
-
-    Args:
-        docs: list of ES-ready dicts from ``compile_structure_from_text``.
-        chat_mdl: LLMBundle for chat (used to judge duplicate-ness + emit
-            merged JSON via ``gen_json``).
-        embd_mdl: LLMBundle for embeddings (used to re-embed merged
-            descriptions before persistence).
-        tenant_id, kb_id: address the doc-store index for the current KB.
-        similarity_threshold: minimum cosine similarity for a pair to be
-            considered for LLM-judged merge.
-        cancel_check: optional callable returning True when the owning parse
-            task has been canceled. Checked between ES-dedup iterations so a
-            long merge can stop promptly.
-
-    Returns:
-        {"inserted": N, "updated": M, "duplicates_dropped": K} summary.
-    """
+    """对结构化抽取结果执行本地去重、ES 去重与图重建，完成最终落库。"""
     if not docs:
         return {"inserted": 0, "updated": 0, "duplicates_dropped": 0}
 
@@ -2368,6 +2281,7 @@ async def merge_compiled_structures(
     }
 
     def _raise_if_canceled() -> None:
+        """处理 `_raise_if_canceled` 的内部逻辑，围绕 raise、if、canceled 完成当前步骤需要的转换或编排。"""
         if callable(cancel_check) and cancel_check():
             raise TaskCanceledException("Task was cancelled during structure ES dedup merge")
 

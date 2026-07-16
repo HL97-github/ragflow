@@ -125,6 +125,7 @@ def _make_chat_handler(ch):
     from common.misc_utils import get_uuid
 
     async def handle(msg: IncomingMessage) -> None:
+        """处理handle。"""
         if not (msg.text or "").strip():
             return
 
@@ -192,6 +193,7 @@ def _make_chat_handler(ch):
 
 
 async def _stop_channel(running: dict, account_id: str) -> None:
+    """处理stop渠道。"""
     entry = running.pop(account_id, None)
     if not entry:
         return

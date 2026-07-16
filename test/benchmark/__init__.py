@@ -1,1 +1,13 @@
-"""RAGFlow HTTP API benchmark package."""
+"""
+模块说明：
+    汇总 HTTP API 基准测试子包的公共说明。
+
+核心对象：
+    主要用于说明 `test.benchmark` 子包的职责边界。
+
+阅读提示：
+    建议结合 `test/benchmark/cli.py` 或对应调用方一起阅读完整链路。
+
+注意事项：
+    这里只补充学习性中文注释，不改变任何基准测试行为或输出格式。
+"""

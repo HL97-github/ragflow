@@ -1,3 +1,17 @@
+"""
+模块说明：
+    提供模型供应商页面的共享交互步骤与断言辅助函数。
+
+核心对象：
+    包含可被多个 Playwright 用例复用的页面交互、等待或诊断辅助函数。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import json
 import re
 from urllib.parse import urljoin
@@ -9,7 +23,7 @@ from test.playwright.helpers.response_capture import capture_response
 
 
 def wait_for_path_prefix(page, prefix: str, timeout_ms: int) -> None:
-    """Wait until the URL path starts with the provided prefix."""
+    """等待当前页面路径具备指定前缀。"""
     prefix_json = json.dumps(prefix)
     wait_js = f"""
         () => {{
@@ -22,7 +36,7 @@ def wait_for_path_prefix(page, prefix: str, timeout_ms: int) -> None:
 
 
 def safe_close_modal(modal) -> None:
-    """Best-effort close for API key modal."""
+    """尽量温和地关闭 API Key 相关弹窗。"""
     try:
         api_input = modal.locator("input").first
         if api_input.count() > 0:
@@ -45,7 +59,7 @@ def safe_close_modal(modal) -> None:
 
 
 def open_user_settings(page, base_url: str) -> None:
-    """Navigate to the user settings page with fallback paths."""
+    """通过多种入口打开用户设置页面。"""
     entrypoint = page.locator("[data-testid='settings-entrypoint']")
     if entrypoint.count() > 0:
         entrypoint.first.click()
@@ -78,14 +92,17 @@ def open_user_settings(page, base_url: str) -> None:
 
 
 def _clean_text(value: str) -> str:
+    """压缩多余空白，便于稳定比较文本。"""
     return re.sub(r"\s+", " ", value or "").strip()
 
 
 def _has_malformed_model_suffix(value: str) -> bool:
+    """判断模型值中是否带有异常后缀标记。"""
     return "#" in (value or "")
 
 
 def _is_expected_selected(current_text: str, expected_value_prefix: str, option_text: str) -> bool:
+    """判断当前下拉框文本是否已经匹配目标模型。"""
     current = _clean_text(current_text)
     expected_prefix = _clean_text(expected_value_prefix)
     expected_label = _clean_text(option_text)
@@ -95,7 +112,7 @@ def _is_expected_selected(current_text: str, expected_value_prefix: str, option_
     if _has_malformed_model_suffix(current):
         return False
 
-    # When a canonical model prefix is provided (model@factory), prefer strict matching.
+    # 当提供规范模型前缀（model@factory）时，优先采用严格匹配。
     if "@" in expected_prefix:
         if "@" not in current:
             return False
@@ -105,7 +122,7 @@ def _is_expected_selected(current_text: str, expected_value_prefix: str, option_
 
 
 def needs_selection(combobox, expected_value_prefix: str, option_text: str) -> bool:
-    """Return True when the combobox should be reselected."""
+    """判断下拉框是否还需要重新选择目标模型。"""
     current_text = combobox.inner_text().strip()
     return not _is_expected_selected(current_text, expected_value_prefix, option_text)
 
@@ -115,6 +132,7 @@ def _assert_selected_option_value(
     expected_value_prefix: str,
     option_text: str,
 ) -> None:
+    """校验已选择选项的值是否匹配预期模型。"""
     if not selected_value:
         return
 
@@ -127,7 +145,7 @@ def _assert_selected_option_value(
 
 
 def click_with_retry(page, expect, locator_factory, attempts: int, timeout_ms: int) -> None:
-    """Click a locator with retries and visibility checks."""
+    """带重试与可见性校验地点击目标元素。"""
     last_exc = None
     for _ in range(attempts):
         option = locator_factory()
@@ -153,7 +171,7 @@ def select_cmdk_option_by_value_prefix(
     fallback_to_first: bool,
     timeout_ms: int,
 ) -> tuple[str, str | None]:
-    """Select a cmdk option by value prefix or option text."""
+    """按值前缀或显示文本选择命令面板中的选项。"""
     combobox.click()
 
     controls_id = combobox.get_attribute("aria-controls")
@@ -176,11 +194,13 @@ def select_cmdk_option_by_value_prefix(
     option_pattern = re.compile(rf"\b{re.escape(option_text)}\b", re.I)
 
     def options_locator():
+        """返回当前下拉列表中的全部候选选项。"""
         if options_container is not None:
             return options_container.locator(option_selector)
         return page.locator(option_selector)
 
     def option_locator():
+        """定位当前最匹配的目标选项。"""
         by_value = options_container.locator(value_selector) if options_container is not None else page.locator(f"{value_selector}:visible")
         if by_value.count() > 0:
             return by_value.first
@@ -260,7 +280,7 @@ def select_default_model(
     fallback_to_first: bool,
     timeout_ms: int,
 ) -> tuple[str, str | None]:
-    """Select and persist a default model."""
+    """选择并持久化一个默认模型配置。"""
     if not needs_selection(combobox, value_prefix, option_text):
         try:
             current_text = combobox.inner_text().strip()
@@ -271,6 +291,7 @@ def select_default_model(
     selected = ("", None)
 
     def trigger():
+        """触发一次默认模型变更并记录选择结果。"""
         nonlocal selected
         selected = select_cmdk_option_by_value_prefix(
             page,

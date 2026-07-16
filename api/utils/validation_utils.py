@@ -340,6 +340,7 @@ class ParserConfig(Base):
     @field_validator("compilation_template_group_id", mode="before")
     @classmethod
     def normalize_compilation_template_group_ids(cls, v: Any) -> Any:
+        """规范化compilation模板分组ids。"""
         if v is None:
             return []
         raw = [v] if isinstance(v, str) else v
@@ -760,6 +761,8 @@ class BaseListReq(BaseModel):
     @field_validator("page_size")
     @classmethod
     def validate_page_size(cls, v: int) -> int:
+
+        """校验页面size。"""
         return validate_rest_api_page_size(v)
 
 
@@ -820,6 +823,8 @@ class ListFileReq(BaseModel):
     @field_validator("page_size")
     @classmethod
     def validate_page_size(cls, v: int) -> int:
+
+        """校验页面size。"""
         return validate_rest_api_page_size(v)
 
 

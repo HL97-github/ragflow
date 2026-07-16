@@ -15,84 +15,94 @@
 #
 
 """
-Unit tests for OceanBase connection utility functions.
+模块概述：
+本模块收集 `test/unit_test/rag/utils/test_ob_conn.py` 的单元测试，围绕 `ob conn` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from rag.utils.ob_conn import get_value_str, get_metadata_filter_expression
 
 
 class TestGetValueStr:
-    """Test cases for the get_value_str function."""
+    """归类 `TestGetValueStr` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_none_value(self):
-        """Test that None is converted to NULL."""
+        """验证 `测试 none 值` 场景的行为与断言结果保持一致。"""
         assert get_value_str(None) == "NULL"
 
     def test_integer_zero(self):
-        """Test that integer 0 is correctly converted."""
+        """验证 `测试 integer zero` 场景的行为与断言结果保持一致。"""
         assert get_value_str(0) == "0"
 
     def test_float_zero(self):
-        """Test that float 0.0 is correctly converted."""
+        """验证 `测试 float zero` 场景的行为与断言结果保持一致。"""
         assert get_value_str(0.0) == "0.0"
 
     def test_positive_integer(self):
-        """Test positive integer conversion."""
+        """验证 `测试 positive integer` 场景的行为与断言结果保持一致。"""
         assert get_value_str(42) == "42"
 
     def test_negative_integer(self):
-        """Test negative integer conversion."""
+        """验证 `测试 negative integer` 场景的行为与断言结果保持一致。"""
         assert get_value_str(-42) == "-42"
 
     def test_positive_float(self):
-        """Test positive float conversion."""
+        """验证 `测试 positive float` 场景的行为与断言结果保持一致。"""
         assert get_value_str(3.14) == "3.14"
 
     def test_negative_float(self):
-        """Test negative float conversion."""
+        """验证 `测试 negative float` 场景的行为与断言结果保持一致。"""
         assert get_value_str(-3.14) == "-3.14"
 
     def test_boolean_true(self):
-        """Test that True is converted to lowercase 'true'."""
+        """验证 `测试 boolean true` 场景的行为与断言结果保持一致。"""
         assert get_value_str(True) == "true"
 
     def test_boolean_false(self):
-        """Test that False is converted to lowercase 'false'."""
+        """验证 `测试 boolean false` 场景的行为与断言结果保持一致。"""
         assert get_value_str(False) == "false"
 
     def test_empty_string(self):
-        """Test that empty string is quoted correctly."""
+        """验证 `测试 empty 字符串` 场景的行为与断言结果保持一致。"""
         assert get_value_str("") == "''"
 
     def test_simple_string(self):
-        """Test simple string is quoted."""
+        """验证 `测试 simple 字符串` 场景的行为与断言结果保持一致。"""
         assert get_value_str("hello") == "'hello'"
 
     def test_string_with_quotes(self):
-        """Test string with single quotes is escaped."""
+        """验证 `测试 字符串 with quotes` 场景的行为与断言结果保持一致。"""
         result = get_value_str("O'Reilly")
         assert result == "'O\\'Reilly'" or result == "'O''Reilly'"
 
     def test_string_with_double_quotes(self):
-        """Test string with double quotes."""
+        """验证 `测试 字符串 with double quotes` 场景的行为与断言结果保持一致。"""
         result = get_value_str('Say "hello"')
         assert '"' in result or '\\"' in result
 
     def test_empty_list(self):
-        """Test that empty list is converted to JSON string."""
+        """验证 `测试 empty 列表` 场景的行为与断言结果保持一致。"""
         assert get_value_str([]) == "'[]'"
 
     def test_list_with_items(self):
-        """Test list with items is converted to JSON string."""
+        """验证 `测试 列表 with items` 场景的行为与断言结果保持一致。"""
         result = get_value_str([1, 2, 3])
         assert result == "'[1, 2, 3]'"
 
     def test_empty_dict(self):
-        """Test that empty dict is converted to JSON string."""
+        """验证 `测试 empty dict` 场景的行为与断言结果保持一致。"""
         assert get_value_str({}) == "'{}'"
 
     def test_dict_with_items(self):
-        """Test dict with items is converted to JSON string."""
+        """验证 `测试 dict with items` 场景的行为与断言结果保持一致。"""
         result = get_value_str({"key": "value"})
         assert "key" in result
         assert "value" in result
@@ -100,86 +110,86 @@ class TestGetValueStr:
         assert result.endswith("'")
 
     def test_nested_structure(self):
-        """Test nested list/dict structures."""
+        """验证 `测试 nested structure` 场景的行为与断言结果保持一致。"""
         result = get_value_str({"list": [1, 2], "nested": {"a": "b"}})
         assert result.startswith("'")
         assert result.endswith("'")
 
     def test_unicode_string(self):
-        """Test Unicode characters in strings."""
+        """验证 `测试 unicode 字符串` 场景的行为与断言结果保持一致。"""
         result = get_value_str("你好世界")
         assert "你好世界" in result
         assert result.startswith("'")
         assert result.endswith("'")
 
     def test_special_characters(self):
-        """Test special SQL characters are escaped."""
+        """验证 `测试 special 字符` 场景的行为与断言结果保持一致。"""
         result = get_value_str("test\\backslash")
         assert "test" in result
 
 
 class TestGetMetadataFilterExpression:
-    """Test cases for the get_metadata_filter_expression function."""
+    """归类 `TestGetMetadataFilterExpression` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_simple_is_condition(self):
-        """Test simple 'is' comparison."""
+        """验证 `测试 simple 是 condition` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "author", "comparison_operator": "is", "value": "John"}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.author')" in result
         assert "= 'John'" in result
 
     def test_numeric_comparison_with_zero(self):
-        """Test numeric comparison with zero value (regression test for bug)."""
+        """验证 `测试 numeric comparison with zero` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "count", "comparison_operator": "=", "value": 0}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.count')" in result
         assert "= 0" in result
-        assert "= ''" not in result  # Should not produce empty string
+        assert "= ''" not in result  # Should 不 produce empty 字符串
 
     def test_numeric_comparison_with_float_zero(self):
-        """Test numeric comparison with 0.0."""
+        """验证 `测试 numeric comparison with float zero` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "rating", "comparison_operator": "=", "value": 0.0}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.rating')" in result
         assert "0.0" in result
 
     def test_empty_string_condition(self):
-        """Test condition with empty string value."""
+        """验证 `测试 empty 字符串 condition` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "status", "comparison_operator": "is", "value": ""}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.status')" in result
         assert "= ''" in result
 
     def test_boolean_false_condition(self):
-        """Test condition with False value."""
+        """验证 `测试 boolean false condition` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "active", "comparison_operator": "is", "value": False}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.active')" in result
         assert "false" in result
 
     def test_empty_list_condition(self):
-        """Test condition with empty list."""
+        """验证 `测试 empty 列表 condition` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "tags", "comparison_operator": "is", "value": []}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.tags')" in result
         assert "'[]'" in result
 
     def test_empty_dict_condition(self):
-        """Test condition with empty dict."""
+        """验证 `测试 empty dict condition` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "metadata", "comparison_operator": "is", "value": {}}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.metadata')" in result
         assert "'{}'" in result
 
     def test_none_value_condition(self):
-        """Test condition with None value."""
+        """验证 `测试 none 值 condition` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "optional", "comparison_operator": "is", "value": None}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.optional')" in result
         assert "NULL" in result
 
     def test_multiple_conditions_with_and(self):
-        """Test multiple conditions with AND operator."""
+        """验证 `测试 multiple conditions with 并且` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "author", "comparison_operator": "is", "value": "John"}, {"name": "year", "comparison_operator": ">", "value": 2020}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.author')" in result
@@ -187,7 +197,7 @@ class TestGetMetadataFilterExpression:
         assert " and " in result.lower()
 
     def test_multiple_conditions_with_or(self):
-        """Test multiple conditions with OR operator."""
+        """验证 `测试 multiple conditions with 或` 场景的行为与断言结果保持一致。"""
         filter_dict = {
             "conditions": [{"name": "status", "comparison_operator": "is", "value": "active"}, {"name": "status", "comparison_operator": "is", "value": "pending"}],
             "logical_operator": "or",
@@ -197,40 +207,40 @@ class TestGetMetadataFilterExpression:
         assert " or " in result.lower()
 
     def test_greater_than_operator(self):
-        """Test greater than comparison."""
+        """验证 `测试 greater than operator` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "score", "comparison_operator": ">", "value": 90}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert ">" in result
         assert "90" in result
 
     def test_less_than_operator(self):
-        """Test less than comparison."""
+        """验证 `测试 less than operator` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "age", "comparison_operator": "<", "value": 18}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "<" in result
         assert "18" in result
 
     def test_contains_operator(self):
-        """Test contains operator."""
+        """验证 `测试 contains operator` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "title", "comparison_operator": "contains", "value": "Python"}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.title')" in result
 
     def test_empty_operator(self):
-        """Test empty operator."""
+        """验证 `测试 empty operator` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "description", "comparison_operator": "empty", "value": None}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.description')" in result
         assert "IS NULL" in result or "= ''" in result
 
     def test_not_empty_operator(self):
-        """Test not empty operator."""
+        """验证 `测试 不 empty operator` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "description", "comparison_operator": "not empty", "value": None}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert "JSON_EXTRACT(metadata, '$.description')" in result
 
     def test_parentheses_wrapping(self):
-        """Test that result is wrapped in parentheses."""
+        """验证 `测试 parentheses wrapping` 场景的行为与断言结果保持一致。"""
         filter_dict = {"conditions": [{"name": "field", "comparison_operator": "is", "value": "value"}], "logical_operator": "and"}
         result = get_metadata_filter_expression(filter_dict)
         assert result.startswith("(")

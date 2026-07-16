@@ -21,14 +21,14 @@ LLM 调用封装（api/db/services/llm_service.py）
 【这个文件是干什么的？】
   全局模型目录查询，以及按租户实例化可调用的 LLMBundle。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  几乎所有需要 Embedding/Chat 的地方
-
-【阅读建议】
+【几个初学者需要知道的概念】
   LLMBundle、get_init_tenant_llm
+
+【谁调用它？】
+  几乎所有需要 Embedding/Chat 的地方
 ================================================================================
 """
 
@@ -60,6 +60,8 @@ class LLMBundle(LLM4Tenant):
     """按租户配置实例化可调用的 LLM/Embedding 客户端。"""
 
     def __init__(self, tenant_id: str, model_config: dict, lang="Chinese", **kwargs):
+
+        """初始化实例。"""
         super().__init__(tenant_id, model_config, lang, **kwargs)
 
     def _start_langfuse_observation(self, **kwargs):
@@ -67,6 +69,7 @@ class LLMBundle(LLM4Tenant):
         # 生成聚合起来。它们可能来自当前 bundle（chat/dialog 路径），
         # 也可能在 agent 运行中由每次运行的上下文提供，
         # 当 bundle 创建时未显式传入时尤其如此。
+        """处理startLangfuseobservation。"""
         attrs = {}
         if self.langfuse_session_id:
             attrs["session_id"] = self.langfuse_session_id
@@ -81,20 +84,12 @@ class LLMBundle(LLM4Tenant):
         return self.langfuse.start_observation(**kwargs)
 
     def _reset_last_usage(self) -> None:
-        """Clear the model's per-call usage so a failed call that returns before
-        updating it cannot leak the previous call's usage into this run."""
+        """重置lastusage。"""
         if hasattr(self.mdl, "last_usage"):
             self.mdl.last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
     def _report_usage(self, total_tokens: int) -> dict:
-        """Record a chat call's usage to the active agent run and return the
-        prompt/completion/total split for Langfuse.
-
-        ``total_tokens`` is the authoritative total from the call. The prompt/completion
-        split is taken from the provider response (``mdl.last_usage``) only when it is
-        consistent with ``total_tokens`` (i.e. produced by this same call); otherwise the
-        split is reported as 0 while the total still aggregates correctly.
-        """
+        """处理reportusage。"""
         split = getattr(self.mdl, "last_usage", None) or {}
         prompt = int(split.get("prompt_tokens", 0) or 0)
         completion = int(split.get("completion_tokens", 0) or 0)
@@ -120,12 +115,14 @@ class LLMBundle(LLM4Tenant):
         return False
 
     def bind_tools(self, toolcall_session, tools):
+        """处理bindtools。"""
         if not self.is_tools:
             logging.warning("Model does not support tool call, but you have assigned one or more tools to it!")
             return
         self.mdl.bind_tools(toolcall_session, tools)
 
     def encode(self, texts: list):
+        """编码相关数据。"""
         if self.langfuse:
             generation = self._start_langfuse_observation(trace_context=self.trace_context, as_type="generation", name="encode", model=self.model_config["llm_name"], input={"texts": texts})
 
@@ -173,6 +170,7 @@ class LLMBundle(LLM4Tenant):
         return embeddings, used_tokens
 
     def encode_queries(self, query: str):
+        """编码queries。"""
         if self.langfuse:
             generation = self._start_langfuse_observation(trace_context=self.trace_context, as_type="generation", name="encode_queries", model=self.model_config["llm_name"], input={"query": query})
 
@@ -200,6 +198,7 @@ class LLMBundle(LLM4Tenant):
         return emd, used_tokens
 
     def similarity(self, query: str, texts: list):
+        """处理similarity。"""
         if self.langfuse:
             generation = self._start_langfuse_observation(
                 trace_context=self.trace_context, as_type="generation", name="similarity", model=self.model_config["llm_name"], input={"query": query, "texts": texts}
@@ -215,6 +214,7 @@ class LLMBundle(LLM4Tenant):
         return sim, used_tokens
 
     def describe(self, image, max_tokens=300):
+        """处理describe。"""
         if self.langfuse:
             generation = self._start_langfuse_observation(trace_context=self.trace_context, as_type="generation", name="describe", metadata={"model": self.model_config["llm_name"]})
 
@@ -228,6 +228,7 @@ class LLMBundle(LLM4Tenant):
         return txt
 
     def describe_with_prompt(self, image, prompt):
+        """处理describewith提示词。"""
         if self.langfuse:
             generation = self._start_langfuse_observation(
                 trace_context=self.trace_context, as_type="generation", name="describe_with_prompt", metadata={"model": self.model_config["llm_name"], "prompt": prompt}
@@ -243,6 +244,7 @@ class LLMBundle(LLM4Tenant):
         return txt
 
     def transcription(self, audio):
+        """转写相关数据。"""
         if self.langfuse:
             generation = self._start_langfuse_observation(trace_context=self.trace_context, as_type="generation", name="transcription", metadata={"model": self.model_config["llm_name"]})
 
@@ -256,6 +258,7 @@ class LLMBundle(LLM4Tenant):
         return txt
 
     def stream_transcription(self, audio):
+        """流式返回transcription。"""
         mdl = self.mdl
         supports_stream = hasattr(mdl, "stream_transcription") and callable(getattr(mdl, "stream_transcription"))
         if supports_stream:
@@ -319,6 +322,7 @@ class LLMBundle(LLM4Tenant):
         }
 
     def tts(self, text: str) -> Generator[bytes, None, None]:
+        """生成结果内容。"""
         if self.langfuse:
             generation = self._start_langfuse_observation(trace_context=self.trace_context, as_type="generation", name="tts", input={"text": text})
 
@@ -335,6 +339,7 @@ class LLMBundle(LLM4Tenant):
             generation.end()
 
     def _remove_reasoning_content(self, txt: str) -> str:
+        """移除reasoningcontent。"""
         if txt is None:
             return None
         first_think_start = txt.find("<think>")
@@ -352,6 +357,7 @@ class LLMBundle(LLM4Tenant):
 
     @staticmethod
     def _clean_param(chat_partial, **kwargs):
+        """处理cleanparam。"""
         func = chat_partial.func
         sig = inspect.signature(func)
         support_var_args = False
@@ -368,6 +374,7 @@ class LLMBundle(LLM4Tenant):
             return {k: v for k, v in kwargs.items() if k in allowed_params}
 
     def _run_coroutine_sync(self, coro):
+        """运行coroutinesync。"""
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -376,6 +383,7 @@ class LLMBundle(LLM4Tenant):
         result_queue: queue.Queue = queue.Queue()
 
         def runner():
+            """处理runner。"""
             try:
                 result_queue.put((True, asyncio.run(coro)))
             except Exception as e:
@@ -391,13 +399,16 @@ class LLMBundle(LLM4Tenant):
         raise value
 
     def _sync_from_async_stream(self, async_gen_fn, *args, **kwargs):
+        """同步fromasync流式响应。"""
         result_queue: queue.Queue = queue.Queue()
 
         def runner():
+            """处理runner。"""
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
 
             async def consume():
+                """处理consume。"""
                 try:
                     async for item in async_gen_fn(*args, **kwargs):
                         result_queue.put(item)
@@ -420,10 +431,12 @@ class LLMBundle(LLM4Tenant):
             yield item
 
     def _bridge_sync_stream(self, gen):
+        """处理bridgesync流式响应。"""
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
 
         def worker():
+            """处理worker。"""
             try:
                 for item in gen:
                     loop.call_soon_threadsafe(queue.put_nowait, item)
@@ -436,6 +449,7 @@ class LLMBundle(LLM4Tenant):
         return queue
 
     async def async_chat(self, system: str, history: list, gen_conf: dict = {}, **kwargs):
+        """处理async对话。"""
         if self.is_tools and hasattr(self.mdl, "async_chat_with_tools"):
             base_fn = self.mdl.async_chat_with_tools
         elif hasattr(self.mdl, "async_chat"):
@@ -477,6 +491,7 @@ class LLMBundle(LLM4Tenant):
         return txt
 
     async def async_chat_streamly(self, system: str, history: list, gen_conf: dict = {}, **kwargs):
+        """处理async对话流式状态。"""
         total_tokens = 0
         ans = ""
         _bundle_is_tools = self.is_tools
@@ -527,6 +542,7 @@ class LLMBundle(LLM4Tenant):
             return
 
     async def async_chat_streamly_delta(self, system: str, history: list, gen_conf: dict = {}, **kwargs):
+        """处理async对话流式状态delta。"""
         total_tokens = 0
         ans = ""
         if self.is_tools and getattr(self.mdl, "is_tools", False) and hasattr(self.mdl, "async_chat_streamly_with_tools"):

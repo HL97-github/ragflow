@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/llm/test_sequence2txt_model.py` 的单元测试，围绕 `sequence2txt model` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import base64
 import json
 from unittest.mock import MagicMock, patch
@@ -22,6 +36,7 @@ from rag.llm.sequence2txt_model import QWenSeq2txt
 
 
 def test_fun_asr_flash_uses_native_request_format(tmp_path):
+    """验证 `测试 fun asr flash 使用 native 请求 format` 场景的行为与断言结果保持一致。"""
     audio_path = tmp_path / "sample.wav"
     audio_path.write_bytes(b"RIFF-test-audio")
     response = MagicMock()
@@ -46,6 +61,7 @@ def test_fun_asr_flash_uses_native_request_format(tmp_path):
 
 
 def test_qwen_audio_asr_keeps_existing_dashscope_path():
+    """验证 `测试 qwen audio asr keeps existing dashscope 路径` 场景的行为与断言结果保持一致。"""
     response = {"output": {"choices": [{"message": MagicMock(content=[{"text": "legacy text"}])}]}}
 
     with patch("dashscope.MultiModalConversation.call", return_value=response) as call:
@@ -65,6 +81,7 @@ def test_qwen_audio_asr_keeps_existing_dashscope_path():
 
 
 def test_fun_asr_flash_stream_uses_sse():
+    """验证 `测试 fun asr flash stream 使用 sse` 场景的行为与断言结果保持一致。"""
     response = MagicMock()
     response.iter_lines.return_value = [
         "id:1",
@@ -92,6 +109,7 @@ def test_fun_asr_flash_stream_uses_sse():
 
 
 def test_fun_asr_flash_stream_closes_response_when_consumer_stops_early():
+    """验证 `测试 fun asr flash stream 关闭 响应 when consumer stops early` 场景的行为与断言结果保持一致。"""
     response = MagicMock()
     response.iter_lines.return_value = [f"data:{json.dumps({'output': {'text': 'stream'}})}"]
     model = QWenSeq2txt("test-key", "fun-asr-flash-2026-06-15")
@@ -105,6 +123,7 @@ def test_fun_asr_flash_stream_closes_response_when_consumer_stops_early():
 
 
 def test_fun_asr_flash_handles_top_level_text_response():
+    """验证 `测试 fun asr flash handles top level 文本 响应` 场景的行为与断言结果保持一致。"""
     response = MagicMock()
     response.json.return_value = {"text": "transcribed text"}
 
@@ -116,6 +135,7 @@ def test_fun_asr_flash_handles_top_level_text_response():
 
 
 def test_fun_asr_flash_derives_format_from_data_uri():
+    """验证 `测试 fun asr flash derives format 从 数据 uri` 场景的行为与断言结果保持一致。"""
     response = MagicMock()
     response.json.return_value = {"output": {"text": "transcribed text"}}
     audio_data = "data:audio/mpeg;base64,dGVzdA=="
@@ -130,6 +150,7 @@ def test_fun_asr_flash_derives_format_from_data_uri():
 
 
 def test_fun_asr_flash_derives_format_from_url_path():
+    """验证 `测试 fun asr flash derives format 从 url 路径` 场景的行为与断言结果保持一致。"""
     response = MagicMock()
     response.json.return_value = {"output": {"text": "transcribed text"}}
     audio_url = "https://example.com/sample.opus?signature=test"
@@ -143,6 +164,7 @@ def test_fun_asr_flash_derives_format_from_url_path():
 
 
 def test_fun_asr_flash_rejects_extensionless_url(caplog):
+    """验证 `测试 fun asr flash rejects extensionless url` 场景的行为与断言结果保持一致。"""
     model = QWenSeq2txt("test-key", "fun-asr-flash-2026-06-15")
 
     with patch("rag.llm.sequence2txt_model.requests.post") as post:
@@ -155,6 +177,7 @@ def test_fun_asr_flash_rejects_extensionless_url(caplog):
 
 
 def test_fun_asr_flash_rejects_local_audio_over_base64_limit():
+    """验证 `测试 fun asr flash rejects 本地 audio over base64 限制` 场景的行为与断言结果保持一致。"""
     model = QWenSeq2txt("test-key", "fun-asr-flash-2026-06-15")
     base64_limit = 8
     largest_allowed_raw_size = (base64_limit // 4) * 3
@@ -172,6 +195,7 @@ def test_fun_asr_flash_rejects_local_audio_over_base64_limit():
 
 
 def test_fun_asr_flash_rejects_data_uri_over_base64_limit():
+    """验证 `测试 fun asr flash rejects 数据 uri over base64 限制` 场景的行为与断言结果保持一致。"""
     model = QWenSeq2txt("test-key", "fun-asr-flash-2026-06-15")
     base64_limit = 8
     audio_data = f"data:audio/wav;base64,{'A' * (base64_limit + 1)}"
@@ -185,6 +209,7 @@ def test_fun_asr_flash_rejects_data_uri_over_base64_limit():
 
 
 def test_fun_asr_flash_stream_emits_only_error_event_on_failure():
+    """验证 `测试 fun asr flash stream emits 仅 错误 事件 on failure` 场景的行为与断言结果保持一致。"""
     model = QWenSeq2txt("test-key", "fun-asr-flash-2026-06-15")
 
     with patch("rag.llm.sequence2txt_model.requests.post", side_effect=RuntimeError("failed")):

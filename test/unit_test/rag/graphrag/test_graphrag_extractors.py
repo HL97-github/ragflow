@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/graphrag/test_graphrag_extractors.py` 的单元测试，围绕 `graphrag extractors` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import asyncio
 from types import SimpleNamespace
 
@@ -26,19 +40,23 @@ from rag.graphrag.general.graph_extractor import GraphExtractor
 
 
 def _build_llm_stub():
+    """执行 `构造 llm 桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return SimpleNamespace(llm_name="test-llm", max_length=4096)
 
 
 class TestGraphExtractor:
+    """归类 `TestGraphExtractor` 相关的测试场景，便于集中阅读断言意图。"""
     @pytest.mark.p2
     @pytest.mark.asyncio
     async def test_process_single_content_passes_task_id_to_gleaning_calls(self, monkeypatch):
+        """验证 `测试 process 单个 content passes task id 到 gleaning 调用次数` 场景的行为与断言结果保持一致。"""
         extractor = GraphExtractor(_build_llm_stub(), entity_types=["person"])
         extractor.callback = None
         seen_task_ids = []
         responses = iter(["seed-response", "glean-response", "N"])
 
         async def fake_async_chat(_system, _history, _gen_conf=None, task_id=""):
+            """提供 `伪造 异步 聊天` 的测试替身逻辑，减少外部依赖干扰。"""
             seen_task_ids.append(task_id)
             return next(responses)
 
@@ -52,9 +70,11 @@ class TestGraphExtractor:
 
 
 class TestCommunityReportsExtractor:
+    """归类 `TestCommunityReportsExtractor` 相关的测试场景，便于集中阅读断言意图。"""
     @pytest.mark.p2
     @pytest.mark.asyncio
     async def test_call_does_not_use_outer_timeout_shorter_than_llm_timeout(self, monkeypatch):
+        """验证 `测试 调用 会 不 使用 outer timeout shorter than llm timeout` 场景的行为与断言结果保持一致。"""
         extractor = CommunityReportsExtractor(_build_llm_stub())
         graph = nx.Graph()
         graph.add_node("A", description="alpha")
@@ -66,8 +86,11 @@ class TestCommunityReportsExtractor:
         original_wait_for = asyncio.wait_for
 
         def fake_timeout(_seconds, _attempts=2, **_kwargs):
+            """提供 `伪造 timeout` 的测试替身逻辑，减少外部依赖干扰。"""
             def decorator(fn):
+                """执行 `decorator` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
                 async def wrapper(*args, **kwargs):
+                    """异步执行 `wrapper` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
                     return await original_wait_for(fn(*args, **kwargs), timeout=0.01)
 
                 return wrapper
@@ -75,6 +98,7 @@ class TestCommunityReportsExtractor:
             return decorator
 
         async def slow_async_chat(*_args, **_kwargs):
+            """异步执行 `slow 异步 聊天` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             await asyncio.sleep(0.02)
             return '{"title":"Community","summary":"Summary","findings":[],"rating":1.0,"rating_explanation":"Clear"}'
 

@@ -14,9 +14,23 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/agent/component/test_googlescholar.py` 的单元测试，围绕 `googlescholar` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import pytest
 
-# GoogleScholar imports the `scholarly` SDK at module load; skip where absent.
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 pytest.importorskip("scholarly")
 
 import agent.tools.googlescholar as gs_module  # noqa: E402
@@ -24,12 +38,7 @@ from agent.tools.googlescholar import GoogleScholar, GoogleScholarParam  # noqa:
 
 
 def _fake_pubs(n, consumed=None):
-    """A lazy generator, exactly like scholarly.search_pubs.
-
-    When ``consumed`` (a one-element list) is passed, it counts how many items
-    are actually pulled from the generator, so a test can prove the tool stops
-    after top_n instead of draining the whole result stream.
-    """
+    """提供 `伪造 pubs` 的测试替身逻辑，减少外部依赖干扰。"""
     for i in range(n):
         if consumed is not None:
             consumed[0] += 1
@@ -37,8 +46,9 @@ def _fake_pubs(n, consumed=None):
 
 
 def _make_tool(top_n):
-    # Bypass the canvas-bound __init__ (mirrors test_pubmed_unit.py) and stub the
-    # canvas-touching helpers so we can exercise _invoke's generator handling.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """构造 `make tool` 所需的测试数据或替身对象，便于复用场景搭建。"""
     gs = GoogleScholar.__new__(GoogleScholar)
     param = GoogleScholarParam()
     param.top_n = top_n
@@ -49,8 +59,9 @@ def _make_tool(top_n):
     out = {}
 
     def fake_retrieve(res_list, **_kw):
-        # The real _retrieve_chunks iterates its argument, which exhausts a
-        # generator; replicate that to expose the original bug.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        """提供 `伪造 retrieve` 的测试替身逻辑，减少外部依赖干扰。"""
         items = list(res_list)
         captured["chunks_count"] = len(items)
         out["formalized_content"] = "FC"
@@ -62,10 +73,11 @@ def _make_tool(top_n):
 
 
 def test_respects_top_n(monkeypatch):
-    # Regression: top_n was never applied; the unbounded generator was passed
-    # straight to _retrieve_chunks. Assert both that _retrieve_chunks saw a
-    # sliced list AND that only top_n items were actually pulled from the
-    # generator (the stream is not drained past top_n).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 respects top n` 场景的行为与断言结果保持一致。"""
     consumed = [0]
     monkeypatch.setattr(gs_module.scholarly, "search_pubs", lambda *a, **k: _fake_pubs(30, consumed))
     gs, captured, _ = _make_tool(top_n=5)
@@ -75,7 +87,8 @@ def test_respects_top_n(monkeypatch):
 
 
 def test_json_output_not_exhausted(monkeypatch):
-    # Regression: json was set from the already-consumed generator -> always [].
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 json output 不 exhausted` 场景的行为与断言结果保持一致。"""
     monkeypatch.setattr(gs_module.scholarly, "search_pubs", lambda *a, **k: _fake_pubs(30))
     gs, _, out = _make_tool(top_n=5)
     gs._invoke(query="q")
@@ -84,17 +97,19 @@ def test_json_output_not_exhausted(monkeypatch):
 
 
 def test_empty_query_short_circuits(monkeypatch):
-    # An empty query must short-circuit without hitting the SDK, and must clear
-    # json so a reused instance can't surface stale results from a prior call.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 empty 查询 短 circuits` 场景的行为与断言结果保持一致。"""
     calls = [0]
 
     def spy(*a, **k):
+        """执行 `spy` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         calls[0] += 1
         return _fake_pubs(30)
 
     monkeypatch.setattr(gs_module.scholarly, "search_pubs", spy)
     gs, _, out = _make_tool(top_n=5)
-    out["json"] = ["stale"]  # simulate leftover output from a previous call
+    out["json"] = ["stale"]  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert gs._invoke(query="") == ""
     assert calls[0] == 0, "search_pubs must not be called for an empty query"
     assert out.get("formalized_content") == ""

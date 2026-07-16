@@ -162,6 +162,7 @@ audience(=client_id) 与 issuer。"""
         return self.normalize_user_info(user_info)
 
     async def async_fetch_user_info(self, access_token, id_token=None, **kwargs):
+        """处理asyncfetch用户info。"""
         user_info = {}
         if id_token:
             user_info = self.parse_id_token(id_token)
@@ -169,4 +170,5 @@ audience(=client_id) 与 issuer。"""
         return self.normalize_user_info(user_info)
 
     def normalize_user_info(self, user_info):
+        """规范化用户info。"""
         return super().normalize_user_info(user_info)

@@ -15,7 +15,19 @@
 #  the License.
 #
 
-"""Integration-style tests for rag.app.table.chunk() column roles (mocked KB + tokenizer)."""
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/app/test_table_chunk_column_roles.py` 的单元测试，围绕 `table 分块 column roles` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
 
 from __future__ import annotations
 
@@ -25,8 +37,8 @@ from unittest.mock import MagicMock, patch
 
 import warnings
 
-# Importing rag.app.table pulls api -> rag.llm -> deepdoc -> xgboost; xgboost may warn on
-# pkg_resources in a way that breaks its compat shim unless pkg_resources loads first.
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 在 一个 该
 warnings.filterwarnings("ignore", message=".*pkg_resources is deprecated.*", category=UserWarning)
 import pkg_resources  # noqa: F401 — stabilize xgboost import during collection
 
@@ -34,7 +46,7 @@ import pytest
 
 import common.settings as settings
 
-# chunk() removes columns named id, _id, index, idx — use row_id instead of id.
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 TEST_CSV = b"""row_id,title,content,country,category
 1,Earthquake hits Turkey,A 5.8 magnitude earthquake struck Konya,Turkey,Disaster
 2,Oil prices surge,Brent crude jumped 4.2 percent,Global,Economy
@@ -46,20 +58,23 @@ KB_ID = "test_kb_id"
 
 
 def _noop_callback(*_a, **_k):
+    """执行 `noop callback` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     pass
 
 
 @pytest.fixture(autouse=True)
 def _es_doc_engine(monkeypatch):
+    """执行 `es doc engine` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     monkeypatch.setattr(settings, "DOC_ENGINE_INFINITY", False)
     monkeypatch.setattr(settings, "DOC_ENGINE_OCEANBASE", False)
 
 
 @pytest.fixture(autouse=True)
 def _stub_rag_tokenizer(monkeypatch):
-    """Avoid NLTK / infinity tokenizer deps; keep string content inspectable."""
+    """执行 `桩对象 rag 分词器` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
 
     def fake_tokenize(line):
+        """提供 `伪造 tokenize` 的测试替身逻辑，减少外部依赖干扰。"""
         return str(line)
 
     monkeypatch.setattr("rag.nlp.rag_tokenizer.tokenize", fake_tokenize)
@@ -68,7 +83,7 @@ def _stub_rag_tokenizer(monkeypatch):
 
 @pytest.fixture(scope="module")
 def table_module():
-    """Load rag.app.table with heavy optional dependencies stubbed locally."""
+    """执行 `table 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     stub_names = [
         "deepdoc.vision.ocr",
         "deepdoc.parser.figure_parser",
@@ -92,11 +107,13 @@ def table_module():
 
 @pytest.fixture
 def mock_update_kb():
+    """提供 `模拟 update kb` 的测试替身逻辑，减少外部依赖干扰。"""
     with patch("rag.app.table.KnowledgebaseService.update_parser_config") as m:
         yield m
 
 
 def _run_chunk(table_module, parser_config: dict, mock_update_kb: MagicMock):
+    """执行 `运行 分块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return table_module.chunk(
         FILENAME,
         binary=TEST_CSV,
@@ -108,6 +125,7 @@ def _run_chunk(table_module, parser_config: dict, mock_update_kb: MagicMock):
 
 
 def test_chunk_auto_mode_all_columns_in_text_and_stored(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 auto mode 全部 columns 在 文本 并且 stored` 场景的行为与断言结果保持一致。"""
     parser_config: dict = {}
     chunks = _run_chunk(table_module, parser_config, mock_update_kb)
     assert len(chunks) == 3
@@ -118,12 +136,13 @@ def test_chunk_auto_mode_all_columns_in_text_and_stored(table_module, mock_updat
     assert "Turkey" in cww
     assert "Disaster" in cww
     assert "1" in cww or "row_id" in cww
-    # ES path: stored typed fields for text columns include *_tks and *_raw; row_id is int -> *_long
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     assert "row_id_long" in first
     assert "title_raw" in first and "country_raw" in first
 
 
 def test_chunk_manual_mode_indexing_only(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 manual mode indexing 仅` 场景的行为与断言结果保持一致。"""
     parser_config = {
         "table_column_mode": "manual",
         "table_column_roles": {
@@ -142,7 +161,7 @@ def test_chunk_manual_mode_indexing_only(table_module, mock_update_kb: MagicMock
     assert "- country:" not in cww
     assert "- category:" not in cww
     assert "- row_id:" not in cww
-    # Column title/content not stored as table fields
+    # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
     assert "title_raw" not in first
     assert "content_raw" not in first
     assert "country_raw" in first and "category_raw" in first
@@ -150,7 +169,7 @@ def test_chunk_manual_mode_indexing_only(table_module, mock_update_kb: MagicMock
 
 
 def test_chunk_manual_mode_legacy_vectorize_role(table_module, mock_update_kb: MagicMock):
-    """Stored configs may still use role *vectorize*; chunking treats it like *indexing*."""
+    """验证 `测试 分块 manual mode legacy vectorize role` 场景的行为与断言结果保持一致。"""
     parser_config = {
         "table_column_mode": "manual",
         "table_column_roles": {
@@ -170,6 +189,7 @@ def test_chunk_manual_mode_legacy_vectorize_role(table_module, mock_update_kb: M
 
 
 def test_chunk_manual_mode_metadata_only(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 manual mode metadata 仅` 场景的行为与断言结果保持一致。"""
     parser_config = {
         "table_column_mode": "manual",
         "table_column_roles": {
@@ -187,6 +207,7 @@ def test_chunk_manual_mode_metadata_only(table_module, mock_update_kb: MagicMock
 
 
 def test_chunk_manual_mode_both(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 manual mode both` 场景的行为与断言结果保持一致。"""
     parser_config = {
         "table_column_mode": "manual",
         "table_column_roles": {c: "both" for c in ["title", "content", "country", "category", "row_id"]},
@@ -202,6 +223,7 @@ def test_chunk_manual_mode_both(table_module, mock_update_kb: MagicMock):
 
 
 def test_chunk_manual_mode_partial_roles_default_to_both(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 manual mode partial roles 默认 到 both` 场景的行为与断言结果保持一致。"""
     parser_config = {
         "table_column_mode": "manual",
         "table_column_roles": {
@@ -223,6 +245,7 @@ def test_chunk_manual_mode_partial_roles_default_to_both(table_module, mock_upda
 
 
 def test_chunk_manual_mode_raw_fields_for_es(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 manual mode raw fields 用于 es` 场景的行为与断言结果保持一致。"""
     parser_config = {
         "table_column_mode": "manual",
         "table_column_roles": {c: "both" for c in ["title", "content", "country", "category", "row_id"]},
@@ -235,6 +258,7 @@ def test_chunk_manual_mode_raw_fields_for_es(table_module, mock_update_kb: Magic
 
 
 def test_chunk_updates_table_column_names(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 updates table column names` 场景的行为与断言结果保持一致。"""
     _run_chunk(table_module, {}, mock_update_kb)
     mock_update_kb.assert_called_once()
     args, kwargs = mock_update_kb.call_args
@@ -245,5 +269,6 @@ def test_chunk_updates_table_column_names(table_module, mock_update_kb: MagicMoc
 
 
 def test_chunk_count_matches_row_count(table_module, mock_update_kb: MagicMock):
+    """验证 `测试 分块 计数 matches row 计数` 场景的行为与断言结果保持一致。"""
     chunks = _run_chunk(table_module, {}, mock_update_kb)
     assert len(chunks) == 3

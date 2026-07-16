@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  论文文档的结构化切分策略。
+  核心对象：
+  以 chunk 入口为主，并按需补充解析器包装类与辅助函数。
+  处理流程：
+  先按文档类型抽取原始结构，再归一化文本、媒体或表格结果，最后输出 chunk。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/app 策略层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import logging
 import copy
 import re
@@ -28,11 +52,20 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Pdf(PdfParser):
+    """
+    封装 paper 模块中的 Pdf 解析与切分行为。
+    """
     def __init__(self):
+        """
+        初始化Pdf并准备运行所需状态。
+        """
         self.model_species = ParserType.PAPER.value
         super().__init__()
 
     def __call__(self, filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, zoomin=3, callback=None):
+        """
+        执行Pdf的核心处理流程。
+        """
         from timeit import default_timer as timer
 
         start = timer()
@@ -57,7 +90,7 @@ class Pdf(PdfParser):
         self._filter_forpages()
         callback(0.75, "Text merged ({:.2f}s)".format(timer() - start))
 
-        # clean mess
+        # 清理杂乱内容
         if column_width < self.page_images[0].size[0] / zoomin / 2:
             logging.debug("two_column................... {} {}".format(column_width, self.page_images[0].size[0] / zoomin / 2))
             self.boxes = self.sort_X_by_page(self.boxes, column_width / 2)
@@ -65,6 +98,9 @@ class Pdf(PdfParser):
             b["text"] = re.sub(r"([\t 　]|\u3000){2,}", " ", b["text"].strip())
 
         def _begin(txt):
+            """
+            处理begin。
+            """
             return re.match("[0-9. 一、i]*(introduction|abstract|摘要|引言|keywords|key words|关键词|background|背景|目录|前言|contents)", txt.lower().strip())
 
         if from_page > 0:
@@ -75,7 +111,7 @@ class Pdf(PdfParser):
                 "sections": [(b["text"] + self._line_tag(b, zoomin), b.get("layoutno", "")) for b in self.boxes if re.match(r"(text|title)", b.get("layoutno", "text"))],
                 "tables": tbls,
             }
-        # get title and authors
+        # 提取标题与作者
         title = ""
         authors = []
         i = 0
@@ -98,7 +134,7 @@ class Pdf(PdfParser):
                         break
                     authors.append(candidate)
                 break
-        # get abstract
+        # 提取摘要
         abstr = ""
         i = 0
         while i + 1 < min(32, len(self.boxes)):
@@ -133,8 +169,7 @@ class Pdf(PdfParser):
 
 def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang="Chinese", callback=None, **kwargs):
     """
-    Only pdf is supported.
-    The abstract of the paper will be sliced as an entire chunk, and will not be sliced partly.
+    按当前策略解析输入并产出分块结果。
     """
     parser_config = kwargs.get("parser_config", {"chunk_token_num": 512, "delimiter": "\n!?。；！？", "layout_recognize": "DeepDOC"})
     if re.search(r"\.pdf$", filename, re.IGNORECASE):
@@ -184,7 +219,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
     doc = {"docnm_kwd": filename, "authors_tks": rag_tokenizer.tokenize(paper["authors"]), "title_tks": rag_tokenizer.tokenize(paper["title"] if paper["title"] else filename)}
     doc["title_sm_tks"] = rag_tokenizer.fine_grained_tokenize(doc["title_tks"])
     doc["authors_sm_tks"] = rag_tokenizer.fine_grained_tokenize(doc["authors_tks"])
-    # is it English
+    # 判断是否为英文
     eng = lang.lower() == "english"  # pdf_parser.is_english
     logging.debug("It's English.....{}".format(eng))
 
@@ -201,8 +236,8 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
         res.append(d)
 
     sorted_sections = paper["sections"]
-    # set pivot using the most frequent type of title,
-    # then merge between 2 pivot
+    # 使用出现频率最高的标题类型作为枢轴，
+    # 再在两个枢轴之间执行合并
     bull = bullets_category([txt for txt, _ in sorted_sections])
     most_level, levels = title_frequency(bull, sorted_sections)
     assert len(sorted_sections) == len(levels)
@@ -234,7 +269,7 @@ def chunk(filename, binary=None, from_page=0, to_page=MAXIMUM_PAGE_NUMBER, lang=
 
 """
     readed = [0] * len(paper["lines"])
-    # find colon firstly
+    # 优先查找冒号分隔位
     i = 0
     while i + 1 < len(paper["lines"]):
         txt = pdf_parser.remove_tag(paper["lines"][i][0])
@@ -314,6 +349,9 @@ if __name__ == "__main__":
     import sys
 
     def dummy(prog=None, msg=""):
+        """
+        构造占位数据，便于调试或界面展示。
+        """
         pass
 
     chunk(sys.argv[1], callback=dummy)

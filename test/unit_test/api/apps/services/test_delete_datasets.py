@@ -13,7 +13,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Regression tests for delete_datasets() in dataset_api_service."""
+"""
+模块概述：
+本模块收集 `test/unit_test/api/apps/services/test_delete_datasets.py` 的单元测试，围绕 `delete datasets` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
 
 import importlib.util
 import sys
@@ -28,6 +40,7 @@ pytestmark = pytest.mark.p2
 
 
 class _StubModelTypeBinary(IntEnum):
+    """定义 `StubModelTypeBinary` 相关的测试辅助类型，服务当前单元测试。"""
     CHAT = 1
     EMBEDDING = 2
     ASR = 4
@@ -38,6 +51,7 @@ class _StubModelTypeBinary(IntEnum):
 
 
 def _stub(monkeypatch, name, **attrs):
+    """执行 `桩对象` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
@@ -51,6 +65,7 @@ def _stub(monkeypatch, name, **attrs):
 
 
 def _load_delete_datasets_module(monkeypatch, *, f2d_rows, file_filter_delete):
+    """执行 `加载 delete datasets 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     f2d_delete = MagicMock()
     kb = SimpleNamespace(id="kb-1", tenant_id="tenant-1", name="test-kb")
     doc = SimpleNamespace(id="doc-1")
@@ -173,7 +188,7 @@ def _load_delete_datasets_module(monkeypatch, *, f2d_rows, file_filter_delete):
 
 @pytest.mark.asyncio
 async def test_delete_datasets_skips_file_delete_when_no_file2document(monkeypatch):
-    """Documents without a File2Document row must not crash dataset deletion."""
+    """验证 `测试 delete datasets skips 文件 delete when 没有 file2document` 场景的行为与断言结果保持一致。"""
     file_filter_delete = MagicMock(return_value=0)
     module, f2d_delete = _load_delete_datasets_module(
         monkeypatch,
@@ -191,6 +206,7 @@ async def test_delete_datasets_skips_file_delete_when_no_file2document(monkeypat
 
 @pytest.mark.asyncio
 async def test_delete_datasets_deletes_linked_file_when_file2document_exists(monkeypatch):
+    """验证 `测试 delete datasets deletes linked 文件 when file2document 存在` 场景的行为与断言结果保持一致。"""
     f2d_row = SimpleNamespace(file_id="file-1")
     file_filter_delete = MagicMock(side_effect=[1, 0])
     module, _f2d_delete = _load_delete_datasets_module(

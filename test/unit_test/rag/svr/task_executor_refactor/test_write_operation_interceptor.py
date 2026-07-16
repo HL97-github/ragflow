@@ -14,7 +14,17 @@
 #  limitations under the License.
 
 """
-Unit tests for WriteOperationInterceptor module.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/test_write_operation_interceptor.py` 的单元测试，围绕 `write operation interceptor` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import pytest
@@ -25,25 +35,25 @@ from rag.svr.task_executor_refactor.write_operation_interceptor import (
 
 
 def _create_valid_recorded_values():
-    """Helper to create valid recorded_values dict."""
+    """构造 `创建 valid recorded values` 所需的测试数据或替身对象，便于复用场景搭建。"""
     return {method: [] for method in ALLOWED_METHOD_NAMES}
 
 
 @pytest.fixture
 def valid_recorded_values():
-    """Provide a valid recorded_values dict for testing."""
+    """执行 `valid recorded values` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return _create_valid_recorded_values()
 
 
 class TestAllowedMethodNames:
-    """Tests for ALLOWED_METHOD_NAMES constant."""
+    """归类 `TestAllowedMethodNames` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_allowed_method_names_count(self):
-        """Test that ALLOWED_METHOD_NAMES contains exactly 8 methods."""
+        """验证 `测试 allowed method names 计数` 场景的行为与断言结果保持一致。"""
         assert len(ALLOWED_METHOD_NAMES) == 10
 
     def test_allowed_method_names_contains_expected_methods(self):
-        """Test that ALLOWED_METHOD_NAMES contains all expected methods."""
+        """验证 `测试 allowed method names contains expected methods` 场景的行为与断言结果保持一致。"""
         expected_methods = {
             "KnowledgebaseService.update_by_id",
             "TaskService.update_chunk_ids",
@@ -60,42 +70,42 @@ class TestAllowedMethodNames:
 
 
 class TestWriteOperationInterceptorInit:
-    """Tests for WriteOperationInterceptor.__init__."""
+    """归类 `TestWriteOperationInterceptorInit` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_init_with_valid_empty_values(self, valid_recorded_values):
-        """Test initialization with valid but empty values for all methods."""
+        """验证 `测试 init with valid empty values` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor is not None
 
     def test_init_with_valid_values(self, valid_recorded_values):
-        """Test initialization with valid recorded values."""
+        """验证 `测试 init with valid values` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["KnowledgebaseService.update_by_id"] = [1, 0]
         valid_recorded_values["handle_save_to_memory_task"] = [None]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor is not None
 
     def test_init_with_extra_keys_ignored(self, valid_recorded_values):
-        """Test that extra keys in recorded_values are ignored."""
+        """验证 `测试 init with extra keys ignored` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["invalid_method_name"] = [1, 2, 3]
-        # Should not raise an error, extra keys are simply ignored
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor is not None
-        # The extra key should not be accessible
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert "invalid_method_name" not in interceptor._recorded_values
 
 
 class TestWriteOperationInterceptorIntercept:
-    """Tests for WriteOperationInterceptor.intercept."""
+    """归类 `TestWriteOperationInterceptorIntercept` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_intercept_returns_first_value(self, valid_recorded_values):
-        """Test that intercept returns the first value in the list."""
+        """验证 `测试 intercept 返回 first 值` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["KnowledgebaseService.update_by_id"] = [1, 0, 2]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         result = interceptor.intercept("KnowledgebaseService.update_by_id")
         assert result == 1
 
     def test_intercept_returns_subsequent_values(self, valid_recorded_values):
-        """Test that intercept returns subsequent values on each call."""
+        """验证 `测试 intercept 返回 subsequent values` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["KnowledgebaseService.update_by_id"] = [1, 0, 2]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor.intercept("KnowledgebaseService.update_by_id") == 1
@@ -103,51 +113,51 @@ class TestWriteOperationInterceptorIntercept:
         assert interceptor.intercept("KnowledgebaseService.update_by_id") == 2
 
     def test_intercept_invalid_method_raises_value_error(self, valid_recorded_values):
-        """Test that intercepting an invalid method raises ValueError."""
+        """验证 `测试 intercept invalid method raises 值 错误` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         with pytest.raises(ValueError, match="Cannot intercept method"):
             interceptor.intercept("invalid_method_name")
 
     def test_intercept_empty_list_raises_index_error(self, valid_recorded_values):
-        """Test that intercepting when list is empty raises IndexError."""
+        """验证 `测试 intercept empty 列表 raises index 错误` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         with pytest.raises(IndexError, match="No more recorded values"):
             interceptor.intercept("KnowledgebaseService.update_by_id")
 
     def test_intercept_pops_value(self, valid_recorded_values):
-        """Test that intercept pops the value from the internal list."""
+        """验证 `测试 intercept pops 值` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["KnowledgebaseService.update_by_id"] = [42]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         interceptor.intercept("KnowledgebaseService.update_by_id")
-        # Check internal state, not the original input list (which is copied)
+        # 检查， 不 原始 输入 列表 (是)
         assert len(interceptor._recorded_values["KnowledgebaseService.update_by_id"]) == 0
 
     def test_intercept_with_none_value(self, valid_recorded_values):
-        """Test that intercept can return None values."""
+        """验证 `测试 intercept with none 值` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["handle_save_to_memory_task"] = [None]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         result = interceptor.intercept("handle_save_to_memory_task")
         assert result is None
 
     def test_intercept_with_default_value_when_empty(self, valid_recorded_values):
-        """Test that intercept returns default_value when list is empty."""
+        """验证 `测试 intercept with 默认 值 when empty` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         result = interceptor.intercept("KnowledgebaseService.update_by_id", default_value=42)
         assert result == 42
 
     def test_intercept_with_default_value_none_when_empty(self, valid_recorded_values):
-        """Test that intercept returns None when default_value is None and list is empty."""
+        """验证 `测试 intercept with 默认 值 none when empty` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
-        # When default_value is None, it should return None (not raise IndexError)
-        # because None is a valid default value (different from _NO_DEFAULT sentinel)
+        # 中文学习注释：这里交代默认测试配置、夹具工厂或模拟对象的用途。
+        # 中文学习注释：这里交代默认测试配置、夹具工厂或模拟对象的用途。
         result = interceptor.intercept("KnowledgebaseService.update_by_id", default_value=None)
         assert result is None
 
     def test_intercept_default_value_does_not_affect_existing_values(self, valid_recorded_values):
-        """Test that default_value is only used when list is empty."""
+        """验证 `测试 intercept 默认 值 会 不 affect existing values` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["KnowledgebaseService.update_by_id"] = [100]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
-        # Should return the recorded value, not the default_value
+        # 中文学习注释：这里交代默认测试配置、夹具工厂或模拟对象的用途。
         result = interceptor.intercept("KnowledgebaseService.update_by_id", default_value=999)
         assert result == 100
 
@@ -167,13 +177,13 @@ class TestWriteOperationInterceptorIntercept:
         ],
     )
     def test_intercept_with_various_default_values(self, valid_recorded_values, default_value):
-        """Test that intercept returns various default_value types when list is empty."""
+        """验证 `测试 intercept with various 默认 values` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         result = interceptor.intercept("KnowledgebaseService.update_by_id", default_value=default_value)
         assert result == default_value
 
     def test_intercept_with_complex_values(self, valid_recorded_values):
-        """Test that intercept can return complex values like dicts and tuples."""
+        """验证 `测试 intercept with complex values` 场景的行为与断言结果保持一致。"""
         complex_value = {"key": "value", "nested": [1, 2, 3]}
         valid_recorded_values["DocMetadataService.update_document_metadata"] = [complex_value]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
@@ -182,16 +192,16 @@ class TestWriteOperationInterceptorIntercept:
 
 
 class TestWriteOperationInterceptorRemainingCount:
-    """Tests for WriteOperationInterceptor.remaining_count."""
+    """归类 `TestWriteOperationInterceptorRemainingCount` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_remaining_count_with_values(self, valid_recorded_values):
-        """Test remaining_count returns correct count."""
+        """验证 `测试 remaining 计数 with values` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["KnowledgebaseService.update_by_id"] = [1, 2, 3]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor.remaining_count("KnowledgebaseService.update_by_id") == 3
 
     def test_remaining_count_empty_list(self, valid_recorded_values):
-        """Test remaining_count returns 0 for empty list."""
+        """验证 `测试 remaining 计数 empty 列表` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor.remaining_count("KnowledgebaseService.update_by_id") == 0
 
@@ -199,7 +209,7 @@ class TestWriteOperationInterceptorRemainingCount:
             interceptor.intercept("KnowledgebaseService.update_by_id")
 
     def test_remaining_count_after_intercept(self, valid_recorded_values):
-        """Test remaining_count decreases after intercept calls."""
+        """验证 `测试 remaining 计数 之后 intercept` 场景的行为与断言结果保持一致。"""
         valid_recorded_values["KnowledgebaseService.update_by_id"] = [1, 2, 3]
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor.remaining_count("KnowledgebaseService.update_by_id") == 3
@@ -211,22 +221,22 @@ class TestWriteOperationInterceptorRemainingCount:
         assert interceptor.remaining_count("KnowledgebaseService.update_by_id") == 0
 
     def test_remaining_count_invalid_method(self, valid_recorded_values):
-        """Test remaining_count returns 0 for invalid method names."""
+        """验证 `测试 remaining 计数 invalid method` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         assert interceptor.remaining_count("invalid_method") == 0
 
 
 class TestWriteOperationInterceptorRepr:
-    """Tests for WriteOperationInterceptor.__repr__."""
+    """归类 `TestWriteOperationInterceptorRepr` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_repr_contains_class_name(self, valid_recorded_values):
-        """Test that repr contains the class name."""
+        """验证 `测试 repr contains class name` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         repr_str = repr(interceptor)
         assert "WriteOperationInterceptor" in repr_str
 
     def test_repr_contains_total_recorded(self, valid_recorded_values):
-        """Test that repr contains total_recorded."""
+        """验证 `测试 repr contains total recorded` 场景的行为与断言结果保持一致。"""
         interceptor = WriteOperationInterceptor(valid_recorded_values)
         repr_str = repr(interceptor)
         assert "total_recorded=" in repr_str

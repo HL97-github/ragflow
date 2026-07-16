@@ -1,4 +1,16 @@
-"""Auth UI selectors for Playwright suite. Keep stable testids."""
+"""
+模块说明：
+    集中维护认证页面中稳定的测试选择器常量。
+
+核心对象：
+    只包含认证表单、输入框、切换按钮与状态标记对应的选择器常量。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
 
 AUTH_FORM = "form[data-testid='auth-form']"
 AUTH_ACTIVE_FORM = "form[data-testid='auth-form'][data-active='true']"

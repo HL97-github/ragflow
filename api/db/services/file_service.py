@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   虚拟文件夹树、上传路径、从 URL/本地导入文件。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  file_app、知识库上传
-
-【阅读建议】
+【几个初学者需要知道的概念】
   FileService.get_by_pf_id、upload
+
+【谁调用它？】
+  file_app、知识库上传
 ================================================================================
 """
 
@@ -84,6 +84,7 @@ class FileService(CommonService):
         #     keywords: 搜索关键词
         # 返回：
         #     (file_list, total_count) 元组
+        """获取bypfid。"""
         if keywords:
             files = cls.model.select().where((cls.model.tenant_id == tenant_id), (cls.model.parent_id == pf_id), (fn.LOWER(cls.model.name).contains(keywords.lower())), ~(cls.model.id == pf_id))
         else:
@@ -134,6 +135,7 @@ class FileService(CommonService):
         #     file_id: 文件 ID
         # 返回：
         #     包含数据集 ID 与名称的字典列表
+        """获取kbidby文件id。"""
         kbs = (
             cls.model.select(*[Knowledgebase.id, Knowledgebase.name, File2Document.document_id])
             .join(File2Document, on=(File2Document.file_id == file_id))
@@ -157,6 +159,7 @@ class FileService(CommonService):
         #     name: 文件名
         # 返回：
         #     文件对象；若不存在则返回 None
+        """获取bypfid名称。"""
         file = cls.model.select().where((cls.model.parent_id == id) & (cls.model.name == name))
         if file.count():
             e, file = cls.get_by_id(file[0].id)
@@ -176,6 +179,7 @@ class FileService(CommonService):
         #     res: 用于存放结果的列表
         # 返回：
         #     文件 ID 列表
+        """获取idlistbyid。"""
         if count < len(name):
             file = cls.get_by_pf_id_name(id, name[count])
             if file:
@@ -195,6 +199,7 @@ class FileService(CommonService):
         #     result_ids: 用于存放结果的列表
         # 返回：
         #     文件 ID 列表
+        """获取allinnermost文件ids。"""
         subfiles = cls.model.select().where((cls.model.parent_id == folder_id) & (cls.model.id != folder_id))
         for subfile in subfiles:
             if subfile.type == FileType.FOLDER.value:
@@ -206,6 +211,7 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_file_ids_by_tenant_id(cls, tenant_id):
+        """获取all文件idsby租户id。"""
         fields = [cls.model.id]
         files = cls.model.select(*fields).where(cls.model.tenant_id == tenant_id)
         files.order_by(cls.model.create_time.asc())
@@ -233,6 +239,7 @@ class FileService(CommonService):
         #     created_by: 创建者用户 ID
         # 返回：
         #     创建出的文件对象
+        """创建folder。"""
         if count > len(name) - 2:
             return file
         else:
@@ -249,6 +256,7 @@ class FileService(CommonService):
         #     parent_id: 父文件夹 ID
         # 返回：
         #     文件夹是否存在
+        """判断是否满足父级folderexist。"""
         parent_files = cls.model.select().where(cls.model.id == parent_id)
         if parent_files.count():
             return True
@@ -263,6 +271,7 @@ class FileService(CommonService):
         #     tenant_id: 租户 ID
         # 返回：
         #     根文件夹字典
+        """获取根节点folder。"""
         for file in cls.model.select().where((cls.model.tenant_id == tenant_id), (cls.model.parent_id == cls.model.id)):
             return file.to_dict()
 
@@ -288,6 +297,7 @@ class FileService(CommonService):
         #     tenant_id: 租户 ID
         # 返回：
         #     知识库文件夹字典
+        """获取kbfolder。"""
         root_folder = cls.get_root_folder(tenant_id)
         root_id = root_folder["id"]
         kb_folder = cls.model.select().where((cls.model.tenant_id == tenant_id), (cls.model.parent_id == root_id), (cls.model.name == KNOWLEDGEBASE_FOLDER_NAME)).first()
@@ -311,6 +321,7 @@ class FileService(CommonService):
         #     location: 文件存储位置
         # 返回：
         #     创建好的或已存在的文件字典
+        """处理newa文件fromkb。"""
         existing = list(cls.model.select().where((cls.model.tenant_id == tenant_id) & (cls.model.parent_id == parent_id) & (cls.model.name == name)).order_by(cls.model.create_time.asc()))
         if existing:
             if len(existing) > 1:
@@ -349,6 +360,7 @@ class FileService(CommonService):
         # 参数：
         #     root_id: 根文件夹 ID
         #     tenant_id: 租户 ID
+        """初始化skillsfolder。"""
         existing = list(cls.model.select().where((cls.model.name == SKILLS_FOLDER_NAME) & (cls.model.parent_id == root_id) & (cls.model.tenant_id == tenant_id)).order_by(cls.model.create_time.asc()))
         if existing:
             if len(existing) > 1:
@@ -386,6 +398,7 @@ class FileService(CommonService):
         # 参数：
         #     root_id: 根文件夹 ID
         #     tenant_id: 租户 ID
+        """初始化知识库docs。"""
         existing = list(
             cls.model.select().where((cls.model.name == KNOWLEDGEBASE_FOLDER_NAME) & (cls.model.parent_id == root_id) & (cls.model.tenant_id == tenant_id)).order_by(cls.model.create_time.asc())
         )
@@ -418,6 +431,7 @@ class FileService(CommonService):
         #     file_id: 文件 ID
         # 返回：
         #     父文件夹对象
+        """获取父级folder。"""
         file = cls.model.select().where(cls.model.id == file_id)
         if file.count():
             e, file = cls.get_by_id(file[0].parent_id)
@@ -435,6 +449,7 @@ class FileService(CommonService):
         #     start_id: 起始文件 ID
         # 返回：
         #     父文件夹对象列表
+        """获取all父级folders。"""
         parent_folders = []
         current_id = start_id
         while current_id:
@@ -455,6 +470,7 @@ class FileService(CommonService):
         #     file: 文件数据字典
         # 返回：
         #     创建出的文件对象
+        """处理insert。"""
         if not cls.save(**file):
             raise RuntimeError("Database error (File)!")
         return File(**file)
@@ -463,16 +479,21 @@ class FileService(CommonService):
     @DB.connection_context()
     def delete(cls, file):
         #
+
+        """删除相关数据。"""
         return cls.delete_by_id(file.id)
 
     @classmethod
     @DB.connection_context()
     def delete_by_pf_id(cls, folder_id):
+
+        """删除bypfid。"""
         return cls.model.delete().where(cls.model.parent_id == folder_id).execute()
 
     @classmethod
     @DB.connection_context()
     def delete_folder_by_pf_id(cls, user_id, folder_id):
+        """删除folderbypfid。"""
         try:
             files = cls.model.select().where((cls.model.tenant_id == user_id) & (cls.model.parent_id == folder_id))
             for file in files:
@@ -485,15 +506,18 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_file_count(cls, tenant_id):
+        """获取文件count。"""
         files = cls.model.select(cls.model.id).where(cls.model.tenant_id == tenant_id)
         return len(files)
 
     @classmethod
     @DB.connection_context()
     def get_folder_size(cls, folder_id):
+        """获取foldersize。"""
         size = 0
 
         def dfs(parent_id):
+            """处理dfs。"""
             nonlocal size
             for f in cls.model.select(*[cls.model.id, cls.model.size, cls.model.type]).where(cls.model.parent_id == parent_id, cls.model.id != parent_id):
                 size += f.size
@@ -506,6 +530,7 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def add_file_from_kb(cls, doc, kb_folder_id, tenant_id):
+        """新增文件fromkb。"""
         for _ in File2DocumentService.get_by_document_id(doc["id"]):
             return
         file = {
@@ -525,6 +550,7 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def move_file(cls, file_ids, folder_id):
+        """移动文件。"""
         try:
             cls.filter_update((cls.model.id << file_ids,), {"parent_id": folder_id})
         except Exception:
@@ -534,6 +560,7 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def upload_document(self, kb, file_objs, user_id, src="local", parent_path: str | None = None, parser_config_override: dict | None = None):
+        """上传文档。"""
         root_folder = self.get_root_folder(user_id)
         pf_id = root_folder["id"]
         self.init_knowledgebase_docs(pf_id, user_id)
@@ -635,6 +662,7 @@ class FileService(CommonService):
     @classmethod
     @DB.connection_context()
     def list_all_files_by_parent_id(cls, parent_id):
+        """列出all文件列表by父级id。"""
         try:
             files = cls.model.select().where((cls.model.parent_id == parent_id) & (cls.model.id != parent_id))
             return list(files)
@@ -644,6 +672,7 @@ class FileService(CommonService):
 
     @staticmethod
     def parse_docs(file_objs, user_id):
+        """解析docs。"""
         with ThreadPoolExecutor(max_workers=12) as exe:
             threads = []
             for file in file_objs:
@@ -657,10 +686,13 @@ class FileService(CommonService):
 
     @staticmethod
     def parse(filename, blob, img_base64=True, tenant_id=None, layout_recognize=None):
+        """解析相关数据。"""
         from rag.app import audio, email, naive, picture, presentation
         from api.apps import current_user
 
         def dummy(prog=None, msg=""):
+
+            """处理dummy。"""
             pass
 
         FACTORY = {ParserType.PRESENTATION.value: presentation, ParserType.PICTURE.value: picture, ParserType.AUDIO.value: audio, ParserType.EMAIL.value: email}
@@ -674,6 +706,7 @@ class FileService(CommonService):
 
     @staticmethod
     def get_parser(doc_type, filename, default):
+        """获取parser。"""
         if doc_type == FileType.VISUAL:
             return ParserType.PICTURE.value
         if doc_type == FileType.AURAL:
@@ -686,17 +719,20 @@ class FileService(CommonService):
 
     @staticmethod
     def get_blob(user_id, location):
+        """获取blob。"""
         bname = f"{user_id}-downloads"
         return settings.STORAGE_IMPL.get(bname, location)
 
     @staticmethod
     def put_blob(user_id, location, blob):
+        """处理putblob。"""
         bname = f"{user_id}-downloads"
         return settings.STORAGE_IMPL.put(bname, location, blob)
 
     @classmethod
     @DB.connection_context()
     def delete_docs(cls, doc_ids, tenant_id):
+        """删除docs。"""
         root_folder = FileService.get_root_folder(tenant_id)
         pf_id = root_folder["id"]
         FileService.init_knowledgebase_docs(pf_id, tenant_id)
@@ -762,7 +798,9 @@ class FileService(CommonService):
 
     @staticmethod
     def upload_info(user_id, file, url: str | None = None):
+        """上传info。"""
         def structured(filename, filetype, blob, content_type):
+            """处理structured。"""
             nonlocal user_id
             if filetype == FileType.PDF.value:
                 blob = read_potential_broken_pdf(blob)
@@ -832,6 +870,7 @@ class FileService(CommonService):
             filename = re.sub(r"\?.*", "", url.split("/")[-1])
 
             async def adownload():
+                """处理adownload。"""
                 browser_config = BrowserConfig(
                     headless=True,
                     verbose=False,
@@ -857,10 +896,13 @@ class FileService(CommonService):
 
     @staticmethod
     def get_files(files: Union[None, list[dict]], raw: bool = False, layout_recognize: str = None) -> Union[list[str], tuple[list[str], list[dict]]]:
+        """获取文件列表。"""
         if not files:
             return []
 
         def image_to_base64(file):
+
+            """处理图片tobase64。"""
             return "data:{};base64,{}".format(file["mime_type"], base64.b64encode(FileService.get_blob(file["created_by"], file["id"])).decode("utf-8"))
 
         with ThreadPoolExecutor(max_workers=5) as exe:

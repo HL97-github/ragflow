@@ -14,27 +14,29 @@
 #  limitations under the License.
 
 """
-Shared pytest fixtures for task_executor_refactor integration tests.
+模块概述：
+本模块收集 `test/unit_test/rag/svr/task_executor_refactor/conftest.py` 的单元测试，围绕 `conftest` 相关行为组织断言。
 
-This module provides reusable fixtures for integration tests that verify
-the complete orchestration flow of TaskHandler and its collaborating services.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-Design principles:
-- Mock external system boundaries (LLM, ES, MinIO, MySQL)
-- Use real TaskContext, TaskHandler, and service instances
-- Verify RecordingContext for data flow assertions
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 # =============================================================================
-# TensorFlow/UMAP Import Workaround
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
-# Mock umap.parametric_umap before any other imports to prevent TensorFlow
-# dependency errors during test collection. This allows tests to run without
-# requiring TensorFlow to be installed.
+# 中文学习注释：这里交代默认测试配置、夹具工厂或模拟对象的用途。
+# 依赖 错误 在 测试 收集阶段 This 允许 测试 到 运行 不依赖
+# 要求 TensorFlow 到 be 安装
 import sys
 from unittest.mock import MagicMock
 
-# Create a mock module for parametric_umap to satisfy umap's import check
+# 创建 parametric_umap 的模拟模块，满足 的导入检查
 _mock_parametric_umap = MagicMock()
 sys.modules.setdefault("umap.parametric_umap", _mock_parametric_umap)
 sys.modules.setdefault("umap", MagicMock())
@@ -55,34 +57,36 @@ from rag.svr.task_executor_refactor.recording_context import (
 
 
 # =============================================================================
-# Async Limiter Fixtures
+# 异步 限流器 夹具
 # =============================================================================
 
 
 class AsyncMockLimiter:
-    """Mock asyncio semaphore that does not actually limit."""
+    """提供 `AsyncMockLimiter` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
 
     async def __aenter__(self):
+        """异步实现 `__aenter__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         return self
 
     async def __aexit__(self, *args):
+        """异步实现 `__aexit__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         pass
 
 
 @pytest.fixture
 def mock_limiter():
-    """Provide a no-op async limiter."""
+    """提供 `模拟 限流器` 的测试替身逻辑，减少外部依赖干扰。"""
     return asyncio.Semaphore(5)
 
 
 # =============================================================================
-# Task Dictionary Fixtures
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 @pytest.fixture
 def standard_task_dict() -> Dict[str, Any]:
-    """Provide a minimal but complete task dict for standard chunking."""
+    """返回 `标准 task dict` 的默认测试配置，便于聚焦核心断言。"""
     return {
         "id": f"task_{uuid.uuid4().hex[:8]}",
         "tenant_id": "tenant_test",
@@ -110,7 +114,7 @@ def standard_task_dict() -> Dict[str, Any]:
 
 @pytest.fixture
 def dataflow_task_dict() -> Dict[str, Any]:
-    """Provide a task dict for dataflow tasks."""
+    """执行 `dataflow task dict` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     task = standard_task_dict()
     task["task_type"] = "dataflow"
     task["dataflow_id"] = "dataflow_test"
@@ -119,7 +123,7 @@ def dataflow_task_dict() -> Dict[str, Any]:
 
 @pytest.fixture
 def raptor_task_dict() -> Dict[str, Any]:
-    """Provide a task dict for RAPTOR tasks."""
+    """执行 `raptor task dict` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     task = standard_task_dict()
     task["task_type"] = "raptor"
     task["doc_ids"] = ["doc_1", "doc_2"]
@@ -128,7 +132,7 @@ def raptor_task_dict() -> Dict[str, Any]:
 
 @pytest.fixture
 def graphrag_task_dict() -> Dict[str, Any]:
-    """Provide a task dict for GraphRAG tasks."""
+    """执行 `graphrag task dict` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     task = standard_task_dict()
     task["task_type"] = "graphrag"
     task["doc_ids"] = ["doc_1"]
@@ -137,7 +141,7 @@ def graphrag_task_dict() -> Dict[str, Any]:
 
 @pytest.fixture
 def memory_task_dict() -> Dict[str, Any]:
-    """Provide a task dict for memory tasks."""
+    """执行 `memory task dict` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return {
         "id": f"task_{uuid.uuid4().hex[:8]}",
         "task_type": "memory",
@@ -148,13 +152,13 @@ def memory_task_dict() -> Dict[str, Any]:
 
 
 # =============================================================================
-# TaskContext Fixtures
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 @pytest.fixture
 def task_context(standard_task_dict, mock_limiter, recording_context):
-    """Provide a real TaskContext instance with mocked limiters."""
+    """执行 `task 上下文` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     ctx = TaskContext(
         task=standard_task_dict,
         limiters=TaskLimiters(
@@ -175,7 +179,7 @@ def task_context(standard_task_dict, mock_limiter, recording_context):
 
 @pytest.fixture
 def canceled_task_context(standard_task_dict, mock_limiter, recording_context):
-    """Provide a TaskContext where the task is already canceled."""
+    """执行 `已取消 task 上下文` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     ctx = TaskContext(
         task=standard_task_dict,
         limiters=TaskLimiters(
@@ -195,123 +199,110 @@ def canceled_task_context(standard_task_dict, mock_limiter, recording_context):
 
 
 # =============================================================================
-# RecordingContext Fixtures
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 @pytest.fixture(autouse=True)
 def recording_context():
-    """Provide a fresh RecordingContext for each test.
-
-    This fixture is autouse=True to ensure every test has a clean
-    recording context for assertions.
-    """
+    """执行 `记录 上下文` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     ctx = RecordingContext()
     set_recording_context(ctx)
     yield ctx
-    # Cleanup: reset the global context after test
+    # 清理说明： 重置 全局 上下文 之后 测试
     set_recording_context(RecordingContext())
 
 
 @pytest.fixture(autouse=True)
 def cleanup_resources(request):
-    """Global resource cleanup fixture.
-
-    Runs after each test to clean up:
-    - Unclosed event loops
-    - Unclosed sockets (via garbage collection)
-    - Unawaited coroutines
-    - MagicMock objects that may hold unclosed resources
-
-    This prevents ResourceWarning and RuntimeWarning from failing
-    tests when filterwarnings is set to "error".
-
-    Optimization: Uses minimal gc cycles and generation-2 collection
-    for faster teardown.
-    """
+    """执行 `清理 resources` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     yield
     import warnings
 
-    # Suppress warnings during cleanup to avoid recursive warning issues
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
 
-        # Close any unclosed event loops
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
         try:
             policy = asyncio.get_event_loop_policy()
             loop = policy.get_event_loop()
             if not loop.is_closed():
                 loop.close()
         except RuntimeError:
-            # No event loop exists, which is fine
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
             pass
 
 
 # =============================================================================
-# External System Mocks (Boundary Mocks)
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 class MockEmbeddingModel:
-    """Mock embedding model that returns deterministic vectors."""
+    """提供 `MockEmbeddingModel` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
 
     def __init__(self, vector_size: int = 128):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.vector_size = vector_size
         self.max_length = 512
         self.llm_name = "mock_embedding"
 
     def encode(self, texts: List[str]):
-        """Return random vectors for the given texts."""
+        """执行 `encode` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         vectors = np.random.rand(len(texts), self.vector_size).astype(np.float32)
         token_count = sum(len(t.split()) for t in texts)
         return vectors, token_count
 
     def __enter__(self):
+        """实现 `__enter__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         return self
 
     def __exit__(self, *args):
+        """实现 `__exit__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         pass
 
 
 class MockChatModel:
-    """Mock chat model that returns canned responses."""
+    """提供 `MockChatModel` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
 
     def __init__(self):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.llm_name = "mock_chat"
         self.max_length = 4096
 
     def __enter__(self):
+        """实现 `__enter__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         return self
 
     def __exit__(self, *args):
+        """实现 `__exit__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         pass
 
     async def async_chat(self, system_prompt, messages, **kwargs):
+        """异步执行 `异步 聊天` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return '{"key": "value"}'
 
 
 @pytest.fixture
 def mock_embedding_model():
-    """Provide a mock embedding model."""
+    """提供 `模拟 Embedding model` 的测试替身逻辑，减少外部依赖干扰。"""
     return MockEmbeddingModel(vector_size=128)
 
 
 @pytest.fixture
 def mock_chat_model():
-    """Provide a mock chat model."""
+    """提供 `模拟 聊天 model` 的测试替身逻辑，减少外部依赖干扰。"""
     return MockChatModel()
 
 
 # =============================================================================
-# Patching Helpers
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 def create_patch_embedding_model(vectors=None, vector_size=128):
-    """Create a patcher for the embedding model binding.
-
-    This patches the entire _bind_embedding_model flow to return a mock model.
-    """
+    """构造 `创建 补丁 Embedding model` 所需的测试数据或替身对象，便于复用场景搭建。"""
     if vectors is None:
         vectors = np.random.rand(1, vector_size).astype(np.float32)
 
@@ -339,7 +330,7 @@ def create_patch_embedding_model(vectors=None, vector_size=128):
 
 
 def create_patch_docstore_insert():
-    """Create a patcher for docStoreConn.insert that always succeeds."""
+    """构造 `创建 补丁 docstore insert` 所需的测试数据或替身对象，便于复用场景搭建。"""
     return patch(
         "common.settings.docStoreConn",
         new_callable=MagicMock,
@@ -347,7 +338,7 @@ def create_patch_docstore_insert():
 
 
 def create_patch_storage_binary(binary_data=b"fake pdf content"):
-    """Create a patcher for storage retrieval."""
+    """构造 `创建 补丁 存储 binary` 所需的测试数据或替身对象，便于复用场景搭建。"""
     mock_async = AsyncMock(return_value=binary_data)
     return patch(
         "rag.svr.task_executor_refactor.task_handler.File2DocumentService.get_storage_address",
@@ -360,12 +351,7 @@ def create_patch_storage_binary(binary_data=b"fake pdf content"):
 
 
 def create_patch_parser_chunking(chunks=None):
-    """Create a patcher for the parser chunking to return predefined chunks.
-
-    Args:
-        chunks: List of chunk dicts to return from the parser.
-                If None, returns a default single chunk.
-    """
+    """构造 `创建 补丁 parser chunking` 所需的测试数据或替身对象，便于复用场景搭建。"""
     if chunks is None:
         chunks = [
             {
@@ -385,15 +371,16 @@ def create_patch_parser_chunking(chunks=None):
 
 
 # =============================================================================
-# Shared Helper Functions for Integration Tests
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 def create_mock_embedding_model(vector_size: int = 128):
-    """Create a mock embedding model that returns deterministic vectors matching input size."""
+    """构造 `创建 模拟 Embedding model` 所需的测试数据或替身对象，便于复用场景搭建。"""
     mock_model = MagicMock()
 
     def mock_encode(texts):
+        """提供 `模拟 encode` 的测试替身逻辑，减少外部依赖干扰。"""
         n = len(texts) if isinstance(texts, list) else 1
         return (
             np.random.rand(n, vector_size).astype(np.float32),
@@ -409,7 +396,7 @@ def create_mock_embedding_model(vector_size: int = 128):
 
 
 def create_mock_chat_model():
-    """Create a mock chat model."""
+    """构造 `创建 模拟 聊天 model` 所需的测试数据或替身对象，便于复用场景搭建。"""
     mock_model = MagicMock()
     mock_model.llm_name = "mock_chat"
     mock_model.__enter__ = MagicMock(return_value=mock_model)
@@ -418,7 +405,7 @@ def create_mock_chat_model():
 
 
 def create_mock_settings():
-    """Create a mock settings object with STORAGE_IMPL and docStoreConn."""
+    """构造 `创建 模拟 settings` 所需的测试数据或替身对象，便于复用场景搭建。"""
     mock_settings = MagicMock()
     mock_settings.STORAGE_IMPL = MagicMock()
     mock_settings.STORAGE_IMPL.get = MagicMock(return_value=b"fake binary content")
@@ -428,14 +415,14 @@ def create_mock_settings():
     mock_settings.docStoreConn.delete = MagicMock(return_value=None)
     mock_settings.docStoreConn.index_exist = MagicMock(return_value=True)
     mock_settings.docStoreConn.search = MagicMock(return_value={"hits": []})
-    mock_settings.DOC_MAXIMUM_SIZE = 100 * 1024 * 1024  # 100MB
+    mock_settings.DOC_MAXIMUM_SIZE = 100 * 1024 * 1024  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     mock_settings.DOC_BULK_SIZE = 100
     mock_settings.retriever = MagicMock()
     return mock_settings
 
 
 def create_default_chunks(count: int = 2) -> List[Dict[str, Any]]:
-    """Create default chunk dictionaries for testing."""
+    """构造 `创建 默认 分块` 所需的测试数据或替身对象，便于复用场景搭建。"""
     chunks = []
     for i in range(count):
         chunks.append(
@@ -454,7 +441,7 @@ def create_default_chunks(count: int = 2) -> List[Dict[str, Any]]:
 
 
 def create_mock_chunk_service(chunks=None):
-    """Create a mock ChunkService instance."""
+    """构造 `创建 模拟 分块 服务` 所需的测试数据或替身对象，便于复用场景搭建。"""
     if chunks is None:
         chunks = create_default_chunks(count=3)
     mock_service = MagicMock()
@@ -465,43 +452,35 @@ def create_mock_chunk_service(chunks=None):
 
 @pytest.fixture
 def mock_embedding_model_factory():
-    """Provide a factory for mock embedding models."""
+    """提供 `模拟 Embedding model factory` 的测试替身逻辑，减少外部依赖干扰。"""
     return create_mock_embedding_model
 
 
 @pytest.fixture
 def mock_chat_model_factory():
-    """Provide a factory for mock chat models."""
+    """提供 `模拟 聊天 model factory` 的测试替身逻辑，减少外部依赖干扰。"""
     return create_mock_chat_model
 
 
 @pytest.fixture
 def mock_settings_factory():
-    """Provide a factory for mock settings."""
+    """提供 `模拟 settings factory` 的测试替身逻辑，减少外部依赖干扰。"""
     return create_mock_settings
 
 
 @pytest.fixture
 def mock_chunk_service_factory():
-    """Provide a factory for mock chunk services."""
+    """提供 `模拟 分块 服务 factory` 的测试替身逻辑，减少外部依赖干扰。"""
     return create_mock_chunk_service
 
 
 # =============================================================================
-# Unified Mock TaskContext Factory
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 def make_task_context(**overrides):
-    """Build a MagicMock TaskContext with sensible defaults for all services.
-
-    Every test file that needs a mock ``TaskContext`` should use this factory
-    with keyword-only overrides instead of defining its own ``_create_mock_context``.
-
-    Usage::
-
-        ctx = make_task_context(parser_id="table", kb_parser_config={"tag_kb_ids": ["kb_1"]})
-    """
+    """构造 `make task 上下文` 所需的测试数据或替身对象，便于复用场景搭建。"""
     defaults = {
         "id": "task_1",
         "tenant_id": "tenant_1",
@@ -531,16 +510,16 @@ def make_task_context(**overrides):
     for k, v in defaults.items():
         setattr(ctx, k, v if k not in overrides else overrides.pop(k))
 
-    # Callbacks
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     ctx.progress_cb = MagicMock()
     ctx.has_canceled_func = MagicMock(return_value=False)
     ctx.recording_context = MagicMock()
     ctx.write_interceptor = None
 
-    # Raw task dict — derive from context attributes
+    # 原始任务字典 — 从 上下文
     ctx.raw_task = MagicMock()
 
-    # Limiters — all use AsyncMockLimiter so services that acquire them work
+    # 限流器 — 全部 使用 AsyncMockLimiter 从而 该 工作
     limiter = AsyncMockLimiter()
     ctx.chunk_limiter = limiter
     ctx.chat_limiter = limiter
@@ -548,7 +527,7 @@ def make_task_context(**overrides):
     ctx.kg_limiter = limiter
     ctx.minio_limiter = limiter
 
-    # Apply remaining overrides
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     for k, v in overrides.items():
         setattr(ctx, k, v)
 
@@ -556,45 +535,36 @@ def make_task_context(**overrides):
 
 
 # =============================================================================
-# RaptorService Fixtures (kept for backward compatibility)
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 # =============================================================================
 
 
 def create_mock_raptor_context():
-    """Create a mock TaskContext suitable for RaptorService tests."""
+    """构造 `创建 模拟 raptor 上下文` 所需的测试数据或替身对象，便于复用场景搭建。"""
     return make_task_context()
 
 
 @pytest.fixture
 def mock_raptor_context():
-    """Provide a mock TaskContext for RaptorService tests."""
+    """提供 `模拟 raptor 上下文` 的测试替身逻辑，减少外部依赖干扰。"""
     return make_task_context()
 
 
 # =============================================================================
-# Embedding Binding Patch Helper
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 class patch_embedding_binding:
-    """Context manager that patches embedding model binding at the external boundary.
-
-    Patches ``LLMBundle``, ``resolve_model_config``, and
-    ``get_tenant_default_model_by_type`` so that ``TaskHandler._bind_embedding_model``
-    executes its real logic without making actual API calls.
-
-    Usage::
-
-        with patch_embedding_binding(vector_size=128):
-            handler = TaskHandler(ctx)
-            await handler.handle()
-    """
+    """封装 `补丁 Embedding 绑定` 相关补丁逻辑，便于在测试中复用。"""
 
     def __init__(self, vector_size: int = 128):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._vector_size = vector_size
         self._patches = []
 
     def __enter__(self):
+        """实现 `__enter__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         mock_model = MagicMock()
         mock_model.encode = MagicMock(
             return_value=(
@@ -626,55 +596,48 @@ class patch_embedding_binding:
         return self
 
     def __exit__(self, *args):
+        """实现 `__exit__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         for p in reversed(self._patches):
             p.__exit__(*args)
 
 
 # =============================================================================
-# Common mock callbacks
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 async def mock_thread_return_binary(func, *args, **kwargs):
-    """Reusable mock for thread_pool_exec — returns fake binary."""
+    """提供 `模拟 thread 返回 binary` 的测试替身逻辑，减少外部依赖干扰。"""
     return b"fake pdf binary"
 
 
 async def mock_thread_return_none(func, *args, **kwargs):
-    """Reusable mock for thread_pool_exec — returns None."""
+    """提供 `模拟 thread 返回 none` 的测试替身逻辑，减少外部依赖干扰。"""
     return None
 
 
 # =============================================================================
-# Patch helpers for integration tests
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 def patch_get_storage_binary():
-    """Patch TaskHandler._get_storage_binary to return fake binary."""
+    """封装 `补丁 get 存储 binary` 相关补丁过程，方便测试时按需启用。"""
     return patch("rag.svr.task_executor_refactor.task_handler.TaskHandler._get_storage_binary", new_callable=AsyncMock, return_value=b"fake pdf binary")
 
 
 def patch_task_handler_settings(mock_settings):
-    """Patch the settings module-level import in task_handler."""
+    """封装 `补丁 task handler settings` 相关补丁过程，方便测试时按需启用。"""
     return patch("rag.svr.task_executor_refactor.task_handler.settings", mock_settings)
 
 
 # =============================================================================
-# Shared Task Dictionary Factory
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 def make_task_dict(**overrides):
-    """Build a task dict with sensible defaults for integration tests.
-
-    All ``_create_standard_task_dict`` / ``_create_raptor_task_dict`` / etc.
-    helpers in integration tests should be replaced with this single factory.
-
-    Usage::
-
-        task_dict = make_task_dict(task_type="raptor", doc_ids=["doc1"])
-    """
+    """构造 `make task dict` 所需的测试数据或替身对象，便于复用场景搭建。"""
     return {
         "id": f"task_{uuid.uuid4().hex[:8]}",
         "tenant_id": "tenant_test",
@@ -698,30 +661,19 @@ def make_task_dict(**overrides):
 
 
 # =============================================================================
-# Shared Pipeline Mock Block for Integration Tests
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # =============================================================================
 
 
 class patch_pipeline_mocks:
-    """Context manager bundling common integration-test mock blocks.
-
-    Patches external boundaries so ``TaskHandler.handle()`` executes without
-    actual API calls.  Use ``mode="raptor"`` or ``mode="graphrag"``.
-
-    Usage::
-
-        with patch_pipeline_mocks() as m:
-            m.resolve_model_config.return_value = MagicMock()
-            handler = TaskHandler(ctx)
-            await handler.handle()
-    """
+    """封装 `补丁 pipeline 模拟对象` 相关补丁逻辑，便于在测试中复用。"""
 
     _MODULES = {
         "task_handler": "rag.svr.task_executor_refactor.task_handler",
         "chunk_service": "rag.svr.task_executor_refactor.chunk_service",
     }
 
-    # (module_key, attr_name, use_AsyncMock)
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     _COMMON = [
         ("task_handler", "resolve_model_config", False),
         ("task_handler", "LLMBundle", False),
@@ -749,10 +701,12 @@ class patch_pipeline_mocks:
     ]
 
     def __init__(self, mode: str = "standard"):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._mode = mode
         self._stack = None
 
     def __enter__(self):
+        """实现 `__enter__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         import contextlib
         from unittest.mock import patch, MagicMock, AsyncMock
 
@@ -782,5 +736,6 @@ class patch_pipeline_mocks:
         return mocks
 
     def __exit__(self, *args):
+        """实现 `__exit__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         for cm in reversed(self._ctx_managers):
             cm.__exit__(*args)

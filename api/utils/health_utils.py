@@ -50,6 +50,8 @@ from common import settings
 
 
 def _ok_nok(ok: bool) -> str:
+
+    """处理oknok。"""
     return "ok" if ok else "nok"
 
 
@@ -65,6 +67,7 @@ def check_db() -> tuple[bool, dict]:
 
 
 def check_redis() -> tuple[bool, dict]:
+    """检查redis。"""
     st = timer()
     try:
         ok = bool(REDIS_CONN.health())
@@ -85,6 +88,7 @@ def check_doc_engine() -> tuple[bool, dict]:
 
 
 def check_storage() -> tuple[bool, dict]:
+    """检查storage。"""
     st = timer()
     try:
         settings.STORAGE_IMPL.health()
@@ -209,6 +213,7 @@ def check_oceanbase_health() -> dict:
 
 
 def get_mysql_status():
+    """获取mysql状态。"""
     try:
         cursor = DB.execute_sql("SHOW PROCESSLIST;")
         res_rows = cursor.fetchall()

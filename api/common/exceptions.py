@@ -42,6 +42,7 @@ class AdminException(Exception):
     """管理端异常基类：附带 type/code/message，便于统一转成 API 错误。"""
 
     def __init__(self, message, code=400):
+        """初始化实例。"""
         super().__init__(message)
         self.type = "admin"  # 标记异常来源，前端或网关可据此区分
         self.code = code
@@ -52,6 +53,8 @@ class UserNotFoundError(AdminException):
     """指定用户名在系统中不存在（HTTP 404）。"""
 
     def __init__(self, username):
+
+        """初始化实例。"""
         super().__init__(f"User '{username}' not found", 404)
 
 
@@ -59,6 +62,8 @@ class UserAlreadyExistsError(AdminException):
     """用户名已存在，无法再创建（HTTP 409 冲突）。"""
 
     def __init__(self, username):
+
+        """初始化实例。"""
         super().__init__(f"User '{username}' already exists", 409)
 
 
@@ -66,6 +71,8 @@ class CannotDeleteAdminError(AdminException):
     """试图删除管理员账号时拒绝（HTTP 403）。"""
 
     def __init__(self):
+
+        """初始化实例。"""
         super().__init__("Cannot delete admin account", 403)
 
 
@@ -73,4 +80,6 @@ class NotAdminError(AdminException):
     """当前用户不是管理员，无权做管理操作（HTTP 403）。"""
 
     def __init__(self, username):
+
+        """初始化实例。"""
         super().__init__(f"User '{username}' is not admin", 403)

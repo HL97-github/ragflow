@@ -12,6 +12,30 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+"""
+================================================================================
+模块概述：
+================================================================================
+
+【这个文件是干什么的？】
+  模块概述：
+  通用解析节点与多文件类型适配逻辑。
+  核心对象：
+  定义流水线节点、参数模型或上下游数据结构，并协调组件间的数据传递。
+  处理流程：
+  通常先读取上游输出，再完成解析、切块、抽取或编排处理，最后写回统一结果。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  该文件位于 rag/flow 流水线层，本次仅补中文学习注释，不调整任何业务逻辑。
+================================================================================
+"""
+
 import asyncio
 import io
 import json
@@ -65,7 +89,13 @@ from rag.utils.base64_image import image2id
 
 
 class ParserParam(ProcessParamBase):
+    """
+    定义解析节点支持的文件类型、输出格式与参数项。
+    """
     def __init__(self):
+        """
+        初始化解析节点参数，并声明各文件类型的默认配置。
+        """
         super().__init__()
         self.allowed_output_format = {
             "pdf": [
@@ -249,6 +279,9 @@ class ParserParam(ProcessParamBase):
         }
 
     def check(self):
+        """
+        校验当前解析参数组合是否合法。
+        """
         pdf_config = self.setups.get("pdf", {})
         if pdf_config:
             pdf_parse_method = pdf_config.get("parse_method", "")
@@ -321,21 +354,29 @@ class ParserParam(ProcessParamBase):
             self.check_valid_value(epub_output_format, "EPUB output format abnormal.", self.allowed_output_format["epub"])
 
     def get_input_form(self) -> dict[str, dict]:
+        """
+        返回前端配置解析节点时需要展示的表单定义。
+        """
         return {}
 
 
 class Parser(ProcessBase):
+    """
+    封装 rag.flow 中的通用文档解析节点。
+    """
     component_name = "Parser"
 
     def _pdf(self, name, blob, **kwargs):
-        """Parse PDF files into structured boxes or markdown/json output."""
+        """
+        解析 PDF 文件，并统一整理文本、表格、图片与坐标信息。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on a PDF.")
         conf = self._param.setups["pdf"]
         self.set_output("output_format", conf["output_format"])
         flatten_media_to_text = conf.get("flatten_media_to_text")
         pdf_parser = None
 
-        # Normalize parser selection and optional provider-specific model name.
+        # 统一归一化解析器选择结果以及可选的 provider 专属模型名。
         raw_parse_method = conf.get("parse_method", "")
         parser_model_name = None
         parse_method = raw_parse_method
@@ -349,31 +390,34 @@ class Parser(ProcessBase):
                 parser_model_name = raw_parse_method
                 parse_method = "PaddleOCR"
             elif lowered.endswith("@somark"):
-                # Keep the full 3-segment ``<llm_name>@<instance_name>@<provider>``
-                # form produced by the new Tenant LLM Provider UI (#14595);
-                # ``resolve_model_config`` -> ``split_model_name``
-                # downstream requires all three segments.
+                # 保留完整的三段式 ``<llm_name>@<instance_name>@<provider>``
+                # 格式，以兼容新版 Tenant LLM Provider UI（#14595）产生的值；
+                # 因为下游 ``resolve_model_config`` -> ``split_model_name``
+                # 链路需要这三个片段都在。
                 parser_model_name = raw_parse_method
                 parse_method = "SoMark"
 
-        # DeepDOC returns structured page boxes directly.
+        # DeepDOC 会直接返回结构化页面 box。
         if parse_method.lower() == "deepdoc":
             pdf_parser = RAGFlowPdfParser()
             bboxes = pdf_parser.parse_into_bboxes(blob, callback=self.callback)
             if conf.get("enable_multi_column"):
                 bboxes = reorder_multi_column_bboxes(pdf_parser, bboxes)
 
-        # Plain text only keeps extracted text lines.
+        # 纯文本模式只保留抽取出的文本行。
         elif parse_method.lower() == "plain_text":
             pdf_parser = PlainParser()
             lines, _ = pdf_parser(blob)
             bboxes = [{"text": t, "layout_type": "text"} for t, _ in lines]
 
-        # MinerU/PaddleOCR/Docling/TCADP all return line-like sections that need
-        # to be converted into the shared bbox-like structure used below.
+        # MinerU、PaddleOCR、Docling、TCADP 返回的都是类行文本分段，需要
+        # 先转换成下方统一使用的类 bbox 结构。
         elif parse_method.lower() == "mineru":
 
             def resolve_mineru_llm_name():
+                """
+                解析并确定 MinerU 所需的模型名称。
+                """
                 configured = parser_model_name or conf.get("mineru_llm_name")
                 if configured:
                     return configured
@@ -448,6 +492,9 @@ class Parser(ProcessBase):
         elif parse_method.lower() == "opendataloader":
 
             def resolve_opendataloader_llm_name():
+                """
+                解析并确定 OpenDataLoader 所需的模型名称。
+                """
                 configured = parser_model_name or conf.get("opendataloader_llm_name")
                 if configured:
                     return configured
@@ -489,7 +536,7 @@ class Parser(ProcessBase):
                     if image is not None:
                         box["image"] = image
                 bboxes.append(box)
-            # Merge tables and images from the second return value.
+            # 把第二返回值中的表格与图片信息合并进结果。
             for (img, html_or_caption), positions in odl_tables or []:
                 box = {"layout_type": "table" if not isinstance(html_or_caption, list) else "figure"}
                 if isinstance(html_or_caption, str):
@@ -508,6 +555,9 @@ class Parser(ProcessBase):
         elif parse_method.lower() == "somark":
 
             def resolve_somark_llm_name():
+                """
+                解析并确定 SoMark 所需的模型名称。
+                """
                 configured = parser_model_name or conf.get("somark_llm_name")
                 if configured:
                     return configured
@@ -552,7 +602,7 @@ class Parser(ProcessBase):
                 bboxes.append(box)
 
         elif parse_method.lower() == "tcadp parser":
-            # ADP is a document parsing tool using Tencent Cloud API
+            # ADP 是基于腾讯云 API 的文档解析工具
             table_result_type = conf.get("table_result_type", "1")
             markdown_image_response_type = conf.get("markdown_image_response_type", "1")
             pdf_parser = TCADPParser(
@@ -592,6 +642,9 @@ class Parser(ProcessBase):
         elif parse_method.lower() == "paddleocr":
 
             def resolve_paddleocr_llm_name():
+                """
+                解析并确定 PaddleOCR 所需的模型名称。
+                """
                 configured = parser_model_name or conf.get("paddleocr_llm_name")
                 if configured:
                     return configured
@@ -634,7 +687,7 @@ class Parser(ProcessBase):
                 if image is not None:
                     box["image"] = image
                 bboxes.append(box)
-        # Vision parser treats each page as a large image block.
+        # 视觉解析器会把每一页视作一整块大图像。
         else:
             if conf.get("parse_method"):
                 vision_model_config = resolve_model_config(self._canvas._tenant_id, LLMType.VISION, conf["parse_method"])
@@ -658,7 +711,7 @@ class Parser(ProcessBase):
                         }
                     )
 
-        # Persist outlines and optionally remove TOC before normalizing metadata.
+        # 在归一化元数据前先保存目录信息，并按需移除目录页内容。
         self.set_output("file", {**kwargs.get("file", {}), "outlines": pdf_parser.outlines})
         if conf.get("remove_toc"):
             if not pdf_parser.outlines:
@@ -681,7 +734,7 @@ class Parser(ProcessBase):
                 bboxes = toc_bboxes + bboxes[split_at:]
 
         normalize_bboxes = []
-        # Normalize shared bbox fields for downstream consumers.
+        # 归一化共享 bbox 字段，方便下游统一消费。
         for b in bboxes:
             raw_layout = str(b.get("layout_type") or "").strip()
             has_layout = bool(raw_layout)
@@ -694,8 +747,8 @@ class Parser(ProcessBase):
             elif layout == "table":
                 b["doc_type_kwd"] = "table"
             elif layout in {"figure", "image"}:
-                # Markdown writer below only renders layout_type == "figure";
-                # normalize "image" so SoMark/PaddleOCR media render inline.
+                # 下方 Markdown 写出器只会渲染 layout_type == "figure" 的块；
+                # 因此这里需要把 "image" 归一化，确保 SoMark/PaddleOCR 的媒体块能内联输出。
                 b["layout_type"] = "figure"
                 b["doc_type_kwd"] = "image"
             elif not has_layout and b.get("image") is not None:
@@ -712,7 +765,7 @@ class Parser(ProcessBase):
             callback=self.callback,
         )
 
-        # Emit the requested final PDF output format.
+        # 按请求的目标格式输出最终 PDF 结果。
         if conf.get("output_format") == "json":
             normalize_pdf_items_metadata(bboxes)
             self.set_output("json", bboxes)
@@ -728,7 +781,9 @@ class Parser(ProcessBase):
             self.set_output("markdown", mkdn)
 
     def _spreadsheet(self, name, blob, **kwargs):
-        """Parse spreadsheet files and normalize them into html/json/markdown output."""
+        """
+        解析电子表格文件，并按目标输出格式组织结果。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on a Spreadsheet.")
         conf = self._param.setups["spreadsheet"]
         self.set_output("output_format", conf["output_format"])
@@ -736,7 +791,7 @@ class Parser(ProcessBase):
 
         parse_method = conf.get("parse_method", "deepdoc")
 
-        # Handle TCADP parser
+        # 处理 TCADP 解析器分支
         if parse_method.lower() == "tcadp parser":
             table_result_type = conf.get("table_result_type", "1")
             markdown_image_response_type = conf.get("markdown_image_response_type", "1")
@@ -747,7 +802,7 @@ class Parser(ProcessBase):
             if not tcadp_parser.check_installation():
                 raise RuntimeError("TCADP parser not available. Please check Tencent Cloud API configuration.")
 
-            # Determine file type based on extension
+            # 根据扩展名判断文件类型
             if re.search(r"\.xlsx?$", name, re.IGNORECASE):
                 file_type = "XLSX"
             else:
@@ -763,11 +818,11 @@ class Parser(ProcessBase):
                 file_end_page=1000,
             )
 
-            # Process TCADP parser output based on configured output_format
+            # 根据配置的 output_format 处理 TCADP 的解析输出
             output_format = conf.get("output_format", "html")
 
             if output_format == "html":
-                # For HTML output, combine sections and tables into HTML
+                # 若输出 HTML，则把 section 与 table 合并为 HTML
                 html_content = ""
                 for section, position_tag in sections:
                     if section:
@@ -779,13 +834,13 @@ class Parser(ProcessBase):
                 self.set_output("html", html_content)
 
             elif output_format == "json":
-                # For JSON output, create a list of text items
+                # 若输出 JSON，则构造文本条目列表
                 result = []
-                # Add sections as text
+                # 将分段内容写成文本条目
                 for section, position_tag in sections:
                     if section:
                         result.append({"text": section, "doc_type_kwd": "text"})
-                # Add tables as text
+                # 将表格内容写成文本条目
                 for table in tables:
                     if table:
                         result.append(
@@ -798,7 +853,7 @@ class Parser(ProcessBase):
                 self.set_output("json", result)
 
             elif output_format == "markdown":
-                # For markdown output, combine into markdown
+                # 若输出 Markdown，则组合成 Markdown 文本
                 md_content = ""
                 for section, position_tag in sections:
                     if section:
@@ -809,7 +864,7 @@ class Parser(ProcessBase):
 
                 self.set_output("markdown", md_content)
         else:
-            # Default DeepDOC parser
+            # 默认走 DeepDOC 解析器
             spreadsheet_parser = ExcelParser()
             if conf.get("output_format") == "html":
                 htmls = spreadsheet_parser.html(blob, 1000000000)
@@ -820,7 +875,9 @@ class Parser(ProcessBase):
                 self.set_output("markdown", spreadsheet_parser.markdown(blob))
 
     def _doc(self, name, blob, **kwargs):
-        """Parse DOC files into text/json sections."""
+        """
+        解析传统 DOC 文档，并输出统一结构。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on a DOC document")
         conf = self._param.setups["doc"]
         self.set_output("output_format", conf["output_format"])
@@ -837,7 +894,9 @@ class Parser(ProcessBase):
         self.set_output("markdown", "\n".join(sections))
 
     def _docx(self, name, blob, **kwargs):
-        """Parse DOCX files and optionally remove table-of-contents content."""
+        """
+        解析 DOCX 文档，并补充目录、页眉页脚与媒体信息。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on a DOCX document")
         conf = self._param.setups["docx"]
         self.set_output("output_format", conf["output_format"])
@@ -871,7 +930,7 @@ class Parser(ProcessBase):
                     [{"text": line, "image": None, "doc_type_kwd": "text"} for line in sections],
                 )
             elif conf.get("output_format") == "markdown":
-                # Tika gives us plain text lines, so join with blank lines to preserve paragraph boundaries in markdown.
+                # Tika 返回的是纯文本行，因此这里用空行拼接，以保留 Markdown 中的段落边界。
                 self.set_output("markdown", "\n\n".join(sections))
 
             self.callback(0.8, "Finish parsing.")
@@ -879,11 +938,11 @@ class Parser(ProcessBase):
 
         docx_parser = Docx()
 
-        # Extract heading-based outlines for metadata and TOC removal.
+        # 提取基于标题的目录信息，用于元数据记录与目录移除。
         outlines = extract_word_outlines(name, blob)
         self.set_output("file", {**kwargs.get("file", {}), "outlines": outlines})
 
-        # JSON output keeps text/image blocks and appends table HTML as table items.
+        # JSON 输出会保留文本/图片块，并把表格 HTML 追加为表格条目。
         if conf.get("output_format") == "json":
             main_sections = docx_parser(name, binary=blob)
             if conf.get("remove_header_footer"):
@@ -917,7 +976,7 @@ class Parser(ProcessBase):
 
             self.set_output("json", sections)
 
-        # Markdown output removes TOC on plain markdown lines before writing back.
+        # Markdown 输出会先在纯 Markdown 行上移除目录内容，再回写结果。
         elif conf.get("output_format") == "markdown":
             markdown_text = docx_parser.to_markdown(name, binary=blob)
             if conf.get("remove_header_footer"):
@@ -930,7 +989,9 @@ class Parser(ProcessBase):
             self.set_output("markdown", markdown_text)
 
     def _slides(self, name, blob, **kwargs):
-        """Parse presentation files into json sections."""
+        """
+        解析演示文稿文件，并输出页面级结构结果。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on a PowerPoint Document")
 
         conf = self._param.setups["slides"]
@@ -938,7 +999,7 @@ class Parser(ProcessBase):
 
         parse_method = conf.get("parse_method", "deepdoc")
 
-        # Handle TCADP parser
+        # 处理 TCADP 解析器分支
         if parse_method.lower() == "tcadp parser":
             table_result_type = conf.get("table_result_type", "1")
             markdown_image_response_type = conf.get("markdown_image_response_type", "1")
@@ -949,7 +1010,7 @@ class Parser(ProcessBase):
             if not tcadp_parser.check_installation():
                 raise RuntimeError("TCADP parser not available. Please check Tencent Cloud API configuration.")
 
-            # Determine file type based on extension
+            # 根据扩展名判断文件类型
             if re.search(r"\.pptx?$", name, re.IGNORECASE):
                 file_type = "PPTX"
             else:
@@ -966,23 +1027,23 @@ class Parser(ProcessBase):
                 file_end_page=1000,
             )
 
-            # Process TCADP parser output - PPT only supports json format
+            # 处理 TCADP 输出，PPT 当前只支持 JSON 格式
             output_format = conf.get("output_format", "json")
             if output_format == "json":
-                # For JSON output, create a list of text items
+                # 若输出 JSON，则构造文本条目列表
                 result = []
-                # Add sections as text
+                # 将分段内容写成文本条目
                 for section, position_tag in sections:
                     if section:
                         result.append({"text": section, "doc_type_kwd": "text"})
-                # Add tables as text
+                # 将表格内容写成文本条目
                 for table in tables:
                     if table:
                         result.append({"text": table, "doc_type_kwd": "table"})
 
                 self.set_output("json", result)
         else:
-            # Default DeepDOC parser (supports .pptx format)
+            # 默认走 DeepDOC 解析器（支持 .pptx）
             from deepdoc.parser.ppt_parser import RAGFlowPptParser as ppt_parser
 
             ppt_parser = ppt_parser()
@@ -990,13 +1051,15 @@ class Parser(ProcessBase):
 
             sections = [{"text": section, "doc_type_kwd": "text"} for section in txts if section.strip()]
 
-            # json
+            # JSON 分支
             assert conf.get("output_format") == "json", "have to be json for ppt"
             if conf.get("output_format") == "json":
                 self.set_output("json", sections)
 
     def _markdown(self, name, blob, **kwargs):
-        """Parse markdown files into text/json sections."""
+        """
+        解析 Markdown 文档，并保留适合下游处理的结构。
+        """
         from functools import reduce
 
         from rag.app.naive import Markdown as naive_markdown_parser
@@ -1028,7 +1091,7 @@ class Parser(ProcessBase):
                 if section_images and len(section_images) > idx and section_images[idx] is not None:
                     images.append(section_images[idx])
                 if images:
-                    # If multiple images found, combine them using concat_img
+                    # 若检测到多张图片，则使用 concat_img 进行拼接
                     combined_image = reduce(concat_img, images) if len(images) > 1 else images[0]
                     json_result["image"] = combined_image
                 json_result["doc_type_kwd"] = "text" if flatten_media_to_text or json_result.get("image") is None else "image"
@@ -1057,7 +1120,9 @@ class Parser(ProcessBase):
             self.set_output("text", "\n".join(texts))
 
     def _code(self, name, blob, **kwargs):
-        """Parse text and source code files as plain text chunks."""
+        """
+        解析代码或纯文本文件，并输出轻量结构结果。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on a text or code file.")
         conf = self._param.setups["text&code"]
         self.set_output("output_format", conf["output_format"])
@@ -1075,7 +1140,9 @@ class Parser(ProcessBase):
         self.set_output("text", "\n".join([section[0] for section in sections if section[0]]))
 
     def _html(self, name, blob, **kwargs):
-        """Parse HTML files into text/json sections."""
+        """
+        解析 HTML 文档，并按需去除页眉页脚与目录噪声。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on an HTML document.")
         conf = self._param.setups["html"]
         self.set_output("output_format", conf["output_format"])
@@ -1093,7 +1160,9 @@ class Parser(ProcessBase):
         self.set_output("text", "\n".join([section for section in sections if section]))
 
     def _image(self, name, blob, **kwargs):
-        """Parse images with OCR or image-to-text models."""
+        """
+        解析图片文件，并在 OCR 与视觉描述之间做路由。
+        """
         from deepdoc.vision import OCR
 
         self.callback(random.randint(1, 5) / 100.0, "Start to work on an image.")
@@ -1103,13 +1172,13 @@ class Parser(ProcessBase):
         img = Image.open(io.BytesIO(blob)).convert("RGB")
 
         if conf["parse_method"] == "ocr":
-            # use ocr, recognize chars only
+            # 使用 OCR，仅识别字符文本
             ocr = OCR()
             bxs = ocr(np.array(img))  # return boxes and recognize result
             txt = "\n".join([t[0] for _, t in bxs if t[0]])
         else:
             lang = conf["lang"]
-            # use VLM to describe the picture
+            # 使用 VLM 对图片内容生成描述
             cv_model_config = resolve_model_config(self._canvas.get_tenant_id(), LLMType.VISION, conf["parse_method"])
             cv_model = LLMBundle(self._canvas.get_tenant_id(), cv_model_config, lang=lang)
             img_binary = io.BytesIO()
@@ -1132,7 +1201,9 @@ class Parser(ProcessBase):
         self.set_output("json", json_result)
 
     def _audio(self, name, blob, **kwargs):
-        """Parse audio files with speech-to-text models."""
+        """
+        解析音频文件，并生成结构化转写结果。
+        """
         import os
         import tempfile
 
@@ -1153,7 +1224,9 @@ class Parser(ProcessBase):
             self.set_output("text", txt)
 
     def _video(self, name, blob, **kwargs):
-        """Parse video files with image-to-text models."""
+        """
+        处理视频文件的占位解析逻辑。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on an video.")
 
         conf = self._param.setups["video"]
@@ -1167,7 +1240,9 @@ class Parser(ProcessBase):
         self.set_output("text", txt)
 
     def _email(self, name, blob, **kwargs):
-        """Parse eml/msg files into structured email content."""
+        """
+        解析邮件文件，拆出头信息、正文与附件内容。
+        """
         self.callback(random.randint(1, 5) / 100.0, "Start to work on an email.")
 
         email_content = {}
@@ -1177,26 +1252,32 @@ class Parser(ProcessBase):
 
         _, ext = os.path.splitext(name)
         if ext == ".eml":
-            # handle eml file
+            # 处理 EML 邮件文件
             from email import policy
             from email.parser import BytesParser
 
             msg = BytesParser(policy=policy.default).parse(io.BytesIO(blob))
             email_content["metadata"] = {}
-            # handle header info
+            # 处理头部信息
             for header, value in msg.items():
-                # get fields like from, to, cc, bcc, date, subject
+                # 提取 from、to、cc、bcc、date、subject 等字段
                 if header.lower() in target_fields:
                     email_content[header.lower()] = value
-                # get metadata
+                # 提取元数据
                 elif header.lower() not in ["from", "to", "cc", "bcc", "date", "subject"]:
                     email_content["metadata"][header.lower()] = value
-            # get body
+            # 提取正文
             if "body" in target_fields:
                 body_text, body_html = [], []
 
                 def _add_content(m, content_type):
+                    """
+                    把邮件字段内容追加到结果列表。
+                    """
                     def _decode_payload(payload, charset, target_list):
+                        """
+                        解码邮件正文或附件载荷。
+                        """
                         try:
                             target_list.append(payload.decode(charset))
                         except (UnicodeDecodeError, LookupError):
@@ -1226,7 +1307,7 @@ class Parser(ProcessBase):
 
                 email_content["text"] = "\n".join(body_text)
                 email_content["text_html"] = "\n".join(body_html)
-            # get attachment
+            # 提取附件
             if "attachments" in target_fields:
                 attachments = []
                 for part in msg.iter_attachments():
@@ -1244,11 +1325,11 @@ class Parser(ProcessBase):
                             )
                 email_content["attachments"] = attachments
         else:
-            # handle msg file
+            # 处理 MSG 邮件文件
             import extract_msg
 
             msg = extract_msg.Message(blob)
-            # handle header info
+            # 处理头部信息
             basic_content = {
                 "from": msg.sender,
                 "to": msg.to,
@@ -1258,17 +1339,17 @@ class Parser(ProcessBase):
                 "subject": msg.subject,
             }
             email_content.update({k: v for k, v in basic_content.items() if k in target_fields})
-            # get metadata
+            # 提取元数据
             email_content["metadata"] = {
                 "message_id": msg.messageId,
                 "in_reply_to": msg.inReplyTo,
             }
-            # get body
+            # 提取正文
             if "body" in target_fields:
                 email_content["text"] = msg.body[0] if isinstance(msg.body, list) and msg.body else msg.body
                 if not email_content["text"] and msg.htmlBody:
                     email_content["text"] = msg.htmlBody[0] if isinstance(msg.htmlBody, list) and msg.htmlBody else msg.htmlBody
-            # get attachments
+            # 提取附件列表
             if "attachments" in target_fields:
                 attachments = []
                 for t in msg.attachments:
@@ -1287,24 +1368,26 @@ class Parser(ProcessBase):
             content_txt = ""
             for k, v in email_content.items():
                 if isinstance(v, str):
-                    # basic info
+                    # 基础信息
                     content_txt += f"{k}:{v}" + "\n"
                 elif isinstance(v, dict):
-                    # metadata
+                    # 元数据
                     content_txt += f"{k}:{json.dumps(v)}" + "\n"
                 elif isinstance(v, list):
-                    # attachments or others
+                    # 附件或其他内容
                     for fb in v:
                         if isinstance(fb, dict):
-                            # attachments
+                            # 附件列表
                             content_txt += f"{fb['filename']}:{fb['payload']}" + "\n"
                         else:
-                            # str, usually plain text
+                            # 字符串内容，通常是纯文本
                             content_txt += fb
             self.set_output("text", content_txt)
 
     def _epub(self, name, blob, **kwargs):
-        """Parse EPUB files into text/json sections."""
+        """
+        解析 EPUB 文档，并整理成统一文本结构。
+        """
         from deepdoc.parser import EpubParser
 
         self.callback(random.randint(1, 5) / 100.0, "Start to work on an EPUB.")
@@ -1321,7 +1404,9 @@ class Parser(ProcessBase):
             self.set_output("text", "\n".join(s for s in sections if s))
 
     async def _invoke(self, **kwargs):
-        """Dispatch the current file to the matching parser branch by suffix."""
+        """
+        根据文件类型分派到对应解析方法，并写回节点输出。
+        """
         function_map = {
             "pdf": self._pdf,
             "markdown": self._markdown,

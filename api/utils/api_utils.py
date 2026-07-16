@@ -120,6 +120,8 @@ async def _coerce_request_data() -> dict:
 
 
 async def get_request_json():
+
+    """获取请求JSON。"""
     return await _coerce_request_data()
 
 
@@ -150,6 +152,7 @@ def serialize_for_json(obj):
 
 
 def get_data_error_result(code=RetCode.DATA_ERROR, message="Sorry! Data missing!"):
+    """获取dataerrorresult。"""
     if sys.exc_info()[0] is not None:
         logging.exception(message)
     else:
@@ -195,6 +198,7 @@ def validate_request(*args, **kwargs):
     async def create(...):
         ..."""
     def process_args(input_arguments):
+        """处理processargs。"""
         no_arguments = []
         error_arguments = []
         for arg in args:
@@ -219,8 +223,10 @@ def validate_request(*args, **kwargs):
         return None
 
     def wrapper(func):
+        """执行包装后的函数调用。"""
         @wraps(func)
         async def decorated_function(*_args, **_kwargs):
+            """处理decoratedfunction。"""
             exception_types = (AttributeError, TypeError, WerkzeugBadRequest)
             if QuartBadRequest is not None:
                 exception_types = exception_types + (QuartBadRequest,)
@@ -246,7 +252,9 @@ def validate_request(*args, **kwargs):
 def not_allowed_parameters(*params):
     """装饰器：若请求体里出现列出的参数名，立即返回 ARGUMENT_ERROR。"""
     def decorator(func):
+        """构造装饰器函数。"""
         async def wrapper(*args, **kwargs):
+            """执行包装后的函数调用。"""
             input_arguments = await _coerce_request_data()
             for param in params:
                 if param in input_arguments:
@@ -264,6 +272,7 @@ def active_required(func):
     """装饰器：要求当前登录用户 is_active，否则 403。"""
     @wraps(func)
     async def wrapper(*args, **kwargs):
+        """执行包装后的函数调用。"""
         from api.db.services import UserService
         from api.apps import current_user
 
@@ -283,6 +292,7 @@ def add_tenant_id_to_kwargs(func):
     """装饰器：把 current_user.id 注入为 kwargs['tenant_id']。"""
     @wraps(func)
     async def wrapper(**kwargs):
+        """执行包装后的函数调用。"""
         from api.apps import current_user
 
         kwargs["tenant_id"] = current_user.id
@@ -343,6 +353,7 @@ def get_error_data_result(
     message="Sorry! Data missing!",
     code=RetCode.DATA_ERROR,
 ):
+    """获取errordataresult。"""
     result_dict = {"code": code, "message": message}
     response = {}
     for key, value in result_dict.items():
@@ -359,14 +370,19 @@ def get_error_argument_result(message="Invalid arguments"):
 
 
 def get_error_permission_result(message="Permission error"):
+
+    """获取error权限result。"""
     return get_result(code=RetCode.PERMISSION_ERROR, message=message)
 
 
 def get_error_operating_result(message="Operating error"):
+
+    """获取erroroperatingresult。"""
     return get_result(code=RetCode.OPERATING_ERROR, message=message)
 
 
 def generate_confirmation_token():
+    """生成confirmation令牌。"""
     import secrets
 
     return "ragflow-" + secrets.token_urlsafe(32)
@@ -570,6 +586,7 @@ def check_duplicate_ids(ids, id_type="item"):
 
 
 def verify_embedding_availability(embd_id: str, tenant_id: str) -> tuple[bool, str | None]:
+    """验证embeddingavailability。"""
     from api.db.joint_services.tenant_model_service import resolve_model_config
 
     """
@@ -718,6 +735,7 @@ async def is_strong_enough(chat_model, embedding_model):
 
     @timeout(60, 2)
     async def _is_strong_enough():
+        """判断是否满足strongenough。"""
         nonlocal chat_model, embedding_model
         if embedding_model:
             await asyncio.wait_for(thread_pool_exec(embedding_model.encode, ["Are you strong enough!?"]), timeout=10)

@@ -13,6 +13,30 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Component 基类与参数基类
+================================================================================
+
+【这个文件是干什么的？】
+  定义所有画布节点共享的底层抽象：参数对象 `ComponentParamBase` 和执行对象
+  `ComponentBase`。前者负责保存/校验配置，后者负责输入解析、输出写入、异常处理和
+  调用生命周期。
+
+【在项目中的角色】
+  - 这是 `agent/component/` 目录里最核心的基础设施文件。
+  - 几乎所有具体节点（Begin、LLM、Message、Loop 等）都会继承这里的基类。
+
+【几个初学者需要知道的概念】
+  - Component 是画布里的节点；Param 是这个节点的配置对象。
+  - 节点输入既可能是字面量，也可能是变量引用，如 `{llm_0@content}`。
+  - 运行时会先解析输入，再执行 `_invoke()`，最后把结果写回 outputs。
+
+【谁调用它？】
+  - 所有 `agent.component.*` 组件类。
+  - `agent.canvas.Graph.load()` 会实例化这里的子类。
+================================================================================
+"""
 
 import asyncio
 import builtins
@@ -41,7 +65,9 @@ _IS_RAW_CONF = "_is_raw_conf"
 
 
 class ComponentParamBase(ABC):
+    """所有组件参数对象的公共基类。"""
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.message_history_window_size = 13
         self.inputs = {}
         self.outputs = {}
@@ -54,19 +80,23 @@ class ComponentParamBase(ABC):
         self.debug_inputs = {}
 
     def set_name(self, name: str):
+        """设置`name`。"""
         self._name = name
         return self
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         raise NotImplementedError("Parameter Object should be checked.")
 
     @classmethod
     def _get_or_init_deprecated_params_set(cls):
+        """获取`or init deprecated params set`。"""
         if not hasattr(cls, _DEPRECATED_PARAMS):
             setattr(cls, _DEPRECATED_PARAMS, set())
         return getattr(cls, _DEPRECATED_PARAMS)
 
     def _get_or_init_feeded_deprecated_params_set(self, conf=None):
+        """获取`or init feeded deprecated params set`。"""
         if not hasattr(self, _FEEDED_DEPRECATED_PARAMS):
             if conf is None:
                 setattr(self, _FEEDED_DEPRECATED_PARAMS, set())
@@ -79,6 +109,7 @@ class ComponentParamBase(ABC):
         return getattr(self, _FEEDED_DEPRECATED_PARAMS)
 
     def _get_or_init_user_feeded_params_set(self, conf=None):
+        """获取`or init user feeded params set`。"""
         if not hasattr(self, _USER_FEEDED_PARAMS):
             if conf is None:
                 setattr(self, _USER_FEEDED_PARAMS, set())
@@ -87,17 +118,22 @@ class ComponentParamBase(ABC):
         return getattr(self, _USER_FEEDED_PARAMS)
 
     def get_user_feeded(self):
+        """获取`user feeded`。"""
         return self._get_or_init_user_feeded_params_set()
 
     def get_feeded_deprecated_params(self):
+        """获取`feeded deprecated params`。"""
         return self._get_or_init_feeded_deprecated_params_set()
 
     @property
     def _deprecated_params_set(self):
+        """处理 `_deprecated_params_set` 相关逻辑。"""
         return {name: True for name in self.get_feeded_deprecated_params()}
 
     def __str__(self):
+        """返回对象的字符串表示。"""
         def _serialize_default(obj):
+            """序列化`default`。"""
             if callable(obj):
                 return None
             logging.warning("ComponentParamBase.__str__: JSON fallback via str() for type=%s", type(obj).__name__)
@@ -106,7 +142,9 @@ class ComponentParamBase(ABC):
         return json.dumps(self.as_dict(), ensure_ascii=False, default=_serialize_default)
 
     def as_dict(self):
+        """处理 `as_dict` 相关逻辑。"""
         def _recursive_convert_obj_to_dict(obj):
+            """处理 `_recursive_convert_obj_to_dict` 相关逻辑。"""
             ret_dict = {}
             if isinstance(obj, dict):
                 for k, v in obj.items():
@@ -119,7 +157,7 @@ class ComponentParamBase(ABC):
             for attr_name in list(obj.__dict__):
                 if attr_name in [_FEEDED_DEPRECATED_PARAMS, _DEPRECATED_PARAMS, _USER_FEEDED_PARAMS, _IS_RAW_CONF]:
                     continue
-                # get attr
+                # 读取属性
                 attr = getattr(obj, attr_name)
                 if isinstance(attr, pd.DataFrame):
                     ret_dict[attr_name] = attr.to_dict()
@@ -134,6 +172,7 @@ class ComponentParamBase(ABC):
         return _recursive_convert_obj_to_dict(self)
 
     def update(self, conf, allow_redundant=False):
+        """处理 `update` 相关逻辑。"""
         update_from_raw_conf = conf.get(_IS_RAW_CONF, True)
         if update_from_raw_conf:
             deprecated_params_set = self._get_or_init_deprecated_params_set()
@@ -145,38 +184,39 @@ class ComponentParamBase(ABC):
             user_feeded_params_set = self._get_or_init_user_feeded_params_set(conf)
 
         def _recursive_update_param(param, config, depth, prefix):
+            """处理 `_recursive_update_param` 相关逻辑。"""
             if depth > settings.PARAM_MAXDEPTH:
                 raise ValueError("Param define nesting too deep!!!, can not parse it")
 
             inst_variables = param.__dict__
             redundant_attrs = []
             for config_key, config_value in config.items():
-                # redundant attr
+                # 配置里多出来的、类上原本没有的属性
                 if config_key not in inst_variables:
                     if not update_from_raw_conf and config_key.startswith("_"):
                         setattr(param, config_key, config_value)
                     else:
                         setattr(param, config_key, config_value)
-                        # redundant_attrs.append(config_key)
+                        # 如需恢复冗余字段收集逻辑，可重新启用这一行。
                     continue
 
                 full_config_key = f"{prefix}{config_key}"
 
                 if update_from_raw_conf:
-                    # add user feeded params
+                    # 记录用户实际传入的参数
                     user_feeded_params_set.add(full_config_key)
 
-                    # update user feeded deprecated param set
+                    # 若该参数已标记为废弃，记入「用户仍在使用的废弃参数」集合
                     if full_config_key in deprecated_params_set:
                         feeded_deprecated_params_set.add(full_config_key)
 
-                # supported attr
+                # 已声明、可识别的属性
                 attr = getattr(param, config_key)
                 if type(attr).__name__ in dir(builtins) or attr is None:
                     setattr(param, config_key, config_value)
 
                 else:
-                    # recursive set obj attr
+                    # 嵌套对象：递归写入子属性
                     sub_params = _recursive_update_param(attr, config_value, depth + 1, prefix=f"{prefix}{config_key}.")
                     setattr(param, config_key, sub_params)
 
@@ -188,7 +228,9 @@ class ComponentParamBase(ABC):
         return _recursive_update_param(param=self, config=conf, depth=0, prefix="")
 
     def extract_not_builtin(self):
+        """处理 `extract_not_builtin` 相关逻辑。"""
         def _get_not_builtin_types(obj):
+            """获取`not builtin types`。"""
             ret_dict = {}
             for variable in obj.__dict__:
                 attr = getattr(obj, variable)
@@ -200,6 +242,7 @@ class ComponentParamBase(ABC):
         return _get_not_builtin_types(self)
 
     def validate(self):
+        """处理 `validate` 相关逻辑。"""
         self.builtin_types = dir(builtins)
         self.func = {
             "ge": self._greater_equal_than,
@@ -225,6 +268,7 @@ class ComponentParamBase(ABC):
         self._validate_param(self, validation_json)
 
     def _validate_param(self, param_obj, validation_json):
+        """校验内部配置内容。"""
         default_section = type(param_obj).__name__
         var_list = param_obj.__dict__
 
@@ -252,56 +296,67 @@ class ComponentParamBase(ABC):
 
     @staticmethod
     def check_string(param, description):
+        """检查`string`。"""
         if type(param).__name__ not in ["str"]:
             raise ValueError(description + " {} not supported, should be string type".format(param))
 
     @staticmethod
     def check_empty(param, description):
+        """检查`empty`。"""
         if not param:
             raise ValueError(description + " does not support empty value.")
 
     @staticmethod
     def check_positive_integer(param, description):
+        """检查`positive integer`。"""
         if type(param).__name__ not in ["int", "long"] or param <= 0:
             raise ValueError(description + " {} not supported, should be positive integer".format(param))
 
     @staticmethod
     def check_positive_number(param, description):
+        """检查`positive number`。"""
         if type(param).__name__ not in ["float", "int", "long"] or param <= 0:
             raise ValueError(description + " {} not supported, should be positive numeric".format(param))
 
     @staticmethod
     def check_nonnegative_number(param, description):
+        """检查`nonnegative number`。"""
         if type(param).__name__ not in ["float", "int", "long"] or param < 0:
             raise ValueError(description + " {} not supported, should be non-negative numeric".format(param))
 
     @staticmethod
     def check_decimal_float(param, description):
+        """检查`decimal float`。"""
         if type(param).__name__ not in ["float", "int"] or param < 0 or param > 1:
             raise ValueError(description + " {} not supported, should be a float number in range [0, 1]".format(param))
 
     @staticmethod
     def check_boolean(param, description):
+        """检查`boolean`。"""
         if type(param).__name__ != "bool":
             raise ValueError(description + " {} not supported, should be bool type".format(param))
 
     @staticmethod
     def check_open_unit_interval(param, description):
+        """检查`open unit interval`。"""
         if type(param).__name__ not in ["float"] or param <= 0 or param >= 1:
             raise ValueError(description + " should be a numeric number between 0 and 1 exclusively")
 
     @staticmethod
     def check_valid_value(param, description, valid_values):
+        """检查`valid value`。"""
         if param not in valid_values:
             raise ValueError(description + " {} is not supported, it should be in {}".format(param, valid_values))
 
     @staticmethod
     def check_defined_type(param, description, types):
+        """检查`defined type`。"""
         if type(param).__name__ not in types:
             raise ValueError(description + " {} not supported, should be one of {}".format(param, types))
 
     @staticmethod
     def check_and_change_lower(param, valid_list, description=""):
+        """检查`and change lower`。"""
         if type(param).__name__ != "str":
             raise ValueError(description + " {} not supported, should be one of {}".format(param, valid_list))
 
@@ -313,14 +368,17 @@ class ComponentParamBase(ABC):
 
     @staticmethod
     def _greater_equal_than(value, limit):
+        """处理 `_greater_equal_than` 相关逻辑。"""
         return value >= limit - settings.FLOAT_ZERO
 
     @staticmethod
     def _less_equal_than(value, limit):
+        """处理 `_less_equal_than` 相关逻辑。"""
         return value <= limit + settings.FLOAT_ZERO
 
     @staticmethod
     def _range(value, ranges):
+        """处理 `_range` 相关逻辑。"""
         in_range = False
         for left_limit, right_limit in ranges:
             if left_limit - settings.FLOAT_ZERO <= value <= right_limit + settings.FLOAT_ZERO:
@@ -331,17 +389,21 @@ class ComponentParamBase(ABC):
 
     @staticmethod
     def _in(value, right_value_list):
+        """处理 `_in` 相关逻辑。"""
         return value in right_value_list
 
     @staticmethod
     def _not_in(value, wrong_value_list):
+        """处理 `_not_in` 相关逻辑。"""
         return value not in wrong_value_list
 
     def _warn_deprecated_param(self, param_name, description):
+        """处理 `_warn_deprecated_param` 相关逻辑。"""
         if self._deprecated_params_set.get(param_name):
             logging.warning(f"{description} {param_name} is deprecated and ignored in this version.")
 
     def _warn_to_deprecate_param(self, param_name, description, new_param):
+        """处理 `_warn_to_deprecate_param` 相关逻辑。"""
         if self._deprecated_params_set.get(param_name):
             logging.warning(f"{description} {param_name} will be deprecated in future release; please use {new_param} instead.")
             return True
@@ -349,12 +411,12 @@ class ComponentParamBase(ABC):
 
 
 class ComponentBase(ABC):
+    """所有画布组件的公共执行基类。"""
     component_name: str
     thread_limiter = asyncio.Semaphore(int(os.environ.get("MAX_CONCURRENT_CHATS", 10)))
-    # Match `cpn_id@var_nm` / `sys.var_nm` / `env.var_nm` style template refs.
-    # `cpn_id` allows underscores (frontend ids like `userfillup_abc`,
-    # `retrieval_xyz`) and colons (legacy DSL ids like `UserFillUp:CateInput`,
-    # `Retrieval:KBSearch`).
+    # 匹配 `cpn_id@var_nm` / `sys.var_nm` / `env.var_nm` 这三类模板引用。
+    # `cpn_id` 允许下划线（如前端生成的 `userfillup_abc`）和冒号
+    # （如历史 DSL 的 `UserFillUp:CateInput`）。
     variable_ref_patt = r"\{* *\{([a-zA-Z0-9_:]+@[A-Za-z0-9_.-]+|sys\.[A-Za-z0-9_.]+|env\.[A-Za-z0-9_.]+)\} *\}*"
     variable_ref_patt_re = re.compile(variable_ref_patt, flags=re.IGNORECASE | re.DOTALL)
     iteration_alias_patt = r"\{* *\{(item|index|result)\} *\}*"
@@ -362,6 +424,8 @@ class ComponentBase(ABC):
 
     def __str__(self):
         """
+        把组件序列化为 DSL 中 `obj` 字段所需的 JSON 结构。
+
         {
             "component_name": "Begin",
             "params": {}
@@ -373,7 +437,8 @@ class ComponentBase(ABC):
         }}""".format(self.component_name, self._param)
 
     def __init__(self, canvas, id, param: ComponentParamBase):
-        from agent.canvas import Graph  # Local import to avoid cyclic dependency
+        """初始化实例并准备运行所需状态。"""
+        from agent.canvas import Graph  # 局部导入，避免循环依赖。
 
         assert isinstance(canvas, Graph), "canvas must be an instance of Canvas"
         self._canvas = canvas
@@ -382,9 +447,11 @@ class ComponentBase(ABC):
         self._param.check()
 
     def is_canceled(self) -> bool:
+        """判断 `canceled` 是否满足条件。"""
         return self._canvas.is_canceled()
 
     def check_if_canceled(self, message: str = "") -> bool:
+        """检查`if canceled`。"""
         if self.is_canceled():
             task_id = getattr(self._canvas, "task_id", "unknown")
             log_message = f"Task {task_id} has been canceled"
@@ -396,6 +463,7 @@ class ComponentBase(ABC):
         return False
 
     def invoke(self, **kwargs) -> dict[str, Any]:
+        """处理 `invoke` 相关逻辑。"""
         self.set_output("_created_time", time.perf_counter())
         try:
             self._invoke(**kwargs)
@@ -411,9 +479,10 @@ class ComponentBase(ABC):
 
     async def invoke_async(self, **kwargs) -> dict[str, Any]:
         """
-        Async wrapper for component invocation.
-        Prefers coroutine `_invoke_async` if present; otherwise falls back to `_invoke`.
-        Handles timing and error recording consistently with `invoke`.
+        组件异步调用封装。
+
+        优先执行协程版 `_invoke_async`；如果子类只实现了同步 `_invoke`，
+        则回退到线程池执行，同时保持和 `invoke()` 一致的计时与错误处理行为。
         """
         self.set_output("_created_time", time.perf_counter())
         try:
@@ -439,34 +508,40 @@ class ComponentBase(ABC):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 10 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         raise NotImplementedError()
 
     def output(self, var_nm: str = None) -> Union[dict[str, Any], Any]:
+        """处理 `output` 相关逻辑。"""
         if var_nm:
             return self._param.outputs.get(var_nm, {}).get("value", "")
         return {k: o.get("value") for k, o in self._param.outputs.items()}
 
     def set_output(self, key: str, value: Any):
+        """设置`output`。"""
         if key not in self._param.outputs:
             self._param.outputs[key] = {"value": None, "type": str(type(value))}
         self._param.outputs[key]["value"] = value
 
     def error(self):
+        """处理 `error` 相关逻辑。"""
         return self._param.outputs.get("_ERROR", {}).get("value")
 
     def reset(self, only_output=False):
-        outputs: dict = self._param.outputs  # for better performance
+        """重置当前对象的运行状态。"""
+        outputs: dict = self._param.outputs  # 为了更好的性能。
         for k in outputs.keys():
             outputs[k]["value"] = None
         if only_output:
             return
 
-        inputs: dict = self._param.inputs  # for better performance
+        inputs: dict = self._param.inputs  # 为了更好的性能。
         for k in inputs.keys():
             inputs[k]["value"] = None
         self._param.debug_inputs = {}
 
     def get_input(self, key: str = None) -> Union[Any, dict[str, Any]]:
+        """获取`input`。"""
         if key:
             return self._param.inputs.get(key, {}).get("value")
 
@@ -499,12 +574,14 @@ class ComponentBase(ABC):
         return res
 
     def get_input_values(self) -> Union[Any, dict[str, Any]]:
+        """获取`input values`。"""
         if self._param.debug_inputs:
             return self._param.debug_inputs
 
         return {var: self.get_input_value(var) for var, o in self.get_input_elements().items()}
 
     def _resolve_iteration_alias_ref(self, exp: str) -> str | None:
+        """解析内部依赖或引用关系。"""
         if exp not in {"item", "index", "result"}:
             return None
 
@@ -522,14 +599,13 @@ class ComponentBase(ABC):
         return None
 
     def get_input_elements_from_text(self, txt: str) -> dict[str, dict[str, str]]:
+        """获取`input elements from text`。"""
         res = {}
         for r in self.variable_ref_patt_re.finditer(txt):
             exp = r.group(1)
-            # Use maxsplit=1 to be defensive: although `exp` here comes
-            # from `variable_ref_patt` (which constrains `var_nm` to
-            # `[A-Za-z0-9_.-]+`), a future regex relaxation or a non-
-            # pattern caller should not raise `ValueError: too many values
-            # to unpack` if the trailing part happens to contain '@'.
+            # 这里使用 `maxsplit=1` 做防御式处理：虽然当前正则已经限制了 `var_nm`
+            # 的字符范围，但如果未来放宽规则，或有非正则路径直接调用这里，也不应
+            # 因为变量尾部包含额外的 `@` 而触发 `ValueError`。
             cpn_id, var_nm = exp.split("@", 1) if exp.find("@") > 0 else ("", exp)
             res[exp] = {
                 "name": (self._canvas.get_component_name(cpn_id) + f"@{var_nm}") if cpn_id else exp,
@@ -554,72 +630,89 @@ class ComponentBase(ABC):
         return res
 
     def get_input_elements(self) -> dict[str, Any]:
+        """获取`input elements`。"""
         return self._param.inputs
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return self._param.get_input_form()
 
     def set_input_value(self, key: str, value: Any) -> None:
+        """设置`input value`。"""
         if key not in self._param.inputs:
             self._param.inputs[key] = {"value": None}
         self._param.inputs[key]["value"] = value
 
     def get_input_value(self, key: str) -> Any:
+        """获取`input value`。"""
         if key not in self._param.inputs:
             return None
         return self._param.inputs[key].get("value")
 
     @staticmethod
     def be_output(v):
+        """处理 `be_output` 相关逻辑。"""
         return pd.DataFrame([{"content": v}])
 
     def get_component_name(self, cpn_id) -> str:
+        """获取`component name`。"""
         return self._canvas.get_component(cpn_id)["obj"].component_name.lower()
 
     def get_param(self, name):
+        """获取`param`。"""
         if hasattr(self._param, name):
             return getattr(self._param, name)
         return None
 
     def debug(self, **kwargs):
+        """执行调试调用逻辑。"""
         return self._invoke(**kwargs)
 
     def get_parent(self) -> Union[object, None]:
+        """获取`parent`。"""
         pid = self._canvas.get_component(self._id).get("parent_id")
         if not pid:
             return None
         return self._canvas.get_component(pid)["obj"]
 
     def get_upstream(self) -> List[str]:
+        """获取`upstream`。"""
         cpn_nms = self._canvas.get_component(self._id)["upstream"]
         return cpn_nms
 
     def get_downstream(self) -> List[str]:
+        """获取`downstream`。"""
         cpn_nms = self._canvas.get_component(self._id)["downstream"]
         return cpn_nms
 
     @staticmethod
     def string_format(content: str, kv: dict[str, str]) -> str:
+        """处理 `string_format` 相关逻辑。"""
         for n, v in kv.items():
 
             def repl(_match, val=v):
+                """处理 `repl` 相关逻辑。"""
                 return str(val) if val is not None else ""
 
             content = re.sub(r"\{%s\}" % re.escape(n), repl, content)
         return content
 
     def exception_handler(self):
+        """处理 `exception_handler` 相关逻辑。"""
         if not self._param.exception_method:
             return None
         return {"goto": self._param.exception_goto, "default_value": self._param.exception_default_value}
 
     def get_exception_default_value(self):
+        """获取`exception default value`。"""
         if self._param.exception_method != "comment":
             return ""
         return self._param.exception_default_value
 
     def set_exception_default_value(self):
+        """设置`exception default value`。"""
         self.set_output("result", self.get_exception_default_value())
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         raise NotImplementedError()

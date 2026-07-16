@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/api/db/services/test_tenant_model_service_instance_fallback.py` 的单元测试，围绕 `tenant model 服务 instance 回退` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 from types import SimpleNamespace
 
 from common.constants import ActiveStatusEnum
@@ -21,6 +35,7 @@ from api.db.joint_services import tenant_model_service as module
 
 
 def test_resolve_instance_for_model_falls_back_from_default_to_single_active_instance(monkeypatch):
+    """验证 `测试 resolve instance 用于 model falls back 从 默认 到 单个 active instance` 场景的行为与断言结果保持一致。"""
     provider = SimpleNamespace(id="provider-1", provider_name="SILICONFLOW")
     resolved = SimpleNamespace(
         id="instance-1",

@@ -13,6 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+管理端 CLI 命令执行层
+================================================================================
+
+【这个文件是干什么的？】
+  这个文件实现 `ragflow-cli` 的命令执行层，负责把解析后的命令字典
+  翻译成具体的管理端或用户端 HTTP 调用，并把结果整理后输出到终端。
+
+【在项目中的角色】
+  - 承接 `parser.py` 产出的结构化命令，是 CLI 真正执行业务动作的核心层。
+  - 集中维护命令类型到后端接口路径、请求参数和输出格式的映射关系。
+  - 协调管理员模式、用户模式、基准测试和文件上传等不同执行场景。
+
+【几个初学者需要知道的概念】
+  - `RAGFlowClient` 是这里的核心类，封装了大部分具体命令的执行方法。
+  - `run_command()` 负责根据命令类型把请求分发到对应方法。
+  - `run_benchmark()` 用于多次执行命令并统计压测结果。
+  - 具体方法通常会继续调用 `HttpClient`，再把返回结果整理成终端输出。
+
+【谁调用它？】
+  - `ragflow_cli.py` 在命令解析完成后，会调用这里的 `run_command()`。
+  - 文件内部也会复用 `http_client.py` 和 `user.py` 提供的底层网络与鉴权能力。
+================================================================================
+"""
+
 import json
 import time
 from typing import Any, List, Optional
@@ -30,12 +56,22 @@ from Cryptodome.PublicKey import RSA
 
 try:
     from requests_toolbelt import MultipartEncoder
-except Exception as e:  # pragma: no cover - fallback without toolbelt
+except Exception as e:  # pragma: no cover - 未安装 toolbelt 时走降级路径
     print(f"Fallback without belt: {e}")
     MultipartEncoder = None
 
 
 def encrypt(input_string):
+    """
+    做什么：
+        使用内置公钥加密输入字符串。
+    
+    参数：
+        input_string: 需要加密或编码的原始字符串。
+    
+    返回：
+        加密后的 Base64 字符串。
+    """
     pub = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArq9XTUSeYr2+N1h3Afl/z8Dse/2yD0ZGrKwx+EEEcdsBLca9Ynmx3nIB5obmLlSfmskLpBo0UACBmB5rEjBp2Q2f3AG3Hjd4B+gNCG6BDaawuDlgANIhGnaTLrIqWrrcm4EMzJOnAOI1fgzJRsOOUEfaS318Eq9OVO3apEyCCt0lOQK6PuksduOjVxtltDav+guVAA068NrPYmRNabVKRNLJpL8w4D44sfth5RvZ3q9t+6RTArpEtc5sh5ChzvqPOzKGMXW83C95TxmXqpbK6olN4RevSfVjEAgCydH6HN6OhtOQEcnrU97r9H0iZOWwbw3pVrZiUkuRD1R56Wzs2wIDAQAB\n-----END PUBLIC KEY-----"
     pub_key = RSA.importKey(pub)
     cipher = Cipher_pkcs1_v1_5.new(pub_key)
@@ -44,17 +80,58 @@ def encrypt(input_string):
 
 
 def _strip_tree_value(value):
+    """
+    做什么：
+        把 Lark 节点或普通值清洗为字符串。
+    
+    参数：
+        value: 待清洗的节点值或普通值。
+    
+    返回：
+        去掉包裹符号后的字符串值。
+    """
     if isinstance(value, Tree):
         value = value.children[0]
     return str(value).strip("'\"")
 
 
 class RAGFlowClient:
+    """
+    做什么：
+        执行解析后的 CLI 命令并把结果输出到终端。
+    
+    参数：
+        无。
+    
+    返回：
+        无；该文档字符串描述的是类型本身，实例返回值见其方法说明。
+    """
     def __init__(self, http_client: HttpClient, server_type: str):
+        """
+        做什么：
+            初始化命令执行客户端。
+        
+        参数：
+            http_client: 该参数承载当前函数执行所需的输入值。
+            server_type: 服务端模式，通常为 `admin` 或 `user`。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         self.http_client = http_client
         self.server_type = server_type
 
     def login_user(self, command):
+        """
+        做什么：
+            执行用户登录命令。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            登录成功时返回令牌；在 CLI 包装方法中通常直接打印结果。
+        """
         try:
             response = self.http_client.request("GET", "/system/ping", use_api_base=True, auth_kind="web")
             if response.status_code == 200 and response.content == b"pong":
@@ -76,7 +153,7 @@ class RAGFlowClient:
         try:
             token = login_user(self.http_client, self.server_type, email, user_password)
             self.http_client.login_token = token
-            # Also store as api_key for API endpoint authentication
+            # 同时保存到 api_key，便于访问 API 端点时复用鉴权信息
             if self.server_type == "user":
                 self.http_client.api_key = token
             print(f"Login user {email} successfully")
@@ -85,6 +162,16 @@ class RAGFlowClient:
             print("Can't access server for login (connection failed)")
 
     def ping_server(self, command):
+        """
+        做什么：
+            检查服务端是否可达，或在压测模式下返回响应集合。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         iterations = command.get("iterations", 1)
         if iterations > 1:
             response = self.http_client.request("GET", "/system/ping", use_api_base=True, auth_kind="web", iterations=iterations)
@@ -98,6 +185,16 @@ class RAGFlowClient:
             return None
 
     def register_user(self, command):
+        """
+        做什么：
+            执行用户注册命令。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            无显式返回值。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         username: str = command["user_name"]
@@ -117,6 +214,16 @@ class RAGFlowClient:
             print(f"Fail to register user {username}, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_services(self):
+        """
+        做什么：
+            查询并输出服务列表。
+        
+        参数：
+            无。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -129,6 +236,16 @@ class RAGFlowClient:
         pass
 
     def show_service(self, command):
+        """
+        做什么：
+            查询并输出单个服务的详细状态。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -154,6 +271,16 @@ class RAGFlowClient:
             print(f"Fail to show service, code: {res_json['code']}, message: {res_json['message']}")
 
     def restart_service(self, command):
+        """
+        做什么：
+            执行服务重启命令。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -161,6 +288,16 @@ class RAGFlowClient:
         print("Restart service isn't implemented")
 
     def shutdown_service(self, command):
+        """
+        做什么：
+            执行服务停机命令。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -168,6 +305,16 @@ class RAGFlowClient:
         print("Shutdown service isn't implemented")
 
     def startup_service(self, command):
+        """
+        做什么：
+            执行服务启动命令。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -175,6 +322,16 @@ class RAGFlowClient:
         print("Startup service isn't implemented")
 
     def list_users(self, command):
+        """
+        做什么：
+            处理 `list users` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -186,6 +343,16 @@ class RAGFlowClient:
             print(f"Fail to get all users, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_user(self, command):
+        """
+        做什么：
+            处理 `show user` 命令，查询并输出详细信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -202,6 +369,16 @@ class RAGFlowClient:
             print(f"Fail to get user {user_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def drop_user(self, command):
+        """
+        做什么：
+            处理 `drop user` 命令，执行删除操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -216,6 +393,16 @@ class RAGFlowClient:
             print(f"Fail to drop user, code: {res_json['code']}, message: {res_json['message']}")
 
     def alter_user(self, command):
+        """
+        做什么：
+            处理 `alter user` 命令，执行修改操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -232,6 +419,16 @@ class RAGFlowClient:
             print(f"Fail to alter password, code: {res_json['code']}, message: {res_json['message']}")
 
     def create_user(self, command):
+        """
+        做什么：
+            处理 `create user` 命令，执行创建操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -251,6 +448,16 @@ class RAGFlowClient:
             print(f"Fail to create user {user_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def activate_user(self, command):
+        """
+        做什么：
+            处理 `activate user` 相关的命令执行逻辑。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -270,6 +477,16 @@ class RAGFlowClient:
             print(f"Unknown activate status: {activate_status}.")
 
     def grant_admin(self, command):
+        """
+        做什么：
+            处理 `grant admin` 命令，执行授权操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -283,6 +500,16 @@ class RAGFlowClient:
             print(f"Fail to grant {user_name} admin authorization, code: {res_json['code']}, message: {res_json['message']}")
 
     def revoke_admin(self, command):
+        """
+        做什么：
+            处理 `revoke admin` 命令，执行撤销授权操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -296,6 +523,16 @@ class RAGFlowClient:
             print(f"Fail to revoke {user_name} admin authorization, code: {res_json['code']}, message: {res_json['message']}")
 
     def create_role(self, command):
+        """
+        做什么：
+            处理 `create role` 命令，执行创建操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -315,6 +552,16 @@ class RAGFlowClient:
             print(f"Fail to create role {role_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def drop_role(self, command):
+        """
+        做什么：
+            处理 `drop role` 命令，执行删除操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -329,6 +576,16 @@ class RAGFlowClient:
             print(f"Fail to drop role {role_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def alter_role(self, command):
+        """
+        做什么：
+            处理 `alter role` 命令，执行修改操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -346,6 +603,16 @@ class RAGFlowClient:
             print(f"Fail to update role {role_name} with description: {desc_str}, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_roles(self, command):
+        """
+        做什么：
+            处理 `list roles` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -357,6 +624,16 @@ class RAGFlowClient:
             print(f"Fail to list roles, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_role(self, command):
+        """
+        做什么：
+            处理 `show role` 命令，查询并输出详细信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -371,6 +648,16 @@ class RAGFlowClient:
             print(f"Fail to list roles, code: {res_json['code']}, message: {res_json['message']}")
 
     def grant_permission(self, command):
+        """
+        做什么：
+            处理 `grant permission` 命令，执行授权操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -392,6 +679,16 @@ class RAGFlowClient:
             print(f"Fail to grant role {role_name_str} with {actions} on {resource_str}, code: {res_json['code']}, message: {res_json['message']}")
 
     def revoke_permission(self, command):
+        """
+        做什么：
+            处理 `revoke permission` 命令，执行撤销授权操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -413,6 +710,16 @@ class RAGFlowClient:
             print(f"Fail to revoke role {role_name_str} with {actions} on {resource_str}, code: {res_json['code']}, message: {res_json['message']}")
 
     def alter_user_role(self, command):
+        """
+        做什么：
+            处理 `alter user role` 命令，执行修改操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -429,6 +736,16 @@ class RAGFlowClient:
             print(f"Fail to alter user: {user_name_str} to role {role_name_str}, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_user_permission(self, command):
+        """
+        做什么：
+            处理 `show user permission` 命令，查询并输出详细信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -443,6 +760,16 @@ class RAGFlowClient:
             print(f"Fail to show user: {user_name_str} permission, code: {res_json['code']}, message: {res_json['message']}")
 
     def generate_key(self, command: dict[str, Any]) -> None:
+        """
+        做什么：
+            为指定用户生成访问密钥。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -457,6 +784,16 @@ class RAGFlowClient:
             print(f"Failed to generate key for user {user_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_keys(self, command: dict[str, Any]) -> None:
+        """
+        做什么：
+            列出指定用户的访问密钥。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -471,6 +808,16 @@ class RAGFlowClient:
             print(f"Failed to list keys for user {user_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def drop_key(self, command: dict[str, Any]) -> None:
+        """
+        做什么：
+            删除指定用户的访问密钥。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -479,7 +826,7 @@ class RAGFlowClient:
         username_tree: Tree = command["user_name"]
         user_name: str = username_tree.children[0].strip("'\"")
         print(f"Dropping API key for user: {user_name}")
-        # URL encode the key to handle special characters
+        # 对 key 做 URL 编码，以兼容特殊字符
         encoded_key: str = urllib.parse.quote(key, safe="")
         response = self.http_client.request("DELETE", f"/admin/users/{user_name}/keys/{encoded_key}", use_api_base=True, auth_kind="admin")
         res_json: dict[str, Any] = response.json()
@@ -489,6 +836,16 @@ class RAGFlowClient:
             print(f"Failed to drop key for user {user_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def set_variable(self, command):
+        """
+        做什么：
+            处理 `set variable` 命令，执行设置操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -502,6 +859,16 @@ class RAGFlowClient:
             print(f"Fail to set variable {var_name} to {var_value}, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_variable(self, command):
+        """
+        做什么：
+            处理 `show variable` 命令，查询并输出详细信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -514,6 +881,16 @@ class RAGFlowClient:
             print(f"Fail to get variable {var_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_variables(self, command):
+        """
+        做什么：
+            处理 `list variables` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -525,6 +902,16 @@ class RAGFlowClient:
             print(f"Fail to list variables, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_configs(self, command):
+        """
+        做什么：
+            处理 `list configs` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -536,6 +923,16 @@ class RAGFlowClient:
             print(f"Fail to list variables, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_environments(self, command):
+        """
+        做什么：
+            处理 `list environments` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -547,6 +944,16 @@ class RAGFlowClient:
             print(f"Fail to list variables, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_fingerprint(self, command):
+        """
+        做什么：
+            处理 `show fingerprint` 命令，查询并输出详细信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
         response = self.http_client.request("GET", "/admin/fingerprint", use_api_base=True, auth_kind="admin")
@@ -557,6 +964,16 @@ class RAGFlowClient:
             print(f"Fail to show fingerprint, code: {res_json['code']}, message: {res_json['message']}")
 
     def set_license(self, command):
+        """
+        做什么：
+            处理 `set license` 命令，执行设置操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
         license = command["license"]
@@ -568,6 +985,16 @@ class RAGFlowClient:
             print(f"Fail to set license, code: {res_json['code']}, message: {res_json['message']}")
 
     def set_license_config(self, command):
+        """
+        做什么：
+            处理 `set license config` 命令，执行设置操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
         value1 = command["value1"]
@@ -580,6 +1007,16 @@ class RAGFlowClient:
             print(f"Fail to set license, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_license(self, command):
+        """
+        做什么：
+            处理 `show license` 命令，查询并输出详细信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
         response = self.http_client.request("GET", "/admin/license", use_api_base=True, auth_kind="admin")
@@ -590,6 +1027,16 @@ class RAGFlowClient:
             print(f"Fail to show license, code: {res_json['code']}, message: {res_json['message']}")
 
     def check_license(self, command):
+        """
+        做什么：
+            处理 `check license` 相关的命令执行逻辑。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
         response = self.http_client.request("GET", "/admin/license?check=true", use_api_base=True, auth_kind="admin")
@@ -600,7 +1047,16 @@ class RAGFlowClient:
             print(f"Fail to show license, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_server_configs(self, command):
-        """List server configs by calling /system/configs API and flattening the JSON response."""
+        """
+        做什么：
+            查询服务端配置并整理后输出。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         response = self.http_client.request("GET", "/system/configs", use_api_base=False, auth_kind="web")
         res_json = response.json()
         if res_json.get("code") != 0:
@@ -612,8 +1068,19 @@ class RAGFlowClient:
             print("No server configs found")
             return
 
-        # Flatten nested JSON with a.b.c notation
+        # 使用 a.b.c 形式把嵌套 JSON 展平成单层结构
         def flatten(obj, parent_key=""):
+            """
+            做什么：
+                把嵌套对象展平成单层键值结构。
+            
+            参数：
+                obj: 待展开的嵌套对象。
+                parent_key: 扁平化时使用的父级键前缀。
+            
+            返回：
+                与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+            """
             items = []
             if isinstance(obj, dict):
                 for k, v in obj.items():
@@ -631,11 +1098,21 @@ class RAGFlowClient:
                         items.append({"name": new_key, "value": v})
             return items
 
-        # Reconstruct flattened data and print using _print_table_simple
+        # 重新组织展平后的数据，并使用 `_print_table_simple()` 打印
         flattened = flatten(data)
         self._print_table_simple(flattened)
 
     def handle_list_datasets(self, command):
+        """
+        做什么：
+            处理 `handle list datasets` 命令，处理并补充命令执行细节。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -654,6 +1131,16 @@ class RAGFlowClient:
             print(f"Fail to get all datasets of {user_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def handle_list_agents(self, command):
+        """
+        做什么：
+            处理 `handle list agents` 命令，处理并补充命令执行细节。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "admin":
             print("This command is only allowed in ADMIN mode")
 
@@ -671,18 +1158,38 @@ class RAGFlowClient:
             print(f"Fail to get all agents of {user_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_current_user(self, command):
+        """
+        做什么：
+            输出当前登录用户信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         print("show current user")
 
     def create_model_provider(self, command):
+        """
+        做什么：
+            创建模型供应商并补充实例。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
         provider_name: str = command["provider_name"]
         api_key: str = command["provider_key"]
 
-        # Step 1: Add provider
+        # 第一步：添加供应商
         provider_payload = {"provider_name": provider_name}
         provider_response = self.http_client.request("PUT", "/providers", json_body=provider_payload, use_api_base=True, auth_kind="web")
         provider_res = provider_response.json()
@@ -696,7 +1203,7 @@ class RAGFlowClient:
                 print(f"Fail to add provider {provider_name}, code: {provider_res.get('code')}, message: {msg}")
                 return
 
-        # Step 2: Add instance
+        # 第二步：添加实例
         instance_payload = {"instance_name": "default", "api_key": api_key, "region": "default", "base_url": ""}
         instance_response = self.http_client.request("POST", f"/providers/{provider_name}/instances", json_body=instance_payload, use_api_base=True, auth_kind="web")
         instance_res = instance_response.json()
@@ -710,6 +1217,16 @@ class RAGFlowClient:
                 print(f"Fail to add instance for provider {provider_name}, code: {instance_res.get('code')}, message: {msg}")
 
     def drop_model_provider(self, command):
+        """
+        做什么：
+            删除模型供应商。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -721,7 +1238,7 @@ class RAGFlowClient:
         else:
             print(f"Fail to drop model provider {provider_name}, code: {res_json.get('code')}, message: {res_json.get('message')}")
 
-    # Mapping from legacy model_type keys to API model_type values
+    # 旧版 model_type 键到 API model_type 值的映射
     _MODEL_TYPE_MAP = {
         "llm_id": "chat",
         "embd_id": "embedding",
@@ -732,6 +1249,16 @@ class RAGFlowClient:
     }
 
     def set_default_model(self, command):
+        """
+        做什么：
+            设置默认模型配置。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -760,6 +1287,16 @@ class RAGFlowClient:
             print(f"Fail to set default {model_type}, code: {res_json.get('code')}, message: {res_json.get('message')}")
 
     def reset_default_model(self, command):
+        """
+        做什么：
+            重置默认模型配置。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -780,12 +1317,15 @@ class RAGFlowClient:
 
     @staticmethod
     def _parse_model_id(model_id: str):
-        """Parse model_id into (model_name, model_instance, model_provider).
-
-        Accepted formats:
-          - model_name@instance@provider  -> (model_name, instance, provider)
-          - model_name@provider            -> (model_name, "default", provider)
-          - model_name                     -> (model_name, "default", "")
+        """
+        做什么：
+            把模型标识拆分为名称、实例和供应商。
+        
+        参数：
+            model_id: 模型标识字符串。
+        
+        返回：
+            拆分后的模型名称、实例名称和供应商名称。
         """
         parts = model_id.split("@")
         if len(parts) >= 3:
@@ -796,6 +1336,16 @@ class RAGFlowClient:
             return model_id, "default", ""
 
     def list_user_datasets(self, command):
+        """
+        做什么：
+            处理 `list user datasets` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -813,6 +1363,16 @@ class RAGFlowClient:
             return None
 
     def create_user_dataset(self, command):
+        """
+        做什么：
+            处理 `create user dataset` 命令，执行创建操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         payload = {"name": command["dataset_name"], "embedding_model": command["embedding"]}
@@ -828,6 +1388,16 @@ class RAGFlowClient:
             print(f"Fail to create datasets, code: {res_json['code']}, message: {res_json['message']}")
 
     def drop_user_dataset(self, command):
+        """
+        做什么：
+            处理 `drop user dataset` 命令，执行删除操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -844,6 +1414,16 @@ class RAGFlowClient:
             print(f"Fail to drop datasets, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_user_dataset_files(self, command_dict):
+        """
+        做什么：
+            处理 `list user dataset files` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -858,6 +1438,16 @@ class RAGFlowClient:
         self._print_table_simple(res_json)
 
     def list_user_dataset_documents(self, command_dict):
+        """
+        做什么：
+            处理 `list user dataset documents` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -876,11 +1466,11 @@ class RAGFlowClient:
 
         print(f"Documents in dataset: {dataset_name}")
         print("-" * 60)
-        # Select key fields for display
+        # 选择关键字段用于展示
         display_docs = []
         for doc in docs:
             meta_fields = doc.get("meta_fields", {})
-            # Convert meta_fields dict to string for display
+            # 把 `meta_fields` 字典转成字符串，便于展示
             meta_fields_str = ""
             if meta_fields:
                 meta_fields_str = str(meta_fields)
@@ -897,6 +1487,16 @@ class RAGFlowClient:
         self._print_table_simple(display_docs)
 
     def list_user_datasets_metadata(self, command_dict):
+        """
+        做什么：
+            处理 `list user datasets metadata` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -934,6 +1534,16 @@ class RAGFlowClient:
         self._print_table_simple(table_data)
 
     def list_user_documents_metadata_summary(self, command_dict):
+        """
+        做什么：
+            处理 `list user documents metadata summary` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -976,6 +1586,16 @@ class RAGFlowClient:
             print(f"Fail to get metadata summary, code: {res_json.get('code')}, message: {res_json.get('message')}")
 
     def list_user_agents(self, command):
+        """
+        做什么：
+            处理 `list user agents` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -987,6 +1607,16 @@ class RAGFlowClient:
             print(f"Fail to list datasets, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_user_chats(self, command):
+        """
+        做什么：
+            处理 `list user chats` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -994,11 +1624,21 @@ class RAGFlowClient:
         if res_json is None:
             return None
         if "iterations" in command:
-            # for benchmark
+            # 供压测逻辑复用
             return res_json
         self._print_table_simple(res_json)
 
     def create_user_chat(self, command):
+        """
+        做什么：
+            处理 `create user chat` 命令，执行创建操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         chat_name = command["chat_name"]
@@ -1045,6 +1685,16 @@ class RAGFlowClient:
             print(f"Fail to create chat {chat_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def create_dataset_table(self, command):
+        """
+        做什么：
+            处理 `create dataset table` 命令，执行创建操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1053,13 +1703,13 @@ class RAGFlowClient:
         if not vector_size:
             print("vector_size is required")
             return
-        # Get dataset ID by name
+        # 根据名称获取数据集 ID
         dataset_id = self._get_dataset_id(dataset_name)
         if dataset_id is None:
             return
-        # Build payload
+        # 组装请求体
         payload = {"kb_id": dataset_id, "vector_size": vector_size}
-        # Call API
+        # 调用 API
         response = self.http_client.request("POST", "/kb/doc_engine_table", json_body=payload, use_api_base=False, auth_kind="web")
         res_json = response.json()
         if response.status_code == 200 and res_json.get("code") == 0:
@@ -1068,15 +1718,25 @@ class RAGFlowClient:
             print(f"Fail to create table for dataset {dataset_name}, code: {res_json.get('code')}, message: {res_json.get('message')}")
 
     def drop_dataset_table(self, command):
+        """
+        做什么：
+            处理 `drop dataset table` 命令，执行删除操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
         dataset_name = command["dataset_name"]
-        # Get dataset ID by name
+        # 根据名称获取数据集 ID
         dataset_id = self._get_dataset_id(dataset_name)
         if dataset_id is None:
             return
-        # Call API to delete table
+        # 调用 API 删除表
         payload = {"kb_id": dataset_id}
         response = self.http_client.request("DELETE", "/kb/doc_engine_table", json_body=payload, use_api_base=False, auth_kind="web")
         res_json = response.json()
@@ -1086,10 +1746,20 @@ class RAGFlowClient:
             print(f"Fail to drop table for dataset {dataset_name}, code: {res_json.get('code')}, message: {res_json.get('message')}")
 
     def create_metadata_table(self, command):
+        """
+        做什么：
+            处理 `create metadata table` 命令，执行创建操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
-        # Call API to create metadata table
+        # 调用 API 创建元数据表
         response = self.http_client.request("POST", "/tenant/doc_engine_metadata_table", use_api_base=False, auth_kind="web")
         res_json = response.json()
         if response.status_code == 200 and res_json.get("code") == 0:
@@ -1098,10 +1768,20 @@ class RAGFlowClient:
             print(f"Fail to create metadata table, code: {res_json.get('code')}, message: {res_json.get('message')}")
 
     def drop_metadata_table(self, command):
+        """
+        做什么：
+            处理 `drop metadata table` 命令，执行删除操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
-        # Call API to delete metadata table
+        # 调用 API 删除元数据表
         response = self.http_client.request("DELETE", "/tenant/doc_engine_metadata_table", use_api_base=False, auth_kind="web")
         res_json = response.json()
         if response.status_code == 200 and res_json.get("code") == 0:
@@ -1110,6 +1790,16 @@ class RAGFlowClient:
             print(f"Fail to drop metadata table, code: {res_json.get('code')}, message: {res_json.get('message')}")
 
     def drop_user_chat(self, command):
+        """
+        做什么：
+            处理 `drop user chat` 命令，执行删除操作。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         chat_name = command["chat_name"]
@@ -1133,7 +1823,16 @@ class RAGFlowClient:
             print(f"Fail to drop chat {chat_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def _get_chat_id_by_name(self, chat_name):
-        """Get chat (dialog) ID by name."""
+        """
+        做什么：
+            根据聊天名称查找聊天 ID。
+        
+        参数：
+            chat_name: 聊天名称。
+        
+        返回：
+            匹配到的聊天 ID。
+        """
         res_json = self._list_chats({})
         if res_json is None:
             return None
@@ -1144,7 +1843,16 @@ class RAGFlowClient:
         return None
 
     def _list_chat_sessions(self, dialog_id):
-        """List all sessions (conversations) for a given dialog."""
+        """
+        做什么：
+            列出指定聊天下的全部会话。
+        
+        参数：
+            dialog_id: 会话所属聊天 ID。
+        
+        返回：
+            会话列表数据。
+        """
         response = self.http_client.request("GET", f"/chats/{dialog_id}/conversations", use_api_base=True, auth_kind="web")
         res_json = response.json()
         if response.status_code == 200 and res_json["code"] == 0:
@@ -1154,6 +1862,16 @@ class RAGFlowClient:
             return None
 
     def create_chat_session(self, command):
+        """
+        做什么：
+            创建聊天会话。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         chat_name = command["chat_name"]
@@ -1169,6 +1887,16 @@ class RAGFlowClient:
             print(f"Fail to create chat session for chat {chat_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def drop_chat_session(self, command):
+        """
+        做什么：
+            删除聊天会话。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         chat_name = command["chat_name"]
@@ -1195,6 +1923,16 @@ class RAGFlowClient:
             print(f"Fail to drop chat session '{session_id}' from chat {chat_name}, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_chat_sessions(self, command):
+        """
+        做什么：
+            列出聊天会话。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         chat_name = command["chat_name"]
@@ -1204,22 +1942,32 @@ class RAGFlowClient:
         sessions = self._list_chat_sessions(dialog_id)
         if sessions is None:
             return
-        # Add chat_name to each session for display
+        # 为每个会话补充 chat_name，便于展示
         for session in sessions:
             session["chat_name"] = chat_name
         if "iterations" in command:
-            # for benchmark
+            # 供压测逻辑复用
             return sessions
         self._print_table_simple(sessions)
 
     def chat_on_session(self, command):
+        """
+        做什么：
+            在指定会话上发送聊天消息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
         message = command["message"]
         session_id = command["session_id"]
 
-        # Prepare payload for completion API
-        # Note: stream parameter is not sent, server defaults to stream=True
+        # 为补全接口准备请求体
+        # 注意：这里不显式发送 `stream` 参数，服务端默认会按 `stream=True` 处理
         payload = {"session_id": session_id, "messages": [{"role": "user", "content": message}]}
 
         response = self.http_client.request("POST", "/chat/completions", json_body=payload, use_api_base=True, auth_kind="web", stream=True)
@@ -1244,7 +1992,7 @@ class RAGFlowClient:
                 if data_json.get("code") != 0:
                     print(f"\nFail to chat on session, code: {data_json.get('code')}, message: {data_json.get('message', '')}")
                     return
-                # Check if it's the final message
+                # 检查是否已经到达最终消息
                 if data_json.get("data") is True:
                     break
                 answer = data_json.get("data", {}).get("answer", "")
@@ -1253,9 +2001,19 @@ class RAGFlowClient:
                     full_answer += answer
             except json.JSONDecodeError:
                 continue
-        print()  # Final newline
+        print()  # 追加结尾换行
 
     def list_user_model_providers(self, command):
+        """
+        做什么：
+            处理 `list user model providers` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -1270,6 +2028,16 @@ class RAGFlowClient:
             print(f"Fail to list model provider, code: {res_json['code']}, message: {res_json['message']}")
 
     def list_user_default_models(self, command):
+        """
+        做什么：
+            处理 `list user default models` 命令，查询并输出相关列表结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -1296,6 +2064,16 @@ class RAGFlowClient:
             self._print_table_simple(new_input)
 
     def parse_dataset_docs(self, command_dict):
+        """
+        做什么：
+            按文档名触发数据集文档解析。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -1334,6 +2112,16 @@ class RAGFlowClient:
             print(f"Fail to parse documents {res_json['data']['docs']}, code: {res_json['code']}, message: {res_json['message']}")
 
     def parse_dataset(self, command_dict):
+        """
+        做什么：
+            按同步或异步方式触发整个数据集解析。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -1368,6 +2156,16 @@ class RAGFlowClient:
                 print(f"Parse dataset {dataset_name} timeout")
 
     def import_docs_into_dataset(self, command_dict):
+        """
+        做什么：
+            把本地文档导入到指定数据集。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -1404,6 +2202,16 @@ class RAGFlowClient:
                 fh.close()
 
     def search_on_datasets(self, command_dict):
+        """
+        做什么：
+            在指定数据集上执行检索。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
 
@@ -1439,6 +2247,16 @@ class RAGFlowClient:
                 print(f"Fail to search datasets: {dataset_names}, code: {res_json['code']}, message: {res_json['message']}")
 
     def get_chunk(self, command_dict):
+        """
+        做什么：
+            获取指定分块详情。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1454,8 +2272,18 @@ class RAGFlowClient:
         else:
             print(f"Fail to get chunk, code: {res_json['code']}, message: {res_json['message']}")
 
-    # Internal
+    # 内部辅助方法
     def insert_dataset_from_file(self, command_dict):
+        """
+        做什么：
+            从文件批量导入数据集记录。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1474,8 +2302,18 @@ class RAGFlowClient:
         else:
             print(f"Fail to insert dataset from file, code: {res_json['code']}, message: {res_json['message']}")
 
-    # Internal
+    # 内部辅助方法
     def insert_metadata_from_file(self, command_dict):
+        """
+        做什么：
+            从文件批量导入元数据记录。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1495,6 +2333,16 @@ class RAGFlowClient:
             print(f"Fail to insert metadata from file, code: {res_json['code']}, message: {res_json['message']}")
 
     def update_chunk(self, command_dict):
+        """
+        做什么：
+            更新指定分块的内容或属性。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1503,12 +2351,12 @@ class RAGFlowClient:
         dataset_name = command_dict["dataset_name"]
         json_body_str = command_dict["json_body"]
 
-        # Get dataset_id from dataset_name
+        # 根据数据集名称获取 dataset_id
         dataset_id = self._get_dataset_id(dataset_name)
         if dataset_id is None:
             return
 
-        # Get doc_id from chunk_id via GET /chunk/get
+        # 通过 GET /chunk/get 根据 chunk_id 获取 doc_id
         response = self.http_client.request("GET", f"/chunk/get?chunk_id={chunk_id}", use_api_base=False, auth_kind="web")
         res_json = response.json()
         if response.status_code != 200:
@@ -1523,19 +2371,19 @@ class RAGFlowClient:
             print(f"Could not find document_id for chunk {chunk_id}")
             return
 
-        # Parse json_body
+        # 解析 `json_body`
         try:
             payload = json.loads(json_body_str)
         except json.JSONDecodeError as e:
             print(f"Invalid JSON body: {e}")
             return
 
-        # Add IDs to payload
+        # 把相关 ID 补充到请求体中
         payload["dataset_id"] = dataset_id
         payload["document_id"] = doc_id
         payload["chunk_id"] = chunk_id
 
-        # Call POST /v1/chunk/update
+        # 调用 POST /v1/chunk/update
         response = self.http_client.request("POST", "/chunk/update", json_body=payload, use_api_base=False, auth_kind="web")
         res_json = response.json()
         if response.status_code == 200:
@@ -1547,6 +2395,16 @@ class RAGFlowClient:
             print(f"Fail to update chunk, HTTP {response.status_code}")
 
     def _get_documents_by_ids(self, ids: list[str]):
+        """
+        做什么：
+            按文档 ID 列表查询文档信息。
+        
+        参数：
+            ids: 文档或资源 ID 列表。
+        
+        返回：
+            查询得到的文档信息列表。
+        """
         response = self.http_client.request("POST", "/document/infos", json_body={"doc_ids": ids}, use_api_base=False, auth_kind="web")
 
         if response.status_code != 200:
@@ -1563,6 +2421,16 @@ class RAGFlowClient:
         return None, docs
 
     def set_metadata(self, command_dict):
+        """
+        做什么：
+            为指定文档设置元数据。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1570,7 +2438,7 @@ class RAGFlowClient:
         doc_id = command_dict["doc_id"]
         meta_json_str = command_dict["meta"]
 
-        # Parse JSON string to dict
+        # 把 JSON 字符串解析为字典
         import json
 
         try:
@@ -1579,7 +2447,7 @@ class RAGFlowClient:
             print(f"Invalid JSON format: {e}")
             return
 
-        # Step 1: Get document info to find kb_id (dataset_id)
+        # 第一步：先获取文档信息以找到 kb_id（dataset_id）
         doc_error_msg, docs = self._get_documents_by_ids([doc_id])
         if doc_error_msg:
             print(doc_error_msg)
@@ -1594,7 +2462,7 @@ class RAGFlowClient:
             print(f"Dataset ID not found for document: {doc_id}")
             return
 
-        # Send meta as JSON string
+        # 以 JSON 字符串形式发送元数据
         payload = {
             "meta_fields": meta_fields,
         }
@@ -1611,6 +2479,16 @@ class RAGFlowClient:
             print(f"Fail to set metadata, HTTP {response.status_code}: {res_json.get('message', 'no message')}")
 
     def remove_tags(self, command_dict):
+        """
+        做什么：
+            从指定数据集中移除标签。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1638,6 +2516,16 @@ class RAGFlowClient:
             print(f"Fail to remove tags, HTTP {response.status_code}")
 
     def remove_chunks(self, command_dict):
+        """
+        做什么：
+            从指定文档中移除分块。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1662,6 +2550,16 @@ class RAGFlowClient:
             print(f"Fail to remove chunks, HTTP {response.status_code}")
 
     def list_chunks(self, command_dict):
+        """
+        做什么：
+            列出文档分块。
+        
+        参数：
+            command_dict: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type != "user":
             print("This command is only allowed in USER mode")
             return
@@ -1671,7 +2569,7 @@ class RAGFlowClient:
             "doc_id": doc_id,
         }
 
-        # Add optional parameters (only if explicitly provided)
+        # 添加可选参数（仅在显式提供时添加）
         if "page" in command_dict:
             payload["page"] = command_dict["page"]
         if "size" in command_dict:
@@ -1699,6 +2597,16 @@ class RAGFlowClient:
             print(f"Fail to list chunks, code: {res_json['code']}, message: {res_json['message']}")
 
     def show_version(self, command):
+        """
+        做什么：
+            显示服务端版本信息。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if self.server_type == "admin":
             response = self.http_client.request("GET", "/admin/version", use_api_base=True, auth_kind="admin")
         else:
@@ -1714,6 +2622,17 @@ class RAGFlowClient:
             print(f"Fail to show version, code: {res_json['code']}, message: {res_json['message']}")
 
     def _wait_parse_done(self, dataset_name: str, dataset_id: str):
+        """
+        做什么：
+            轮询等待数据集解析完成。
+        
+        参数：
+            dataset_name: 数据集名称。
+            dataset_id: 数据集标识。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         start = time.monotonic()
         while True:
             docs = self._list_documents(dataset_name, dataset_id)
@@ -1732,7 +2651,18 @@ class RAGFlowClient:
             time.sleep(0.5)
 
     def _list_documents(self, dataset_name: str, dataset_id: str):
-        # Use the new RESTful API: GET /api/v1/datasets/<dataset_id>/documents
+        # 使用新的 RESTful API：GET /api/v1/datasets/<dataset_id>/documents
+        """
+        做什么：
+            列出指定数据集下的文档。
+        
+        参数：
+            dataset_name: 数据集名称。
+            dataset_id: 数据集标识。
+        
+        返回：
+            指定数据集下的文档列表。
+        """
         response = self.http_client.request("GET", f"/datasets/{dataset_id}/documents", use_api_base=True, auth_kind="web")
         res_json = response.json()
         if response.status_code != 200:
@@ -1741,6 +2671,16 @@ class RAGFlowClient:
         return res_json["data"]["docs"]
 
     def _get_dataset_id(self, dataset_name: str):
+        """
+        做什么：
+            根据数据集名称获取数据集 ID。
+        
+        参数：
+            dataset_name: 数据集名称。
+        
+        返回：
+            匹配到的数据集 ID。
+        """
         response = self.http_client.request("GET", "/datasets", use_api_base=True, auth_kind="web")
         res_json = response.json()
         if response.status_code != 200:
@@ -1759,6 +2699,16 @@ class RAGFlowClient:
         return dataset_id
 
     def _list_chats(self, command):
+        """
+        做什么：
+            查询聊天列表并返回结果。
+        
+        参数：
+            command: 解析后的命令字典。
+        
+        返回：
+            聊天列表数据。
+        """
         iterations = command.get("iterations", 1)
         if iterations > 1:
             response = self.http_client.request(
@@ -1785,15 +2735,25 @@ class RAGFlowClient:
                 return None
 
     def _format_service_detail_table(self, data):
+        """
+        做什么：
+            把服务详情转换为便于打印的表格结构。
+        
+        参数：
+            data: 需要整理、展示或打印的数据。
+        
+        返回：
+            适合表格打印的列表或字典结构。
+        """
         if isinstance(data, list):
             return data
         if not all([isinstance(v, list) for v in data.values()]):
-            # normal table
+            # 普通表格数据
             return data
-        # handle task_executor heartbeats map, for example {'name': [{'done': 2, 'now': timestamp1}, {'done': 3, 'now': timestamp2}]
+        # 处理 task_executor 心跳映射，例如 {'name': [{'done': 2, 'now': timestamp1}, {'done': 3, 'now': timestamp2}]}
         task_executor_list = []
         for k, v in data.items():
-            # display latest status
+            # 展示最新状态
             heartbeats = sorted(v, key=lambda x: x["now"], reverse=True)
             task_executor_list.append(
                 {
@@ -1806,11 +2766,21 @@ class RAGFlowClient:
         return task_executor_list
 
     def _print_table_simple(self, data):
+        """
+        做什么：
+            按简单表格格式打印数据。
+        
+        参数：
+            data: 需要整理、展示或打印的数据。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if not data:
             print("No data to print")
             return
         if isinstance(data, dict):
-            # handle single row data
+            # 处理单行数据
             data = [data]
 
         columns = list(set().union(*(d.keys() for d in data)))
@@ -1818,6 +2788,16 @@ class RAGFlowClient:
         col_widths = {}
 
         def get_string_width(text):
+            """
+            做什么：
+                计算字符串在终端中的显示宽度。
+            
+            参数：
+                text: 待计算显示宽度的文本。
+            
+            返回：
+                字符串在终端中的显示宽度。
+            """
             half_width_chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\t\n\r"
             width = 0
             for char in text:
@@ -1835,16 +2815,16 @@ class RAGFlowClient:
                     max_width = value_len
             col_widths[col] = max(2, max_width)
 
-        # Generate delimiter
+        # 生成分隔线
         separator = "+" + "+".join(["-" * (col_widths[col] + 2) for col in columns]) + "+"
 
-        # Print header
+        # 打印表头
         print(separator)
         header = "|" + "|".join([f" {col:<{col_widths[col]}} " for col in columns]) + "|"
         print(header)
         print(separator)
 
-        # Print data
+        # 打印数据行
         for item in data:
             row = "|"
             for col in columns:
@@ -1857,7 +2837,16 @@ class RAGFlowClient:
         print(separator)
 
     def _print_key_value(self, data: dict):
-        """Print data as key-value pairs (one per line)"""
+        """
+        做什么：
+            按键值对逐行打印数据。
+        
+        参数：
+            data: 需要整理、展示或打印的数据。
+        
+        返回：
+            与当前操作对应的处理结果；多数命令通过打印输出完成后返回 `None`。
+        """
         if not data:
             print("No data to print")
             return
@@ -1866,6 +2855,17 @@ class RAGFlowClient:
 
 
 def run_command(client: RAGFlowClient, command_dict: dict):
+    """
+    做什么：
+        根据命令类型分发到具体执行方法。
+    
+    参数：
+        client: 用于发送 HTTP 请求的客户端实例。
+        command_dict: 解析后的命令字典。
+    
+    返回：
+        与具体命令对应的执行结果。
+    """
     command_type = command_dict["type"]
 
     match command_type:
@@ -2038,6 +3038,16 @@ def run_command(client: RAGFlowClient, command_dict: dict):
 
 
 def _handle_meta_command(command: dict):
+    """
+    做什么：
+        处理帮助、退出等元命令。
+    
+    参数：
+        command: 解析后的命令字典。
+    
+    返回：
+        无显式返回值。
+    """
     meta_command = command["command"]
     args = command.get("args", [])
 
@@ -2050,7 +3060,16 @@ def _handle_meta_command(command: dict):
 
 
 def show_help():
-    """Help info"""
+    """
+    做什么：
+        输出 CLI 帮助信息。
+    
+    参数：
+        无。
+    
+    返回：
+        无显式返回值。
+    """
     help_text = """
 Commands:
 LIST SERVICES
@@ -2099,6 +3118,17 @@ Meta Commands:
 
 
 def run_benchmark(client: RAGFlowClient, command_dict: dict):
+    """
+    做什么：
+        并发执行命令并统计压测结果。
+    
+    参数：
+        client: 用于发送 HTTP 请求的客户端实例。
+        command_dict: 解析后的命令字典。
+    
+    返回：
+        无显式返回值。
+    """
     concurrency = command_dict.get("concurrency", 1)
     iterations = command_dict.get("iterations", 1)
     command: dict = command_dict["command"]

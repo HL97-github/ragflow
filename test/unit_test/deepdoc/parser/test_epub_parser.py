@@ -14,15 +14,18 @@
 #  limitations under the License.
 #
 
-"""Unit tests for the EPUB parser.
+"""
+模块概述：
+本模块收集 `test/unit_test/deepdoc/parser/test_epub_parser.py` 的单元测试，围绕 `epub parser` 相关行为组织断言。
 
-Tests cover:
-- Parsing a well-formed EPUB with OPF spine ordering
-- Fallback parsing when META-INF/container.xml is missing
-- Handling of empty or content-less EPUB files
-- Spine ordering respects the OPF itemref sequence
-- Malformed XML graceful fallback
-- Empty binary input handling
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import importlib.util
@@ -32,9 +35,9 @@ import zipfile
 from io import BytesIO
 from unittest import mock
 
-# Import RAGFlowEpubParser directly by file path to avoid triggering
-# deepdoc/parser/__init__.py which pulls in heavy dependencies
-# (pdfplumber, xgboost, etc.) that may not be available in test environments.
+# 导入 RAGFlowEpubParser 文件 路径 到
+# 在 重量级
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 _MOCK_MODULES = [
     "xgboost",
     "xgb",
@@ -56,6 +59,7 @@ for _m in _MOCK_MODULES:
 
 
 def _find_project_root(marker="pyproject.toml"):
+    """执行 `find project root` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     d = os.path.dirname(os.path.abspath(__file__))
     while d != os.path.dirname(d):
         if os.path.exists(os.path.join(d, marker)):
@@ -66,7 +70,7 @@ def _find_project_root(marker="pyproject.toml"):
 
 _PROJECT_ROOT = _find_project_root()
 
-# Load html_parser first (epub_parser depends on it via relative import)
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 _html_spec = importlib.util.spec_from_file_location(
     "deepdoc.parser.html_parser",
     os.path.join(_PROJECT_ROOT, "deepdoc", "parser", "html_parser.py"),
@@ -87,14 +91,7 @@ RAGFlowEpubParser = _epub_mod.RAGFlowEpubParser
 
 
 def _make_epub(chapters, include_container=True, spine_order=None):
-    """Build a minimal EPUB ZIP in memory.
-
-    Args:
-        chapters: list of (filename, html_content) tuples.
-        include_container: whether to include META-INF/container.xml.
-        spine_order: optional list of filenames for spine ordering.
-                     Defaults to the order of `chapters`.
-    """
+    """构造 `make epub` 所需的测试数据或替身对象，便于复用场景搭建。"""
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("mimetype", "application/epub+zip")
@@ -135,11 +132,14 @@ def _make_epub(chapters, include_container=True, spine_order=None):
 
 
 def _simple_html(body_text):
+    """执行 `simple html` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return f"<?xml version='1.0' encoding='utf-8'?><html xmlns='http://www.w3.org/1999/xhtml'><head><title>Test</title></head><body><p>{body_text}</p></body></html>"
 
 
 class TestEpubParserBasic:
+    """归类 `TestEpubParserBasic` 相关的测试场景，便于集中阅读断言意图。"""
     def test_parse_single_chapter(self):
+        """验证 `测试 parse 单个 chapter` 场景的行为与断言结果保持一致。"""
         epub_bytes = _make_epub([("ch1.xhtml", _simple_html("Hello World"))])
         parser = RAGFlowEpubParser()
         sections = parser(None, binary=epub_bytes, chunk_token_num=512)
@@ -148,6 +148,7 @@ class TestEpubParserBasic:
         assert "Hello World" in combined
 
     def test_parse_multiple_chapters(self):
+        """验证 `测试 parse multiple chapters` 场景的行为与断言结果保持一致。"""
         chapters = [
             ("ch1.xhtml", _simple_html("Chapter One")),
             ("ch2.xhtml", _simple_html("Chapter Two")),
@@ -162,7 +163,7 @@ class TestEpubParserBasic:
         assert "Chapter Three" in combined
 
     def test_spine_ordering(self):
-        """Chapters should be returned in spine order, not filename order."""
+        """验证 `测试 spine ordering` 场景的行为与断言结果保持一致。"""
         chapters = [
             ("ch1.xhtml", _simple_html("First")),
             ("ch2.xhtml", _simple_html("Second")),
@@ -176,13 +177,14 @@ class TestEpubParserBasic:
         assert combined.index("First") < combined.index("Second")
 
     def test_empty_epub(self):
+        """验证 `测试 empty epub` 场景的行为与断言结果保持一致。"""
         epub_bytes = _make_epub([])
         parser = RAGFlowEpubParser()
         sections = parser(None, binary=epub_bytes, chunk_token_num=512)
         assert sections == []
 
     def test_empty_binary(self):
-        """Empty bytes should raise ValueError, not trigger file open."""
+        """验证 `测试 empty binary` 场景的行为与断言结果保持一致。"""
         parser = RAGFlowEpubParser()
         try:
             parser(None, binary=b"", chunk_token_num=512)
@@ -192,8 +194,9 @@ class TestEpubParserBasic:
 
 
 class TestEpubParserFallback:
+    """归类 `TestEpubParserFallback` 相关的测试场景，便于集中阅读断言意图。"""
     def test_fallback_without_container(self):
-        """When META-INF/container.xml is missing, should fall back to finding .xhtml files."""
+        """验证 `测试 回退 不依赖 container` 场景的行为与断言结果保持一致。"""
         chapters = [
             ("chapter1.xhtml", _simple_html("Fallback Content")),
         ]
@@ -204,7 +207,7 @@ class TestEpubParserFallback:
         assert "Fallback Content" in combined
 
     def test_fallback_on_malformed_container_xml(self):
-        """Malformed container.xml should fall back, not raise."""
+        """验证 `测试 回退 on 格式异常的 container xml` 场景的行为与断言结果保持一致。"""
         buf = BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("mimetype", "application/epub+zip")
@@ -217,7 +220,7 @@ class TestEpubParserFallback:
         assert "Recovered Content" in combined
 
     def test_fallback_on_malformed_opf_xml(self):
-        """Malformed OPF file should fall back, not raise."""
+        """验证 `测试 回退 on 格式异常的 opf xml` 场景的行为与断言结果保持一致。"""
         buf = BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("mimetype", "application/epub+zip")
@@ -240,8 +243,9 @@ class TestEpubParserFallback:
 
 
 class TestEpubParserEdgeCases:
+    """归类 `TestEpubParserEdgeCases` 相关的测试场景，便于集中阅读断言意图。"""
     def test_non_xhtml_spine_items_skipped(self):
-        """Non-XHTML items in the spine should be skipped."""
+        """验证 `测试 non xhtml spine items skipped` 场景的行为与断言结果保持一致。"""
         buf = BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("mimetype", "application/epub+zip")
@@ -278,7 +282,7 @@ class TestEpubParserEdgeCases:
         assert "Real Content" in combined
 
     def test_missing_spine_file(self):
-        """If a spine item references a file not in the ZIP, it should be skipped."""
+        """验证 `测试 missing spine 文件` 场景的行为与断言结果保持一致。"""
         buf = BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("mimetype", "application/epub+zip")
@@ -314,7 +318,7 @@ class TestEpubParserEdgeCases:
         assert "Existing Chapter" in combined
 
     def test_empty_xhtml_file_skipped(self):
-        """Empty XHTML files in the EPUB should be skipped without error."""
+        """验证 `测试 empty xhtml 文件 skipped` 场景的行为与断言结果保持一致。"""
         buf = BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("mimetype", "application/epub+zip")

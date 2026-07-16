@@ -1,3 +1,17 @@
+"""
+模块说明：
+    提供知识库页面上传、解析与删除文件的共享操作。
+
+核心对象：
+    包含可被多个 Playwright 用例复用的页面交互、等待或诊断辅助函数。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import json
 import re
 
@@ -8,7 +22,7 @@ from test.playwright.helpers.env_utils import env_bool
 
 
 def wait_for_dataset_detail(page, timeout_ms: int) -> None:
-    """Wait for dataset detail path to appear in the URL."""
+    """等待页面地址进入知识库详情页。"""
     wait_js = """
         () => {
           const path = window.location.pathname || '';
@@ -19,7 +33,7 @@ def wait_for_dataset_detail(page, timeout_ms: int) -> None:
 
 
 def wait_for_dataset_detail_ready(page, expect, timeout_ms: int) -> None:
-    """Wait for dataset detail UI to become ready/visible."""
+    """等待知识库详情页主体内容变为可见状态。"""
     wait_for_dataset_detail(page, timeout_ms=timeout_ms)
     try:
         page.wait_for_load_state("networkidle", timeout=timeout_ms)
@@ -54,7 +68,7 @@ def wait_for_dataset_detail_ready(page, expect, timeout_ms: int) -> None:
 
 
 def upload_file(page, expect, dialog, file_path: str, timeout_ms: int) -> None:
-    """Upload a file from the dataset upload modal."""
+    """在上传弹窗中选择并上传文件。"""
     dropzone = dialog.locator("[data-testid='dataset-upload-dropzone']").first
     expect(dropzone).to_be_visible(timeout=timeout_ms)
     if hasattr(page, "expect_file_chooser"):
@@ -69,7 +83,7 @@ def upload_file(page, expect, dialog, file_path: str, timeout_ms: int) -> None:
 
 
 def wait_for_success_dot(page, expect, file_name: str, timeout_ms: int) -> None:
-    """Wait for the parse success dot to show for a file row."""
+    """等待指定文件行出现解析成功状态点。"""
     name_selector = f"[data-doc-name={json.dumps(file_name)}]"
     row = page.locator(f"[data-testid='document-row']{name_selector}")
     expect(row).to_be_visible(timeout=timeout_ms)
@@ -78,7 +92,7 @@ def wait_for_success_dot(page, expect, file_name: str, timeout_ms: int) -> None:
 
 
 def dump_clickable_candidates(page) -> None:
-    """Dump a short list of visible clickable UI candidates for debugging."""
+    """输出当前页面可点击元素样本，便于排障。"""
     candidates = page.locator("button, [role='button'], a")
     total = candidates.count()
     lines = []
@@ -97,12 +111,12 @@ def dump_clickable_candidates(page) -> None:
 
 
 def get_upload_modal(page):
-    """Return the dataset upload modal locator."""
+    """返回知识库上传弹窗定位器。"""
     return page.locator("[data-testid='dataset-upload-modal']")
 
 
 def ensure_upload_modal_open(page, expect, auth_click, timeout_ms: int):
-    """Ensure the dataset upload modal is visible, opening it if needed."""
+    """确保知识库上传弹窗已经打开并可见。"""
     modal = get_upload_modal(page)
     if modal.count() > 0:
         try:
@@ -114,7 +128,7 @@ def ensure_upload_modal_open(page, expect, auth_click, timeout_ms: int):
 
 
 def ensure_parse_on(upload_modal, expect) -> None:
-    """Enable parse-on-creation toggle in the upload modal."""
+    """确保上传后自动解析开关已开启。"""
     parse_switch = upload_modal.locator("[data-testid='parse-on-creation-toggle']").first
     expect(parse_switch).to_be_visible()
     state = parse_switch.get_attribute("data-state")
@@ -125,7 +139,7 @@ def ensure_parse_on(upload_modal, expect) -> None:
 
 
 def open_upload_modal_from_dataset_detail(page, expect, auth_click, timeout_ms: int):
-    """Open the upload modal from dataset detail view."""
+    """从知识库详情页打开上传弹窗。"""
     wait_for_dataset_detail_ready(page, expect, timeout_ms=timeout_ms)
     page.wait_for_selector("button", timeout=timeout_ms)
 
@@ -213,6 +227,7 @@ def open_upload_modal_from_dataset_detail(page, expect, auth_click, timeout_ms: 
         trigger.click()
 
     def _click_upload_file_popover_item() -> bool:
+        """在弹出菜单中点击上传文件入口。"""
         locators = [
             page.locator("[role='menuitem']").filter(has_text=re.compile(r"^upload file$", re.I)),
             page.locator("[role='option']").filter(has_text=re.compile(r"^upload file$", re.I)),
@@ -266,7 +281,7 @@ def open_upload_modal_from_dataset_detail(page, expect, auth_click, timeout_ms: 
 
 
 def select_chunking_method_general(page, expect, modal, timeout_ms: int) -> None:
-    """Select the General chunking method inside the dataset modal."""
+    """在知识库弹窗中选择 General 分块方式。"""
     trigger_locator = modal.locator(
         "button",
         has=modal.locator("span", has_text=re.compile(r"please select a chunking method\\.", re.I)),
@@ -321,12 +336,12 @@ def select_chunking_method_general(page, expect, modal, timeout_ms: int) -> None
         try:
             expect(trigger_for_assert).to_contain_text(re.compile(r"General", re.I), timeout=timeout_ms)
         except AssertionError:
-            # Trigger can rerender after selection; verify selected label in modal instead.
+            # 选择后触发器可能会重渲染，此时改为在弹窗内校验最终标签。
             expect(modal).to_contain_text(re.compile(r"General", re.I), timeout=timeout_ms)
 
 
 def open_create_dataset_modal(page, expect, timeout_ms: int):
-    """Open the create dataset modal from the datasets page."""
+    """从知识库列表页打开创建知识库弹窗。"""
     wait_js = """
         () => {
           const txt = (document.body && document.body.innerText || '').toLowerCase();
@@ -348,6 +363,7 @@ def open_create_dataset_modal(page, expect, timeout_ms: int):
         raise
 
     def _click_entrypoint(locator) -> None:
+        """点击入口控件，并在必要时回退为强制点击。"""
         try:
             locator.click()
         except Exception as exc:
@@ -357,6 +373,7 @@ def open_create_dataset_modal(page, expect, timeout_ms: int):
             locator.click(force=True)
 
     def _click_create_button_entrypoint() -> None:
+        """通过创建按钮入口打开知识库创建弹窗。"""
         debug("[dataset] using create button entrypoint")
         create_btn = None
         if hasattr(page, "get_by_role"):
@@ -405,9 +422,10 @@ def open_create_dataset_modal(page, expect, timeout_ms: int):
 
 
 def delete_uploaded_file(page, expect, filename: str, timeout_ms: int) -> None:
-    """Delete a document row by filename and confirm the modal."""
+    """按文件名删除已上传文件并确认弹窗。"""
 
     def visible_confirm_dialog():
+        """返回当前可见的删除确认弹窗。"""
         confirm = page.locator("[data-testid='confirm-delete-dialog']:visible")
         if confirm.count() > 0:
             return confirm.last
@@ -419,6 +437,7 @@ def delete_uploaded_file(page, expect, filename: str, timeout_ms: int) -> None:
         return page.locator("[role='alertdialog']").last
 
     def confirm_delete_button(confirm):
+        """返回删除确认弹窗中的最终确认按钮。"""
         by_testid = confirm.get_by_test_id("confirm-delete-dialog-confirm-btn")
         if by_testid.count() > 0:
             return by_testid.first
@@ -442,8 +461,8 @@ def delete_uploaded_file(page, expect, filename: str, timeout_ms: int) -> None:
     try:
         confirm_delete.click(timeout=timeout_ms, force=True)
     except Exception:
-        # The confirm action can rerender/detach during click. If delete already
-        # happened, avoid reopening flows and continue.
+        # 点击确认时组件可能重渲染或脱离 DOM；如果删除已经成功，
+        # 就不要重新走一遍删除流程，直接继续。
         try:
             expect(row).not_to_be_visible(timeout=2000)
             return
@@ -452,7 +471,7 @@ def delete_uploaded_file(page, expect, filename: str, timeout_ms: int) -> None:
 
         confirm = visible_confirm_dialog()
         if confirm.count() == 0:
-            # Re-open delete confirmation only when needed.
+            # 仅在确有必要时重新打开删除确认弹窗。
             delete_button = row.locator("[data-testid='document-delete']")
             if delete_button.count() > 0:
                 delete_button.first.click()

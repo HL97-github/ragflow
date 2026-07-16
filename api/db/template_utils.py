@@ -23,15 +23,15 @@
   `canvas_types`（列表）。本模块把它们统一成：去空白、去重后的列表 +
   兼容字段 canvas_type（取列表第一项）。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db 层的小工具，主要服务 init_data 导入模板、以及模板读写校验。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  从 normalize_canvas_template_categories 入口读，内部会调用 _collect_canvas_types。
+
+【谁调用它？】
   - api/db/init_data.py 的 add_graph_templates()
   - 相关单元测试 test/unit_test/api/db/test_template_utils.py
-
-【阅读建议】
-  从 normalize_canvas_template_categories 入口读，内部会调用 _collect_canvas_types。
 ================================================================================
 """
 

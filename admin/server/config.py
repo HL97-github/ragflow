@@ -1,17 +1,35 @@
+"""
+================================================================================
+管理端服务配置建模
+================================================================================
+
+【这个文件是干什么的？】
+  把底层配置文件中的各类服务配置读出来，并转换成管理端展示与查询所需的统一数据模型。
+【在项目中的角色】
+  - 为管理端“服务列表/配置列表”提供标准化配置对象
+  - 负责把原始配置解析成 MySQL、ES、Redis、MinIO 等具体配置类
+  - 供 `services.py` 查询服务详情和汇总服务状态
+【几个初学者需要知道的概念】
+  - Pydantic `BaseModel`：用于定义结构化配置对象
+  - `Enum`：限制服务类型的可选值，便于统一分类
+  - `to_dict()`：把对象转成接口层更容易返回的字典
+【谁调用它？】
+  - `admin_server.py` 在启动时调用 `load_configurations`
+  - `services.py` 通过 `SERVICE_CONFIGS` 读取解析后的配置
+================================================================================
+"""
 #
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  采用 Apache License 2.0 许可证（下称“许可证”）；
+#  除非遵守该许可证，否则你不能使用此文件。
+#  你可以在以下地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，本软件按“原样”分发，
+#  不附带任何明示或暗示担保或条件。
+#  许可证中关于权限和限制的具体语言同样适用于此文件。
 #
 
 
@@ -26,6 +44,7 @@ from urllib.parse import urlparse
 
 
 class BaseConfig(BaseModel):
+    """所有服务配置对象的基础结构。"""
     id: int
     name: str
     host: str
@@ -34,13 +53,26 @@ class BaseConfig(BaseModel):
     detail_func_name: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        将基础配置字段转换成字典。
+
+        返回：
+            包含服务编号、名称、主机、端口、服务类型的字典。
+        """
         return {"id": self.id, "name": self.name, "host": self.host, "port": self.port, "service_type": self.service_type}
 
 
 class ServiceConfigs:
+    """线程安全地保存当前管理端已加载的服务配置集合。"""
     configs = list[BaseConfig]
 
     def __init__(self):
+        """
+        初始化配置容器与互斥锁。
+
+        返回：
+            无。
+        """
         self.configs = []
         self.lock = threading.Lock()
 
@@ -49,6 +81,7 @@ SERVICE_CONFIGS = ServiceConfigs
 
 
 class ServiceType(Enum):
+    """管理端支持识别的服务类型枚举。"""
     METADATA = "metadata"
     RETRIEVAL = "retrieval"
     MESSAGE_QUEUE = "message_queue"
@@ -58,9 +91,16 @@ class ServiceType(Enum):
 
 
 class MetaConfig(BaseConfig):
+    """元数据服务配置基类，例如 MySQL、PostgreSQL。"""
     meta_type: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        在基础配置上追加元数据服务类型信息。
+
+        返回：
+            带 `extra.meta_type` 字段的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -71,10 +111,17 @@ class MetaConfig(BaseConfig):
 
 
 class MySQLConfig(MetaConfig):
+    """MySQL 元数据服务配置。"""
     username: str
     password: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出包含用户名和密码的 MySQL 配置字典。
+
+        返回：
+            带 `extra.username` 与 `extra.password` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -86,7 +133,14 @@ class MySQLConfig(MetaConfig):
 
 
 class PostgresConfig(MetaConfig):
+    """PostgreSQL 元数据服务配置。"""
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出 PostgreSQL 配置字典。
+
+        返回：
+            带 `extra.meta_type` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -94,9 +148,16 @@ class PostgresConfig(MetaConfig):
 
 
 class RetrievalConfig(BaseConfig):
+    """检索引擎配置基类，例如 Elasticsearch、Infinity。"""
     retrieval_type: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        在基础配置上追加检索引擎类型。
+
+        返回：
+            带 `extra.retrieval_type` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -107,9 +168,16 @@ class RetrievalConfig(BaseConfig):
 
 
 class InfinityConfig(RetrievalConfig):
+    """Infinity 检索服务配置。"""
     db_name: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出带数据库名的 Infinity 配置字典。
+
+        返回：
+            带 `extra.db_name` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -120,10 +188,17 @@ class InfinityConfig(RetrievalConfig):
 
 
 class ElasticsearchConfig(RetrievalConfig):
+    """Elasticsearch 检索服务配置。"""
     username: str
     password: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出带账号密码的 Elasticsearch 配置字典。
+
+        返回：
+            带 `extra.username` 与 `extra.password` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -135,9 +210,16 @@ class ElasticsearchConfig(RetrievalConfig):
 
 
 class MessageQueueConfig(BaseConfig):
+    """消息队列配置基类。"""
     mq_type: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        在基础配置上追加消息队列类型。
+
+        返回：
+            带 `extra.mq_type` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -148,10 +230,17 @@ class MessageQueueConfig(BaseConfig):
 
 
 class RedisConfig(MessageQueueConfig):
+    """Redis 消息队列配置。"""
     database: int
     password: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出 Redis 的数据库编号与密码信息。
+
+        返回：
+            带 `extra.database` 与 `extra.password` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -163,7 +252,14 @@ class RedisConfig(MessageQueueConfig):
 
 
 class RabbitMQConfig(MessageQueueConfig):
+    """RabbitMQ 消息队列配置。"""
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出 RabbitMQ 配置字典。
+
+        返回：
+            带 `extra.mq_type` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -171,7 +267,14 @@ class RabbitMQConfig(MessageQueueConfig):
 
 
 class RAGFlowServerConfig(BaseConfig):
+    """RAGFlow 主服务配置。"""
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出 RAGFlow 服务配置字典。
+
+        返回：
+            带空 `extra` 结构的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -179,9 +282,16 @@ class RAGFlowServerConfig(BaseConfig):
 
 
 class TaskExecutorConfig(BaseConfig):
+    """任务执行器服务配置。"""
     message_queue_type: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出任务执行器关联的消息队列类型。
+
+        返回：
+            带 `extra.message_queue_type` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -190,9 +300,16 @@ class TaskExecutorConfig(BaseConfig):
 
 
 class FileStoreConfig(BaseConfig):
+    """文件存储服务配置基类。"""
     store_type: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        在基础配置上追加存储类型。
+
+        返回：
+            带 `extra.store_type` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -203,10 +320,17 @@ class FileStoreConfig(BaseConfig):
 
 
 class MinioConfig(FileStoreConfig):
+    """MinIO 文件存储配置。"""
     user: str
     password: str
 
     def to_dict(self) -> dict[str, Any]:
+        """
+        输出带访问账号与密码的 MinIO 配置字典。
+
+        返回：
+            带 `extra.user` 与 `extra.password` 的配置字典。
+        """
         result = super().to_dict()
         if "extra" not in result:
             result["extra"] = dict()
@@ -218,6 +342,14 @@ class MinioConfig(FileStoreConfig):
 
 
 def load_configurations(config_path: str) -> list[BaseConfig]:
+    """
+    从配置文件中加载管理端可展示的服务配置。
+
+    关键参数：
+        config_path: 原始配置文件路径。
+    返回：
+        解析后的配置对象列表；每一项都是 `BaseConfig` 的某个子类实例。
+    """
     raw_configs = read_config(config_path)
     configurations = []
     ragflow_count = 0

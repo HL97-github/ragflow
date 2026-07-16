@@ -70,23 +70,7 @@ from api.apps.services import file_api_service
 @login_required
 @add_tenant_id_to_kwargs
 async def create_or_upload(tenant_id: str = None):
-    """
-    Upload files or create a folder.
-    ---
-    tags:
-      - Files
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: header
-        name: Authorization
-        type: string
-        required: true
-        description: Bearer token for authentication.
-    responses:
-      200:
-        description: Successful operation.
-    """
+    """创建orupload。"""
     content_type = request.content_type or ""
     try:
         if "multipart/form-data" in content_type:
@@ -125,42 +109,7 @@ async def create_or_upload(tenant_id: str = None):
 @login_required
 @add_tenant_id_to_kwargs
 async def list_files(tenant_id: str = None):
-    """
-    List files under a folder.
-    ---
-    tags:
-      - Files
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: query
-        name: parent_id
-        type: string
-        description: Folder ID to list files from.
-      - in: query
-        name: keywords
-        type: string
-        description: Search keyword filter.
-      - in: query
-        name: page
-        type: integer
-        default: 1
-      - in: query
-        name: page_size
-        type: integer
-        default: 15
-      - in: query
-        name: orderby
-        type: string
-        default: "create_time"
-      - in: query
-        name: desc
-        type: boolean
-        default: true
-    responses:
-      200:
-        description: Successful operation.
-    """
+    """列出文件列表。"""
     args, err = validate_and_parse_request_args(request, ListFileReq)
     if err is not None:
         return get_error_argument_result(err)
@@ -181,31 +130,7 @@ async def list_files(tenant_id: str = None):
 @login_required
 @add_tenant_id_to_kwargs
 async def delete(tenant_id: str = None):
-    """
-    Delete files.
-    ---
-    tags:
-      - Files
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: body
-        name: body
-        required: true
-        schema:
-          type: object
-          required:
-            - ids
-          properties:
-            ids:
-              type: array
-              items:
-                type: string
-              description: List of file IDs to delete.
-    responses:
-      200:
-        description: Successful operation.
-    """
+    """删除相关数据。"""
     req, err = await validate_and_parse_json_request(request, DeleteFileReq)
     if err is not None:
         return get_error_argument_result(err)
@@ -236,41 +161,7 @@ async def delete(tenant_id: str = None):
 @login_required
 @add_tenant_id_to_kwargs
 async def move(tenant_id: str = None):
-    """
-    Move and/or rename files. Follows Linux mv semantics:
-    at least one of dest_file_id or new_name must be provided.
-    - dest_file_id only: move files to a new folder (names unchanged).
-    - new_name only: rename a single file in place (no storage operation).
-    - both: move and rename simultaneously.
-    ---
-    tags:
-      - Files
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: body
-        name: body
-        required: true
-        schema:
-          type: object
-          required:
-            - src_file_ids
-          properties:
-            src_file_ids:
-              type: array
-              items:
-                type: string
-              description: List of source file IDs. Required.
-            dest_file_id:
-              type: string
-              description: Destination folder ID. Optional; omit to rename in place.
-            new_name:
-              type: string
-              description: New file name. Optional; only valid for a single source file.
-    responses:
-      200:
-        description: Successful operation.
-    """
+    """移动相关数据。"""
     req, err = await validate_and_parse_json_request(request, MoveFileReq)
     if err is not None:
         return get_error_argument_result(err)
@@ -291,25 +182,7 @@ async def move(tenant_id: str = None):
 @login_required
 @add_tenant_id_to_kwargs
 async def download(tenant_id: str = None, file_id: str = None):
-    """
-    Download a file.
-    ---
-    tags:
-      - Files
-    security:
-      - ApiKeyAuth: []
-    produces:
-      - application/octet-stream
-    parameters:
-      - in: path
-        name: file_id
-        type: string
-        required: true
-        description: File ID to download.
-    responses:
-      200:
-        description: File stream.
-    """
+    """下载相关数据。"""
     try:
         success, result = file_api_service.get_file_content(tenant_id, file_id)
         if not success:
@@ -347,22 +220,7 @@ async def download(tenant_id: str = None, file_id: str = None):
 @login_required
 @add_tenant_id_to_kwargs
 async def parent_folder(tenant_id: str = None, file_id: str = None):
-    """
-    Get parent folder of a file.
-    ---
-    tags:
-      - Files
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: file_id
-        type: string
-        required: true
-    responses:
-      200:
-        description: Parent folder information.
-    """
+    """处理父级folder。"""
     try:
         success, result = file_api_service.get_parent_folder(file_id, user_id=tenant_id)
         if success:
@@ -379,22 +237,7 @@ async def parent_folder(tenant_id: str = None, file_id: str = None):
 @login_required
 @add_tenant_id_to_kwargs
 async def ancestors(tenant_id: str = None, file_id: str = None):
-    """
-    Get all ancestor folders of a file.
-    ---
-    tags:
-      - Files
-    security:
-      - ApiKeyAuth: []
-    parameters:
-      - in: path
-        name: file_id
-        type: string
-        required: true
-    responses:
-      200:
-        description: List of ancestor folders.
-    """
+    """处理ancestors。"""
     try:
         success, result = file_api_service.get_all_parent_folders(file_id, user_id=tenant_id)
         if success:

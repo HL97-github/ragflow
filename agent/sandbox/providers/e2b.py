@@ -15,10 +15,27 @@
 #
 
 """
-E2B provider implementation.
+================================================================================
+E2B Sandbox provider（对接 E2B 云端执行后端）
+================================================================================
 
-This provider integrates with E2B Cloud for cloud-based code execution
-using Firecracker microVMs.
+【这个文件是干什么的？】
+  定义 E2B provider 的适配层，目标是把 RAGFlow 统一的 Sandbox 接口映射到
+  E2B Cloud 的沙箱执行能力上。
+
+【在项目中的角色】
+  - 它代表一种“外部 SaaS 执行后端”接法。
+  - 目前实现仍偏骨架化，很多地方保留了待接入 E2B API 的占位逻辑。
+
+【几个初学者需要知道的概念】
+  - E2B 是专门做云端代码执行环境的服务。
+  - `Firecracker microVM` 可以理解为一种更轻量的隔离虚拟机。
+  - 这里的 provider 重点是接口对齐，真实 API 调用还没有完全补齐。
+
+【谁调用它？】
+  - `agent/sandbox/client.py`
+  - 未来启用 E2B 作为执行后端的运行环境
+================================================================================
 """
 
 import uuid
@@ -29,13 +46,13 @@ from .base import SandboxProvider, SandboxInstance, ExecutionResult
 
 class E2BProvider(SandboxProvider):
     """
-    E2B provider implementation.
+    E2B provider 的具体实现。
 
-    This provider uses E2B Cloud service for secure code execution
-    in Firecracker microVMs.
+    它计划通过 E2B Cloud 在 Firecracker microVM 中执行代码。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.api_key: str = ""
         self.region: str = "us"
         self.timeout: int = 30
@@ -43,51 +60,50 @@ class E2BProvider(SandboxProvider):
 
     def initialize(self, config: Dict[str, Any]) -> bool:
         """
-        Initialize the provider with E2B credentials.
+        使用 E2B 凭证初始化 provider。
 
         Args:
-            config: Configuration dictionary with keys:
-                - api_key: E2B API key
-                - region: Region (us, eu) (default: "us")
-                - timeout: Request timeout in seconds (default: 30)
+            config: 配置字典，常见字段包括：
+                - `api_key`: E2B API Key
+                - `region`: 地域（如 `us`、`eu`）
+                - `timeout`: 请求超时时间，单位秒
 
         Returns:
-            True if initialization successful, False otherwise
+            初始化成功返回 True，否则返回 False
         """
         self.api_key = config.get("api_key", "")
         self.region = config.get("region", "us")
         self.timeout = config.get("timeout", 30)
 
-        # Validate required fields
+        # 先校验最基本的必填项。
         if not self.api_key:
             return False
 
-        # TODO: Implement actual E2B API client initialization
-        # For now, we'll mark as initialized but actual API calls will fail
+        # TODO: 这里还没有真正接入 E2B SDK / API 客户端。
+        # 当前先标记为已初始化，但真实执行仍会在后续步骤失败。
         self._initialized = True
         return True
 
     def create_instance(self, template: str = "python") -> SandboxInstance:
         """
-        Create a new sandbox instance in E2B.
+        在 E2B 中创建一个新的 Sandbox 实例。
 
         Args:
-            template: Programming language template (python, nodejs, go, bash)
+            template: 语言模板（如 `python`、`nodejs`、`go`、`bash`）
 
         Returns:
-            SandboxInstance object
+            代表该实例的 `SandboxInstance`
 
         Raises:
-            RuntimeError: If instance creation fails
+            RuntimeError: 创建失败时抛出
         """
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
-        # Normalize language
+        # 统一语言标识，避免上层传入 `python3` / `javascript` 之类别名。
         language = self._normalize_language(template)
 
-        # TODO: Implement actual E2B API call
-        # POST /sandbox with template
+        # TODO: 未来这里应替换为真实的 E2B 创建实例 API 调用。
         instance_id = str(uuid.uuid4())
 
         return SandboxInstance(
@@ -102,26 +118,25 @@ class E2BProvider(SandboxProvider):
 
     def execute_code(self, instance_id: str, code: str, language: str, timeout: int = 10) -> ExecutionResult:
         """
-        Execute code in the E2B instance.
+        在 E2B 实例中执行代码。
 
         Args:
-            instance_id: ID of the sandbox instance
-            code: Source code to execute
-            language: Programming language (python, nodejs, go, bash)
-            timeout: Maximum execution time in seconds
+            instance_id: Sandbox 实例 ID
+            code: 要执行的源码
+            language: 编程语言
+            timeout: 最大执行秒数
 
         Returns:
-            ExecutionResult containing stdout, stderr, exit_code, and metadata
+            `ExecutionResult`
 
         Raises:
-            RuntimeError: If execution fails
-            TimeoutError: If execution exceeds timeout
+            RuntimeError: 执行失败时抛出
+            TimeoutError: 执行超时时抛出
         """
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
-        # TODO: Implement actual E2B API call
-        # POST /sandbox/{sandboxID}/execute
+        # TODO: 未来这里应替换为真实的 E2B 执行 API 调用。
 
         raise RuntimeError(
             "E2B provider is not yet fully implemented. Please use the self-managed provider or implement the E2B API integration. See https://github.com/e2b-dev/e2b for API documentation."
@@ -129,52 +144,50 @@ class E2BProvider(SandboxProvider):
 
     def destroy_instance(self, instance_id: str) -> bool:
         """
-        Destroy an E2B instance.
+        销毁一个 E2B 实例。
 
         Args:
-            instance_id: ID of the instance to destroy
+            instance_id: 要销毁的实例 ID
 
         Returns:
-            True if destruction successful, False otherwise
+            成功返回 True，否则返回 False
         """
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
-        # TODO: Implement actual E2B API call
-        # DELETE /sandbox/{sandboxID}
+        # TODO: 未来这里应替换为真实的 E2B 销毁 API 调用。
         return True
 
     def health_check(self) -> bool:
         """
-        Check if the E2B service is accessible.
+        检查 E2B 服务是否可访问。
 
         Returns:
-            True if provider is healthy, False otherwise
+            provider 健康时返回 True，否则返回 False
         """
         if not self._initialized:
             return False
 
-        # TODO: Implement actual E2B health check API call
-        # GET /healthz or similar
-        # For now, return True if initialized with API key
+        # TODO: 未来这里应替换为真实的 E2B 健康检查 API 调用。
+        # 当前只要初始化时拿到了 API key，就先视为“基础配置存在”。
         return bool(self.api_key)
 
     def get_supported_languages(self) -> List[str]:
         """
-        Get list of supported programming languages.
+        返回支持的语言列表。
 
         Returns:
-            List of language identifiers
+            语言标识列表
         """
         return ["python", "nodejs", "javascript", "go", "bash"]
 
     @staticmethod
     def get_config_schema() -> Dict[str, Dict]:
         """
-        Return configuration schema for E2B provider.
+        返回 E2B provider 的配置 schema。
 
         Returns:
-            Dictionary mapping field names to their schema definitions
+            字段 schema 字典
         """
         return {
             "api_key": {
@@ -205,13 +218,13 @@ class E2BProvider(SandboxProvider):
 
     def _normalize_language(self, language: str) -> str:
         """
-        Normalize language identifier to E2B template format.
+        把语言标识归一化成 E2B 使用的模板格式。
 
         Args:
-            language: Language identifier
+            language: 语言标识
 
         Returns:
-            Normalized language identifier
+            归一化后的语言标识
         """
         if not language:
             return "python"

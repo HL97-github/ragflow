@@ -1,4 +1,24 @@
-"""Sufficiency check — cross-check + fusion score + 5-way verdict."""
+"""
+================================================================================
+功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责高级 RAG harness 编排能力，服务路由、规划、工具调用与证据组织流程。
+  核心流程：主要流程围绕工作流计划、执行策略、工具注册与上下文汇总展开。
+  关键对象：关键对象通常包括 `sufficiency` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
 
 import logging
 
@@ -13,26 +33,26 @@ from rag.advanced_rag.harness.config import get_mode
 _LOG = logging.getLogger(__name__)
 
 
-# ═══════════════════════════════════════════════════════════════
-# Cross-check: code-only
-# ═══════════════════════════════════════════════════════════════
+# 说明：═══════════════════════════════════════════════════════════════
+# 说明：Cross-check: code-only
+# 说明：═══════════════════════════════════════════════════════════════
 
 import re
 
 
 def extract_numbers(text: str) -> list[float]:
-    """Extract numeric values from text."""
+    """抽取numbers相关内容，服务当前模块的内部流程。"""
     return [float(m) for m in re.findall(r"\d+\.?\d*", text)]
 
 
 def extract_named_entities(text: str) -> list[str]:
-    """Simple entity extraction — looks for capitalized multi-word sequences."""
+    """抽取named、实体相关内容，服务当前模块的内部流程。"""
     entities = re.findall(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b", text)
     return list(set(entities))
 
 
 def cross_check_claim(agent_result: AgentResult, all_chunks: dict) -> ClaimCrossCheckResult:
-    """Code-level cross-check: number matching + entity presence."""
+    """处理 `cross_check_claim` 的内部逻辑，围绕 cross、check、声明 完成当前步骤需要的转换或编排。"""
     report = agent_result.report
     claimed = agent_result.is_verified
 
@@ -81,9 +101,9 @@ def cross_check_claim(agent_result: AgentResult, all_chunks: dict) -> ClaimCross
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# Fusion score
-# ═══════════════════════════════════════════════════════════════
+# 说明：═══════════════════════════════════════════════════════════════
+# 说明：Fusion score
+# 说明：═══════════════════════════════════════════════════════════════
 
 
 def compute_fusion_score(
@@ -91,16 +111,16 @@ def compute_fusion_score(
     cross_check_results: list[ClaimCrossCheckResult],
     mode: ExecutionStrategy,
 ) -> SufficiencyVerdict:
-    """Dual-signal fusion: agent confidence + cross-check pass rate."""
-    # Signal A: agent self-assessment
+    """计算fusion、score相关内容，服务当前模块的内部流程。"""
+    # 说明：Signal A: agent self-assessment
     verified_count = sum(1 for r in agent_results if r.is_verified)
     agent_score = verified_count / max(len(agent_results), 1)
 
-    # Signal B: cross-check
+    # 说明：Signal B: cross-check
     passed_count = sum(1 for r in cross_check_results if r.cross_check_passed)
     cross_score = passed_count / max(len(cross_check_results), 1)
 
-    # Fusion strategy by mode
+    # 说明：Fusion strategy by mode
     fusion = {
         "ultra": lambda a, c: min(a, c),
         "high": lambda a, c: (a + c) / 2,
@@ -109,10 +129,10 @@ def compute_fusion_score(
     }.get(mode.label, lambda a, c: max(a, c))
     fusion_score = fusion(agent_score, cross_score)
 
-    # Conflict detection
+    # 说明：Conflict detection
     has_conflicts = any(len(r.mismatches) > 0 for r in cross_check_results)
 
-    # 5-way verdict
+    # 说明：5-way verdict
     if has_conflicts and fusion_score < mode.partial_threshold:
         status = "CONFLICTING"
     elif fusion_score >= mode.sufficiency_threshold:
@@ -139,12 +159,13 @@ def compute_fusion_score(
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# Helpers
-# ═══════════════════════════════════════════════════════════════
+# 说明：═══════════════════════════════════════════════════════════════
+# 辅助函数
+# 说明：═══════════════════════════════════════════════════════════════
 
 
 def _build_feedback(missing: list[str], results: list[ClaimCrossCheckResult]) -> str:
+    """构建feedback相关内容，服务当前模块的内部流程。"""
     if not missing:
         return "all claims verified"
     hints = []
@@ -155,11 +176,12 @@ def _build_feedback(missing: list[str], results: list[ClaimCrossCheckResult]) ->
 
 
 def _format_reason(status: str, score: float, missing: list[str]) -> str:
+    """格式化reason相关内容，服务当前模块的内部流程。"""
     return f"{status} score={score:.2f} missing={missing}"
 
 
 def route_sufficiency_verdict(verdict: SufficiencyVerdict, mode_label: str, cycle: int, max_cycles: int) -> tuple:
-    """Return (action, should_continue)."""
+    """路由充分性、verdict相关内容，服务当前模块的内部流程。"""
     mode = get_mode(mode_label)
 
     if verdict.status == "SUFFICIENT":

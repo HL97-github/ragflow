@@ -23,15 +23,15 @@
   把对话内容写入 Memory：LLM 抽取条目、Embedding 入库、Redis 自增 message_id、
   容量缓存，以及异步任务投递/消费。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/joint_services/；衔接 MemoryService、MessageService、LLMBundle、Redis。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  先读 save_to_memory（同步写入主路径），再看 queue_save_to_memory_task / handle_*（异步）。
+
+【谁调用它？】
   - memory 相关 API / Agent 写入记忆
   - init_data 启动时 init_message_id_sequence、fix_missing_tokenized_memory
-
-【阅读建议】
-  先读 save_to_memory（同步写入主路径），再看 queue_save_to_memory_task / handle_*（异步）。
 ================================================================================
 """
 import logging
@@ -118,6 +118,7 @@ message_dict 需含 agent_id / session_id，以及 user_input、agent_response�
 
 
 async def save_extracted_to_memory_only(memory_id: str, message_dict, source_message_id: int, task_id: str = None):
+    """保存extractedto记忆only。"""
     memory = MemoryService.get_by_memory_id(memory_id)
     if not memory:
         msg = f"Memory '{memory_id}' not found."
@@ -313,6 +314,7 @@ def init_message_id_sequence():
 
 
 def get_memory_size_cache(memory_id: str, uid: str):
+    """获取记忆sizecache。"""
     redis_key = f"memory_{memory_id}"
     if REDIS_CONN.exist(redis_key):
         return int(REDIS_CONN.get(redis_key))
@@ -324,21 +326,25 @@ def get_memory_size_cache(memory_id: str, uid: str):
 
 
 def set_memory_size_cache(memory_id: str, size: int):
+    """设置记忆sizecache。"""
     redis_key = f"memory_{memory_id}"
     return REDIS_CONN.set(redis_key, size)
 
 
 def increase_memory_size_cache(memory_id: str, size: int):
+    """处理increase记忆sizecache。"""
     redis_key = f"memory_{memory_id}"
     return REDIS_CONN.incrby(redis_key, size)
 
 
 def decrease_memory_size_cache(memory_id: str, size: int):
+    """处理decrease记忆sizecache。"""
     redis_key = f"memory_{memory_id}"
     return REDIS_CONN.decrby(redis_key, size)
 
 
 def init_memory_size_cache():
+    """初始化记忆sizecache。"""
     memory_list = MemoryService.get_all_memory()
     if not memory_list:
         logging.info("No memory found, no need to init memory size.")
@@ -349,6 +355,7 @@ def init_memory_size_cache():
 
 
 def fix_missing_tokenized_memory():
+    """处理fixmissingtokenized记忆。"""
     if settings.DOC_ENGINE != "elasticsearch":
         logging.info("Not using elasticsearch as doc engine, no need to fix missing tokenized memory.")
         return
@@ -367,6 +374,7 @@ def fix_missing_tokenized_memory():
 
 
 def judge_system_prompt_is_default(system_prompt: str, memory_type: int | list[str]):
+    """处理judge系统提示词isdefault。"""
     memory_type_list = memory_type if isinstance(memory_type, list) else get_memory_type_human(memory_type)
     return system_prompt == PromptAssembler.assemble_system_prompt({"memory_type": memory_type_list})
 
@@ -376,6 +384,8 @@ async def queue_save_to_memory_task(memory_ids: list[str], message_dict: dict):
     """为多个 memory_id 创建 Task 并投递到 Redis，由 worker 异步写入。"""
 
     def new_task(_memory_id: str, _source_id: int):
+
+        """处理new任务。"""
         return {"id": get_uuid(), "doc_id": _memory_id, "task_type": "memory", "progress": 0.0, "begin_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "digest": str(_source_id)}
 
     not_found_memory = []
@@ -433,20 +443,7 @@ async def queue_save_to_memory_task(memory_ids: list[str], message_dict: dict):
 
 
 async def handle_save_to_memory_task(task_param: dict):
-    """
-    :param task_param: {
-        "id": task_id
-        "memory_id": id
-        "source_id": id
-        "message_dict": {
-            "user_id": str,
-            "agent_id": str,
-            "session_id": str,
-            "user_input": str,
-            "agent_response": str
-        }
-    }
-    """
+    """处理handlesaveto记忆任务。"""
     _, task = TaskService.get_by_id(task_param["id"])
     if not task:
         return False, f"Task {task_param['id']} is not found."

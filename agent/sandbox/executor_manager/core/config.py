@@ -13,6 +13,22 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+【这个文件是干什么的？】
+这个文件负责读取 executor_manager 的关键环境配置，并提供 FastAPI 生命周期初始化逻辑。
+
+【在项目中的角色】
+它是服务启动阶段的配置与装配中心：既决定全局超时等运行参数，也负责在应用启动时初始化容器池、在应用关闭时回收容器资源。
+
+【几个初学者需要知道的概念】
+1. 生命周期管理：服务启动和停止时要做的准备与清理动作。
+2. 容器池：预先准备好一组可复用的沙箱容器，减少每次执行代码的启动开销。
+3. 环境变量配置：这里把字符串配置转换成真正的数值超时。
+4. `asynccontextmanager`：一种把“进入/退出”逻辑写成异步上下文管理器的方式。
+
+【谁调用它？】
+`main.py` 会调用 `init()` 把这里返回的 lifespan 挂到 FastAPI 应用上；其中又会进一步调用 `core.container` 中的容器初始化与销毁逻辑。
+"""
 import os
 from contextlib import asynccontextmanager
 
@@ -27,7 +43,7 @@ TIMEOUT = parse_timeout_duration(os.getenv("SANDBOX_TIMEOUT", "10s"))
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Asynchronous lifecycle management"""
+    """管理服务启动和关闭时的异步生命周期逻辑。"""
     size = int(os.getenv("SANDBOX_EXECUTOR_MANAGER_POOL_SIZE", 1))
 
     success_count, total_task_count = await init_containers(size)
@@ -39,5 +55,6 @@ async def _lifespan(app: FastAPI):
 
 
 def init():
+    """返回给 FastAPI 使用的生命周期函数，并顺带输出当前全局超时配置。"""
     logger.info(f"Global timeout: {format_timeout_duration(TIMEOUT)}")
     return _lifespan

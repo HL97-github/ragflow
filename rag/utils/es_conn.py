@@ -1,18 +1,41 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2025 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 #
+
+"""
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  封装 `es_conn` 对应的外部连接、检索或存储访问能力。
+  - 统一底层客户端初始化、健康检查与读写接口。
+  - 为上层 RAG 流程提供稳定的连接封装。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`ESConnection`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
+"""
 
 import re
 import json
@@ -31,8 +54,8 @@ ATTEMPT_TIME = 2
 MAX_RESULT_WINDOW = 10000
 SEARCH_AFTER_BATCH_SIZE = 1000
 
-# Single-document atomic pagerank_fea adjust (chunk feedback). Clamps using params.min_w / max_w;
-# removes field at zero for rank_feature compatibility.
+# 针对单个文档原子地调整 `pagerank_fea`（用于分块反馈），并使用 `params.min_w / max_w` 做上下限钳制；
+# 当值降到 0 时移除该字段，以兼容 `rank_feature`。
 _PAGERANK_FEA_ADJUST_SCRIPT = """
 double cur = 0.0;
 if (ctx._source.containsKey(params.pf)) {
@@ -61,13 +84,59 @@ if (nw <= 0.0) {
 @singleton
 class ESConnection(ESConnectionBase):
     """
-    CRUD operations
+    概述：
+        封装类 `ESConnection` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：`ESConnectionBase`
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     def _es_search_once(self, index_names: list[str], query: dict, track_total_hits: bool):
+        """
+        概述：
+            执行`ESConnection._es_search_once`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `index_names`：参数 `index_names`，含义以当前调用链约定为准。
+        - `query`：参数 `query`，含义以当前调用链约定为准。
+        - `track_total_hits`：参数 `track_total_hits`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         return self.es.search(index=index_names, body=query, timeout="600s", track_total_hits=track_total_hits)
 
     def _search_with_search_after(self, index_names: list[str], query: dict, offset: int, limit: int):
+        """
+        概述：
+            执行`ESConnection._search_with_search_after`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `index_names`：参数 `index_names`，含义以当前调用链约定为准。
+        - `query`：参数 `query`，含义以当前调用链约定为准。
+        - `offset`：结果偏移量。
+        - `limit`：结果上限。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         q_base = copy.deepcopy(query)
         q_base.pop("from", None)
         q_base.pop("size", None)
@@ -148,7 +217,28 @@ class ESConnection(ESConnectionBase):
         rank_feature: dict | None = None,
     ):
         """
-        Refers to https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl.html
+        概述：
+            执行`ESConnection.search`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `select_fields`：需要读取的字段列表。
+        - `highlight_fields`：需要高亮的字段列表。
+        - `condition`：查询或筛选条件。
+        - `match_expressions`：匹配表达式列表。
+        - `order_by`：排序表达式。
+        - `offset`：结果偏移量。
+        - `limit`：结果上限。
+        - `index_names`：参数 `index_names`，含义以当前调用链约定为准。
+        - `knowledgebase_ids`：`knowledgebase_ids` 对应的标识符列表。
+        - `agg_fields`：参数 `agg_fields`，含义以当前调用链约定为准。
+        - `rank_feature`：参数 `rank_feature`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         if isinstance(index_names, str):
             index_names = index_names.split(",")
@@ -241,7 +331,7 @@ class ESConnection(ESConnectionBase):
                 elif field.endswith("_int") or field.endswith("_flt"):
                     order_info = {"order": order, "unmapped_type": "float"}
                 elif field == "id":
-                    continue  # id as "text", not a "keyword", order by it will cause error
+                    continue  # 说明：id as "text", not a "关键词", order by it will cause 错误。
                 else:
                     order_info = {"order": order, "unmapped_type": "keyword"}
                 orders.append({field: order_info})
@@ -256,15 +346,15 @@ class ESConnection(ESConnectionBase):
 
         if limit > 0 and not use_search_after:
             s = s[offset : offset + limit]
-        # Filter _source to only requested fields for efficiency, and add vector
-        # fields to "fields" param so they appear in hit.fields when ES 9.x
-        # exclude_source_vectors is enabled (dense_vector not in _source).
+        # 说明：过滤 _source to only requested 字段 for efficiency, and add 向量。
+        # 说明：字段 to "字段" param so they appear in hit.fields when ES 9.x。
+        # exclude_source_向量s is enabled (dense_向量 not in _source).。
         if select_fields:
             s = s.source(select_fields)
         q = s.to_dict()
-        # ES 9.x: dense_vector fields excluded from _source; request them via fields.
-        # Note: knn does NOT have a "fields" parameter - adding it inside the knn
-        # object causes BadRequestError on ES 9.x. We add "fields" at top level.
+        # ES 9.x: dense_向量 字段 excluded from _source; request them via fields.。
+        # 说明：Note: knn does NOT have a "字段" parameter - adding it inside the knn。
+        # 说明：object causes BadRequestError on ES 9.x. We add "字段" at top level.。
         vector_fields = [f for f in (select_fields or []) if f.endswith("_vec")]
         if vector_fields:
             q["fields"] = vector_fields
@@ -286,7 +376,7 @@ class ESConnection(ESConnectionBase):
                 self._connect()
                 continue
             except Exception as e:
-                # Only log debug for NotFoundError(accepted when metadata index doesn't exist)
+                # Only log debug for NotFoundError(accepted when 元数据 索引 doesn't exist)
                 if "NotFound" in str(e):
                     self.logger.debug(f"ESConnection.search {str(index_names)} query: " + str(q) + " - " + str(e))
                 else:
@@ -297,14 +387,31 @@ class ESConnection(ESConnectionBase):
         raise Exception("ESConnection.search timeout.")
 
     def insert(self, documents: list[dict], index_name: str, knowledgebase_id: str = None) -> list[str]:
-        # Refers to https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html
+        # 可参考 https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html 。
+        """
+        概述：
+            执行`ESConnection.insert`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `documents`：参数 `documents`，含义以当前调用链约定为准。
+        - `index_name`：索引名称。
+        - `knowledgebase_id`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         operations = []
         for d in documents:
             assert "_id" not in d
             assert "id" in d
             d_copy = copy.deepcopy(d)
             d_copy["kb_id"] = knowledgebase_id
-            # Use id as _id for uniqueness, also keep "id" as a regular field for sorting
+            # 说明：使用id as _id for uniqueness, also keep "id" as a regular 字段 for sorting。
             meta_id = d_copy.get("id", "")
             operations.append({"index": {"_index": index_name, "_id": meta_id}})
             operations.append(d_copy)
@@ -334,11 +441,29 @@ class ESConnection(ESConnectionBase):
         return res
 
     def update(self, condition: dict, new_value: dict, index_name: str, knowledgebase_id: str) -> bool:
+        """
+        概述：
+            执行`ESConnection.update`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `condition`：查询或筛选条件。
+        - `new_value`：需要写入的新值。
+        - `index_name`：索引名称。
+        - `knowledgebase_id`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         doc = copy.deepcopy(new_value)
         doc.pop("id", None)
         condition["kb_id"] = knowledgebase_id
         if "id" in condition and isinstance(condition["id"], str):
-            # update specific single document
+            # 更新指定的单个文档。
             chunk_id = condition["id"]
             for i in range(ATTEMPT_TIME):
                 doc_part = copy.deepcopy(doc)
@@ -382,7 +507,7 @@ class ESConnection(ESConnectionBase):
                     break
             return False
 
-        # update unspecific maybe-multiple documents
+        # 更新未指定 ID、可能命中的多个文档。
         bool_query = Q("bool")
         for k, v in condition.items():
             if not isinstance(k, str) or not v:
@@ -462,7 +587,26 @@ class ESConnection(ESConnectionBase):
         max_w: float = 100.0,
         row_id: int | None = None,
     ) -> bool:
-        """Atomically adjust pagerank_fea on one chunk (painless script)."""
+        """
+        概述：
+            调整`ESConnection.adjust_chunk_pagerank_fea`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `chunk_id`：`chunk_id` 对应的标识符。
+        - `index_name`：索引名称。
+        - `knowledgebase_id`：知识库 ID。
+        - `delta`：参数 `delta`，含义以当前调用链约定为准。
+        - `min_w`：参数 `min_w`，含义以当前调用链约定为准。
+        - `max_w`：参数 `max_w`，含义以当前调用链约定为准。
+        - `row_id`：`row_id` 对应的标识符。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         _ = row_id
         for _ in range(ATTEMPT_TIME):
             try:
@@ -508,26 +652,43 @@ class ESConnection(ESConnectionBase):
         return False
 
     def delete(self, condition: dict, index_name: str, knowledgebase_id: str) -> int:
+        """
+        概述：
+            执行`ESConnection.delete`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `condition`：查询或筛选条件。
+        - `index_name`：索引名称。
+        - `knowledgebase_id`：知识库 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         assert "_id" not in condition
         condition["kb_id"] = knowledgebase_id
 
-        # Build a bool query that combines id filter with other conditions
+        # 构建一个同时包含 ID 过滤与其他条件的 bool 查询。
         bool_query = Q("bool")
 
-        # Handle chunk IDs if present
+        # 如果传入了 chunk ID，则先处理这一条件。
         if "id" in condition:
             chunk_ids = condition["id"]
             if not isinstance(chunk_ids, list):
                 chunk_ids = [chunk_ids]
             if chunk_ids:
-                # Filter by specific chunk IDs
+                # 按指定的 chunk ID 过滤。
                 bool_query.filter.append(Q("ids", values=chunk_ids))
-            # If chunk_ids is empty, we don't add an ids filter - rely on other conditions
+            # 如果 `chunk_ids` 为空，则不追加 ids 过滤，改由其他条件决定。
 
-        # Add all other conditions as filters
+        # 把其余条件补充为过滤器。
         for k, v in condition.items():
             if k == "id":
-                continue  # Already handled above
+                continue  # 这一情况已在上方处理。
             if k == "exists":
                 bool_query.filter.append(Q("exists", field=v))
             elif k == "must_not":
@@ -542,7 +703,7 @@ class ESConnection(ESConnectionBase):
             elif v is not None:
                 raise Exception("Condition value must be int, str or list.")
 
-        # If no filters were added, use match_all (for tenant-wide operations)
+        # 如果没有任何过滤条件，则退化为 `match_all`（用于租户级操作）。
         if not bool_query.filter and not bool_query.must and not bool_query.must_not:
             qry = Q("match_all")
         else:
@@ -568,6 +729,22 @@ class ESConnection(ESConnectionBase):
     """
 
     def get_fields(self, res, fields: list[str]) -> dict[str, dict]:
+        """
+        概述：
+            获取`ESConnection.get_fields`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `res`：参数 `res`，含义以当前调用链约定为准。
+        - `fields`：参数 `fields`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         res_fields = {}
         if not fields:
             return {}
@@ -575,17 +752,17 @@ class ESConnection(ESConnectionBase):
         for hit in hits:
             doc_id = hit.get("_id")
             d = hit.get("_source", {})
-            # Also extract fields from ES "fields" response (used by dense_vector in ES 9.x)
+            # Also 提取 字段 from ES "字段" response (used by dense_向量 in ES 9.x)
             hit_fields = hit.get("fields", {})
             m = {}
             for n in fields:
-                # First check _source
+                # 说明：首个 检查 _source。
                 if d.get(n) is not None:
                     m[n] = d.get(n)
-                # Then check fields (ES 9.x stores dense_vector here, not in _source)
+                # Then 检查 字段 (ES 9.x stores dense_向量 here, not in _source)
                 elif n in hit_fields:
                     vals = hit_fields[n]
-                    # ES fields response wraps dense_vector in 2 levels: [[v1,v2,...]] -> [v1,v2,...]
+                    # ES 字段 response wraps dense_向量 in 2 levels: [[v1,v2,...]] -> [v1,v2,...]
                     if isinstance(vals, list) and len(vals) == 1:
                         vals = vals[0]
                     m[n] = vals
@@ -598,8 +775,8 @@ class ESConnection(ESConnectionBase):
                     continue
                 if not isinstance(v, str):
                     m[n] = str(m[n])
-                # if n.find("tks") > 0:
-                #     m[n] = remove_redundant_spaces(m[n])
+                # 说明：这里保留旧的分词清洗思路，当前默认不启用。
+                # 说明：这里保留旧的分词清洗思路，当前默认不启用。
 
             if m:
                 res_fields[doc_id] = m

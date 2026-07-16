@@ -52,6 +52,7 @@ from api.db.services import UserService
 @click.option("--new-password", prompt=True, help="the new password.")
 @click.option("--password-confirm", prompt=True, help="the new password confirm.")
 def reset_password(email, new_password, password_confirm):
+    """重置password。"""
     if str(new_password).strip() != str(password_confirm).strip():
         click.echo(click.style("sorry. The two passwords do not match.", fg="red"))
         return
@@ -71,6 +72,7 @@ def reset_password(email, new_password, password_confirm):
 @click.option("--new-email", prompt=True, help="the new email.")
 @click.option("--email-confirm", prompt=True, help="the new email confirm.")
 def reset_email(email, new_email, email_confirm):
+    """重置email。"""
     if str(new_email).strip() != str(email_confirm).strip():
         click.echo(click.style("Sorry, new email and confirm email do not match.", fg="red"))
         return
@@ -94,5 +96,6 @@ def reset_email(email, new_email, email_confirm):
 
 
 def register_commands(app: Quart):
+    """注册commands。"""
     app.cli.add_command(reset_password)
     app.cli.add_command(reset_email)

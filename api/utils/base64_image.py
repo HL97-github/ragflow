@@ -27,7 +27,7 @@ Base64 图片相关工具（占位文件）
   - 实际常用的图片 Data URL 前缀定义在 `api/constants.py` 的 ``IMG_BASE64_PREFIX``。
   - 缩略图生成与 Base64 拼接在 `api/utils/file_utils.py` 的 ``thumbnail()``。
 
-【给初学者的建议】
+【几个初学者需要知道的概念】
   - 若你搜索「如何把图片变 Base64」，优先看 constants + file_utils，而不是本空文件。
   - 需要扩展图片工具时，可以在本文件落地函数，再被业务 import。
 

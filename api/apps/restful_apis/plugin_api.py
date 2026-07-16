@@ -47,6 +47,7 @@ from agent.plugin import GlobalPluginManager
 @manager.route("/plugin/tools", methods=["GET"])  # noqa: F821
 @login_required
 def llm_tools() -> Response:
+    """处理LLMtools。"""
     tools = GlobalPluginManager.get_llm_tools()
     tools_metadata = [t.get_metadata() for t in tools]
 

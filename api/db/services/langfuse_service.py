@@ -21,14 +21,14 @@ Langfuse 配置（api/db/services/langfuse_service.py）
 【这个文件是干什么的？】
   租户级 Langfuse 公钥/私钥/host，用于 LLM 调用追踪。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  设置页、dialog chat 追踪
-
-【阅读建议】
+【几个初学者需要知道的概念】
   TenantLangfuseService
+
+【谁调用它？】
+  设置页、dialog chat 追踪
 ================================================================================
 """
 
@@ -56,6 +56,7 @@ class TenantLangfuseService(CommonService):
     @classmethod
     @DB.connection_context()
     def filter_by_tenant(cls, tenant_id):
+        """过滤by租户。"""
         fields = [cls.model.tenant_id, cls.model.host, cls.model.secret_key, cls.model.public_key]
         try:
             keys = cls.model.select(*fields).where(cls.model.tenant_id == tenant_id).first()
@@ -66,6 +67,7 @@ class TenantLangfuseService(CommonService):
     @classmethod
     @DB.connection_context()
     def filter_by_tenant_with_info(cls, tenant_id):
+        """过滤by租户withinfo。"""
         fields = [cls.model.tenant_id, cls.model.host, cls.model.secret_key, cls.model.public_key]
         try:
             keys = cls.model.select(*fields).where(cls.model.tenant_id == tenant_id).dicts().first()
@@ -76,16 +78,20 @@ class TenantLangfuseService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_ty_tenant_id(cls, tenant_id):
+
+        """删除ty租户id。"""
         return cls.model.delete().where(cls.model.tenant_id == tenant_id).execute()
 
     @classmethod
     def update_by_tenant(cls, tenant_id, langfuse_keys):
+        """更新by租户。"""
         langfuse_keys["update_time"] = current_timestamp()
         langfuse_keys["update_date"] = datetime_format(datetime.now())
         return cls.model.update(**langfuse_keys).where(cls.model.tenant_id == tenant_id).execute()
 
     @classmethod
     def save(cls, **kwargs):
+        """保存相关数据。"""
         current_ts = current_timestamp()
         current_date = datetime_format(datetime.now())
 
@@ -98,4 +104,6 @@ class TenantLangfuseService(CommonService):
 
     @classmethod
     def delete_model(cls, langfuse_model):
+
+        """删除模型。"""
         langfuse_model.delete_instance()

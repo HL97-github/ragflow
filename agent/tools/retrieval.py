@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+知识库检索工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件实现面向数据集和记忆库的检索逻辑，把用户问题转换为向量/关键词检索请求，并整理返回命中的知识片段。
+【在项目中的角色】
+它是 RAG 体系里的核心工具之一，负责把 Agent 的问题接到项目内部知识库、记忆库和可选知识图谱上。
+【几个初学者需要知道的概念】
+- dataset / kb / memory 是不同的数据来源概念。
+- 检索会涉及向量模型、重排模型、元数据过滤等步骤。
+- 返回的不只是文本，还会附带引用信息供后续回答使用。
+【谁调用它？】
+通常由知识问答 Agent、RAG 工作流节点，或 LLM 在需要检索项目内部知识时调用。
+================================================================================
+"""
+
 import asyncio
 from functools import partial
 import json
@@ -35,11 +53,10 @@ from rag.prompts.generator import cross_languages, kb_prompt, memory_prompt
 
 
 class RetrievalParam(ToolParamBase):
-    """
-    Define the Retrieval component parameters.
-    """
+    """定义当前工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "search_my_dateset",
             "description": "This tool can be utilized for relevant content searching in the datasets.",
@@ -60,7 +77,7 @@ class RetrievalParam(ToolParamBase):
         self.top_n = 8
         self.top_k = 1024
         self.dataset_ids = []
-        self.kb_ids = []  # Deprecated: keep for backward compatibility
+        self.kb_ids = []  # 已废弃：保留它只是为了兼容旧配置
         self.memory_ids = []
         self.kb_vars = []
         self.rerank_id = ""
@@ -71,30 +88,34 @@ class RetrievalParam(ToolParamBase):
         self.meta_data_filter = {}
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_decimal_float(self.similarity_threshold, "[Retrieval] Similarity threshold")
         self.check_decimal_float(self.keywords_similarity_weight, "[Retrieval] Keyword similarity weight")
         self.check_positive_number(self.top_n, "[Retrieval] Top N")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}}
 
 
 class Retrieval(ToolBase, ABC):
+    """面向知识库和记忆库的统一检索工具。"""
     component_name = "Retrieval"
 
     @property
     def _dataset_ids(self):
-        """Get dataset IDs with backward compatibility for kb_ids."""
+        """获取数据集 ID，并兼容旧字段 `kb_ids`。"""
         return self._param.dataset_ids or getattr(self._param, "kb_ids", None) or []
 
     async def _retrieve_kb(self, query_text: str):
+        """从知识库数据集中检索与问题最相关的内容。"""
         kb_ids: list[str] = []
         for id in self._dataset_ids:
             if id.find("@") < 0:
                 kb_ids.append(id)
                 continue
             kb_nm = self._canvas.get_variable_value(id)
-            # if kb_nm is a list
+            # `kb_nm` 也可能本身就是一个列表
             kb_nm_list = kb_nm if isinstance(kb_nm, list) else [kb_nm]
             for nm_or_id in kb_nm_list:
                 e, kb = KnowledgebaseService.get_by_name(nm_or_id, self._canvas._tenant_id)
@@ -130,18 +151,19 @@ class Retrieval(ToolBase, ABC):
 
         doc_ids = []
         if self._param.meta_data_filter != {}:
-            # Defer the (potentially expensive) metadata table load — manual
-            # filters served by ES push-down never need it. The loader is
-            # invoked at most once per request by ``apply_meta_data_filter``.
+            # 元数据表的加载可能比较昂贵，因此延迟到真正需要时再做。
+            # 如果过滤条件已经能由 ES 下推执行，就完全不需要加载。
+            # `apply_meta_data_filter()` 在单次请求里最多只会调用一次这个 loader。
             def _load_metas() -> dict:
+                """执行内部加载流程。"""
                 return DocMetadataService.get_flatted_meta_by_kbs(kb_ids)
 
             def _resolve_manual_filter(flt: dict) -> dict:
-                # Return a new dict instead of mutating `flt` in place. The
-                # caller passes filters straight out of self._param.meta_data_filter,
-                # so mutating them would replace the variable reference with its
-                # resolved value and every subsequent invocation (e.g. inside an
-                # Iteration component) would reuse that stale value.
+                # 这里返回一个新字典，而不是原地修改 `flt`。调用方直接把
+                # `self._param.meta_data_filter` 里的对象传进来，如果原地改写，
+                # 变量引用就会被替换成解析后的值，后续每次调用（例如在迭代组件里）
+                # 都会错误地复用这份过期结果。
+                """解析内部依赖或引用关系。"""
                 pat = re.compile(self.variable_ref_patt)
                 s = flt.get("value", "")
                 out_parts = []
@@ -252,19 +274,20 @@ class Retrieval(ToolBase, ABC):
             self.set_output("formalized_content", self._param.empty_response)
             return
 
-        # Format the chunks for JSON output (similar to how other tools do it)
+        # 把命中的 chunk 再整理成 JSON 输出，和其他工具的输出风格保持一致。
         json_output = kbinfos["chunks"].copy()
 
         self._canvas.add_reference(kbinfos["chunks"], kbinfos["doc_aggs"])
         form_cnt = "\n".join(kb_prompt(kbinfos, 200000, True))
 
-        # Set both formalized content and JSON output
+        # 同时写入格式化文本输出和 JSON 输出
         self.set_output("formalized_content", form_cnt)
         self.set_output("json", json_output)
 
         return form_cnt
 
     async def _retrieve_memory(self, query_text: str):
+        """从记忆库中检索与问题最相关的历史消息。"""
         memory_ids: list[str] = [memory_id for memory_id in self._param.memory_ids]
         user_id: str = self._param.user_id if hasattr(self._param, "user_id") else None
         memory_list = MemoryService.get_by_ids(memory_ids)
@@ -277,12 +300,12 @@ class Retrieval(ToolBase, ABC):
         vars = self.get_input_elements_from_text(query_text)
         vars = {k: o["value"] for k, o in vars.items()}
         query = self.string_format(query_text, vars)
-        # query message
+        # 查询记忆消息
         filter_dict: dict = {"memory_id": memory_ids}
         if user_id:
             import re
 
-            # is variable
+            # 这里的 user_id 也可能是变量引用
             if re.match(r"^{.*}$", user_id):
                 user_id = self._canvas.get_variable_value(user_id)
             filter_dict["user_id"] = user_id
@@ -293,13 +316,14 @@ class Retrieval(ToolBase, ABC):
             self.set_output("formalized_content", self._param.empty_response)
             return ""
         formated_content = "\n".join(memory_prompt(message_list, 200000))
-        # set formalized_content output
+        # 写入 `formalized_content` 输出
         self.set_output("formalized_content", formated_content)
 
         return formated_content
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     async def _invoke_async(self, **kwargs):
+        """根据参数选择数据集检索或记忆检索，并返回统一结果。"""
         if self.check_if_canceled("Retrieval processing"):
             return
         if not kwargs.get("query"):
@@ -320,9 +344,11 @@ class Retrieval(ToolBase, ABC):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 12)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         return asyncio.run(self._invoke_async(**kwargs))
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return """
 Keywords: {}
 Looking for the most relevant articles.

@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   全局 SystemSettings 键值配置的读写。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  init_data、管理后台
-
-【阅读建议】
+【几个初学者需要知道的概念】
   SystemSettingsService
+
+【谁调用它？】
+  init_data、管理后台
 ================================================================================
 """
 
@@ -48,18 +48,21 @@ class SystemSettingsService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_name(cls, name):
+        """获取by名称。"""
         objs = cls.model.select().where(cls.model.name == name).order_by(cls.model.name.asc())
         return objs
 
     @classmethod
     @DB.connection_context()
     def get_by_name_prefix(cls, name_prefix):
+        """获取by名称prefix。"""
         objs = cls.model.select().where(cls.model.name.startswith(name_prefix)).order_by(cls.model.name.asc())
         return objs
 
     @classmethod
     @DB.connection_context()
     def update_by_name(cls, name, obj):
+        """更新by名称。"""
         obj["update_time"] = current_timestamp()
         obj["update_date"] = datetime_format(datetime.now())
         cls.model.update(obj).where(cls.model.name == name).execute()
@@ -68,5 +71,6 @@ class SystemSettingsService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_record_count(cls):
+        """获取recordcount。"""
         count = cls.model.select().count()
         return count

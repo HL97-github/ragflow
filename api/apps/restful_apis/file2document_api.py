@@ -121,6 +121,7 @@ def _convert_files(file_ids, kb_ids, user_id, mode):
 @login_required
 @validate_request("file_ids", "kb_ids")
 async def convert():
+    """转换相关数据。"""
     req = await get_request_json()
     kb_ids = req["kb_ids"]
     file_ids = req["file_ids"]

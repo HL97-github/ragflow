@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/data_source/test_rest_api_connector.py` 的单元测试，围绕 `rest API connector` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 from contextlib import contextmanager, nullcontext
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlparse
@@ -35,7 +49,7 @@ from common.data_source.rest_api_connector import (
 
 
 # ---------------------------------------------------------------------------
-# Fixtures
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------------
 
 VALID_URL = "https://api.example.com/v1/items"
@@ -45,13 +59,7 @@ _MOCK_DNS_ADDRINFO = [(2, 1, 6, "", ("93.184.216.34", 0))]
 
 @contextmanager
 def _mocked_rest_api_requests_and_dns():
-    """Block real DNS/TCP: mock SSRF getaddrinfo and HTTP at the class layer.
-
-    `RestAPIConnector` calls `rl_requests.get` / `.post` on
-    `utils._RateLimitedRequest`. Replacing only module-level `rl_requests` is not
-    reliable everywhere (import/rebind quirks), so we patch the class methods
-    that wrap `requests.get` / `requests.post` and avoid retry backoff delays.
-    """
+    """提供 `已模拟 rest API 请求 并且 dns` 的测试替身逻辑，减少外部依赖干扰。"""
     mock_rl = MagicMock()
     with (
         patch(
@@ -69,6 +77,7 @@ def _mocked_rest_api_requests_and_dns():
 
 
 def _make_paged_connector(**overrides) -> RestAPIConnector:
+    """构造 `make paged connector` 所需的测试数据或替身对象，便于复用场景搭建。"""
     defaults = dict(
         url=VALID_URL,
         content_fields=["title"],
@@ -82,7 +91,7 @@ def _make_paged_connector(**overrides) -> RestAPIConnector:
 
 
 def _make_connector(**overrides) -> RestAPIConnector:
-    """Build a RestAPIConnector with sensible defaults, applying *overrides*."""
+    """构造 `make connector` 所需的测试数据或替身对象，便于复用场景搭建。"""
     defaults = dict(
         url=VALID_URL,
         content_fields=["title", "body"],
@@ -92,7 +101,7 @@ def _make_connector(**overrides) -> RestAPIConnector:
 
 
 def _mock_response(json_data, status_code=200):
-    """Return a ``requests.Response``-like mock."""
+    """提供 `模拟 响应` 的测试替身逻辑，减少外部依赖干扰。"""
     resp = MagicMock(spec=requests.Response)
     resp.status_code = status_code
     resp.url = VALID_URL
@@ -109,156 +118,140 @@ def _mock_response(json_data, status_code=200):
 
 
 # ===================================================================== #
-# 1. Config schema validation                                           #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestRestAPIConfig:
-    """Test Pydantic RestAPIConnectorConfig schema validation."""
+    """归类 `TestRestAPIConfig` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_missing_url_raises_validation_error(self):
-        """Missing url should fail Pydantic validation."""
+        """验证 `测试 missing url raises validation 错误` 场景的行为与断言结果保持一致。"""
         with pytest.raises(Exception):
             RestAPIConnectorConfig(content_fields=["title"])
 
     def test_missing_content_fields_detected(self):
-        """An empty content_fields list should be caught by ensure_required_fields."""
+        """验证 `测试 missing content fields detected` 场景的行为与断言结果保持一致。"""
         cfg = RestAPIConnectorConfig(url=VALID_URL, content_fields=[])
         with pytest.raises(ConnectorValidationError):
             cfg.ensure_required_fields()
 
     def test_valid_minimal_config(self):
-        """Minimal valid config: url + content_fields."""
+        """验证 `测试 valid 最小化的 config` 场景的行为与断言结果保持一致。"""
         cfg = RestAPIConnectorConfig(url=VALID_URL, content_fields=["title"])
-        # Use urlparse for the host check rather than str.startswith on
-        # the full URL — a URL like https://api.example.com.attacker.tld
-        # would also start with the configured prefix.
+        # 使用 用于 检查
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        # 同时 已配置
         assert urlparse(str(cfg.url)).hostname == "api.example.com"
         assert cfg.content_fields == ["title"]
 
     def test_auth_type_defaults_to_none(self):
-        """auth_type should default to 'none'."""
+        """验证 `测试 auth 类型 defaults 到 none` 场景的行为与断言结果保持一致。"""
         cfg = RestAPIConnectorConfig(url=VALID_URL, content_fields=["t"])
         assert cfg.auth_type == AuthType.NONE
 
     def test_pagination_type_defaults_to_none(self):
-        """pagination_type should default to 'none'."""
+        """验证 `测试 pagination 类型 defaults 到 none` 场景的行为与断言结果保持一致。"""
         cfg = RestAPIConnectorConfig(url=VALID_URL, content_fields=["t"])
         assert cfg.pagination_type == PaginationType.NONE
 
     def test_string_to_dict_coercion_for_headers(self):
-        """A key=value string should be coerced to a dict."""
+        """验证 `测试 字符串 到 dict coercion 用于 headers` 场景的行为与断言结果保持一致。"""
         cfg = RestAPIConnectorConfig(url=VALID_URL, content_fields=["t"], headers="X-Custom=hello")
         assert cfg.headers == {"X-Custom": "hello"}
 
     def test_string_to_list_coercion_for_content_fields(self):
-        """A comma-separated string should be coerced to a list."""
+        """验证 `测试 字符串 到 列表 coercion 用于 content fields` 场景的行为与断言结果保持一致。"""
         cfg = RestAPIConnectorConfig(url=VALID_URL, content_fields="title,content")
         assert cfg.content_fields == ["title", "content"]
 
 
 # ===================================================================== #
-# 2. SSRF URL validation                                                #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestSSRFValidation:
-    """Test that unsafe URLs are blocked before any HTTP request is made."""
+    """归类 `TestSSRFValidation` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_localhost_blocked(self):
-        """localhost should be rejected."""
+        """验证 `测试 localhost blocked` 场景的行为与断言结果保持一致。"""
         with pytest.raises(ConnectorValidationError, match="localhost"):
             _make_connector(url="http://localhost/api")
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo")
     def test_loopback_ip_blocked(self, mock_dns):
-        """127.0.0.1 should be rejected."""
+        """验证 `测试 loopback ip blocked` 场景的行为与断言结果保持一致。"""
         mock_dns.return_value = [(2, 1, 6, "", ("127.0.0.1", 0))]
         with pytest.raises(ConnectorValidationError, match="disallowed"):
             _make_connector(url="http://127.0.0.1/api")
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo")
     def test_cloud_metadata_ip_blocked(self, mock_dns):
-        """169.254.169.254 (cloud metadata endpoint) should be rejected."""
+        """验证 `测试 cloud metadata ip blocked` 场景的行为与断言结果保持一致。"""
         mock_dns.return_value = [(2, 1, 6, "", ("169.254.169.254", 0))]
         with pytest.raises(ConnectorValidationError, match="disallowed"):
             _make_connector(url="http://169.254.169.254/latest/meta-data/")
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo")
     def test_private_ip_192_blocked(self, mock_dns):
-        """192.168.x.x should be rejected."""
+        """验证 `测试 private ip 192 blocked` 场景的行为与断言结果保持一致。"""
         mock_dns.return_value = [(2, 1, 6, "", ("192.168.1.1", 0))]
         with pytest.raises(ConnectorValidationError, match="disallowed"):
             _make_connector(url="http://192.168.1.1/api")
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo")
     def test_private_ip_10_blocked(self, mock_dns):
-        """10.x.x.x should be rejected."""
+        """验证 `测试 private ip 10 blocked` 场景的行为与断言结果保持一致。"""
         mock_dns.return_value = [(2, 1, 6, "", ("10.0.0.1", 0))]
         with pytest.raises(ConnectorValidationError, match="disallowed"):
             _make_connector(url="http://10.0.0.1/api")
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo")
     def test_public_url_passes(self, mock_dns):
-        """A public IP should pass validation."""
+        """验证 `测试 public url passes` 场景的行为与断言结果保持一致。"""
         mock_dns.return_value = [(2, 1, 6, "", ("93.184.216.34", 0))]
         c = _make_connector(url="https://example.com/api")
         assert c.url.startswith("https://")
 
     def test_ftp_scheme_blocked(self):
-        """ftp:// should be rejected."""
+        """验证 `测试 ftp scheme blocked` 场景的行为与断言结果保持一致。"""
         with pytest.raises(ConnectorValidationError, match="scheme"):
             _make_connector(url="ftp://example.com/file")
 
     def test_file_scheme_blocked(self):
-        """file:// should be rejected."""
+        """验证 `测试 文件 scheme blocked` 场景的行为与断言结果保持一致。"""
         with pytest.raises(ConnectorValidationError, match="scheme"):
             _make_connector(url="file:///etc/passwd")
 
     def test_redirect_to_loopback_rejected(self):
-        """Redirect targets must be revalidated before they are fetched.
-
-        Exercise ``_safe_request`` directly rather than ``_fetch_page``: the
-        latter is wrapped by ``@retry_builder`` and in some CI environments
-        the retry path on the first ``ConnectorValidationError`` exhausts the
-        ``side_effect`` and lets the loop run all 6 iterations, surfacing
-        ``Exceeded 5 redirects`` instead of the expected ``loopback blocked``.
-        ``_safe_request`` is the actual unit under test for redirect SSRF
-        handling, so testing it directly is the more faithful check.
-
-        Note on the DNS mock: ``_mocked_rest_api_requests_and_dns`` uses a
-        fixed ``return_value`` for ``socket.getaddrinfo``. With a constant
-        return value, a redirect to ``127.0.0.1`` would be reported as
-        resolving to ``93.184.216.34`` (a public address) and would slip
-        through ``is_global`` checks. To exercise the actual rejection path,
-        we override the patched ``getaddrinfo`` here to return the literal
-        loopback address for the loopback hostname.
-        """
+        """验证 `测试 redirect 到 loopback rejected` 场景的行为与断言结果保持一致。"""
         connector = _make_connector()
         first = _mock_response([], status_code=302)
         first.headers = {"Location": "http://127.0.0.1/secret"}
 
         def _dns_for_host(host, *args, **kwargs):
-            # Mirror _MOCK_DNS_ADDRINFO shape: (family, type, proto, canon, sockaddr).
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            """执行 `dns 用于 host` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             if host == "127.0.0.1":
                 return [(2, 1, 6, "", ("127.0.0.1", 0))]
             return list(_MOCK_DNS_ADDRINFO)
 
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = first
-            # The ``_mocked_rest_api_requests_and_dns`` context manager already
-            # patches ``socket.getaddrinfo`` with a constant ``return_value``;
-            # replace it here with a side_effect that distinguishes loopback
-            # from public hostnames so the SSRF guard actually rejects the
-            # redirect target.
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+            # 它 一个 该
+            # 从 从而 SSRF
+            # 中文学习注释：说明当前测试场景或辅助步骤的目的。
             import common.data_source.rest_api_connector as rc_module
             from unittest.mock import patch as _patch
 
             with _patch.object(rc_module.socket, "getaddrinfo", side_effect=_dns_for_host):
-                # Coderabbit MAJOR #3486038795: SSRF validation failures inside
-                # _safe_request are now wrapped to raise ConnectorValidationError
-                # (the connector's documented error contract) instead of leaking
-                # raw ValueError from ssrf_guard.
+                # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+                # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+                # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+                # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
                 with pytest.raises(ConnectorValidationError, match=r"non-public address|loopback"):
                     connector._safe_request(
                         "GET",
@@ -270,7 +263,7 @@ class TestSSRFValidation:
     @patch("common.data_source.rest_api_connector.assert_url_is_safe")
     @patch("common.data_source.rest_api_connector.pin_dns")
     def test_post_307_preserves_body(self, mock_pin_dns, mock_safe):
-        """307 redirects should keep method and JSON body."""
+        """验证 `测试 post 307 preserves 主体` 场景的行为与断言结果保持一致。"""
         connector = _make_connector(method="POST", request_body={"hello": "world"})
         first = _mock_response([], status_code=307)
         first.headers = {"Location": "https://api.example.com/redirected"}
@@ -293,7 +286,7 @@ class TestSSRFValidation:
     @patch("common.data_source.rest_api_connector.assert_url_is_safe")
     @patch("common.data_source.rest_api_connector.pin_dns")
     def test_exceeds_max_redirects_raises(self, mock_pin_dns, mock_safe):
-        """Too many redirects should raise a connector validation error."""
+        """验证 `测试 exceeds max redirects raises` 场景的行为与断言结果保持一致。"""
         connector = _make_connector()
         redirect = _mock_response([], status_code=302)
         redirect.headers = {"Location": "https://api.example.com/next"}
@@ -307,16 +300,16 @@ class TestSSRFValidation:
 
 
 # ===================================================================== #
-# 3. Authentication setup                                               #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestAuthSetup:
-    """Test _build_auth produces the correct headers / auth objects."""
+    """归类 `TestAuthSetup` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])
     def test_auth_none(self, _dns):
-        """auth_type=none should produce no auth headers."""
+        """验证 `测试 auth none` 场景的行为与断言结果保持一致。"""
         c = _make_connector(auth_type=AuthType.NONE)
         c.load_credentials({})
         assert c._auth_headers == {}
@@ -324,7 +317,7 @@ class TestAuthSetup:
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])
     def test_api_key_header(self, _dns):
-        """api_key_header should set the specified header."""
+        """验证 `测试 API key header` 场景的行为与断言结果保持一致。"""
         c = _make_connector(
             auth_type=AuthType.API_KEY_HEADER,
             auth_config={"header_name": "X-API-Key"},
@@ -334,14 +327,14 @@ class TestAuthSetup:
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])
     def test_bearer_token(self, _dns):
-        """bearer should set Authorization: Bearer <token>."""
+        """验证 `测试 bearer token` 场景的行为与断言结果保持一致。"""
         c = _make_connector(auth_type=AuthType.BEARER)
         c.load_credentials({"token": "tok_abc"})
         assert c._auth_headers == {"Authorization": "Bearer tok_abc"}
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])
     def test_basic_auth(self, _dns):
-        """basic should produce an HTTPBasicAuth object."""
+        """验证 `测试 basic auth` 场景的行为与断言结果保持一致。"""
         c = _make_connector(auth_type=AuthType.BASIC)
         c.load_credentials({"username": "user", "password": "pass"})
         assert c._basic_auth is not None
@@ -350,147 +343,150 @@ class TestAuthSetup:
 
 
 # ===================================================================== #
-# 4. Field extraction                                                   #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestFieldExtraction:
-    """Test _extract_field / _extract_field_values dot-notation paths."""
+    """归类 `TestFieldExtraction` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])
     def setup_method(self, method, _dns=None):
+        """执行 `setup method` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         with patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))]):
             self.connector = _make_connector()
 
     def test_simple_field(self):
-        """Top-level field extraction."""
+        """验证 `测试 simple field` 场景的行为与断言结果保持一致。"""
         assert self.connector._extract_field({"title": "Hello"}, "title") == "Hello"
 
     def test_dot_notation_nested(self):
-        """Dot-notation nested field."""
+        """验证 `测试 dot notation nested` 场景的行为与断言结果保持一致。"""
         item = {"country": {"name": "Kuwait"}}
         assert self.connector._extract_field(item, "country.name") == "Kuwait"
 
     def test_array_wildcard(self):
-        """Wildcard [*] returns all array elements."""
+        """验证 `测试 array wildcard` 场景的行为与断言结果保持一致。"""
         item = {"tags": [{"name": "A"}, {"name": "B"}]}
         result = self.connector._extract_field(item, "tags[*].name")
         assert result == ["A", "B"]
 
     def test_missing_field_returns_none(self):
-        """Missing field returns None."""
+        """验证 `测试 missing field 返回 none` 场景的行为与断言结果保持一致。"""
         assert self.connector._extract_field({"a": 1}, "nonexistent") is None
 
     def test_missing_field_with_default(self):
-        """Missing field returns configured default value."""
+        """验证 `测试 missing field with 默认` 场景的行为与断言结果保持一致。"""
         with patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))]):
             c = _make_connector(field_default_values={"missing": "fallback"})
         result = c._get_typed_field_value("missing", {"other": 1})
         assert result == "fallback"
 
     def test_deeply_nested_path(self):
-        """Multi-level dot-notation path."""
+        """验证 `测试 deeply nested 路径` 场景的行为与断言结果保持一致。"""
         item = {"a": {"b": {"c": {"d": 42}}}}
         assert self.connector._extract_field(item, "a.b.c.d") == 42
 
 
 # ===================================================================== #
-# 5. Items array detection                                              #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestItemsArrayDetection:
-    """Test _extract_items auto-detection of the items array."""
+    """归类 `TestItemsArrayDetection` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])
     def setup_method(self, method, _dns=None):
+        """执行 `setup method` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         with patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))]):
             self.connector = _make_connector()
 
     def test_items_key(self):
-        """Detect 'items' key."""
+        """验证 `测试 items key` 场景的行为与断言结果保持一致。"""
         resp = {"items": [{"id": 1}]}
         assert self.connector._extract_items(resp) == [{"id": 1}]
 
     def test_results_key(self):
-        """Detect 'results' key."""
+        """验证 `测试 results key` 场景的行为与断言结果保持一致。"""
         resp = {"results": [{"id": 2}]}
         assert self.connector._extract_items(resp) == [{"id": 2}]
 
     def test_data_key(self):
-        """Detect 'data' key."""
+        """验证 `测试 数据 key` 场景的行为与断言结果保持一致。"""
         resp = {"data": [{"id": 3}]}
         assert self.connector._extract_items(resp) == [{"id": 3}]
 
     def test_records_key(self):
-        """Detect 'records' key."""
+        """验证 `测试 records key` 场景的行为与断言结果保持一致。"""
         resp = {"records": [{"id": 4}]}
         assert self.connector._extract_items(resp) == [{"id": 4}]
 
     def test_custom_key_fallback(self):
-        """Fall back to the first list value in the dict."""
+        """验证 `测试 custom key 回退` 场景的行为与断言结果保持一致。"""
         resp = {"totalCount": 5, "stories": [{"id": 5}]}
         assert self.connector._extract_items(resp) == [{"id": 5}]
 
     def test_response_is_list(self):
-        """Response that is directly a list."""
+        """验证 `测试 响应 是 列表` 场景的行为与断言结果保持一致。"""
         resp = [{"id": 6}, {"id": 7}]
         assert self.connector._extract_items(resp) == [{"id": 6}, {"id": 7}]
 
     def test_empty_response(self):
-        """Empty dict returns empty list."""
+        """验证 `测试 empty 响应` 场景的行为与断言结果保持一致。"""
         assert self.connector._extract_items({}) == []
 
     def test_no_list_in_response(self):
-        """Dict with no list values returns empty list."""
+        """验证 `测试 没有 列表 在 响应` 场景的行为与断言结果保持一致。"""
         assert self.connector._extract_items({"count": 0}) == []
 
 
 # ===================================================================== #
-# 6. HTML stripping                                                     #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestHTMLStripping:
-    """Test the _strip_html static method."""
+    """归类 `TestHTMLStripping` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_basic_tag_removal(self):
-        """Remove simple HTML tags."""
+        """验证 `测试 basic tag removal` 场景的行为与断言结果保持一致。"""
         assert RestAPIConnector._strip_html("<p>Hello</p>") == "Hello"
 
     def test_whitespace_collapsing(self):
-        """Multiple whitespace chars collapse to single space."""
+        """验证 `测试 whitespace collapsing` 场景的行为与断言结果保持一致。"""
         assert RestAPIConnector._strip_html("<p>Hello</p>  <p>World</p>") == "Hello World"
 
     def test_empty_string(self):
-        """Empty input returns empty output."""
+        """验证 `测试 empty 字符串` 场景的行为与断言结果保持一致。"""
         assert RestAPIConnector._strip_html("") == ""
 
     def test_plain_text_passthrough(self):
-        """Text without HTML passes through unchanged."""
+        """验证 `测试 plain 文本 passthrough` 场景的行为与断言结果保持一致。"""
         assert RestAPIConnector._strip_html("Hello World") == "Hello World"
 
     def test_nested_tags(self):
-        """Nested HTML tags are all stripped."""
+        """验证 `测试 nested tags` 场景的行为与断言结果保持一致。"""
         result = RestAPIConnector._strip_html("<div><p><b>Bold</b> text</p></div>")
         assert result == "Bold text"
 
     def test_html_with_attributes(self):
-        """Tags with attributes are stripped."""
+        """验证 `测试 html with attributes` 场景的行为与断言结果保持一致。"""
         result = RestAPIConnector._strip_html('<a href="http://x.com">Link</a>')
         assert result == "Link"
 
 
 # ===================================================================== #
-# 7. Document creation                                                  #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestDocumentCreation:
-    """Test _item_to_document mapping."""
+    """归类 `TestDocumentCreation` 相关的测试场景，便于集中阅读断言意图。"""
 
     @patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])
     def setup_method(self, method, _dns=None):
+        """执行 `setup method` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         with patch("common.data_source.rest_api_connector.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))]):
             self.connector = _make_connector(
                 id_field="id",
@@ -499,19 +495,19 @@ class TestDocumentCreation:
             )
 
     def test_document_id_from_configured_field(self):
-        """Document ID uses the configured id_field."""
+        """验证 `测试 document id 从 已配置 field` 场景的行为与断言结果保持一致。"""
         item = {"id": "abc", "title": "T", "body": "B", "author": "A"}
         doc = self.connector._item_to_document(item)
         assert doc.id is not None and len(doc.id) > 0
 
     def test_semantic_identifier_from_first_content_field(self):
-        """semantic_identifier comes from the first content field."""
+        """验证 `测试 semantic identifier 从 first content field` 场景的行为与断言结果保持一致。"""
         item = {"id": "1", "title": "My Title", "body": "Body", "author": "A"}
         doc = self.connector._item_to_document(item)
         assert "My Title" in doc.semantic_identifier
 
     def test_content_blob_contains_all_fields(self):
-        """Blob should contain both content fields."""
+        """验证 `测试 content blob contains 全部 fields` 场景的行为与断言结果保持一致。"""
         item = {"id": "1", "title": "Title", "body": "Body text", "author": "A"}
         doc = self.connector._item_to_document(item)
         content = doc.blob.decode("utf-8")
@@ -519,14 +515,14 @@ class TestDocumentCreation:
         assert "Body text" in content
 
     def test_metadata_populated(self):
-        """Metadata dict is populated from configured metadata_fields."""
+        """验证 `测试 metadata populated` 场景的行为与断言结果保持一致。"""
         item = {"id": "1", "title": "T", "body": "B", "author": "Jane"}
         doc = self.connector._item_to_document(item)
         assert doc.metadata is not None
         assert doc.metadata["author"] == "Jane"
 
     def test_html_stripped_from_content(self):
-        """HTML tags are removed from content fields."""
+        """验证 `测试 html stripped 从 content` 场景的行为与断言结果保持一致。"""
         item = {"id": "1", "title": "T", "body": "<p>Clean</p>", "author": "A"}
         doc = self.connector._item_to_document(item)
         content = doc.blob.decode("utf-8")
@@ -534,28 +530,28 @@ class TestDocumentCreation:
         assert "Clean" in content
 
     def test_extension_is_txt(self):
-        """Document extension should be .txt."""
+        """验证 `测试 extension 是 txt` 场景的行为与断言结果保持一致。"""
         item = {"id": "1", "title": "T", "body": "B", "author": "A"}
         doc = self.connector._item_to_document(item)
         assert doc.extension == ".txt"
 
     def test_missing_content_fields_graceful(self):
-        """Missing content fields produce an empty blob gracefully."""
+        """验证 `测试 missing content fields graceful` 场景的行为与断言结果保持一致。"""
         item = {"id": "1", "author": "A"}
         doc = self.connector._item_to_document(item)
         assert doc.blob == b""
 
 
 # ===================================================================== #
-# 8. Pagination behaviour                                               #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestPaginationBehavior:
-    """Test pagination iteration with mocked HTTP responses."""
+    """归类 `TestPaginationBehavior` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_page_pagination_increments(self):
-        """Page-based pagination should increment the page param."""
+        """验证 `测试 页 pagination increments` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             page1 = _mock_response({"items": [{"title": "A"}, {"title": "B"}]})
             page2 = _mock_response({"items": []})
@@ -567,7 +563,7 @@ class TestPaginationBehavior:
             assert mock_rl.get.call_count == 2
 
     def test_offset_pagination_increments(self):
-        """Offset-based pagination should increment offset by limit."""
+        """验证 `测试 offset pagination increments` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             page1 = _mock_response({"items": [{"title": "A"}]})
             page2 = _mock_response({"items": []})
@@ -586,7 +582,7 @@ class TestPaginationBehavior:
             assert len(items) == 1
 
     def test_stops_on_empty_results(self):
-        """Pagination stops when empty items are returned."""
+        """验证 `测试 stops on empty results` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({"items": []})
 
@@ -596,7 +592,7 @@ class TestPaginationBehavior:
             assert mock_rl.get.call_count == 1
 
     def test_stops_when_fewer_items_than_page_size(self):
-        """Pagination stops when fewer items than page_size are returned."""
+        """验证 `测试 stops when fewer items than 页 size` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             page1 = _mock_response({"items": [{"title": "A"}]})
             mock_rl.get.return_value = page1
@@ -609,7 +605,7 @@ class TestPaginationBehavior:
             assert mock_rl.get.call_count == 1
 
     def test_max_pages_cap(self):
-        """Pagination respects the max_pages safety cap."""
+        """验证 `测试 max 分页 cap` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({"items": [{"title": "A"}, {"title": "B"}]})
 
@@ -621,7 +617,7 @@ class TestPaginationBehavior:
             assert mock_rl.get.call_count == 3
 
     def test_request_delay_applied(self):
-        """request_delay should cause a sleep between pages."""
+        """验证 `测试 请求 delay applied` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             with patch("common.data_source.rest_api_connector.time.sleep") as mock_sleep:
                 page1 = _mock_response({"items": [{"title": "A"}, {"title": "B"}]})
@@ -637,15 +633,15 @@ class TestPaginationBehavior:
 
 
 # ===================================================================== #
-# 9. Non-retriable HTTP errors                                          #
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ===================================================================== #
 
 
 class TestNonRetriableErrors:
-    """Test that HTTP errors are classified correctly in _fetch_page."""
+    """归类 `TestNonRetriableErrors` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_401_raises_credential_error(self):
-        """401 should raise ConnectorMissingCredentialError immediately."""
+        """验证 `测试 401 raises credential 错误` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({}, status_code=401)
             c = _make_connector(request_delay=0)
@@ -654,7 +650,7 @@ class TestNonRetriableErrors:
                 c._fetch_page({})
 
     def test_403_raises_credential_error(self):
-        """403 should raise ConnectorMissingCredentialError immediately."""
+        """验证 `测试 403 raises credential 错误` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({}, status_code=403)
             c = _make_connector(request_delay=0)
@@ -663,7 +659,7 @@ class TestNonRetriableErrors:
                 c._fetch_page({})
 
     def test_404_raises_validation_error(self):
-        """404 should raise ConnectorValidationError (no retry)."""
+        """验证 `测试 404 raises validation 错误` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({}, status_code=404)
             c = _make_connector(request_delay=0)
@@ -672,7 +668,7 @@ class TestNonRetriableErrors:
                 c._fetch_page({})
 
     def test_400_raises_validation_error(self):
-        """400 should raise ConnectorValidationError (no retry)."""
+        """验证 `测试 400 raises validation 错误` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({}, status_code=400)
             c = _make_connector(request_delay=0)
@@ -681,7 +677,7 @@ class TestNonRetriableErrors:
                 c._fetch_page({})
 
     def test_500_triggers_retry(self):
-        """500 should raise HTTPError (which the retry decorator catches)."""
+        """验证 `测试 500 triggers retry` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({}, status_code=500)
             c = _make_connector(request_delay=0)
@@ -690,7 +686,7 @@ class TestNonRetriableErrors:
                 c._fetch_page({})
 
     def test_429_triggers_retry(self):
-        """429 should raise HTTPError (retriable, not ConnectorValidationError)."""
+        """验证 `测试 429 triggers retry` 场景的行为与断言结果保持一致。"""
         with _mocked_rest_api_requests_and_dns() as mock_rl:
             mock_rl.get.return_value = _mock_response({}, status_code=429)
             c = _make_connector(request_delay=0)

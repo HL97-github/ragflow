@@ -15,10 +15,27 @@
 #
 
 """
-Self-managed sandbox provider implementation.
+================================================================================
+自托管 Sandbox provider（对接仓库内置 executor_manager）
+================================================================================
 
-This provider wraps the existing executor_manager HTTP API which manages
-a pool of Docker containers with gVisor for secure code execution.
+【这个文件是干什么的？】
+  提供一个“自托管”版 provider：通过 HTTP 调用仓库现有的 `executor_manager`，
+  让它使用容器池来执行 Agent 代码。
+
+【在项目中的角色】
+  - 它是当前仓库里最贴近正式运行路径的 provider 之一。
+  - 上层只看统一接口；底层真正的容器管理、资源限制和隔离由 `executor_manager` 负责。
+
+【几个初学者需要知道的概念】
+  - self-managed 的意思是“由我们自己部署执行服务”，不是调用第三方 SaaS。
+  - 这里的 provider 更像 HTTP 客户端适配层，本身不直接起容器。
+  - `executor_manager` 会管理容器池，因此这里创建的 instance 更多是逻辑句柄。
+
+【谁调用它？】
+  - `agent/sandbox/client.py`
+  - `agent/sandbox/tests/test_providers.py`
+================================================================================
 """
 
 import base64
@@ -34,13 +51,13 @@ from .base import SandboxProvider, SandboxInstance, ExecutionResult
 
 class SelfManagedProvider(SandboxProvider):
     """
-    Self-managed sandbox provider using Daytona/Docker.
+    基于自托管执行器的 Sandbox provider。
 
-    This provider communicates with the executor_manager HTTP API
-    which manages a pool of containers for code execution.
+    它通过 HTTP 调用 `executor_manager`，由后者管理容器池并完成真实代码执行。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.endpoint: str = "http://sandbox-executor-manager:9385"
         self.timeout: int = 30
         self.max_retries: int = 3
@@ -49,24 +66,24 @@ class SelfManagedProvider(SandboxProvider):
 
     def initialize(self, config: Dict[str, Any]) -> bool:
         """
-        Initialize the provider with configuration.
+        使用配置初始化 provider。
 
         Args:
-            config: Configuration dictionary with keys:
-                - endpoint: HTTP endpoint (default: "http://sandbox-executor-manager:9385")
-                - timeout: Request timeout in seconds (default: 30)
-                - max_retries: Maximum retry attempts (default: 3)
-                - pool_size: Container pool size for info (default: 10)
+            config: 配置字典，常见字段包括：
+                - `endpoint`: HTTP 入口地址
+                - `timeout`: 请求超时时间，单位秒
+                - `max_retries`: 最大重试次数
+                - `pool_size`: 容器池大小（信息展示用）
 
         Returns:
-            True if initialization successful, False otherwise
+            初始化成功返回 True，否则返回 False
         """
         self.endpoint = config.get("endpoint", "http://sandbox-executor-manager:9385")
         self.timeout = config.get("timeout", 30)
         self.max_retries = config.get("max_retries", 3)
         self.pool_size = config.get("executor_manager_pool_size", config.get("pool_size", 3))
 
-        # Validate endpoint is accessible
+        # 初始化时先确认执行服务可达，避免把不可用 provider 设成 active。
         if not self.health_check():
             return False
 
@@ -75,29 +92,27 @@ class SelfManagedProvider(SandboxProvider):
 
     def create_instance(self, template: str = "python") -> SandboxInstance:
         """
-        Create a new sandbox instance.
+        创建一个新的逻辑 Sandbox 实例。
 
-        Note: For self-managed provider, instances are managed internally
-        by the executor_manager's container pool. This method returns
-        a logical instance handle.
+        注意：自托管 provider 的真实实例由 `executor_manager` 容器池内部管理；
+        这里返回的主要是给上层跟踪流程用的逻辑句柄。
 
         Args:
-            template: Programming language (python, nodejs)
+            template: 编程语言（如 `python`、`nodejs`）
 
         Returns:
-            SandboxInstance object
+            代表该实例的 `SandboxInstance`
 
         Raises:
-            RuntimeError: If instance creation fails
+            RuntimeError: 创建失败时抛出
         """
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
-        # Normalize language
+        # 统一语言标识，避免上层传入别名。
         language = self._normalize_language(template)
 
-        # The executor_manager manages instances internally via container pool
-        # We create a logical instance ID for tracking
+        # 真正的容器生命周期由执行器内部维护；这里自己生成一个逻辑实例 ID 供上层跟踪。
         instance_id = str(uuid.uuid4())
 
         return SandboxInstance(
@@ -113,29 +128,29 @@ class SelfManagedProvider(SandboxProvider):
 
     def execute_code(self, instance_id: str, code: str, language: str, timeout: int = 10, arguments: Optional[Dict[str, Any]] = None) -> ExecutionResult:
         """
-        Execute code in the sandbox.
+        在自托管执行器中执行代码。
 
         Args:
-            instance_id: ID of the sandbox instance (not used for self-managed)
-            code: Source code to execute
-            language: Programming language (python, nodejs, javascript)
-            timeout: Maximum execution time in seconds
-            arguments: Optional arguments dict to pass to main() function
+            instance_id: 逻辑实例 ID（自托管实现里主要用于跟踪）
+            code: 要执行的源码
+            language: 编程语言（如 python、nodejs、javascript）
+            timeout: 最大执行秒数
+            arguments: 传给 `main()` 的可选参数字典
 
         Returns:
-            ExecutionResult containing stdout, stderr, exit_code, and metadata
+            包含 stdout、stderr、exit_code、metadata 的 `ExecutionResult`
 
         Raises:
-            RuntimeError: If execution fails
-            TimeoutError: If execution exceeds timeout
+            RuntimeError: 执行失败时抛出
+            TimeoutError: 执行超时时抛出
         """
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
-        # Normalize language
+        # 统一语言标识，和执行器约定保持一致。
         normalized_lang = self._normalize_language(language)
 
-        # Prepare request
+        # 组装请求体，把源码编码后发给执行器服务。
         code_b64 = base64.b64encode(code.encode("utf-8")).decode("utf-8")
         payload = {"code_b64": code_b64, "language": normalized_lang, "arguments": arguments or {}}
 
@@ -182,28 +197,26 @@ class SelfManagedProvider(SandboxProvider):
 
     def destroy_instance(self, instance_id: str) -> bool:
         """
-        Destroy a sandbox instance.
+        销毁一个逻辑 Sandbox 实例。
 
-        Note: For self-managed provider, instances are returned to the
-        internal pool automatically by executor_manager after execution.
-        This is a no-op for tracking purposes.
+        注意：对自托管 provider 来说，真实实例会在执行结束后由 `executor_manager`
+        自动归还到内部池中；因此这里主要是逻辑层的 no-op。
 
         Args:
-            instance_id: ID of the instance to destroy
+            instance_id: 要销毁的实例 ID
 
         Returns:
-            True (always succeeds for self-managed)
+            True（对自托管实现来说这里恒为成功）
         """
-        # The executor_manager manages container lifecycle internally
-        # Container is returned to pool after execution
+        # 容器生命周期由 `executor_manager` 自己管理，执行完成后会自动回收到池中。
         return True
 
     def health_check(self) -> bool:
         """
-        Check if the provider is healthy and accessible.
+        检查 provider 是否健康、执行器接口是否可达。
 
         Returns:
-            True if provider is healthy, False otherwise
+            健康时返回 True，否则返回 False
         """
         try:
             url = f"{self.endpoint}/healthz"
@@ -214,20 +227,20 @@ class SelfManagedProvider(SandboxProvider):
 
     def get_supported_languages(self) -> List[str]:
         """
-        Get list of supported programming languages.
+        返回支持的语言列表。
 
         Returns:
-            List of language identifiers
+            语言标识列表
         """
         return ["python", "nodejs", "javascript"]
 
     @staticmethod
     def get_config_schema() -> Dict[str, Dict]:
         """
-        Return configuration schema for self-managed provider.
+        返回自托管 provider 的配置 schema。
 
         Returns:
-            Dictionary mapping field names to their schema definitions
+            字段 schema 字典
         """
         return {
             "endpoint": {
@@ -331,13 +344,13 @@ class SelfManagedProvider(SandboxProvider):
 
     def _normalize_language(self, language: str) -> str:
         """
-        Normalize language identifier to executor_manager format.
+        把语言标识归一化成 `executor_manager` 接受的格式。
 
         Args:
-            language: Language identifier (python, python3, nodejs, javascript)
+            language: 语言标识（如 python、python3、nodejs、javascript）
 
         Returns:
-            Normalized language identifier
+            归一化后的语言标识
         """
         if not language:
             return "python"
@@ -352,38 +365,37 @@ class SelfManagedProvider(SandboxProvider):
 
     def validate_config(self, config: dict) -> tuple[bool, Optional[str]]:
         """
-        Validate self-managed provider configuration.
+        校验自托管 provider 的配置。
 
-        Performs custom validation beyond the basic schema validation,
-        such as checking URL format.
+        这里会在基础 schema 之外，补充 URL、超时、重试次数等自定义校验。
 
         Args:
-            config: Configuration dictionary to validate
+            config: 要校验的配置字典
 
         Returns:
-            Tuple of (is_valid, error_message)
+            `(is_valid, error_message)` 二元组
         """
-        # Validate endpoint URL format
+        # 校验 endpoint URL 基本格式。
         endpoint = config.get("endpoint", "")
         if endpoint:
-            # Check if it's a valid HTTP/HTTPS URL or localhost
+            # 允许标准 HTTP/HTTPS URL，也兼容一些本地开发场景。
             import re
 
             url_pattern = r"^(https?://|http://localhost|http://[\d\.]+:[a-z]+:[/]|http://[\w\.]+:)"
             if not re.match(url_pattern, endpoint):
                 return False, f"Invalid endpoint format: {endpoint}. Must start with http:// or https://"
 
-        # Validate pool_size is positive
+        # 校验容器池大小必须为正数。
         pool_size = config.get("executor_manager_pool_size", config.get("pool_size", 3))
         if isinstance(pool_size, int) and pool_size <= 0:
             return False, "Pool size must be greater than 0"
 
-        # Validate timeout is reasonable
+        # 校验超时时间范围，避免明显不合理的配置。
         timeout = config.get("timeout", 30)
         if isinstance(timeout, int) and (timeout < 1 or timeout > 600):
             return False, "Timeout must be between 1 and 600 seconds"
 
-        # Validate max_retries
+        # 校验最大重试次数范围。
         max_retries = config.get("max_retries", 3)
         if isinstance(max_retries, int) and (max_retries < 0 or max_retries > 10):
             return False, "Max retries must be between 0 and 10"

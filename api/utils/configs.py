@@ -48,6 +48,7 @@ safe_module = {"numpy", "rag_flow"}
 
 class RestrictedUnpickler(pickle.Unpickler):
     def find_class(self, module, name):
+        """查找class。"""
         import importlib
 
         if module.split(".")[0] in safe_module:

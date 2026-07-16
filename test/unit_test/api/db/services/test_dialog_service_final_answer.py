@@ -14,19 +14,17 @@
 #  limitations under the License.
 #
 """
-Regression tests for the bug where async_ask() and async_chat() blanked out
-final["answer"] in the last SSE event, discarding the decorated answer text
-that contains citation markers.
+模块概述：
+本模块收集 `test/unit_test/api/db/services/test_dialog_service_final_answer.py` 的单元测试，围绕 `dialog 服务 final answer` 相关行为组织断言。
 
-Both functions call decorate_answer() which inserts citation markers and prunes
-doc_aggs to cited documents, then overwrite final["answer"] = "" — discarding
-the decorated text before the client receives it.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-The fix removes those two blank-override lines. Tests here drive the actual
-production functions (with heavy dependencies stubbed) to ensure regression
-protection is real: the suite would fail if the lines were re-introduced.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
 
-Related: PR #13835 (async_chat), this PR (async_ask + async_chat).
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import asyncio
@@ -46,6 +44,7 @@ warnings.filterwarnings(
 
 
 def _install_cv2_stub_if_unavailable():
+    """执行 `install cv2 桩对象 如果 unavailable` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     try:
         import cv2  # noqa: F401
 
@@ -66,6 +65,7 @@ def _install_cv2_stub_if_unavailable():
     stub.CHAIN_APPROX_SIMPLE = 2
 
     def _module_getattr(name):
+        """执行 `模块 getattr` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if name.isupper():
             return 0
         raise RuntimeError(f"cv2.{name} is unavailable in this test environment")
@@ -80,7 +80,7 @@ from api.db.services import dialog_service  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Shared stubs
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------------
 
 _KBINFOS = {
@@ -116,56 +116,69 @@ _LLM_CONFIG = {
 
 
 class _StreamingChatModel:
-    """Yields a single-chunk full answer, no citations."""
+    """定义 `StreamingChatModel` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self, answer: str):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.answer = answer
         self.max_length = 8192
 
     async def async_chat_streamly_delta(self, system_prompt, messages, gen_conf, **_kwargs):
+        """异步执行 `异步 聊天 streamly delta` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         yield self.answer
 
     async def async_chat(self, system_prompt, messages, gen_conf, **_kwargs):
+        """异步执行 `异步 聊天` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self.answer
 
 
 class _StubRetriever:
+    """定义 `StubRetriever` 相关的测试辅助类型，服务当前单元测试。"""
     async def retrieval(self, *_args, **_kwargs):
+        """异步执行 `retrieval` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return deepcopy(_KBINFOS)
 
     def retrieval_by_children(self, chunks, tenant_ids):
+        """执行 `retrieval by children` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return chunks
 
     def insert_citations(self, answer, content_ltks, vectors, embd_mdl, **_kwargs):
-        # Return the answer unchanged; no citation markers inserted.
+        # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+        """执行 `insert citations` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return answer, set()
 
 
 class _FakePropagateAttributesContext:
-    """No-op context manager for fake propagate_attributes."""
+    """提供 `FakePropagateAttributesContext` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
 
     def __enter__(self):
+        """实现 `__enter__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         return self
 
     def __exit__(self, *args):
+        """实现 `__exit__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         pass
 
 
 def _fake_propagate_attributes(**kwargs):
-    """Fake propagate_attributes (Langfuse v4) that records kwargs and returns a no-op context manager."""
+    """提供 `伪造 propagate attributes` 的测试替身逻辑，减少外部依赖干扰。"""
     _propagate_attributes_calls.append(kwargs)
     return _FakePropagateAttributesContext()
 
 
 class _FakeLangfuseObservation:
+    """提供 `FakeLangfuseObservation` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.updates = []
         self.ended = False
 
     def update(self, **kwargs):
+        """执行 `update` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.updates.append(kwargs)
 
     def end(self):
+        """执行 `end` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.ended = True
 
 
@@ -173,22 +186,27 @@ _propagate_attributes_calls = []
 
 
 class _FakeLangfuseClient:
+    """提供 `FakeLangfuseClient` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     instances = []
     fail_start_observation = False
 
     def __init__(self, **kwargs):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.init_kwargs = kwargs
         self.observation_kwargs = None
         self.observation = _FakeLangfuseObservation()
         self.instances.append(self)
 
     def auth_check(self):
+        """执行 `auth 检查` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return True
 
     def create_trace_id(self):
+        """构造 `创建 trace id` 所需的测试数据或替身对象，便于复用场景搭建。"""
         return "trace-id"
 
     def start_observation(self, **kwargs):
+        """执行 `start observation` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if self.fail_start_observation:
             raise RuntimeError("langfuse unavailable")
         self.observation_kwargs = kwargs
@@ -196,27 +214,22 @@ class _FakeLangfuseClient:
 
 
 def _collect(async_gen):
+    """执行 `collect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     async def _run():
+        """异步执行 `运行` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return [ev async for ev in async_gen]
 
     return asyncio.run(_run())
 
 
 # ---------------------------------------------------------------------------
-# Tests for async_ask  (production code path)
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.p2
 def test_async_ask_final_event_carries_decorated_answer(monkeypatch):
-    """
-    Drive the real dialog_service.async_ask() and verify that the final SSE
-    event (final=True) exposes the answer produced by decorate_answer(), not
-    an empty string.
-
-    Regression guard: if `final["answer"] = ""` is re-introduced at line ~1444,
-    this test fails.
-    """
+    """验证 `测试 异步 ask final 事件 carries decorated answer` 场景的行为与断言结果保持一致。"""
     llm_answer = "RAGFlow is a RAG engine built for document understanding."
     chat_mdl = _StreamingChatModel(llm_answer)
     retriever = _StubRetriever()
@@ -232,7 +245,7 @@ def test_async_ask_final_event_carries_decorated_answer(monkeypatch):
     monkeypatch.setattr(dialog_service.settings, "kg_retriever", retriever, raising=False)
     monkeypatch.setattr(dialog_service.DocMetadataService, "get_flatted_meta_by_kbs", lambda _ids: {})
     monkeypatch.setattr(dialog_service, "label_question", lambda _q, _kbs: "")
-    # kb_prompt calls DocumentService.get_by_ids which needs a live DB; stub it out.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     monkeypatch.setattr(
         dialog_service,
         "kb_prompt",
@@ -259,10 +272,7 @@ def test_async_ask_final_event_carries_decorated_answer(monkeypatch):
 
 @pytest.mark.p2
 def test_async_ask_delta_events_carry_incremental_text_only(monkeypatch):
-    """
-    Intermediate delta events must have empty reference dicts.
-    Only the final event should carry the populated reference from decorate_answer().
-    """
+    """验证 `测试 异步 ask delta events carry incremental 文本 仅` 场景的行为与断言结果保持一致。"""
     chat_mdl = _StreamingChatModel("Incremental text for delta test.")
     retriever = _StubRetriever()
 
@@ -303,9 +313,7 @@ def test_async_ask_delta_events_carry_incremental_text_only(monkeypatch):
 
 @pytest.mark.p2
 def test_async_ask_empty_kb_ids_yields_error_final_event(monkeypatch):
-    """
-    When kb_ids is empty, async_ask() must not crash with IndexError on kbs[0].
-    """
+    """验证 `测试 异步 ask empty kb ids yields 错误 final 事件` 场景的行为与断言结果保持一致。"""
     monkeypatch.setattr(dialog_service.KnowledgebaseService, "get_by_ids", lambda _ids: [])
 
     events = _collect(
@@ -325,7 +333,7 @@ def test_async_ask_empty_kb_ids_yields_error_final_event(monkeypatch):
 
 @pytest.mark.p2
 def test_async_ask_stale_kb_ids_yields_error_final_event(monkeypatch):
-    """Provided kb_ids that do not resolve to any KB should report invalid selection."""
+    """验证 `测试 异步 ask stale kb ids yields 错误 final 事件` 场景的行为与断言结果保持一致。"""
     monkeypatch.setattr(
         dialog_service.KnowledgebaseService,
         "get_by_ids",
@@ -347,12 +355,12 @@ def test_async_ask_stale_kb_ids_yields_error_final_event(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Tests for async_chat  (production code path)
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 # ---------------------------------------------------------------------------
 
 
 def _make_dialog(chat_mdl_stub):
-    """Build a minimal dialog SimpleNamespace for async_chat()."""
+    """构造 `make dialog` 所需的测试数据或替身对象，便于复用场景搭建。"""
     return SimpleNamespace(
         id="dialog-1",
         kb_ids=["kb-1"],
@@ -387,19 +395,12 @@ def _make_dialog(chat_mdl_stub):
 
 @pytest.mark.p2
 def test_async_chat_final_event_carries_decorated_answer(monkeypatch):
-    """
-    Drive the real dialog_service.async_chat() streaming path and verify that
-    the final SSE event (final=True) exposes the answer from decorate_answer(),
-    not an empty string.
-
-    Regression guard: if `final["answer"] = ""` is re-introduced at line ~774,
-    this test fails.
-    """
+    """验证 `测试 异步 聊天 final 事件 carries decorated answer` 场景的行为与断言结果保持一致。"""
     llm_answer = "RAGFlow handles document parsing with deep understanding."
     chat_mdl = _StreamingChatModel(llm_answer)
     retriever = _StubRetriever()
 
-    # Stub out the heavy service/model calls
+    # 桩对象 超出 重量级 服务 调用次数
     monkeypatch.setattr(dialog_service, "resolve_model_type", lambda _tid, _llm_id: ["chat"])
     monkeypatch.setattr(
         dialog_service,
@@ -411,7 +412,7 @@ def test_async_chat_final_event_carries_decorated_answer(monkeypatch):
         "filter_by_tenant",
         lambda tenant_id: None,
     )
-    # get_models returns (kbs, embd_mdl, rerank_mdl, chat_mdl, tts_mdl)
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     monkeypatch.setattr(
         dialog_service,
         "get_models",
@@ -442,10 +443,7 @@ def test_async_chat_final_event_carries_decorated_answer(monkeypatch):
 
 @pytest.mark.p2
 def test_async_chat_langfuse_uses_start_observation(monkeypatch):
-    """
-    Langfuse v4 exposes start_observation(as_type="generation"), not
-    start_generation(). Keep async_chat() on the migrated API.
-    """
+    """验证 `测试 异步 聊天 langfuse 使用 start observation` 场景的行为与断言结果保持一致。"""
     _FakeLangfuseClient.instances = []
     monkeypatch.setattr(_FakeLangfuseClient, "fail_start_observation", False)
     llm_answer = "RAGFlow traces chat answers through Langfuse."
@@ -509,6 +507,7 @@ def test_async_chat_langfuse_uses_start_observation(monkeypatch):
 
 @pytest.mark.p2
 def test_async_chat_langfuse_observation_includes_session_id(monkeypatch):
+    """验证 `测试 异步 聊天 langfuse observation includes session id` 场景的行为与断言结果保持一致。"""
     _FakeLangfuseClient.instances = []
     _propagate_attributes_calls.clear()
     monkeypatch.setattr(_FakeLangfuseClient, "fail_start_observation", False)
@@ -560,10 +559,13 @@ def test_async_chat_langfuse_observation_includes_session_id(monkeypatch):
 
 @pytest.mark.p2
 def test_get_models_passes_langfuse_trace_context_to_llm_bundles(monkeypatch):
+    """验证 `测试 get models passes langfuse trace 上下文 到 llm bundles` 场景的行为与断言结果保持一致。"""
     captured = []
 
     class _FakeBundle:
+        """提供 `FakeBundle` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
         def __init__(self, tenant_id, model_config, **kwargs):
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
             self.tenant_id = tenant_id
             self.model_config = model_config
             self.trace_context = kwargs.get("trace_context")
@@ -604,10 +606,7 @@ def test_get_models_passes_langfuse_trace_context_to_llm_bundles(monkeypatch):
 
 @pytest.mark.p2
 def test_async_chat_continues_when_langfuse_observation_start_fails(monkeypatch):
-    """
-    Langfuse tracing is best-effort; observation startup errors must not break
-    chat responses.
-    """
+    """验证 `测试 异步 聊天 continues when langfuse observation start fails` 场景的行为与断言结果保持一致。"""
     _FakeLangfuseClient.instances = []
     monkeypatch.setattr(_FakeLangfuseClient, "fail_start_observation", True)
     llm_answer = "RAGFlow still answers when tracing is unavailable."

@@ -23,16 +23,16 @@
   版本号等。相当于一个全局黑板，任意模块读 `RuntimeConfig.HTTP_PORT`
   都能拿到当前值。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   属于 api/db 下的轻量配置模块（名字带 db 历史原因；不直接访问 MySQL）。
   继承 ReloadConfigBase，方便统一导出/读取配置项。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  先看类上的几个类变量含义，再看 init_config / init_env 两个入口方法即可。
+
+【谁调用它？】
   - api/ragflow_server.py：启动时 init_env / init_config，写入 DEBUG、端口
   - 需要读取当前端口、环境字典的其它服务代码
-
-【阅读建议】
-  先看类上的几个类变量含义，再看 init_config / init_env 两个入口方法即可。
 ================================================================================
 """
 from common.versions import get_ragflow_version

@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+模块概述：
+本模块收集 `test/unit_test/data_source/test_sharepoint_connector_unit.py` 的单元测试，围绕 `sharepoint connector unit` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import importlib.util
 import sys
 from datetime import datetime, timezone
@@ -23,7 +37,7 @@ import pytest
 
 
 def _load_sharepoint_connector_module():
-    """Load sharepoint_connector.py in isolation (avoid the package __init__)."""
+    """执行 `加载 sharepoint connector 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     repo_root = Path(__file__).resolve().parents[3]
     package_name = "common.data_source"
     saved_modules = {name: module for name, module in sys.modules.items() if name == package_name or name.startswith(f"{package_name}.")}
@@ -52,29 +66,36 @@ sharepoint_connector = _load_sharepoint_connector_module()
 SharePointConnector = sharepoint_connector.SharePointConnector
 
 
-# --- fakes for the office365 fluent API ------------------------------------
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 
 
 class _Query:
-    """Mimics the `.get()` / `.get_by_url()` -> `.execute_query()` chain."""
+    """定义 `Query` 相关的测试辅助类型，服务当前单元测试。"""
 
     def __init__(self, value):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._value = value
 
     def execute_query(self):
+        """执行 `execute 查询` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self._value
 
 
 class _Content:
+    """定义 `Content` 相关的测试辅助类型，服务当前单元测试。"""
     def __init__(self, value: bytes):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.value = value
 
     def execute_query(self):
+        """执行 `execute 查询` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self
 
 
 class _FakeDriveItem:
+    """提供 `FakeDriveItem` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, item_id, name=None, content=None, modified=None, children=None, size=None):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.id = item_id
         self.name = name
         self.web_url = f"https://contoso.sharepoint.com/{item_id}"
@@ -91,14 +112,18 @@ class _FakeDriveItem:
 
     @property
     def children(self):
+        """执行 `children` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return _FakeDrivesAccessor(self._children)
 
     def get_content(self):
+        """执行 `get content` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return _Content(self._content)
 
 
 class _FakeDrive:
+    """提供 `FakeDrive` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, name, root, drive_id=None):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.name = name
         self.root = root
         self.id = drive_id or f"drive-{name}"
@@ -106,35 +131,47 @@ class _FakeDrive:
 
 
 class _FakeDrivesAccessor:
+    """提供 `FakeDrivesAccessor` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, drives):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._drives = drives
 
     def get(self):
+        """执行 `get` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return _Query(self._drives)
 
 
 class _FakeSite:
+    """提供 `FakeSite` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, drives):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.drives = _FakeDrivesAccessor(drives)
 
     def __bool__(self):
+        """执行 `bool` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return True
 
 
 class _FakeSitesAccessor:
+    """提供 `FakeSitesAccessor` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, site):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._site = site
 
     def get_by_url(self, url):
+        """执行 `get by url` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return _Query(self._site)
 
 
 class _FakeGraphClient:
+    """提供 `FakeGraphClient` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
     def __init__(self, site):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.sites = _FakeSitesAccessor(site)
 
 
 def _build_connector_with_tree():
+    """执行 `构造 connector with tree` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     jan = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
     feb = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
 
@@ -151,23 +188,28 @@ def _build_connector_with_tree():
     return connector, jan, feb
 
 
-# --- credential loading -----------------------------------------------------
+# --- -----------------------------------------------------
 
 
 def test_load_credentials_incomplete_raises():
+    """验证 `测试 加载 credentials incomplete raises` 场景的行为与断言结果保持一致。"""
     connector = SharePointConnector()
     with pytest.raises(sharepoint_connector.ConnectorMissingCredentialError):
         connector.load_credentials({"tenant_id": "t", "client_id": "c"})
 
 
 def test_load_credentials_sets_graph_client(monkeypatch):
+    """验证 `测试 加载 credentials sets graph client` 场景的行为与断言结果保持一致。"""
     captured = {}
 
     class _FakeApp:
+        """提供 `FakeApp` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
         def __init__(self, **kwargs):
+            """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
             captured.update(kwargs)
 
         def acquire_token_for_client(self, scopes):
+            """执行 `acquire token 用于 client` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
             return {"access_token": "tok"}
 
     monkeypatch.setattr(sharepoint_connector.msal, "ConfidentialClientApplication", _FakeApp)
@@ -189,16 +231,17 @@ def test_load_credentials_sets_graph_client(monkeypatch):
 
 
 def test_fetch_without_credentials_raises():
+    """验证 `测试 拉取 不依赖 credentials raises` 场景的行为与断言结果保持一致。"""
     connector = SharePointConnector()
     with pytest.raises(sharepoint_connector.ConnectorMissingCredentialError):
         list(connector.load_from_checkpoint(0.0, 9e12, connector.build_dummy_checkpoint()))
 
 
-# --- document generation ----------------------------------------------------
+# --- ----------------------------------------------------
 
 
 def _collect(generator):
-    """Drain a checkpoint generator, returning (documents, final_checkpoint)."""
+    """执行 `collect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     docs = []
     try:
         while True:
@@ -208,6 +251,7 @@ def _collect(generator):
 
 
 def test_load_from_checkpoint_walks_libraries_and_downloads():
+    """验证 `测试 加载 从 checkpoint walks libraries 并且 downloads` 场景的行为与断言结果保持一致。"""
     connector, _jan, _feb = _build_connector_with_tree()
 
     docs, checkpoint = _collect(connector.load_from_checkpoint(0.0, 9e12, connector.build_dummy_checkpoint()))
@@ -228,9 +272,10 @@ def test_load_from_checkpoint_walks_libraries_and_downloads():
 
 
 def test_load_from_checkpoint_filters_by_modified_window():
+    """验证 `测试 加载 从 checkpoint 过滤条件 by modified window` 场景的行为与断言结果保持一致。"""
     connector, _jan, feb = _build_connector_with_tree()
 
-    # Only include files modified strictly after mid-January -> just report.md (Feb).
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     start = datetime(2026, 1, 15, tzinfo=timezone.utc).timestamp()
     end = datetime(2026, 3, 1, tzinfo=timezone.utc).timestamp()
 
@@ -240,6 +285,7 @@ def test_load_from_checkpoint_filters_by_modified_window():
 
 
 def test_retrieve_all_slim_docs_lists_ids_without_download():
+    """验证 `测试 retrieve 全部 slim docs lists ids 不依赖 download` 场景的行为与断言结果保持一致。"""
     connector, _jan, _feb = _build_connector_with_tree()
 
     batches = list(connector.retrieve_all_slim_docs_perm_sync())
@@ -249,8 +295,9 @@ def test_retrieve_all_slim_docs_lists_ids_without_download():
 
 
 def test_document_ids_are_unique_across_drives_with_colliding_item_ids():
-    # Graph driveItem IDs are unique only within a single drive; two libraries
-    # under the same site can legitimately yield items with identical IDs.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 低于 相同 IDs
+    """验证 `测试 document ids 会 unique across drives with colliding item ids` 场景的行为与断言结果保持一致。"""
     jan = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
 
     file_a = _FakeDriveItem("same-id", "a.txt", b"A", jan, size=1)

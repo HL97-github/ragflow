@@ -3,8 +3,25 @@
 
 
 """
-Reference:
- - [graphrag](https://github.com/microsoft/graphrag)
+================================================================================
+功能概述：负责通用 GraphRAG 流程中的抽取、索引、社区或提示词能力。
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责通用 GraphRAG 流程中的抽取、索引、社区或提示词能力。
+  核心流程：主要流程围绕知识图谱抽取、图后处理、社区报告或对应提示词展开。
+  关键对象：关键对象通常包括 `community_reports_extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 import asyncio
@@ -31,14 +48,14 @@ from common.token_utils import num_tokens_from_string
 
 @dataclass
 class CommunityReportsResult:
-    """Community reports result class definition."""
+    """封装 社区、报告、result 相关能力，作为当前模块的核心对象之一。"""
 
     output: list[str]
     structured_output: list[dict]
 
 
 class CommunityReportsExtractor(Extractor):
-    """Community reports extractor class definition."""
+    """封装 社区、报告、extractor 相关能力，作为当前模块的核心对象之一。"""
 
     _extraction_prompt: str
     _output_formatter_prompt: str
@@ -49,6 +66,7 @@ class CommunityReportsExtractor(Extractor):
         llm_invoker: CompletionLLM,
         max_report_length: int | None = None,
     ):
+        """初始化 `CommunityReportsExtractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         super().__init__(llm_invoker)
         """Init method definition."""
         self._llm = llm_invoker
@@ -63,6 +81,7 @@ class CommunityReportsExtractor(Extractor):
         checkpoints: dict[str, Any] | None = None,
         save_checkpoint: Callable[[str, Any], Awaitable[bool]] | None = None,
     ):
+        """执行 `CommunityReportsExtractor` 的主入口逻辑，并返回本轮处理结果。"""
         enable_timeout_assertion = os.environ.get("ENABLE_TIMEOUT_ASSERTION")
         for node_degree in graph.degree:
             graph.nodes[str(node_degree[0])]["rank"] = int(node_degree[1])
@@ -75,6 +94,7 @@ class CommunityReportsExtractor(Extractor):
         checkpoints = checkpoints or {}
 
         async def extract_community_report(level, community):
+            """抽取社区、报告相关内容，服务当前模块的内部流程。"""
             nonlocal res_str, res_dict, over, token_count
             if task_id:
                 if has_canceled(task_id):
@@ -190,16 +210,19 @@ class CommunityReportsExtractor(Extractor):
         )
 
     def _get_text_output(self, parsed_output: dict) -> str:
+        """获取文本、output相关信息，供当前流程继续使用。"""
         title = parsed_output.get("title", "Report")
         summary = parsed_output.get("summary", "")
         findings = parsed_output.get("findings", [])
 
         def finding_summary(finding: dict):
+            """处理 `finding_summary` 的内部逻辑，围绕 finding、摘要 完成当前步骤需要的转换或编排。"""
             if isinstance(finding, str):
                 return finding
             return finding.get("summary")
 
         def finding_explanation(finding: dict):
+            """处理 `finding_explanation` 的内部逻辑，围绕 finding、explanation 完成当前步骤需要的转换或编排。"""
             if isinstance(finding, str):
                 return ""
             return finding.get("explanation")

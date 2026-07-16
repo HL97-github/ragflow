@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+【这个文件是干什么的？】
+这个文件实现基于 Elasticsearch 的记忆存储连接器，负责消息字段映射、检索、增删改查以及结果提取。
+=====
+【在项目中的角色】
+它在项目中承担消息记忆落到 Elasticsearch 时的适配层角色，对外暴露统一的消息存储接口。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 业务字段与 ES 字段名并不总是相同；2. 文本检索和向量检索会在这里组装查询 DSL；3. 返回结果还需要再映射回业务消息结构。
+=====
+【谁调用它？】
+通常由 `MessageService` 通过 `settings.msgStoreConn` 间接调用。
+"""
+
 import re
 import json
 import time
@@ -34,8 +48,14 @@ ATTEMPT_TIME = 2
 
 @singleton
 class ESConnection(ESConnectionBase):
+    """
+    封装 Elasticsearch 版消息记忆存储连接。
+    """
     @staticmethod
     def convert_field_name(field_name: str, use_tokenized_content=False) -> str:
+        """
+        把业务字段名转换成 Elasticsearch 中实际使用的字段名。
+        """
         match field_name:
             case "message_type":
                 return "message_type_kwd"
@@ -51,10 +71,7 @@ class ESConnection(ESConnectionBase):
     @staticmethod
     def map_message_to_es_fields(message: dict) -> dict:
         """
-        Map message dictionary fields to Elasticsearch document/Infinity fields.
-
-        :param message: A dictionary containing message details.
-        :return: A dictionary formatted for Elasticsearch/Infinity indexing.
+        把业务消息字典转换成适合写入 Elasticsearch 的文档结构。
         """
         storage_doc = {
             "id": message.get("id"),
@@ -79,10 +96,7 @@ class ESConnection(ESConnectionBase):
     @staticmethod
     def get_message_from_es_doc(doc: dict) -> dict:
         """
-        Convert an Elasticsearch/Infinity document back to a message dictionary.
-
-        :param doc: A dictionary representing the Elasticsearch/Infinity document.
-        :return: A dictionary formatted as a message.
+        把 Elasticsearch 文档还原成业务消息字典。
         """
         embd_field_name = next((key for key in doc.keys() if re.match(r"q_\d+_vec", key)), None)
         message = {
@@ -106,7 +120,7 @@ class ESConnection(ESConnectionBase):
         return message
 
     """
-    CRUD operations
+    增删改查相关操作。
     """
 
     def search(
@@ -125,7 +139,7 @@ class ESConnection(ESConnectionBase):
         hide_forgotten: bool = True,
     ):
         """
-        Refers to https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl.html
+        按条件、匹配表达式和排序规则执行 Elasticsearch 搜索。
         """
         if isinstance(index_names, str):
             index_names = index_names.split(",")
@@ -138,7 +152,7 @@ class ESConnection(ESConnectionBase):
 
         bool_query = Q("bool", must=[], must_not=[])
         if hide_forgotten:
-            # filter not forget
+            # 过滤掉已经进入遗忘状态的消息。
             bool_query.must_not.append(Q("exists", field="forget_at"))
 
         condition["memory_id"] = memory_ids
@@ -233,12 +247,12 @@ class ESConnection(ESConnectionBase):
 
         for i in range(ATTEMPT_TIME):
             try:
-                # print(json.dumps(q, ensure_ascii=False))
+                # 如需排查问题，可以在这里打印查询 JSON。
                 res = self.es.search(
                     index=exist_index_list,
                     body=q,
                     timeout="600s",
-                    # search_type="dfs_query_then_fetch",
+                    # 执行查询。_type="dfs_query_then_fetch",
                     track_total_hits=True,
                     _source=True,
                 )
@@ -261,13 +275,16 @@ class ESConnection(ESConnectionBase):
         raise Exception("ESConnection.search timeout.")
 
     def get_forgotten_messages(self, select_fields: list[str], index_name: str, memory_id: str, limit: int = 512):
+        """
+        获取已经带有遗忘时间的消息。
+        """
         bool_query = Q("bool", must=[])
         bool_query.must.append(Q("exists", field="forget_at"))
         bool_query.filter.append(Q("term", memory_id=memory_id))
-        # from old to new
+        # 按时间从旧到新排序。
         order_by = OrderByExpr()
         order_by.asc("forget_at")
-        # build search
+        # 构建查询对象。
         s = Search()
         s = s.query(bool_query)
         orders = list()
@@ -281,7 +298,7 @@ class ESConnection(ESConnectionBase):
         s = s.sort(*orders)
         s = s[:limit]
         q = s.to_dict()
-        # search
+        # 执行查询。
         for i in range(ATTEMPT_TIME):
             try:
                 res = self.es.search(index=index_name, body=q, timeout="600s", track_total_hits=True, _source=True)
@@ -304,15 +321,18 @@ class ESConnection(ESConnectionBase):
         raise Exception("ESConnection.search timeout.")
 
     def get_missing_field_message(self, select_fields: list[str], index_name: str, memory_id: str, field_name: str, limit: int = 512):
+        """
+        获取缺少指定字段的消息。
+        """
         if not self.index_exist(index_name):
             return None
         bool_query = Q("bool", must=[])
         bool_query.must.append(Q("term", memory_id=memory_id))
         bool_query.must_not.append(Q("exists", field=field_name))
-        # from old to new
+        # 按时间从旧到新排序。
         order_by = OrderByExpr()
         order_by.asc("valid_at")
-        # build search
+        # 构建查询对象。
         s = Search()
         s = s.query(bool_query)
         orders = list()
@@ -326,7 +346,7 @@ class ESConnection(ESConnectionBase):
         s = s.sort(*orders)
         s = s[:limit]
         q = s.to_dict()
-        # search
+        # 执行查询。
         for i in range(ATTEMPT_TIME):
             try:
                 res = self.es.search(index=index_name, body=q, timeout="600s", track_total_hits=True, _source=True)
@@ -349,6 +369,9 @@ class ESConnection(ESConnectionBase):
         raise Exception("ESConnection.search timeout.")
 
     def get(self, doc_id: str, index_name: str, memory_ids: list[str]) -> dict | None:
+        """
+        按文档 ID 获取单条消息。
+        """
         for i in range(ATTEMPT_TIME):
             try:
                 res = self.es.get(
@@ -370,7 +393,10 @@ class ESConnection(ESConnectionBase):
         raise Exception("ESConnection.get timeout.")
 
     def insert(self, documents: list[dict], index_name: str, memory_id: str = None) -> list[str]:
-        # Refers to https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html
+        # 参考 Elasticsearch 官方 bulk 写入文档。
+        """
+        批量写入消息到 Elasticsearch。
+        """
         operations = []
         for d in documents:
             assert "_id" not in d
@@ -406,6 +432,9 @@ class ESConnection(ESConnectionBase):
         return res
 
     def update(self, condition: dict, new_value: dict, index_name: str, memory_id: str) -> bool:
+        """
+        按条件更新一条或多条消息。
+        """
         doc = copy.deepcopy(new_value)
         update_dict = {self.convert_field_name(k): v for k, v in doc.items()}
         if "content_ltks" in update_dict:
@@ -414,7 +443,7 @@ class ESConnection(ESConnectionBase):
         condition_dict = {self.convert_field_name(k): v for k, v in condition.items()}
         condition_dict["memory_id"] = memory_id
         if "id" in condition_dict and isinstance(condition_dict["id"], str):
-            # update specific single document
+            # 更新指定的单条文档。
             message_id = condition_dict["id"]
             for i in range(ATTEMPT_TIME):
                 for k in update_dict.keys():
@@ -432,7 +461,7 @@ class ESConnection(ESConnectionBase):
                     break
             return False
 
-        # update unspecific maybe-multiple documents
+        # 更新按条件匹配到的一批文档。
         bool_query = Q("bool")
         for k, v in condition_dict.items():
             if not isinstance(k, str) or not v:
@@ -496,6 +525,9 @@ class ESConnection(ESConnectionBase):
         return False
 
     def delete(self, condition: dict, index_name: str, memory_id: str) -> int:
+        """
+        按条件删除消息文档。
+        """
         assert "_id" not in condition
         condition_dict = {self.convert_field_name(k): v for k, v in condition.items()}
         condition_dict["memory_id"] = memory_id
@@ -542,10 +574,13 @@ class ESConnection(ESConnectionBase):
         return 0
 
     """
-    Helper functions for search result
+    搜索结果辅助函数。
     """
 
     def get_fields(self, res, fields: list[str]) -> dict[str, dict]:
+        """
+        从 Elasticsearch 查询结果中提取指定字段。
+        """
         res_fields = {}
         if not fields:
             return {}

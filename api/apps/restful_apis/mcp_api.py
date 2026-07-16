@@ -83,6 +83,7 @@ def _export_mcp_servers(mcp_ids: list[str]) -> dict | None:
 
 
 def _assert_mcp_url_is_safe(url, invalid_message: str = "Invalid url.") -> tuple[str, str, str | None]:
+    """处理assertMCPURLissafe。"""
     if not isinstance(url, str) or not url:
         return "", "", invalid_message
     try:
@@ -96,6 +97,7 @@ def _assert_mcp_url_is_safe(url, invalid_message: str = "Invalid url.") -> tuple
 @manager.route("/mcp/servers", methods=["GET"])  # noqa: F821
 @login_required
 async def list_mcp() -> Response:
+    """列出MCP。"""
     keywords = request.args.get("keywords", "")
     page_number = int(request.args.get("page", 0))
     items_per_page = validate_rest_api_page_size(int(request.args.get("page_size", 0)))
@@ -122,6 +124,7 @@ async def list_mcp() -> Response:
 @manager.route("/mcp/servers/<mcp_id>", methods=["GET"])  # noqa: F821
 @login_required
 def detail(mcp_id: str) -> Response:
+    """处理detail。"""
     try:
         if request.args.get("mode") == "download":
             exported_servers = _export_mcp_servers([mcp_id])
@@ -144,6 +147,7 @@ def detail(mcp_id: str) -> Response:
 @login_required
 @validate_request("name", "url", "server_type")
 async def create() -> Response:
+    """创建相关数据。"""
     req = await get_request_json()
 
     server_type = req.get("server_type", "")
@@ -201,6 +205,7 @@ async def create() -> Response:
 @manager.route("/mcp/servers/<mcp_id>", methods=["PUT"])  # noqa: F821
 @login_required
 async def update(mcp_id: str) -> Response:
+    """更新相关数据。"""
     req = await get_request_json()
 
     e, mcp_server = MCPServerService.get_by_id(mcp_id)
@@ -261,6 +266,7 @@ async def update(mcp_id: str) -> Response:
 @manager.route("/mcp/servers/<mcp_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def rm(mcp_id: str) -> Response:
+    """处理rm。"""
     try:
         e, mcp_server = MCPServerService.get_by_id(mcp_id)
         if not e or mcp_server.tenant_id != current_user.id:
@@ -278,6 +284,7 @@ async def rm(mcp_id: str) -> Response:
 @login_required
 @validate_request("mcpServers")
 async def import_multiple() -> Response:
+    """处理importmultiple。"""
     req = await get_request_json()
     servers = req.get("mcpServers", {})
     if not servers:
@@ -354,6 +361,7 @@ async def import_multiple() -> Response:
 @login_required
 @validate_request("url", "server_type")
 async def test_mcp(mcp_id: str) -> Response:
+    """测试MCP。"""
     req = await get_request_json()
 
     url = req.get("url", "")

@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+视觉预处理算子模块
+================================================================================
+
+【这个文件是干什么的？】
+  集中定义 DeepDoc 视觉预处理算子，覆盖图像解码、归一化、缩放、补边、维度变换和通用 NMS 等基础步骤。
+
+【在项目中的角色】
+  - 位于 DeepDoc 视觉基础层，给 OCR、版面识别和表格识别提供可组合的预处理能力。
+  - 很多模型入口都会先通过这里的算子链把原始输入整理成张量格式。
+
+【几个初学者需要知道的概念】
+  - 预处理算子通常按配置顺序执行，因此输入输出数据结构约定很重要。
+  - 尺寸缩放时会同步记录比例和原始尺寸，后处理阶段要依赖这些信息。
+
+【谁调用它？】
+  - `ocr.py`、`recognizer.py` 等运行时模块会实例化并调用这里的算子。
+  - 需要构建新视觉流水线的开发者也会参考本模块的算子定义。
+================================================================================
+"""
+
 import logging
 import sys
 import ast
@@ -26,14 +48,17 @@ from rag.utils.lazy_image import ensure_pil_image
 
 
 class DecodeImage:
-    """decode image"""
+    """图像解码算子，把字节流转换为指定通道顺序的数组图像。"""
+
 
     def __init__(self, img_mode="RGB", channel_first=False, ignore_orientation=False, **kwargs):
+        """记录图像解码模式、通道顺序和方向处理策略。"""
         self.img_mode = img_mode
         self.channel_first = channel_first
         self.ignore_orientation = ignore_orientation
 
     def __call__(self, data):
+        """把输入字节流解码成数组图像并写回数据字典。"""
         img = data["image"]
         if six.PY2:
             assert isinstance(img, str) and len(img) > 0, "invalid input 'img' in DecodeImage"
@@ -60,29 +85,19 @@ class DecodeImage:
 
 
 class StandardizeImage:
-    """normalize image
-    Args:
-        mean (list): im - mean
-        std (list): im / std
-        is_scale (bool): whether need im / 255
-        norm_type (str): type in ['mean_std', 'none']
-    """
+    """标准化算子，按均值方差配置对图像做缩放与归一化。"""
+
 
     def __init__(self, mean, std, is_scale=True, norm_type="mean_std"):
+        """记录标准化所需的均值、方差与缩放配置。"""
         self.mean = mean
         self.std = std
         self.is_scale = is_scale
         self.norm_type = norm_type
 
     def __call__(self, im, im_info):
-        """
-        Args:
-            im (np.ndarray): image (np.ndarray)
-            im_info (dict): info of image
-        Returns:
-            im (np.ndarray):  processed image (np.ndarray)
-            im_info (dict): info of processed image
-        """
+        """对图像执行缩放和均值方差标准化，并同步返回图像信息。"""
+
         im = im.astype(np.float32, copy=False)
         if self.is_scale:
             scale = 1.0 / 255.0
@@ -97,9 +112,11 @@ class StandardizeImage:
 
 
 class NormalizeImage:
-    """normalize image such as subtract mean, divide std"""
+    """归一化算子，负责把图像缩放到模型期望的数值分布。"""
+
 
     def __init__(self, scale=None, mean=None, std=None, order="chw", **kwargs):
+        """初始化归一化参数，并兼容字符串形式的缩放配置。"""
         if isinstance(scale, str):
             try:
                 scale = float(scale)
@@ -118,6 +135,7 @@ class NormalizeImage:
         self.std = np.array(std).reshape(shape).astype("float32")
 
     def __call__(self, data):
+        """对数据字典中的图像做归一化处理。"""
         img = data["image"]
         from PIL import Image
 
@@ -130,12 +148,15 @@ class NormalizeImage:
 
 
 class ToCHWImage:
-    """convert hwc image to chw image"""
+    """通道变换算子，把 HWC 图像转换为 CHW 布局。"""
+
 
     def __init__(self, **kwargs):
+        """初始化通道变换算子。"""
         pass
 
     def __call__(self, data):
+        """把数据字典中的图像从 HWC 改为 CHW 布局。"""
         img = data["image"]
         from PIL import Image
 
@@ -147,10 +168,13 @@ class ToCHWImage:
 
 
 class KeepKeys:
+    """字段筛选算子，只保留后续流程需要的键。"""
     def __init__(self, keep_keys, **kwargs):
+        """记录需要保留的字段列表。"""
         self.keep_keys = keep_keys
 
     def __call__(self, data):
+        """按既定顺序提取并返回指定字段。"""
         data_list = []
         for key in self.keep_keys:
             data_list.append(data[key])
@@ -158,7 +182,9 @@ class KeepKeys:
 
 
 class Pad:
+    """补边算子，把图像扩展到固定尺寸或步长对齐尺寸。"""
     def __init__(self, size=None, size_div=32, **kwargs):
+        """初始化补边目标尺寸或步长约束。"""
         if size is not None and not isinstance(size, (int, list, tuple)):
             raise TypeError("Type of target_size is invalid. Now is {}".format(type(size)))
         if isinstance(size, int):
@@ -168,6 +194,7 @@ class Pad:
 
     def __call__(self, data):
 
+        """对图像做零值补边，使其满足目标尺寸约束。"""
         img = data["image"]
         img_h, img_w = img.shape[0], img.shape[1]
         if self.size:
@@ -182,14 +209,11 @@ class Pad:
 
 
 class LinearResize:
-    """resize image by target_size and max_size
-    Args:
-        target_size (int): the target size of image
-        keep_ratio (bool): whether keep_ratio or not, default true
-        interp (int): method of resize
-    """
+    """线性缩放算子，按目标尺寸调整图像并记录缩放比例。"""
+
 
     def __init__(self, target_size, keep_ratio=True, interp=cv2.INTER_LINEAR):
+        """初始化目标尺寸、是否保持比例以及插值方式。"""
         if isinstance(target_size, int):
             target_size = [target_size, target_size]
         self.target_size = target_size
@@ -197,14 +221,8 @@ class LinearResize:
         self.interp = interp
 
     def __call__(self, im, im_info):
-        """
-        Args:
-            im (np.ndarray): image (np.ndarray)
-            im_info (dict): info of image
-        Returns:
-            im (np.ndarray):  processed image (np.ndarray)
-            im_info (dict): info of processed image
-        """
+        """按目标尺寸缩放图像，并记录缩放后的尺寸与比例。"""
+
         assert len(self.target_size) == 2
         assert self.target_size[0] > 0 and self.target_size[1] > 0
         _im_channel = im.shape[2]
@@ -215,13 +233,8 @@ class LinearResize:
         return im, im_info
 
     def generate_scale(self, im):
-        """
-        Args:
-            im (np.ndarray): image (np.ndarray)
-        Returns:
-            im_scale_x: the resize ratio of X
-            im_scale_y: the resize ratio of Y
-        """
+        """根据原图尺寸与目标尺寸计算横纵缩放比例。"""
+
         origin_shape = im.shape[:2]
         _im_c = im.shape[2]
         if self.keep_ratio:
@@ -242,18 +255,22 @@ class LinearResize:
 
 
 class Resize:
+    """基础缩放算子，用固定目标尺寸重采样图像及其多边形。"""
     def __init__(self, size=(640, 640), **kwargs):
+        """记录固定目标尺寸。"""
         self.size = size
 
     def resize_image(self, img):
+        """按固定尺寸缩放图像，并返回高宽比例。"""
         resize_h, resize_w = self.size
-        ori_h, ori_w = img.shape[:2]  # (h, w, c)
+        ori_h, ori_w = img.shape[:2]  # 图像形状为 `(h, w, c)`
         ratio_h = float(resize_h) / ori_h
         ratio_w = float(resize_w) / ori_w
         img = cv2.resize(img, (int(resize_w), int(resize_h)))
         return img, [ratio_h, ratio_w]
 
     def __call__(self, data):
+        """缩放图像，并在存在多边形时同步调整坐标。"""
         img = data["image"]
         if "polys" in data:
             text_polys = data["polys"]
@@ -272,7 +289,9 @@ class Resize:
 
 
 class DetResizeForTest:
+    """检测推理缩放算子，按检测模型约束调整图像大小。"""
     def __init__(self, **kwargs):
+        """根据配置选择检测模型的缩放模式与参数。"""
         super(DetResizeForTest, self).__init__()
         self.resize_type = 0
         self.keep_ratio = False
@@ -292,32 +311,35 @@ class DetResizeForTest:
             self.limit_type = "min"
 
     def __call__(self, data):
+        """执行检测前缩放，并把原始尺寸和缩放比例写回结果。"""
         img = data["image"]
         src_h, src_w, _ = img.shape
         if sum([src_h, src_w]) < 64:
             img = self.image_padding(img)
 
         if self.resize_type == 0:
-            # img, shape = self.resize_image_type0(img)
+            # 旧写法会同时返回图像与形状信息，这里只保留比例结果
             img, [ratio_h, ratio_w] = self.resize_image_type0(img)
         elif self.resize_type == 2:
             img, [ratio_h, ratio_w] = self.resize_image_type2(img)
         else:
-            # img, shape = self.resize_image_type1(img)
+            # 旧写法会同时返回图像与形状信息，这里只保留比例结果
             img, [ratio_h, ratio_w] = self.resize_image_type1(img)
         data["image"] = img
         data["shape"] = np.array([src_h, src_w, ratio_h, ratio_w])
         return data
 
     def image_padding(self, im, value=0):
+        """为过小图像补边，避免后续网络输入尺寸过小。"""
         h, w, c = im.shape
         im_pad = np.zeros((max(32, h), max(32, w), c), np.uint8) + value
         im_pad[:h, :w, :] = im
         return im_pad
 
     def resize_image_type1(self, img):
+        """按固定输入形状缩放图像，可选保持宽高比。"""
         resize_h, resize_w = self.image_shape
-        ori_h, ori_w = img.shape[:2]  # (h, w, c)
+        ori_h, ori_w = img.shape[:2]  # 图像形状为 `(h, w, c)`
         if self.keep_ratio is True:
             resize_w = ori_w * resize_h / ori_h
             N = math.ceil(resize_w / 32)
@@ -325,21 +347,16 @@ class DetResizeForTest:
         ratio_h = float(resize_h) / ori_h
         ratio_w = float(resize_w) / ori_w
         img = cv2.resize(img, (int(resize_w), int(resize_h)))
-        # return img, np.array([ori_h, ori_w])
+        # 如需旧接口，也可以返回原始高宽数组
         return img, [ratio_h, ratio_w]
 
     def resize_image_type0(self, img):
-        """
-        resize image to a size multiple of 32 which is required by the network
-        args:
-            img(array): array with shape [h, w, c]
-        return(tuple):
-            img, (ratio_h, ratio_w)
-        """
+        """把图像缩放到满足 32 倍数约束的尺寸。"""
+
         limit_side_len = self.limit_side_len
         h, w, c = img.shape
 
-        # limit the max side
+        # 限制最长边或最短边的缩放范围
         if self.limit_type == "max":
             if max(h, w) > limit_side_len:
                 if h > w:
@@ -378,6 +395,7 @@ class DetResizeForTest:
         return img, [ratio_h, ratio_w]
 
     def resize_image_type2(self, img):
+        """按长边限制缩放图像，并对齐到大步长尺寸。"""
         h, w, _ = img.shape
 
         resize_w = w
@@ -402,12 +420,15 @@ class DetResizeForTest:
 
 
 class E2EResizeForTest:
+    """端到端识别缩放算子，兼顾总文本场景与常规场景的尺寸约束。"""
     def __init__(self, **kwargs):
+        """记录端到端识别场景的最大边和数据集类型。"""
         super(E2EResizeForTest, self).__init__()
         self.max_side_len = kwargs["max_side_len"]
         self.valid_set = kwargs["valid_set"]
 
     def __call__(self, data):
+        """按数据集类型选择缩放策略，并记录原始尺寸与比例。"""
         img = data["image"]
         src_h, src_w, _ = img.shape
         if self.valid_set == "totaltext":
@@ -419,6 +440,7 @@ class E2EResizeForTest:
         return data
 
     def resize_image_for_totaltext(self, im, max_side_len=512):
+        """为 TotalText 数据集采用专门的缩放规则。"""
         h, w, _ = im.shape
         resize_w = w
         resize_h = h
@@ -437,18 +459,14 @@ class E2EResizeForTest:
         return im, (ratio_h, ratio_w)
 
     def resize_image(self, im, max_side_len=512):
-        """
-        resize image to a size multiple of max_stride which is required by the network
-        :param im: the resized image
-        :param max_side_len: limit of max image size to avoid out of memory in gpu
-        :return: the resized image and the resize ratio
-        """
+        """把图像缩放到满足最大边与步长约束的尺寸。"""
+
         h, w, _ = im.shape
 
         resize_w = w
         resize_h = h
 
-        # Fix the longer side
+        # 先固定长边，再推导另一边尺寸
         if resize_h > resize_w:
             ratio = float(max_side_len) / resize_h
         else:
@@ -468,11 +486,14 @@ class E2EResizeForTest:
 
 
 class KieResize:
+    """KIE 任务缩放算子，同时同步调整图像与点位坐标。"""
     def __init__(self, **kwargs):
+        """记录 KIE 任务的图像缩放上下限。"""
         super(KieResize, self).__init__()
         self.max_side, self.min_side = kwargs["img_scale"][0], kwargs["img_scale"][1]
 
     def __call__(self, data):
+        """同步缩放图像和标注点位，并保留原始信息。"""
         img = data["image"]
         points = data["points"]
         src_h, src_w, _ = img.shape
@@ -486,6 +507,7 @@ class KieResize:
         return data
 
     def resize_image(self, img):
+        """把图像缩放并填充到固定画布，同时返回比例信息。"""
         norm_img = np.zeros([1024, 1024, 3], dtype="float32")
         scale = [512, 1024]
         h, w = img.shape[:2]
@@ -505,6 +527,7 @@ class KieResize:
         return norm_img, scale_factor, [h_scale, w_scale], [new_h, new_w]
 
     def resize_boxes(self, im, points, scale_factor):
+        """按缩放比例调整点位坐标并裁剪到图像边界内。"""
         points = points * scale_factor
         img_shape = im.shape[:2]
         points[:, 0::2] = np.clip(points[:, 0::2], 0, img_shape[1])
@@ -513,7 +536,9 @@ class KieResize:
 
 
 class SRResize:
+    """超分辨率缩放算子，准备低分辨率与高分辨率图像输入。"""
     def __init__(self, imgH=32, imgW=128, down_sample_scale=4, keep_ratio=False, min_ratio=1, mask=False, infer_mode=False, **kwargs):
+        """记录超分辨率任务的输入输出尺寸与运行模式。"""
         self.imgH = imgH
         self.imgW = imgW
         self.keep_ratio = keep_ratio
@@ -523,6 +548,7 @@ class SRResize:
         self.infer_mode = infer_mode
 
     def __call__(self, data):
+        """准备超分辨率任务所需的低分辨率与高分辨率输入。"""
         imgH = self.imgH
         imgW = self.imgW
         images_lr = data["image_lr"]
@@ -541,11 +567,14 @@ class SRResize:
 
 
 class ResizeNormalize:
+    """把 PIL 图像缩放并标准化为模型可直接使用的数组。"""
     def __init__(self, size, interpolation=Image.BICUBIC):
+        """记录目标尺寸与插值方式。"""
         self.size = size
         self.interpolation = interpolation
 
     def __call__(self, img):
+        """把 PIL 图像缩放后转换为归一化数组。"""
         img = img.resize(self.size, self.interpolation)
         img_numpy = np.array(img).astype("float32")
         img_numpy = img_numpy.transpose((2, 0, 1)) / 255
@@ -553,16 +582,15 @@ class ResizeNormalize:
 
 
 class GrayImageChannelFormat:
-    """
-    format gray scale image's channel: (3,h,w) -> (1,h,w)
-    Args:
-        inverse: inverse gray image
-    """
+    """灰度通道格式化算子，把彩色图转换为单通道表示。"""
+
 
     def __init__(self, inverse=False, **kwargs):
+        """记录是否需要反相灰度图。"""
         self.inverse = inverse
 
     def __call__(self, data):
+        """把彩色图转换成单通道灰度图，并保留原图副本。"""
         img = data["image"]
         img_single_channel = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         img_expanded = np.expand_dims(img_single_channel, 0)
@@ -577,48 +605,33 @@ class GrayImageChannelFormat:
 
 
 class Permute:
-    """permute image
-    Args:
-        to_bgr (bool): whether convert RGB to BGR
-        channel_first (bool): whether convert HWC to CHW
-    """
+    """排列算子，把图像维度重排为模型期望的通道顺序。"""
+
 
     def __init__(
         self,
     ):
+        """初始化维度排列算子。"""
         super(Permute, self).__init__()
 
     def __call__(self, im, im_info):
-        """
-        Args:
-            im (np.ndarray): image (np.ndarray)
-            im_info (dict): info of image
-        Returns:
-            im (np.ndarray):  processed image (np.ndarray)
-            im_info (dict): info of processed image
-        """
+        """把图像从 HWC 重排为 CHW，并保留图像信息字典。"""
+
         im = im.transpose((2, 0, 1)).copy()
         return im, im_info
 
 
 class PadStride:
-    """padding image for model with FPN, instead PadBatch(pad_to_stride) in original config
-    Args:
-        stride (bool): model with FPN need image shape % stride == 0
-    """
+    """步长补边算子，保证特征金字塔模型输入尺寸满足步长约束。"""
+
 
     def __init__(self, stride=0):
+        """记录特征金字塔模型需要的最粗步长。"""
         self.coarsest_stride = stride
 
     def __call__(self, im, im_info):
-        """
-        Args:
-            im (np.ndarray): image (np.ndarray)
-            im_info (dict): info of image
-        Returns:
-            im (np.ndarray):  processed image (np.ndarray)
-            im_info (dict): info of processed image
-        """
+        """把图像补齐到步长对齐后的尺寸。"""
+
         coarsest_stride = self.coarsest_stride
         if coarsest_stride <= 0:
             return im, im_info
@@ -631,19 +644,13 @@ class PadStride:
 
 
 def decode_image(im_file, im_info):
-    """read rgb image
-    Args:
-        im_file (str|np.ndarray): input can be image path or np.ndarray
-        im_info (dict): info of image
-    Returns:
-        im (np.ndarray):  processed image (np.ndarray)
-        im_info (dict): info of processed image
-    """
+    """读取图像路径或数组输入，并初始化基础图像信息。"""
+
     if isinstance(im_file, str):
         with open(im_file, "rb") as f:
             im_read = f.read()
         data = np.frombuffer(im_read, dtype="uint8")
-        im = cv2.imdecode(data, 1)  # BGR mode, but need RGB mode
+        im = cv2.imdecode(data, 1)  # `cv2` 读入默认是 BGR，这里转换成后续流程需要的 RGB
         im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
     else:
         im = im_file
@@ -653,7 +660,8 @@ def decode_image(im_file, im_info):
 
 
 def preprocess(im, preprocess_ops):
-    # process image by preprocess_ops
+    # 按预处理算子序列依次处理图像
+    """按给定算子序列依次处理输入图像。"""
     im_info = {
         "scale_factor": np.array([1.0, 1.0], dtype=np.float32),
         "im_shape": None,
@@ -665,6 +673,7 @@ def preprocess(im, preprocess_ops):
 
 
 def nms(bboxes, scores, iou_thresh):
+    """对候选框执行非极大值抑制，返回保留索引。"""
     import numpy as np
 
     x1 = bboxes[:, 0]

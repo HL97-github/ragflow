@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖 Next Apps 智能体创建、导入、运行与聊天的端到端用例。
+
+核心对象：
+    包含端到端步骤函数、共享状态写入以及最终流程断言。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import re
 from pathlib import Path
 
@@ -18,6 +32,7 @@ from test.playwright.helpers._next_apps_helpers import (
 
 
 def _visible_testids(page, limit: int = 80):
+    """收集当前页面中可见的 testid 供诊断使用。"""
     try:
         return page.evaluate(
             """
@@ -47,6 +62,7 @@ def _visible_testids(page, limit: int = 80):
 
 
 def _raise_with_diagnostics(page, message: str, snap=None, snap_name: str = "") -> None:
+    """带页面诊断信息地抛出断言错误。"""
     testids = _visible_testids(page)
     if snap is not None and snap_name:
         try:
@@ -59,6 +75,7 @@ def _raise_with_diagnostics(page, message: str, snap=None, snap_name: str = "") 
 
 
 def _set_import_file(modal, file_path: str) -> None:
+    """为导入弹窗设置待上传的智能体文件。"""
     upload_target = modal.locator("[data-testid='agent-import-file']").first
     if upload_target.count() == 0:
         raise AssertionError("agent-import-file not found in import modal.")
@@ -83,6 +100,7 @@ def step_01_ensure_authed(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：确保已登录。"""
     repo_root = Path(__file__).resolve().parents[3]
     dv_path = repo_root / "test/benchmark/test_docs/dv.json"
     if not dv_path.is_file():
@@ -112,6 +130,7 @@ def step_02_open_agent_list(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开智能体列表。"""
     require(flow_state, "logged_in")
     page = flow_page
     with step("open agent list"):
@@ -152,6 +171,7 @@ def step_03_create_first_agent(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：创建第一个智能体。"""
     require(flow_state, "logged_in")
     page = flow_page
     first_name = _unique_name("qa-agent")
@@ -187,6 +207,7 @@ def step_04_import_agent(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：导入智能体配置。"""
     require(flow_state, "first_agent_created", "dv_path")
     page = flow_page
     second_name = _unique_name("qa-agent-import")
@@ -226,6 +247,7 @@ def step_05_open_imported_agent(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开导入后的智能体。"""
     require(flow_state, "second_agent_created", "second_agent_name")
     page = flow_page
     with step("open imported agent"):
@@ -252,6 +274,7 @@ def step_06_run_agent(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：运行智能体。"""
     require(flow_state, "agent_detail_open")
     page = flow_page
     with step("run agent"):
@@ -313,6 +336,7 @@ def step_07_send_chat(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：发送聊天消息。"""
     require(flow_state, "agent_running")
     page = flow_page
     with step("send agent chat"):
@@ -353,7 +377,7 @@ def step_07_send_chat(
         try:
             expect(idle_marker).to_be_visible(timeout=60000)
         except AssertionError:
-            # Older UI builds do not expose agent-run-idle; fallback to assistant reply.
+            # 较旧的界面构建版本没有暴露 `agent-run-idle`，此时回退到检测助手回复。
             agent_chat = page.locator("[data-testid='agent-run-chat']")
             assistant_reply = agent_chat.locator("text=/how can i assist|hello/i").first
             try:
@@ -395,6 +419,7 @@ def test_agent_create_then_import_json_then_run_and_wait_idle_flow(
     auth_click,
     seeded_user_credentials,
 ):
+    """验证智能体创建、导入、运行并等待空闲流程。"""
     step_fn(
         flow_page,
         flow_state,

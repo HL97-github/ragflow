@@ -1,3 +1,17 @@
+"""
+模块说明：
+    提供登录完成后的页面状态等待逻辑。
+
+核心对象：
+    包含可被多个 Playwright 用例复用的页面交互、等待或诊断辅助函数。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 try:
@@ -9,6 +23,7 @@ except Exception:
 
 
 def wait_for_login_complete(page, timeout_ms: int | None = None) -> None:
+    """等待页面离开登录页并写入认证令牌。"""
     if timeout_ms is None:
         timeout_ms = DEFAULT_TIMEOUT_MS
     wait_js = """

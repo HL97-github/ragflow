@@ -22,14 +22,14 @@
 【这个文件是干什么的？】
   Dialog 配置、检索、调用 LLM 生成回答
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  dialog_app、conversation
-
-【阅读建议】
+【几个初学者需要知道的概念】
   DialogService 与 chat 相关函数
+
+【谁调用它？】
+  dialog_app、conversation
 ================================================================================
 """
 import asyncio
@@ -75,6 +75,7 @@ from common import settings
 
 
 def _chunk_kb_id_for_doc(row_dict, kb_ids, doc_id):
+    """处理分块kbidfor文档。"""
     if len(kb_ids or []) == 1:
         return kb_ids[0]
     return row_dict.get("kb_id") or row_dict.get("kb_id_kwd")
@@ -127,6 +128,7 @@ async def _hydrate_chunk_vectors(retriever, chunks, tenant_ids, kb_ids):
 
 
 def _normalize_internet_flag(value):
+    """规范化internetflag。"""
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)) and value in (0, 1):
@@ -141,6 +143,7 @@ def _normalize_internet_flag(value):
 
 
 def _should_use_web_search(prompt_config, internet=None):
+    """判断是否满足useweb搜索。"""
     if not prompt_config.get("tavily_api_key"):
         return False
     normalized = _normalize_internet_flag(internet)
@@ -148,10 +151,14 @@ def _should_use_web_search(prompt_config, internet=None):
 
 
 def _resolve_reference_metadata(config, request_payload=None):
+
+    """解析引用元数据。"""
     return resolve_reference_metadata_preferences(request_payload or {}, config)
 
 
 def _enrich_chunks_with_document_metadata(chunks, metadata_fields=None):
+
+    """处理enrich分块列表with文档元数据。"""
     enrich_chunks_with_document_metadata(chunks, metadata_fields)
 
 
@@ -194,6 +201,7 @@ class DialogService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_list(cls, tenant_id, page_number, items_per_page, orderby, desc, id, name):
+        """获取list。"""
         chats = cls.model.select()
         if id:
             chats = chats.where(cls.model.id == id)
@@ -223,6 +231,7 @@ class DialogService(CommonService):
         id=None,
         name=None,
     ):
+        """获取by租户ids。"""
         from api.db.db_models import User
 
         fields = [
@@ -277,6 +286,7 @@ class DialogService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_all_dialogs_by_tenant_id(cls, tenant_id):
+        """获取all对话配置列表by租户id。"""
         fields = [cls.model.id]
         dialogs = cls.model.select(*fields).where(cls.model.tenant_id == tenant_id)
         dialogs.order_by(cls.model.create_time.asc())
@@ -294,6 +304,7 @@ class DialogService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_null_tenant_llm_id_row(cls):
+        """获取null租户LLMidrow。"""
         fields = [cls.model.id, cls.model.tenant_id, cls.model.llm_id]
         objs = cls.model.select(*fields).where(cls.model.tenant_llm_id.is_null())
         return list(objs)
@@ -301,12 +312,14 @@ class DialogService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_null_tenant_rerank_id_row(cls):
+        """获取null租户rerankidrow。"""
         fields = [cls.model.id, cls.model.tenant_id, cls.model.rerank_id]
         objs = cls.model.select(*fields).where(cls.model.tenant_rerank_id.is_null())
         return list(objs)
 
 
 async def async_chat_solo(dialog, messages, stream=True, session_id=None):
+    """处理async对话solo。"""
     attachments = ""
     image_attachments = []
     image_files = []
@@ -458,6 +471,7 @@ def _parse_data_uri_or_b64(s: str, default_mime: str = "image/png") -> tuple[str
 
 
 def _normalize_text_from_content(content) -> str:
+    """规范化textfromcontent。"""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -545,16 +559,19 @@ CITATION_MARKER_PATTERN = re.compile(r"\[(?:ID:)?([0-9\u0660-\u0669\u06F0-\u06F9
 
 
 def repair_bad_citation_formats(answer: str, kbinfos: dict, idx: set):
+    """处理repairbadcitationformats。"""
     max_index = len(kbinfos["chunks"])
     normalized_answer = normalize_arabic_digits(answer) or ""
 
     def safe_add(i):
+        """处理safeadd。"""
         if 0 <= i < max_index:
             idx.add(i)
             return True
         return False
 
     def find_and_replace(pattern, group_index=1, repl=lambda digits: f"ID:{digits}"):
+        """查找andreplace。"""
         nonlocal answer
         nonlocal normalized_answer
 
@@ -762,6 +779,7 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
             queue = asyncio.Queue()
 
             async def callback(msg: str):
+                """处理callback。"""
                 nonlocal queue
                 await queue.put(msg + "<br/>")
 
@@ -861,6 +879,7 @@ stream=True 时以 async generator yield 增量；否则 yield 一次完整结�
         gen_conf["max_tokens"] = min(gen_conf["max_tokens"], max_tokens - used_token_count)
 
     async def decorate_answer(answer):
+        """处理decorateanswer。"""
         nonlocal embd_mdl, prompt_config, knowledges, kwargs, kbinfos, prompt, retrieval_ts, questions, langfuse_generation
 
         refs = []
@@ -1019,6 +1038,7 @@ async def use_sql(question, field_map, tenant_id, chat_mdl, quota=True, kb_ids=N
         doc_engine = "es"
 
     def _assert_valid_uuid(value: str, label: str = "id") -> None:
+        """处理assertvaliduuid。"""
         try:
             uuid.UUID(str(value))
         except (ValueError, AttributeError, TypeError):
@@ -1185,6 +1205,7 @@ Write SQL using exact field names above. Include doc_id, docnm_kwd for data quer
     tried_times = 0
 
     async def get_table(custom_user_prompt=None):
+        """获取table。"""
         nonlocal sys_prompt, user_prompt, question, tried_times, row_count_override
         if row_count_override and custom_user_prompt is None:
             sql = row_count_override
@@ -1209,6 +1230,7 @@ Write SQL using exact field names above. Include doc_id, docnm_kwd for data quer
         return tbl, sql
 
     async def repair_table_for_missing_source_columns(previous_sql):
+        """处理repairtableformissingsourcecolumns。"""
         if doc_engine in ("infinity", "oceanbase"):
             json_field_names = list(field_map.keys())
             repair_prompt = """Table name: {};
@@ -1318,6 +1340,7 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
 
     # 将列名映射为展示名的辅助函数
     def map_column_name(col_name):
+        """处理mapcolumn名称。"""
         if col_name.lower() == "count(star)":
             return "COUNT(*)"
 
@@ -1484,6 +1507,7 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
 
 
 def clean_tts_text(text: str) -> str:
+    """处理clean语音合成text。"""
     if not text:
         return ""
 
@@ -1517,6 +1541,7 @@ def tts(tts_mdl, text):
 
 class _ThinkStreamState:
     def __init__(self) -> None:
+        """初始化实例。"""
         self.full_text = ""
         self.last_idx = 0
         self.last_model_full = ""
@@ -1528,6 +1553,7 @@ class _ThinkStreamState:
 
 
 def _extract_visible_answer(text: str) -> str:
+    """处理extractvisibleanswer。"""
     text = text or ""
     if "</think>" not in text:
         return re.sub(r"</?think>", "", text)
@@ -1541,9 +1567,11 @@ def _extract_visible_answer(text: str) -> str:
 
 
 async def _stream_with_think_delta(stream_iter, min_tokens: int = 16):
+    """流式返回withthinkdelta。"""
     state = _ThinkStreamState()
 
     def _emit_text(section: str, text: str):
+        """处理emittext。"""
         if not text:
             return None
         if section == "think":
@@ -1556,6 +1584,7 @@ async def _stream_with_think_delta(stream_iter, min_tokens: int = 16):
         return None
 
     def _flush_think_buffer():
+        """处理flushthinkbuffer。"""
         if not state.think_buffer:
             return None
         out = state.think_buffer
@@ -1563,6 +1592,7 @@ async def _stream_with_think_delta(stream_iter, min_tokens: int = 16):
         return out
 
     def _flush_answer_buffer():
+        """处理flushanswerbuffer。"""
         if not state.answer_buffer:
             return None
         out = state.answer_buffer
@@ -1674,6 +1704,7 @@ async def _stream_with_think_delta(stream_iter, min_tokens: int = 16):
 
 
 async def async_ask(question, kb_ids, tenant_id, chat_llm_name=None, search_config={}, search_id=None):
+    """处理asyncask。"""
     doc_ids = search_config.get("doc_ids", [])
     rerank_mdl = None
     kb_ids = search_config.get("kb_ids", kb_ids)
@@ -1761,6 +1792,7 @@ async def async_ask(question, kb_ids, tenant_id, chat_llm_name=None, search_conf
     msg = [{"role": "user", "content": question}]
 
     async def decorate_answer(answer):
+        """处理decorateanswer。"""
         nonlocal knowledges, kbinfos, sys_prompt
         # 主检索链路已不再从 ES 返回 chunk 向量。 Pull
         # 仅为即将参与引用的 chunks 按需补拉向量。
@@ -1798,6 +1830,7 @@ async def async_ask(question, kb_ids, tenant_id, chat_llm_name=None, search_conf
 
 
 async def gen_mindmap(question, kb_ids, tenant_id, search_config={}):
+    """处理genmindmap。"""
     meta_data_filter = search_config.get("meta_data_filter", {})
     doc_ids = search_config.get("doc_ids", [])
     rerank_id = search_config.get("rerank_id", "")
@@ -1851,6 +1884,7 @@ async def gen_mindmap(question, kb_ids, tenant_id, search_config={}):
 
 
 async def rag_agent(dialog, messages, stream=True, **kwargs):
+    """处理rag智能体。"""
     logging.debug("Begin rag_agent")
     assert messages[-1]["role"] == "user", "The last content of this conversation is not from user."
     prompt_config = dialog.prompt_config
@@ -1884,6 +1918,7 @@ async def rag_agent(dialog, messages, stream=True, **kwargs):
     )
 
     async def decorate_answer(answer):
+        """处理decorateanswer。"""
         nonlocal rag_tools, messages
 
         refs = []
@@ -1950,12 +1985,14 @@ async def rag_agent(dialog, messages, stream=True, **kwargs):
         loop = asyncio.get_running_loop()
 
         def _log_sink(msg):
+            """处理logsink。"""
             try:
                 loop.call_soon_threadsafe(event_queue.put_nowait, ("log", msg))
             except RuntimeError:
                 pass
 
         async def _drive_stream():
+            """处理drive流式响应。"""
             try:
                 stream_iter = chat_mdl.async_chat_streamly_delta(rag_tools.sys_prompt(), messages, gen_conf)
                 async for kind, value, state in _stream_with_think_delta(stream_iter):

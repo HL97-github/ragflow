@@ -23,15 +23,15 @@
   提供不绑具体业务表的常用数据库操作：批量插入、动态表名、
   「字典条件 → Peewee 表达式」、通用分页查询等。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db 工具层；依赖 db_models 里的 DB 连接与 DataBaseModel。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  先看 bulk_insert_into_db（写路径常用），再看 query_dict2expression + query_db（读路径）。
+
+【谁调用它？】
   - document_service / task_service（bulk_insert_into_db）
   - 需要按字典条件查表或动态建模型的代码
-
-【阅读建议】
-  先看 bulk_insert_into_db（写路径常用），再看 query_dict2expression + query_db（读路径）。
 ================================================================================
 """
 import operator
@@ -79,10 +79,14 @@ MySQL 与其它库的 on_conflict 写法略有不同，这里分支处理。"""
 
 
 def get_dynamic_db_model(base, job_id):
+
+    """获取dynamic数据库模型。"""
     return type(base.model(table_index=get_dynamic_tracking_table_index(job_id=job_id)))
 
 
 def get_dynamic_tracking_table_index(job_id):
+
+    """获取dynamictrackingtableindex。"""
     return job_id[:8]
 
 

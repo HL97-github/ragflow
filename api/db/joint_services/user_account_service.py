@@ -23,15 +23,15 @@
   编排「注册 / 注销」这类跨多表流程：创建用户时同时建租户、默认 LLM、
   文件根目录；删除用户时级联清对话、知识库、画布、向量等。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/joint_services/ 跨表联合业务层（不是单表 CRUD）。
 
-【主要被谁调用？】
+【几个初学者需要知道的概念】
+  从 create_new_user 看创建链路；从 delete_user_data 看删除顺序（先业务数据再用户行）。
+
+【谁调用它？】
   - api/apps 用户注册、管理员删号相关接口
   - 运维脚本或账号清理流程
-
-【阅读建议】
-  从 create_new_user 看创建链路；从 delete_user_data 看删除顺序（先业务数据再用户行）。
 ================================================================================
 """
 import logging
@@ -150,6 +150,7 @@ user_info 需含 email / nickname / password 等；成功返回 {"success": True
 # ----- 注销：级联删除用户拥有的业务数据 -----
 def delete_user_data(user_id: str) -> dict:
     # 使用 user_id 执行删除
+    """删除用户data。"""
     usr = UserService.filter_by_id(user_id)
     if not usr:
         return {"success": False, "message": f"{user_id} can't be found."}

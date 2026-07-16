@@ -13,24 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""WIKI compilation pipeline — MAP phase.
+"""
+================================================================================
+功能概述：负责高级索引中的 Wiki/页面编译流水线，覆盖 MAP、REDUC…
+================================================================================
 
-  - Chunks come from ES (or any pre-chunked list passed in by the caller).
-    No outline-driven chunking; per-chunk byte offsets are not tracked.
-  - The LLM goes through ``rag.prompts.generator.gen_json`` (json_repair-backed).
-    Embeddings go through ``LLMBundle.encode`` via ``thread_pool_exec`` (kept
-    in the signature for symmetry with the downstream REDUCE / REFINE phases
-    even though MAP itself does not embed).
-  - Citation anchor is the source chunk id (``source_chunk_ids`` list per item), not
-    a byte position. The LLM is prompted to tag each extracted item with the
-    ``[CHUNK_ID …]`` of the chunk it came from.
-  - Resume: per-chunk extracts are persisted to ES under
-    ``compile_kwd="artifact_map_extract"`` with ``available_int=0`` and no vector
-    / token-list fields, so retrievers ignore them but downstream phases can
-    fetch them by ``doc_id`` + ``source_chunk_ids``. Re-running MAP for the same
-    ``doc_id`` skips chunks that already have an extract row.
+【这个文件是干什么的？】
+  功能概述：负责高级索引中的 Wiki/页面编译流水线，覆盖 MAP、REDUCE、PLAN、REFINE 四个阶段。
+  核心流程：围绕分块抽取、知识库级归并、页面规划与页面写作四步推进，并通过缓存与增量判断减少重复计算。
+  关键对象：核心对象包括 MAP/REDUCE/PLAN/REFINE 入口函数，以及若干与 ES 读写、证据组装、页面生成相关的内部辅助函数。
+  阅读提示：阅读本文件时可按阶段自上而下理解，先看公开入口，再顺着其调用链查看各阶段的缓存、去重与落库细节。
 
-Public entry: ``wiki_map_from_chunks``.
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 import asyncio
@@ -53,26 +55,22 @@ from ._common import (
 )
 
 
-# Global pipeline-rev — bumping this constant invalidates every cached
-# artifact_map_extract / artifact_reduce_result / artifact_compilation_plan
-# / artifact_page_draft / artifact_page row on the next re-run. Use it
-# when a prompt or extraction schema changes in a way that should
-# invalidate prior caches.
+# 全局流水线版本。提升这个常量后，现有的
+# `artifact_map_extract`、`artifact_reduce_result`、`artifact_compilation_plan`、
+# `artifact_page_draft` 与 `artifact_page` 缓存都会在下一次重跑时失效。
+# 当提示词或抽取模式发生需要整体重建的变化时，应同步更新这里的版本号。
 _WIKI_PIPELINE_REV = "v1"
 
 
 def _chunk_hash(content: str) -> str:
-    """xxh64 of a chunk's ``content_with_weight`` mixed with the global
-    pipeline rev. The mix-in means a prompt / schema bump invalidates
-    every cached row without us having to touch each row individually.
-    """
+    """处理 `_chunk_hash` 的内部逻辑，围绕 分块、哈希 完成当前步骤需要的转换或编排。"""
     body = (content or "") + "|" + _WIKI_PIPELINE_REV
     return _xxhash.xxh64(body.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-# Tiny parser_config helpers shared with the structure pipeline. Pulled in
-# here so the MAP entity/relation schemas and rules can be driven from the
-# same ``parser_config`` shape that ``compile_structure_from_text`` uses.
+# 这里复用结构化编译流水线中的轻量 `parser_config` 辅助函数，
+# 让 MAP 阶段的实体/关系模式与规则也能沿用
+# `compile_structure_from_text` 所使用的同一套配置结构。
 from .structure import (
     _struct_get,
     _struct_localize,
@@ -80,7 +78,7 @@ from .structure import (
 
 
 # ---------------------------------------------------------------------------
-# Constants
+# 常量
 # ---------------------------------------------------------------------------
 
 WIKI_MAP_COMPILE_KWD = "artifact_map_extract"
@@ -203,13 +201,14 @@ Rules:
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# 辅助函数
 # ---------------------------------------------------------------------------
 
 _EXTRACT_LIST_KEYS = ("entities", "concepts", "claims", "relations")
 
 
 def _wiki_empty_extract() -> dict:
+    """处理 `_wiki_empty_extract` 的内部逻辑，围绕 Wiki 编译、empty、extract 完成当前步骤需要的转换或编排。"""
     return {
         "entities": [],
         "concepts": [],
@@ -219,32 +218,18 @@ def _wiki_empty_extract() -> dict:
     }
 
 
-# ---- parser_config-driven schema rendering --------------------------------
+# ---- 基于 parser_config 的模式渲染 --------------------------------
 #
-# artifact MAP's prompt previously hardcoded the entity & relation field set
-# (name/type/aliases for entities; from/to/type for relations). The shape
-# is now driven by ``parser_config.output.entities.fields`` and
-# ``parser_config.output.relations.fields`` — the same YAML-style config
-# used by ``compile_structure_from_text``. When no fields are configured
-# (or no parser_config is passed) we fall back to the original artifact
-# defaults so existing call sites keep working.
+# 早期 MAP 提示词把实体与关系字段写死在模板里：
+# 实体固定使用 `name/type/aliases`，关系固定使用 `from/to/type`。
+# 现在改为从 `parser_config.output.entities.fields` 与
+# `parser_config.output.relations.fields` 动态驱动，和
+# `compile_structure_from_text` 共享同一套 YAML 风格配置。
+# 如果没有传入字段配置，则回退到原有默认字段，保证旧调用方仍可工作。
 
 
 def _wiki_render_schema_body(fields, language: str, default_body: str, *, indent: int = 6) -> str:
-    """Render the JSON body for one item in the entity/relation schema.
-
-    Produces one line per field of the form::
-
-        "<field>": <placeholder>
-
-    where ``<placeholder>`` carries a ``string — <description>`` hint for
-    string fields (so the LLM sees the user's intent) or a typed example
-    for list/int/float/bool fields. Always appends ``source_chunk_id`` as
-    the final field — chunk attribution is structural and not user-tunable.
-
-    Falls back to ``default_body`` when ``fields`` is empty or only contains
-    invalid entries.
-    """
+    """处理 `_wiki_render_schema_body` 的内部逻辑，围绕 Wiki 编译、render、模式、body 完成当前步骤需要的转换或编排。"""
     if not fields:
         return default_body
 
@@ -257,8 +242,8 @@ def _wiki_render_schema_body(fields, language: str, default_body: str, *, indent
         name = f.get("name") or ""
         name = name.strip() if isinstance(name, str) else ""
         if not name or name in seen or name == "source_chunk_id":
-            # Skip duplicates and any user-supplied source_chunk_id — we
-            # always append our canonical one below.
+            # 跳过重复字段以及用户自带的 `source_chunk_id`，
+            # 因为这里会在后面统一补上规范化后的来源分块标识。
             continue
         seen.add(name)
 
@@ -274,8 +259,8 @@ def _wiki_render_schema_body(fields, language: str, default_body: str, *, indent
             placeholder = "false"
         else:
             if desc:
-                # Strip newlines and curly braces from the description so it
-                # doesn't break the prompt's JSON layout or str.format.
+                # 去掉描述里的换行和花括号，避免打乱提示词中的
+                # JSON 结构，或在 `str.format` 时引入格式化冲突。
                 safe = desc.replace("\n", " ").replace("{", "(").replace("}", ")").strip()
                 placeholder = f'"string — {safe}"'
             else:
@@ -290,13 +275,7 @@ def _wiki_render_schema_body(fields, language: str, default_body: str, *, indent
 
 
 def _wiki_build_custom_rules(parser_config, language: str) -> str:
-    """Concatenate user-provided entity/relation rules into bullet-style
-    sections appended to the prompt's Rules section.
-
-    Returns an empty string when no parser_config rules are present so the
-    template's trailing triple-quote closes cleanly without an extra blank
-    line.
-    """
+    """处理 `_wiki_build_custom_rules` 的内部逻辑，围绕 Wiki 编译、build、custom、rules 完成当前步骤需要的转换或编排。"""
     if not isinstance(parser_config, dict):
         return ""
 
@@ -316,6 +295,7 @@ def _wiki_build_custom_rules(parser_config, language: str) -> str:
 
 
 def _wiki_template_fields(parser_config, section: str) -> list:
+    """处理 `_wiki_template_fields` 的内部逻辑，围绕 Wiki 编译、template、字段 完成当前步骤需要的转换或编排。"""
     if not isinstance(parser_config, dict):
         return []
     cfg = _struct_get(parser_config, section, default={}) or {}
@@ -324,6 +304,7 @@ def _wiki_template_fields(parser_config, section: str) -> list:
 
 
 def _wiki_type_rules(fields: list) -> str:
+    """处理 `_wiki_type_rules` 的内部逻辑，围绕 Wiki 编译、类型、rules 完成当前步骤需要的转换或编排。"""
     lines: list[str] = []
     for field in fields:
         if not isinstance(field, dict):
@@ -345,6 +326,7 @@ def _wiki_type_rules(fields: list) -> str:
 
 
 def _wiki_pipe_join(fields: list, key: str) -> str:
+    """处理 `_wiki_pipe_join` 的内部逻辑，围绕 Wiki 编译、pipe、join 完成当前步骤需要的转换或编排。"""
     values: list[str] = []
     for field in fields:
         if not isinstance(field, dict):
@@ -357,6 +339,7 @@ def _wiki_pipe_join(fields: list, key: str) -> str:
 
 
 def _wiki_colon_join(fields: list, left_key: str, right_key: str) -> str:
+    """处理 `_wiki_colon_join` 的内部逻辑，围绕 Wiki 编译、colon、join 完成当前步骤需要的转换或编排。"""
     values: list[str] = []
     for field in fields:
         if not isinstance(field, dict):
@@ -371,6 +354,7 @@ def _wiki_colon_join(fields: list, left_key: str, right_key: str) -> str:
 
 
 def _wiki_named_field_description(fields: list, name: str) -> str:
+    """处理 `_wiki_named_field_description` 的内部逻辑，围绕 Wiki 编译、named、字段、description 完成当前步骤需要的转换或编排。"""
     for field in fields:
         if not isinstance(field, dict):
             continue
@@ -389,6 +373,7 @@ def _wiki_named_field_description(fields: list, name: str) -> str:
 
 
 def _wiki_template_custom_rules(parser_config) -> str:
+    """处理 `_wiki_template_custom_rules` 的内部逻辑，围绕 Wiki 编译、template、custom、rules 完成当前步骤需要的转换或编排。"""
     if not isinstance(parser_config, dict):
         return ""
     rules = parser_config.get("global_rules")
@@ -404,8 +389,7 @@ def _wiki_build_user_prompt(
     chunk_id_list: str,
     packed_chunks: str,
 ) -> str:
-    """Fill ``WIKI_MAP_USER_TEMPLATE`` with the dynamic entity / relation
-    schema bodies plus optional rules drawn from ``parser_config``."""
+    """处理 `_wiki_build_user_prompt` 的内部逻辑，围绕 Wiki 编译、build、user、提示词 完成当前步骤需要的转换或编排。"""
     ent_fields = _wiki_template_fields(parser_config, "entity")
     rel_fields = _wiki_template_fields(parser_config, "relation")
     concept_fields = _wiki_template_fields(parser_config, "concept")
@@ -468,30 +452,20 @@ def _wiki_build_user_prompt(
 
 
 def _wiki_pick_chunk_text(chunk: dict) -> str:
+    """处理 `_wiki_pick_chunk_text` 的内部逻辑，围绕 Wiki 编译、pick、分块、文本 完成当前步骤需要的转换或编排。"""
     text = chunk.get("text") or chunk.get("content_with_weight") or chunk.get("content") or ""
     return text if isinstance(text, str) else ""
 
 
-# Matches a bare 16-char lowercase-hex token bounded by non-word chars on
-# both sides — the shape of an xxh64 hexdigest (chunk_id / row id).
+# 说明：Matches a bare 16-char lowercase-hex token bounded by non-word chars on
+# 说明：both sides — the shape of an xxh64 hexdigest (chunk_id / row id).
 _HEX16_TOKEN_RE = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{16}(?![0-9a-zA-Z])")
-# Similar for the 32-char doc-id / uuid-without-dashes pattern.
+# 说明：Similar for the 32-char doc-id / uuid-without-dashes pattern.
 _HEX32_TOKEN_RE = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{32}(?![0-9a-zA-Z])")
 
 
 def _wiki_scrub_known_ids(text: str, ids_to_remove) -> str:
-    """Defensive scrub: strip any literal occurrence of known ES ids from
-    chunk text before sending to the extraction LLM.
-
-    Some chunkers embed the chunk_id / doc_id into the body (e.g. as a
-    header, footer, or breadcrumb). Without this scrub the extraction LLM
-    grabs the hash and reports it as an entity name (commonly mis-typed as
-    "location"). We belt-and-brace by removing:
-
-      1. Every literal id passed in ``ids_to_remove`` (chunk_ids of the
-         batch + the doc_id).
-      2. Any standalone 16-hex or 32-hex token still left over after (1).
-    """
+    """处理 `_wiki_scrub_known_ids` 的内部逻辑，围绕 Wiki 编译、scrub、known、标识 完成当前步骤需要的转换或编排。"""
     if not text:
         return text
     out = text
@@ -504,7 +478,7 @@ def _wiki_scrub_known_ids(text: str, ids_to_remove) -> str:
 
 
 def _wiki_format_batch_prompt(packed: list[dict]) -> tuple[str, list[str]]:
-    """Render the [CHUNK_ID …]-labelled body and return (body_text, label_order)."""
+    """处理 `_wiki_format_batch_prompt` 的内部逻辑，围绕 Wiki 编译、format、批次、提示词 完成当前步骤需要的转换或编排。"""
     parts: list[str] = []
     labels: list[str] = []
     for entry in packed:
@@ -514,7 +488,7 @@ def _wiki_format_batch_prompt(packed: list[dict]) -> tuple[str, list[str]]:
 
 
 def _wiki_unwrap_extract(res) -> dict:
-    """Coerce LLM JSON to the canonical 5-key shape with defaulted lists."""
+    """处理 `_wiki_unwrap_extract` 的内部逻辑，围绕 Wiki 编译、unwrap、extract 完成当前步骤需要的转换或编排。"""
     out = _wiki_empty_extract()
     if not isinstance(res, dict):
         return out
@@ -528,11 +502,11 @@ def _wiki_unwrap_extract(res) -> dict:
     return out
 
 
-# Matches strings the LLM should NEVER use as an entity / concept / claim name:
-#   - chunk tag scaffolding: C1, C2, c0001, …
-#   - bare hexadecimal hashes (xxh64 16-char, doc-id 32-char)
-#   - UUIDs with or without dashes
-# Anything matching is dropped post-extraction as defensive filtering.
+# 匹配模型绝不应该拿来充当实体、概念或声明名称的字符串：
+#   - 分块标签脚手架，例如 `C1`、`C2`、`c0001` 等
+#   - 裸十六进制哈希，例如 16 位 xxh64 或 32 位文档 ID
+#   - 带或不带连字符的 UUID
+# 命中这些模式的结果会在抽取后被防御性过滤掉。
 _WIKI_IDENTIFIER_LIKE_RE = re.compile(
     r"""^\s*(
         [Cc]\d{1,5}                       # chunk tag like C1, c0001
@@ -545,21 +519,14 @@ _WIKI_IDENTIFIER_LIKE_RE = re.compile(
 
 
 def _wiki_looks_like_identifier(s) -> bool:
-    """True when ``s`` looks like a chunk tag, hash, or UUID rather than a name."""
+    """处理 `_wiki_looks_like_identifier` 的内部逻辑，围绕 Wiki 编译、looks、like、identifier 完成当前步骤需要的转换或编排。"""
     if not isinstance(s, str):
         return False
     return bool(_WIKI_IDENTIFIER_LIKE_RE.match(s))
 
 
 def _wiki_item_has_identifier_name(key: str, item: dict) -> bool:
-    """Return True when an extracted item's display name is identifier-shaped.
-
-    Different list keys carry the name field under different keys:
-      - entities  → ``name``
-      - concepts  → ``term``
-      - claims    → ``subject``
-      - relations → ``from`` and ``to`` (drop if either is identifier-shaped)
-    """
+    """处理 `_wiki_item_has_identifier_name` 的内部逻辑，围绕 Wiki 编译、item、has、identifier 完成当前步骤需要的转换或编排。"""
     if key == "entities":
         return _wiki_looks_like_identifier(item.get("name", ""))
     if key == "concepts":
@@ -575,17 +542,7 @@ def _wiki_resolve_chunk_ids(
     extract: dict,
     label_to_id: dict[str, str],
 ) -> tuple[dict, dict[str, dict]]:
-    """Split a batch extract by source chunk id.
-
-    Returns:
-        merged: the input extract with ``source_chunk_id`` rewritten to
-                ``chunk_ids=[real_id]`` per item, dropping items whose label
-                does not match any in ``label_to_id``.
-        per_chunk: {real_chunk_id: extract-shaped dict containing only the
-                   items attributed to that chunk}. Includes empty extracts
-                   for every label in ``label_to_id`` so resume knows the
-                   chunk was processed even when nothing was extracted.
-    """
+    """处理 `_wiki_resolve_chunk_ids` 的内部逻辑，围绕 Wiki 编译、resolve、分块、标识 完成当前步骤需要的转换或编排。"""
     per_chunk: dict[str, dict] = {real_id: _wiki_empty_extract() for real_id in label_to_id.values()}
     merged = _wiki_empty_extract()
     merged["topics"] = list(extract.get("topics") or [])
@@ -599,10 +556,9 @@ def _wiki_resolve_chunk_ids(
             if real is None:
                 dropped += 1
                 continue
-            # Drop items whose display name is identifier-shaped — the LLM
-            # occasionally grabs prompt scaffolding (C1, C2, …) or leftover
-            # hash tokens and reports them as entities/concepts/claims. The
-            # prompt forbids this but post-filtering is the bulletproof guard.
+            # 如果展示名称看起来像标识符，就直接丢弃。
+            # 模型偶尔会把 `C1`、`C2` 这类提示词脚手架或残留哈希
+            # 错认成实体、概念或声明，因此这里做一次稳妥的后置过滤。
             if _wiki_item_has_identifier_name(key, item):
                 dropped_identifier += 1
                 continue
@@ -623,8 +579,7 @@ def _wiki_resolve_chunk_ids(
 
 
 def _wiki_merge_extracts(extracts: list[dict]) -> dict:
-    """Concat the 5 lists across multiple batch extracts (no entity-level
-    dedup — that is the REDUCE phase's job)."""
+    """处理 `_wiki_merge_extracts` 的内部逻辑，围绕 Wiki 编译、merge、extracts 完成当前步骤需要的转换或编排。"""
     out = _wiki_empty_extract()
     seen_topics: set[str] = set()
     for ex in extracts:
@@ -645,16 +600,7 @@ def _wiki_build_resume_doc(
     per_chunk_extract: dict,
     chunk_hash: str = "",
 ) -> dict:
-    """Build the non-searchable ES doc that records a per-chunk MAP extract.
-
-    Intentionally omits ``q_<dim>_vec`` / ``content_ltks`` / ``content_sm_ltks``
-    so retrievers cannot surface this row; also sets ``available_int=0`` which
-    most ragflow retrievers already filter on.
-
-    ``chunk_hash`` fingerprints the chunk's content as of extraction time.
-    The incremental MAP re-run reads it back and compares against the
-    current chunk's hash to decide whether to re-extract.
-    """
+    """处理 `_wiki_build_resume_doc` 的内部逻辑，围绕 Wiki 编译、build、续跑、文档 完成当前步骤需要的转换或编排。"""
     content_with_weight = json.dumps(per_chunk_extract, ensure_ascii=False)
     doc_id_str = str(doc_id)
     return {
@@ -673,12 +619,7 @@ async def _wiki_load_resume_map(
     tenant_id: str,
     kb_id: str,
 ) -> dict[str, str]:
-    """Query ES for chunks that already have a artifact_map_extract row for
-    this doc. Returns ``{chunk_id → chunk_hash}``.
-
-    ``chunk_hash`` may be empty for legacy rows that predate the field —
-    callers treat empty as "definitely re-MAP" (no hash to compare).
-    """
+    """处理 `_wiki_load_resume_map` 的内部逻辑，围绕 Wiki 编译、load、续跑、映射 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -716,10 +657,9 @@ async def _wiki_load_resume_map(
         if isinstance(src, list):
             for cid in src:
                 if isinstance(cid, str) and cid:
-                    # First-write-wins is fine: if a doc has two rows for
-                    # the same chunk_id (legacy / dirty state), we treat
-                    # the first as the canonical and let the changed-hash
-                    # path or the deletion sweep clean it up later.
+                    # 这里采用“首次写入优先”即可：如果同一文档下
+                    # 一个 `chunk_id` 因历史脏数据出现多条记录，先把第一条
+                    # 当作规范值，后续再由哈希变更路径或清理流程收口。
                     seen.setdefault(cid, hh)
     return seen
 
@@ -730,16 +670,7 @@ async def _wiki_delete_map_rows(
     tenant_id: str,
     kb_id: str,
 ) -> int:
-    """Delete ``artifact_map_extract`` rows for ``(doc_id, chunk_id)`` pairs.
-
-    Used by the incremental MAP path:
-      * stale rows whose chunk content has changed → re-extracted next.
-      * rows whose chunk_id is gone from the doc (chunk deleted upstream).
-
-    Returns the number of distinct ``chunk_ids`` we attempted to drop;
-    the backend may delete more (e.g. duplicate rows) — we don't try to
-    track that precisely.
-    """
+    """处理 `_wiki_delete_map_rows` 的内部逻辑，围绕 Wiki 编译、delete、映射、记录 完成当前步骤需要的转换或编排。"""
     if not chunk_ids:
         return 0
     from common import settings
@@ -775,13 +706,7 @@ async def _wiki_persist_extracts(
     kb_id: str,
     chunk_hashes: Optional[dict[str, str]] = None,
 ) -> None:
-    """Write one non-searchable ES doc per source chunk_id.
-
-    ``chunk_hashes`` (``{chunk_id → chunk_hash}``) is stamped onto each
-    row so the next incremental run can decide whether to re-MAP.
-    Missing entries default to '' (treated as "definitely re-MAP" by the
-    resume-map comparator).
-    """
+    """处理 `_wiki_persist_extracts` 的内部逻辑，围绕 Wiki 编译、persist、extracts 完成当前步骤需要的转换或编排。"""
     if not per_chunk:
         return
     from common import settings
@@ -808,7 +733,7 @@ async def _wiki_persist_extracts(
 
 
 # ---------------------------------------------------------------------------
-# Per-batch extraction
+# 按批抽取
 # ---------------------------------------------------------------------------
 
 
@@ -820,13 +745,7 @@ async def _wiki_extract_one_batch(
     llm_timeout: int,
     parser_config: Optional[dict] = None,
 ) -> dict:
-    """Single LLM call for one packed batch. Returns the raw (label-tagged)
-    extract dict.
-
-    The entity / relation schemas and the extra rules sections of the
-    prompt are rendered from ``parser_config`` when supplied (mirroring
-    ``compile_structure_from_text``); when omitted, the built-in defaults
-    are used."""
+    """处理 `_wiki_extract_one_batch` 的内部逻辑，围绕 Wiki 编译、extract、one、批次 完成当前步骤需要的转换或编排。"""
     body, labels = _wiki_format_batch_prompt(packed)
     user_prompt = _wiki_build_user_prompt(
         parser_config=parser_config,
@@ -847,7 +766,7 @@ async def _wiki_extract_one_batch(
     except Exception:
         logging.exception("wiki_map: batch extraction failed (%d chunks)", len(packed))
         return _wiki_empty_extract()
-    _ = language  # reserved for future localization
+    _ = language  # 说明：reserved for future localization
     return _wiki_unwrap_extract(res)
 
 
@@ -866,20 +785,14 @@ async def _wiki_process_batch(
     parser_config: Optional[dict] = None,
     chunk_hashes: Optional[dict[str, str]] = None,
 ) -> dict:
-    """Run one batch end-to-end: LLM extract → split by source_chunk_id →
-    persist resume docs → return the merged batch extract.
-
-    ``chunk_hashes`` is the ``{chunk_id → chunk_hash}`` map captured at
-    the top of ``wiki_map_from_chunks``; threaded through so the
-    persisted resume rows record the right hash and the next
-    incremental run can compare cleanly.
-    """
+    """处理 `_wiki_process_batch` 的内部逻辑，围绕 Wiki 编译、process、批次 完成当前步骤需要的转换或编排。"""
     if not packed:
         return _wiki_empty_extract()
 
     label_to_id = {entry["label"]: entry["chunk_id"] for entry in packed}
 
     async def _run() -> dict:
+        """处理 `_run` 的内部逻辑，围绕 run 完成当前步骤需要的转换或编排。"""
         raw_extract = await _wiki_extract_one_batch(
             packed,
             doc_id,
@@ -914,7 +827,7 @@ async def _wiki_process_batch(
 
 
 # ---------------------------------------------------------------------------
-# Public entry
+# 公开入口
 # ---------------------------------------------------------------------------
 
 
@@ -933,45 +846,12 @@ async def wiki_map_from_chunks(
     batch_size_cap: Optional[int] = None,
     window_fraction: Optional[float] = None,
 ) -> dict:
-    """Phase 1 (MAP) of the artifact compilation pipeline.
-
-    Packs the provided RAGFlow chunks into batches via ``split_chunks``, runs
-    one ``gen_json`` extraction call per batch in parallel (bounded by
-    ``max_workers``), then splits each batch's output back to per-chunk
-    extracts and persists them to ES as non-searchable ``artifact_map_extract``
-    rows so subsequent runs can skip chunks already processed.
-
-    Args:
-        chunks: list of dicts; each must expose ``id`` and ``text`` (with
-            ``content_with_weight`` / ``content`` accepted as fallbacks).
-        chat_mdl: LLMBundle for chat (used via ``gen_json``).
-        embd_mdl: LLMBundle for embeddings — accepted for downstream symmetry
-            with REDUCE/REFINE but **not used in MAP itself**.
-        doc_id: source document id; stamped onto every resume doc and on every
-            extracted item via ``chunk_ids``.
-        tenant_id, kb_id: address the doc-store index for resume reads + writes.
-        language: reserved for future prompt localization.
-        max_workers: maximum concurrent batches. Defaults to 6.
-        llm_timeout: seconds per batch extraction call.
-        callback: optional ``(progress: float, msg: str)`` progress callback.
-        parser_config: optional YAML-style config (same shape that
-            ``compile_structure_from_text`` accepts).
-            ``source_chunk_id`` field is always appended so chunk
-            attribution survives regardless of the user's schema. When
-            omitted, the built-in default artifact schema is used.
-
-    Returns:
-        ``{"entities", "concepts", "claims", "relations", "topics"}`` where
-        every item (except ``topics`` strings) carries a
-        ``chunk_ids=[<source chunk id>]`` field. No entity-level dedup is
-        performed here — that is the REDUCE phase's responsibility.
-    """
-    _ = embd_mdl  # noqa: F841 — accepted for symmetry with downstream phases
+    """执行 Wiki 编译的 MAP 阶段，对文档分块抽取实体、概念、声明、关系与主题。"""
+    _ = embd_mdl  # 说明：noqa: F841 — accepted for symmetry with downstream phases
 
     if not chunks:
-        # Even with zero chunks we still want to sweep any orphaned MAP
-        # rows that point at chunks the doc no longer has — otherwise
-        # deletions never propagate.
+        # 即使当前没有分块，也要顺手清理那些指向已删除分块的
+        # 孤儿 MAP 记录；否则上游删除动作将无法向后续阶段传播。
         prior_resume_map = await _wiki_load_resume_map(doc_id, tenant_id, kb_id)
         if prior_resume_map:
             await _wiki_delete_map_rows(
@@ -996,19 +876,19 @@ async def wiki_map_from_chunks(
         }
         return out
 
-    # Incremental decision per current chunk:
+    # 针对当前分块的增量决策如下：
     #
-    #   * Compute the fresh chunk hash for every chunk in this call.
-    #   * Load the prior resume map (chunk_id → hash from the last MAP).
-    #   * NEW       — chunk_id not in prior     → MAP this chunk.
-    #   * UNCHANGED — chunk_id in prior, hash matches → skip (resume).
-    #   * CHANGED   — chunk_id in prior, hash differs → delete prior
-    #                 row, then MAP this chunk.
-    #   * DELETED   — chunk_id only in prior     → delete prior row
-    #                 (chunk was removed upstream).
+    # 当前分块的增量决策逻辑如下：
+    #   * 先计算本次每个分块的最新哈希。
+    #   * 再加载上一次 MAP 阶段留下的 `chunk_id -> hash` 映射。
+    #   * NEW：旧映射里没有该 `chunk_id`，需要重新做 MAP。
+    #   * UNCHANGED：旧映射存在且哈希一致，可以直接跳过。
+    #   * CHANGED：旧映射存在但哈希不同，先删旧行，再重做 MAP。
+    #   * DELETED：旧映射里有、本次输入里没有，说明上游已删除，
+    #     需要同步删掉对应的历史 MAP 记录。
     #
-    # The "resume set" handed to ``_build_chunk_batches`` is just the
-    # UNCHANGED ids — those are the only ones the packer should skip.
+    # 传给 `_build_chunk_batches` 的 `resume` 集合只包含未变化的分块，
+    # 因而也只有这部分分块会被真正跳过。
     current_chunk_hashes: dict[str, str] = {}
     for chunk in chunks:
         cid = chunk.get("id") or chunk.get("chunk_id")
@@ -1028,8 +908,8 @@ async def wiki_map_from_chunks(
         elif prior_h and prior_h == h:
             unchanged_ids.add(cid)
         else:
-            # Empty stored hash = legacy row written before chunk_hash_kwd
-            # existed → re-MAP. Differing hash = content changed → re-MAP.
+            # 如果存储的哈希为空，说明这是 `chunk_hash_kwd` 引入前
+            # 留下的旧记录，需要重新做 MAP；哈希不一致则说明内容已变，也要重做。
             changed_ids.append(cid)
     deleted_ids = [cid for cid in prior_resume_map if cid not in current_chunk_hashes]
 
@@ -1051,13 +931,13 @@ async def wiki_map_from_chunks(
             len(deleted_ids),
         )
 
-    # The packer's "resume" set is the UNCHANGED ids only — NEW and
-    # CHANGED both need re-extraction.
+    # 打包器使用的 `resume` 集合只包含未变化的分块 ID。
+    # `NEW` 和 `CHANGED` 两类分块都必须重新抽取。
     resume_set = unchanged_ids
 
-    # Defensive scrub: chunkers sometimes embed the chunk_id / doc_id into
-    # the body (e.g. as a header). Without this the extraction LLM tends to
-    # grab the hash as an "entity" — see _wiki_scrub_known_ids.
+    # 这里做一次防御性清洗：有些分块器会把 `chunk_id` / `doc_id`
+    # 直接写进正文，例如当作标题。如果不先去掉，抽取模型很容易把这些哈希
+    # 或标识符误识别成实体，具体可参考 `_wiki_scrub_known_ids`。
     all_known_ids: list[str] = []
     for chunk in chunks:
         cid = chunk.get("id") or chunk.get("chunk_id")
@@ -1081,8 +961,9 @@ async def wiki_map_from_chunks(
         return _wiki_empty_extract()
 
     async def _process_one(batch: list[dict], bi: int, total: int) -> dict:
-        # ``_run_chunked_pipeline`` already wraps each task in the engine's
-        # semaphore, so pass ``semaphore=None`` here to avoid nesting.
+        # `_run_chunked_pipeline` 已经在引擎层为每个任务套好了信号量，
+        # 这里传 `semaphore=None` 即可，避免出现不必要的嵌套限流。
+        """处理one相关内容，服务当前模块的内部流程。"""
         return await _wiki_process_batch(
             packed=batch,
             batch_idx=bi,
@@ -1116,9 +997,9 @@ async def wiki_map_from_chunks(
         len(merged["relations"]),
         len(merged["topics"]),
     )
-    # Surface the incremental decisions to the orchestrator. ``had_delta``
-    # is the most useful summary: REDUCE/PLAN/REFINE can short-circuit
-    # KB-wide when no doc's MAP touched any rows on this run.
+    # 把增量决策结果返回给编排层，其中 `had_delta` 最关键。
+    # 如果本轮没有任何文档的 MAP 结果发生变化，
+    # 那么后续 REDUCE / PLAN / REFINE 就可以在知识库范围内直接短路。
     merged["_meta"] = {
         "doc_id": str(doc_id),
         "new": len(new_ids),
@@ -1131,17 +1012,17 @@ async def wiki_map_from_chunks(
 
 
 # ---------------------------------------------------------------------------
-# REDUCE phase (KB-scoped)
+# 说明：REDUCE phase (KB-scoped)
 # ---------------------------------------------------------------------------
 #
-# Migrated from D:/git/arkon/app/ai/mrp/reducer.py, steps 2.1-2.4.
-# KB reconciliation (arkon 2.5-2.6) and the planning LLM call (arkon 2.7) are
-# deferred to the PLAN phase — they belong with the planner, not the dedup.
+# 说明：Migrated from D:/git/arkon/app/ai/mrp/reducer.py, steps 2.1-2.4.
+# 说明：KB reconciliation (arkon 2.5-2.6) and the planning LLM call (arkon 2.7) are
+# 说明：deferred to the PLAN phase — they belong with the planner, not the dedup.
 #
-# Scope difference from arkon: arkon REDUCE runs per source document. Here it
-# runs per knowledge base — one set of canonical entities/concepts for the
-# entire KB. Inputs come from ES (every artifact_map_extract row in this KB across
-# all docs); the result lives in ES under artifact_reduce_result.
+# 说明：Scope difference from arkon: arkon REDUCE runs per source document. Here it
+# 说明：runs per knowledge base — one set of canonical entities/concepts for the
+# 说明：entire KB. Inputs come from ES (every artifact_map_extract row in this KB across
+# 说明：all docs); the result lives in ES under artifact_reduce_result.
 
 WIKI_REDUCE_COMPILE_KWD = "artifact_reduce_result"
 DEFAULT_WIKI_REDUCE_MERGE_THRESHOLD = 0.95
@@ -1150,10 +1031,9 @@ DEFAULT_WIKI_REDUCE_AMBIGUOUS_BATCH = 50
 DEFAULT_WIKI_REDUCE_TIMEOUT = 60
 
 
-# System prompt for the LLM disambiguation batch. The shared engine
-# (``_common.bulk_dedup_items``) defaults to the same wording via
-# ``_common.DEFAULT_DISAMBIGUATE_SYSTEM``; we keep the local alias so the
-# constant name stays usable by call sites and external imports.
+# 这是供 LLM 消歧批处理使用的系统提示词。
+# 共享引擎 ` _common.bulk_dedup_items ` 默认会使用同一套文案，
+# 这里保留本地别名，是为了兼容现有调用方和外部导入的常量名称。
 WIKI_REDUCE_DISAMBIGUATE_SYSTEM = "You are a named-entity resolution assistant. Return only JSON."
 
 
@@ -1161,11 +1041,7 @@ WIKI_REDUCE_DISAMBIGUATE_SYSTEM = "You are a named-entity resolution assistant. 
 
 
 async def _wiki_load_all_map_extracts(tenant_id: str, kb_id: str) -> dict:
-    """Aggregate every artifact_map_extract row in this KB into one merged dict.
-
-    Pages through ES if the KB has more than the per-call cap. Returns a dict
-    in the same shape as wiki_map_from_chunks' return value.
-    """
+    """处理 `_wiki_load_all_map_extracts` 的内部逻辑，围绕 Wiki 编译、load、all、映射 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -1231,24 +1107,7 @@ async def _wiki_load_all_map_extracts(tenant_id: str, kb_id: str) -> dict:
 
 
 async def _wiki_compute_map_input_hash(tenant_id: str, kb_id: str) -> str:
-    """xxh64 fingerprint of the **current** ``artifact_map_extract`` rows for
-    this KB — used by REDUCE / PLAN to cache-bust when MAP changed.
-
-    Built from ``sorted((chunk_id, chunk_hash))`` so:
-      * adding a new chunk → new pair appears → hash flips.
-      * editing a chunk → MAP row deleted + re-inserted with new hash → flips.
-      * deleting a chunk → MAP row gone → its pair drops → flips.
-      * everything stable → identical hash.
-
-    Empty / missing ``chunk_hash_kwd`` (legacy rows) defaults to '' so a
-    legacy KB still produces a stable hash; once those rows are touched
-    by an incremental MAP run, the hash naturally upgrades.
-
-    Pages through ES in windows of ``PAGE_SIZE`` rows — single-shot
-    "give me everything" reads hit doc-store limits on KBs with many
-    chunks. The accumulated ``pairs`` are sorted once at the end so the
-    fingerprint is independent of page order.
-    """
+    """处理 `_wiki_compute_map_input_hash` 的内部逻辑，围绕 Wiki 编译、compute、映射、input 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -1281,9 +1140,9 @@ async def _wiki_compute_map_input_hash(tenant_id: str, kb_id: str) -> str:
                 kb_id,
                 offset,
             )
-            # Partial scan → cannot trust the resulting hash; return ""
-            # so REDUCE / PLAN fall through to a full re-run rather than
-            # cache-hitting against an incomplete fingerprint.
+            # 如果这里只拿到了不完整扫描结果，就不能相信当前指纹。
+            # 直接返回空串，让 REDUCE / PLAN 回退到完整重跑，
+            # 避免误命中一个不完整的缓存指纹。
             return ""
         if not field_map:
             break
@@ -1309,7 +1168,7 @@ async def _wiki_load_reduce_resume(
     tenant_id: str,
     kb_id: str,
 ) -> Optional[tuple[dict, str]]:
-    """Return ``(cached_result, stored_input_hash)`` or None."""
+    """处理 `_wiki_load_reduce_resume` 的内部逻辑，围绕 Wiki 编译、load、归并、续跑 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -1359,22 +1218,18 @@ async def _wiki_persist_reduce(
     kb_id: str,
     input_hash: str = "",
 ) -> None:
-    """Upsert the single non-searchable artifact_reduce_result row for this KB.
-
-    ``input_hash`` records the MAP-state fingerprint this reduction was
-    computed from; the next call compares it before re-running.
-    """
+    """处理 `_wiki_persist_reduce` 的内部逻辑，围绕 Wiki 编译、persist、归并 完成当前步骤需要的转换或编排。"""
     from common import settings
     from rag.nlp import search as _rag_search
 
     index = _rag_search.index_name(tenant_id)
     kb_id_str = str(kb_id)
     content_with_weight = json.dumps(reduced, ensure_ascii=False)
-    # Stable id per KB so a re-run upserts the same row.
+    # 为每个知识库生成稳定 ID，确保重跑时更新同一行。
     row_id = _stable_row_id(WIKI_REDUCE_COMPILE_KWD, kb_id_str)
     doc = {
         "id": row_id,
-        "doc_id": kb_id_str,  # sentinel — KB-scoped row, not a real document
+        "doc_id": kb_id_str,  # 说明：sentinel — KB-scoped row, not a real document
         "compile_kwd": WIKI_REDUCE_COMPILE_KWD,
         "source_id": [kb_id_str],
         "input_hash_kwd": input_hash,
@@ -1382,7 +1237,7 @@ async def _wiki_persist_reduce(
         "available_int": 0,
     }
     try:
-        # Best-effort delete then insert so re-runs replace cleanly.
+        # 尽力先删后写，保证重跑时可以整洁地替换旧结果。
         try:
             await thread_pool_exec(
                 settings.docStoreConn.delete,
@@ -1397,7 +1252,7 @@ async def _wiki_persist_reduce(
         logging.exception("wiki_reduce: failed to persist result row")
 
 
-# --- public entry ----------------------------------------------------------
+# --- 公开入口 ----------------------------------------------------------
 
 
 async def wiki_reduce_from_extracts(
@@ -1412,52 +1267,12 @@ async def wiki_reduce_from_extracts(
     force_rerun: bool = False,
     callback: Optional[Callable] = None,
 ) -> dict:
-    """Phase 2 (REDUCE/Dedup) — KB-scoped.
-
-    Loads every ``artifact_map_extract`` row in this KB (across all documents) and
-    produces a single canonical dict of entities/concepts via:
-        1. Exact dedup by ``(normalize(name), type)`` for entities and by
-           ``normalize(term)`` for concepts.
-        2. Embedding dedup of entity names: vectorized pairwise cosine over
-           ``embd_mdl.encode(...)`` output. Pairs of the same type with
-           similarity ≥ ``merge_threshold`` auto-merge; pairs in
-           ``[ambiguous_low, merge_threshold)`` go to step 3.
-        3. LLM disambiguation: batches of ambiguous pairs are sent to
-           ``chat_mdl`` via ``gen_json``; true verdicts collapse via union-find.
-        4. Apply merges: sum ``mention_count``, union ``aliases`` and
-           ``chunk_ids`` per canonical entity.
-
-    The result is persisted to ES as a single non-searchable
-    ``artifact_reduce_result`` row per KB. Subsequent calls with
-    ``force_rerun=False`` (default) return the cached row immediately; pass
-    ``force_rerun=True`` after new ``artifact_map_extract`` rows have been added.
-
-    Args:
-        chat_mdl, embd_mdl: ragflow LLMBundle instances.
-        tenant_id, kb_id: address the doc-store index.
-        merge_threshold: cosine ≥ this auto-merges. Default 0.90.
-        ambiguous_low: cosine in [ambiguous_low, merge_threshold) goes to LLM.
-        ambiguous_batch_size: max pairs per LLM disambiguation call.
-        llm_timeout: seconds per LLM disambiguation batch.
-        force_rerun: bypass the cached artifact_reduce_result.
-        callback: optional ``(progress: float, msg: str)`` callback.
-
-    Returns the canonical extract dict::
-
-        {
-          "entities":  [{"name","type","aliases","mention_count","chunk_ids"}, ...],
-          "concepts":  [{"term","definition_excerpt","mention_count","chunk_ids"}, ...],
-          "claims":    [...],   # pass-through from MAP
-          "relations": [...],   # pass-through from MAP
-          "topics":    [...],   # pass-through from MAP
-        }
-    """
-    # Incremental gate: the current MAP-state fingerprint is the union
-    # of every MAP row's (chunk_id, chunk_hash). If a cached REDUCE row
-    # exists AND its stored input_hash equals the current fingerprint,
-    # the upstream chunks haven't changed → cached output is still
-    # correct. ``force_rerun=True`` bypasses both checks for the
-    # legacy / admin "rebuild from scratch" path.
+    """执行 Wiki 编译的 REDUCE 阶段，在知识库范围内汇总并去重 MAP 抽取结果。"""
+    # 这里的增量判定基于当前 MAP 状态指纹。
+    # 指纹由所有 MAP 行上的 `(chunk_id, chunk_hash)` 共同组成。
+    # 如果已经存在缓存的 REDUCE 结果，且它记录的 `input_hash`
+    # 与当前指纹完全一致，就说明上游分块没有变化，缓存仍然有效。
+    # `force_rerun=True` 会绕过这两层判断，服务旧版或后台的“从零重建”路径。
     current_input_hash = await _wiki_compute_map_input_hash(tenant_id, kb_id)
     if not force_rerun:
         cached_pair = await _wiki_load_reduce_resume(tenant_id, kb_id)
@@ -1470,8 +1285,8 @@ async def wiki_reduce_from_extracts(
                     except Exception:
                         pass
                 return cached
-            # Cache present but stale (no hash, or hash mismatch). Fall
-            # through to a full re-reduce and write a fresh stamp.
+            # 如果缓存存在但已过期，例如没有哈希或哈希不一致，
+            # 就继续走完整的重新归并流程，并写入新的输入指纹。
 
     if callback:
         try:
@@ -1492,7 +1307,7 @@ async def wiki_reduce_from_extracts(
     )
 
     if not raw_entities and not raw_concepts:
-        # Nothing to reduce; persist an empty result so resume can short-circuit.
+        # 如果没有可归并内容，就持久化空结果，方便续跑时直接短路。
         empty = _wiki_empty_extract()
         await _wiki_persist_reduce(empty, tenant_id, kb_id, input_hash=current_input_hash)
         return empty
@@ -1503,7 +1318,7 @@ async def wiki_reduce_from_extracts(
         except Exception:
             pass
 
-    # Entities: full three-phase dedup keyed by (normalized name, type).
+    # 实体按 `(标准化名称, 类型)` 键执行完整的三阶段去重。
     canonical_entities = await _bulk_dedup_items(
         raw_entities,
         name_key="name",
@@ -1517,9 +1332,10 @@ async def wiki_reduce_from_extracts(
         llm_timeout=llm_timeout,
     )
 
-    # Concepts: exact-dedup only (current behaviour); keep the longest
-    # definition_excerpt across the group via aggregate_extra.
+    # 概念目前只做精确去重；如果同组里有多个定义片段，
+    # 会通过 `aggregate_extra` 保留最长的一份 `definition_excerpt`。
     def _concept_extras(group: list[dict]) -> dict:
+        """处理 `_concept_extras` 的内部逻辑，围绕 概念、extras 完成当前步骤需要的转换或编排。"""
         best_def = max(
             ((c.get("definition_excerpt") or "") for c in group if isinstance(c, dict)),
             key=lambda s: len(s) if isinstance(s, str) else 0,
@@ -1575,36 +1391,36 @@ async def wiki_reduce_from_extracts(
 
 
 # ---------------------------------------------------------------------------
-# PLAN phase (KB-scoped)
+# 说明：PLAN phase (KB-scoped)
 # ---------------------------------------------------------------------------
 #
-# Migrated from D:/git/arkon/app/ai/mrp/reducer.py, steps 2.5-2.7 + 2.8 persist.
-# Scope: per KB (one Compilation Plan covering the entire knowledge base),
-# matching the REDUCE phase above.
+# 说明：Migrated from D:/git/arkon/app/ai/mrp/reducer.py, steps 2.5-2.7 + 2.8 persist.
+# 说明：Scope: per KB (one Compilation Plan covering the entire knowledge base),
+# 说明：matching the REDUCE phase above.
 #
-# Flow:
-#   1. Resume — return cached artifact_compilation_plan ES row when present.
-#   2. Load REDUCE output from artifact_reduce_result.
-#   3. KB reconciliation — batch-embed entity/concept query texts and run a
-#      per-item KNN against existing artifact_page rows in this KB. Classify
-#      UPDATE / MAYBE / CREATE by similarity. Batched LLM resolves MAYBE.
-#   4. Planning call — one gen_json call producing the Compilation Plan JSON.
-#   5. Attach raw items as side context for REFINE (no extra ES round-trips).
-#   6. Persist as a single non-searchable artifact_compilation_plan row per KB.
+# 流程：
+#   说明：1. Resume — return cached artifact_compilation_plan ES row when present.
+#   说明：2. Load REDUCE output from artifact_reduce_result.
+#   说明：3. KB reconciliation — batch-embed entity/concept query texts and run a
+#      per-item KNN against existing artifact_page rows in 。 Classify
+#      说明：UPDATE / MAYBE / CREATE by similarity. Batched LLM resolves MAYBE.
+#   说明：4. Planning call — one gen_json call producing the Compilation Plan JSON.
+#   说明：5. Attach raw items as side context for REFINE (no extra ES round-trips).
+#   说明：6. Persist as a single non-searchable artifact_compilation_plan row per KB.
 #
-# Differences vs arkon: KB-scoped instead of per-source; no `source` pages
-# emitted (chunk_ids attribution is enough); plan status defaults to
-# "approved" so REFINE can consume immediately (review workflow deferred).
+# 与 arkon 版本的差异: KB-scoped instead of per-source; no `source` pages
+# 说明：emitted (chunk_ids attribution is enough); plan status defaults to
+# 说明："approved" so REFINE can consume immediately (review workflow deferred).
 
 WIKI_PLAN_COMPILE_KWD = "artifact_compilation_plan"
 WIKI_PAGE_COMPILE_KWD = "artifact_page"
 DEFAULT_WIKI_PLAN_UPDATE_THRESHOLD = 0.95
 DEFAULT_WIKI_PLAN_MAYBE_THRESHOLD = 0.60
-DEFAULT_WIKI_PLAN_TIMEOUT = 600  # ~10 min — the planning call emits one big
-# JSON plan and reasoning models can spend a
-# long time thinking before emitting tokens.
-# Override via the ``llm_timeout`` arg to
-# ``wiki_plan_from_reduction``.
+DEFAULT_WIKI_PLAN_TIMEOUT = 600  # 说明：~10 min — the planning call emits one big
+# JSON 规划与推理模型可能会在
+# 正式输出前思考较久。
+# 说明：Override via the ``llm_timeout`` arg to
+# 说明：``wiki_plan_from_reduction``.
 DEFAULT_WIKI_PLAN_RECONCILE_BATCH = 50
 
 
@@ -1713,13 +1529,14 @@ Examples of BAD slugs (do NOT produce):
 
 
 def _wiki_target_page_count(total_items: int) -> int:
-    """Item-count-based heuristic: clamp(8, total // 3, 60)."""
+    """处理 `_wiki_target_page_count` 的内部逻辑，围绕 Wiki 编译、目标、页面、count 完成当前步骤需要的转换或编排。"""
     if total_items <= 0:
         return 8
     return max(8, min(60, total_items // 3))
 
 
 def _wiki_format_entity_for_plan(entity: dict, reconciliation: dict) -> str:
+    """处理 `_wiki_format_entity_for_plan` 的内部逻辑，围绕 Wiki 编译、format、实体、for 完成当前步骤需要的转换或编排。"""
     aliases = ", ".join((entity.get("aliases") or [])[:3])
     rec = reconciliation.get(entity.get("name", ""), {})
     action = rec.get("action", "CREATE")
@@ -1733,6 +1550,7 @@ def _wiki_format_entity_for_plan(entity: dict, reconciliation: dict) -> str:
 
 
 def _wiki_format_concept_for_plan(concept: dict, reconciliation: dict) -> str:
+    """处理 `_wiki_format_concept_for_plan` 的内部逻辑，围绕 Wiki 编译、format、概念、for 完成当前步骤需要的转换或编排。"""
     rec = reconciliation.get(concept.get("term", ""), {})
     action = rec.get("action", "CREATE")
     slug = rec.get("page_slug", "")
@@ -1749,17 +1567,12 @@ async def _wiki_reconcile_with_kb(
     update_threshold: float,
     maybe_threshold: float,
 ) -> dict[str, dict]:
-    """Per-entity / per-concept KNN against compile_kwd=artifact_page rows in this KB.
-
-    Returns ``{name_or_term: {"action", "page_slug", "page_title", "page_id",
-    "similarity"}}``. When no artifact pages exist (first run before REFINE), every
-    item maps to ``action="CREATE"``.
-    """
+    """把抽取条目与现有知识库页面做向量检索和相似度比对，产出规划阶段需要的对账结论。"""
     from common import settings
     from common.doc_store.doc_store_base import MatchDenseExpr, OrderByExpr
     from rag.nlp import search as _rag_search
 
-    items: list[tuple[str, str, dict]] = []  # (kind, key, source_dict)
+    items: list[tuple[str, str, dict]] = []  # 说明：(kind, key, source_dict)
     for e in canonical_entities:
         name = e.get("name")
         if isinstance(name, str) and name:
@@ -1773,7 +1586,7 @@ async def _wiki_reconcile_with_kb(
     if not items:
         return reconciliation
 
-    # Embed all query texts in one batch.
+    # 把所有查询文本一次性做批量向量化。
     query_texts: list[str] = []
     for kind, key, src in items:
         if kind == "concept":
@@ -1873,7 +1686,8 @@ async def _wiki_reconcile_with_kb(
             continue
 
         top_id, top_row = next(iter(field_map.items()))
-        # Pull similarity from the search result if exposed; fall back to threshold floor.
+        # 如果检索结果里直接带出了相似度，就优先使用；
+        # 否则回退到阈值下限，保证后续逻辑仍能继续。
         sim = 0.0
         try:
             sim = float(getattr(top_row, "_score", None))
@@ -1905,7 +1719,7 @@ async def _wiki_resolve_maybe_items(
     batch_size: int,
     llm_timeout: int,
 ) -> None:
-    """Flip MAYBE → UPDATE | CREATE via batched LLM calls. Mutates in place."""
+    """对相似度处于灰区的候选条目进行补充判断，决定其应更新既有页面还是新建页面。"""
     maybe_items = [(k, v) for k, v in reconciliation.items() if v.get("action") == "MAYBE"]
     if not maybe_items:
         return
@@ -1974,9 +1788,10 @@ async def _wiki_planning_call(
     target_page_count: int,
     llm_timeout: int,
 ) -> dict:
-    """Single LLM call → Compilation Plan JSON."""
-    # Sort by mention count descending so the planner sees the most important
-    # items first; cap to keep the prompt size reasonable.
+    """组织规划提示词并调用模型，生成 Wiki 页面计划的结构化输出。"""
+    # 按提及次数降序排序，让规划器先看到最重要的
+    # 这里按提及次数从高到低排列条目，并设置上限，
+    # 防止规划提示词膨胀得过大。
     sorted_entities = sorted(
         canonical_entities,
         key=lambda x: x.get("mention_count", 0),
@@ -2043,7 +1858,7 @@ async def _wiki_planning_call(
 
 
 async def _wiki_load_reduce_result(tenant_id: str, kb_id: str) -> Optional[dict]:
-    """Load the cached REDUCE output for this KB."""
+    """处理 `_wiki_load_reduce_result` 的内部逻辑，围绕 Wiki 编译、load、归并、result 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -2083,10 +1898,7 @@ async def _wiki_load_reduce_result(tenant_id: str, kb_id: str) -> Optional[dict]
 
 
 async def _wiki_load_reduce_input_hash(tenant_id: str, kb_id: str) -> str:
-    """Read just the ``input_hash_kwd`` off the REDUCE row (without
-    deserializing the body). Used by PLAN's incremental gate so we can
-    short-circuit without re-running the planner.
-    """
+    """处理 `_wiki_load_reduce_input_hash` 的内部逻辑，围绕 Wiki 编译、load、归并、input 完成当前步骤需要的转换或编排。"""
     pair = await _wiki_load_reduce_resume(tenant_id, kb_id)
     if pair is None:
         return ""
@@ -2098,12 +1910,7 @@ async def _wiki_load_plan_resume(
     tenant_id: str,
     kb_id: str,
 ) -> Optional[tuple[dict, str]]:
-    """Return ``(cached_plan, stored_input_hash)`` or None.
-
-    The stored hash is whatever REDUCE's ``input_hash_kwd`` was when this
-    plan was last written. PLAN's cache check compares it to the
-    current REDUCE input hash to decide whether to re-plan.
-    """
+    """处理 `_wiki_load_plan_resume` 的内部逻辑，围绕 Wiki 编译、load、规划、续跑 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -2153,11 +1960,7 @@ async def _wiki_persist_plan(
     kb_id: str,
     input_hash: str = "",
 ) -> None:
-    """Upsert the single non-searchable artifact_compilation_plan row for this KB.
-
-    ``input_hash`` records the REDUCE-state fingerprint this plan was
-    derived from; the next call compares it before re-planning.
-    """
+    """处理 `_wiki_persist_plan` 的内部逻辑，围绕 Wiki 编译、persist、规划 完成当前步骤需要的转换或编排。"""
     from common import settings
     from rag.nlp import search as _rag_search
 
@@ -2167,7 +1970,7 @@ async def _wiki_persist_plan(
     row_id = _stable_row_id(WIKI_PLAN_COMPILE_KWD, kb_id_str)
     doc = {
         "id": row_id,
-        "doc_id": kb_id_str,  # sentinel — KB-scoped row, not a real document
+        "doc_id": kb_id_str,  # 说明：sentinel — KB-scoped row, not a real document
         "compile_kwd": WIKI_PLAN_COMPILE_KWD,
         "source_id": [kb_id_str],
         "input_hash_kwd": input_hash,
@@ -2189,7 +1992,7 @@ async def _wiki_persist_plan(
         logging.exception("wiki_plan: failed to persist plan row")
 
 
-# --- public entry ---------------------------------------------------------
+# --- 公开入口 ---------------------------------------------------------
 
 
 async def wiki_plan_from_reduction(
@@ -2206,46 +2009,10 @@ async def wiki_plan_from_reduction(
     force_rerun: bool = False,
     callback: Optional[Callable] = None,
 ) -> dict:
-    """Phase 3 (PLAN) — KB-scoped.
-
-    Loads the cached ``artifact_reduce_result`` for this KB, reconciles every
-    canonical entity/concept against existing ``artifact_page`` rows in the same
-    KB (top-1 KNN, with MAYBE matches resolved by a batched LLM call), then
-    asks the LLM for one Compilation Plan JSON. The plan is persisted under
-    ``compile_kwd="artifact_compilation_plan"`` with ``_status="approved"`` so
-    REFINE can consume it immediately.
-
-    Args:
-        chat_mdl, embd_mdl: ragflow LLMBundle instances.
-        tenant_id, kb_id: address the doc-store index.
-        kb_name / kb_description: optional KB-level metadata that biases the
-            planner's slug and tone choices.
-        update_threshold: cosine ≥ this → UPDATE the existing page outright.
-        maybe_threshold: cosine in [maybe_threshold, update_threshold) → ask LLM.
-        reconcile_batch_size: max pairs per LLM MAYBE-resolution call.
-        llm_timeout: seconds per LLM call (both MAYBE resolution and planning).
-        force_rerun: bypass the cached artifact_compilation_plan.
-        callback: optional ``(progress: float, msg: str)`` callback.
-
-    Returns the plan dict with this shape (plus underscore-prefixed side
-    context fields for REFINE)::
-
-        {
-          "pages":               [{action, slug, title, page_type, entity_names, related_kb_pages, priority}, ...],
-          "estimated_page_count": int,
-          "compilation_notes":   str,
-          "_status":             "approved",
-          "_entities":           [...],   # canonical entities from REDUCE
-          "_concepts":           [...],
-          "_claims":             [...],
-          "_relations":          [...],
-          "_topics":             [...],
-          "_reconciliation":     {name: {action, page_slug, page_id, similarity}, ...},
-        }
-    """
-    # Incremental gate: PLAN keys off REDUCE's input_hash. If the cached
-    # plan was stamped with the same hash REDUCE is currently exposing,
-    # nothing upstream has changed and the plan is still valid.
+    """执行 Wiki 编译的 PLAN 阶段，基于归并结果生成页面规划与更新动作。"""
+    # PLAN 阶段的增量判定依赖 REDUCE 暴露出来的 `input_hash`。
+    # 如果缓存计划记录的哈希与当前 REDUCE 的哈希一致，
+    # 就说明上游没有变化，现有计划仍然有效。
     current_reduce_hash = await _wiki_load_reduce_input_hash(tenant_id, kb_id)
     if not force_rerun:
         cached_pair = await _wiki_load_plan_resume(tenant_id, kb_id)
@@ -2397,25 +2164,25 @@ async def wiki_plan_from_reduction(
 
 
 # ---------------------------------------------------------------------------
-# REFINE phase (KB-scoped)
+# 说明：REFINE phase (KB-scoped)
 # ---------------------------------------------------------------------------
 #
-# Migrated from D:/git/arkon/app/ai/mrp/writer.py (simple writer path) and
-# merger.py (merge_page_content).
+# 说明：Migrated from D:/git/arkon/app/ai/mrp/writer.py (simple writer path) and
+# 说明：merger.py (merge_page_content).
 #
-# Scope: per KB. Consumes the artifact_compilation_plan row written by PLAN,
-# writes one artifact_page per planned page in parallel under a semaphore.
-# UPDATE actions LLM-merge new vs existing content with a 70 % shrink-check
-# fallback to the new content. Each written page is persisted to ES as a
-# searchable artifact_page row (with embedding) so PLAN reconciliation finds it
-# on the next REDUCE→PLAN cycle.
+# 说明：Scope: per KB. Consumes the artifact_compilation_plan row written by PLAN,
+# 说明：writes one artifact_page per planned page in parallel under a semaphore.
+# 说明：UPDATE actions LLM-merge new vs existing content with a 70 % shrink-check
+# 说明：fallback to the new content. Each written page is persisted to ES as a
+# 说明：searchable artifact_page row (with embedding) so PLAN reconciliation finds it
+# 说明：on the next REDUCE→PLAN cycle.
 #
-# Resume: per-slug artifact_page_draft rows act as a cache; a re-entry skips
-# slugs already cached unless force_rerun=True.
+# 说明：Resume: per-slug artifact_page_draft rows act as a cache; a re-entry skips
+# 说明：slugs already cached unless force_rerun=True.
 #
-# Differences vs arkon: no full_text — source context is the union of the
-# evidence chunks fetched from ES by id. Image-marker handling and the
-# complex tool-using writer are deliberately deferred.
+# 与 arkon 版本的差异: no full_text — source context is the union of the
+# 说明：evidence chunks fetched from ES by id. Image-marker handling and the
+# 说明：complex tool-using writer are deliberately deferred.
 
 WIKI_DRAFT_COMPILE_KWD = "artifact_page_draft"
 DEFAULT_WIKI_REFINE_WORKERS = 4
@@ -2435,13 +2202,13 @@ WIKI_TEMPLATE_EXAMPLE = (
     "Page structure could be as following:\n(Not provided)"
 )
 
-# Writer system prompt as a template: the ``{template_example}``
-# placeholder is filled in at request time so each artifact compilation
-# template can override the page-structure section without touching the
-# rest of the writer's guidance. Use ``_build_refine_writer_system`` to
-# materialize a concrete prompt; ``WIKI_REFINE_WRITER_SYSTEM`` is
-# kept as the default-filled value for back-compat with any code that
-# still imports it.
+# 把写作系统提示词作为模板: the ``{template_example}``
+# 这里把占位符留到请求时再填充，
+# 这样每个 artifact 编译模板都可以只覆盖“页面结构”这一节，
+# 而不必改动 writer 其余的通用指导语。
+# 具体提示词应通过 `_build_refine_writer_system` 物化；
+# `WIKI_REFINE_WRITER_SYSTEM` 仍保留默认值，
+# 用于兼容仍在直接导入它的旧代码。
 WIKI_REFINE_WRITER_SYSTEM_TEMPLATE = (
     "You are an enterprise knowledge compilation writer. Your job is to write a single, "
     "high-quality wiki page by reading the SOURCE TEXT provided and using the "
@@ -2487,15 +2254,7 @@ WIKI_REFINE_WRITER_SYSTEM_TEMPLATE = (
 
 
 def _build_refine_writer_system(example: str | None) -> str:
-    """Return the writer system prompt with the configured page-structure
-    example (or ``WIKI_TEMPLATE_EXAMPLE`` when ``example`` is empty /
-    whitespace-only). Used by the REFINE phase to let each compilation
-    template override just the page-structure section.
-
-    The default-filled form is also exposed as
-    ``WIKI_REFINE_WRITER_SYSTEM`` for callers that don't have an
-    override to apply.
-    """
+    """构建细化、writer、system相关内容，服务当前模块的内部流程。"""
     body = (example or "").strip() or WIKI_TEMPLATE_EXAMPLE
     return WIKI_REFINE_WRITER_SYSTEM_TEMPLATE.format(template_example=body)
 
@@ -2565,7 +2324,7 @@ _REFINE_THINK_PREFIX_RE = re.compile(r"^.*</think>", re.DOTALL)
 
 
 def _wiki_strip_think(raw: str) -> str:
-    """Strip a leading ``...</think>`` block that some LLMs emit."""
+    """处理 `_wiki_strip_think` 的内部逻辑，围绕 Wiki 编译、strip、think 完成当前步骤需要的转换或编排。"""
     if not isinstance(raw, str):
         return ""
     return _REFINE_THINK_PREFIX_RE.sub("", raw).strip()
@@ -2577,21 +2336,7 @@ def _wiki_assemble_evidence(
     entity_by_name: dict[str, dict] | None = None,
     concept_by_term: dict[str, dict] | None = None,
 ) -> list[dict]:
-    """Find claims whose `subject` matches any `entity_name` in the plan item.
-
-    Match is case-insensitive: exact match on the full normalized subject, or
-    whole-word substring match for multi-word subjects. Each returned
-    evidence item carries chunk_ids[] for downstream source-context loading.
-
-    Fallback: if no claim attributes this page (a common case when the MAP
-    LLM extracted entities but no claims for them), synthesize a single
-    evidence stub from the canonical entity/concept records — that way
-    provenance (chunk_ids / source_doc_ids) and the source-context fetch
-    still resolve to the chunks that produced the entity/concept itself.
-    Pass ``entity_by_name`` / ``concept_by_term`` (lowercased-key lookups
-    over ``plan["_entities"]`` / ``plan["_concepts"]``) to enable the
-    fallback.
-    """
+    """处理 `_wiki_assemble_evidence` 的内部逻辑，围绕 Wiki 编译、assemble、证据 完成当前步骤需要的转换或编排。"""
     raw_names = [n.strip() for n in (plan_item.get("entity_names") or []) if isinstance(n, str) and n.strip()]
     if not raw_names:
         return []
@@ -2625,7 +2370,7 @@ def _wiki_assemble_evidence(
     if evidence:
         return evidence
 
-    # ---- Fallback: derive evidence from entity/concept chunk_ids. -------
+    # ---- 回退方案：根据实体/概念的 `chunk_ids` 推导证据。 -------
     if not entity_by_name and not concept_by_term:
         return []
 
@@ -2647,9 +2392,9 @@ def _wiki_assemble_evidence(
     if not fallback_chunk_ids:
         return []
 
-    # Marker ``_synthetic`` keeps this item out of the writer prompt — it
-    # exists only to carry chunk_ids forward for provenance and source-context
-    # fetching. _wiki_format_evidence_blocks filters it out.
+    # `_synthetic` 标记会把当前项排除在 writer 提示词之外。
+    # 它存在的唯一目的，是把 `chunk_ids` 往后传递给溯源与源文上下文拼接逻辑；
+    # `_wiki_format_evidence_blocks` 会在真正写作前把它过滤掉。
     return [
         {
             "statement": "",
@@ -2662,9 +2407,10 @@ def _wiki_assemble_evidence(
 
 
 def _wiki_format_evidence_blocks(evidence: list[dict]) -> str:
-    # Filter out synthetic stubs (entity-fallback chunk-id carriers) — they
-    # don't represent real claims and shouldn't appear in the writer's
-    # evidence checklist.
+    # 过滤掉合成占位项 (entity-fallback chunk-id carriers) — they
+    # 这些项并不代表真实声明，
+    # 因而不应该出现在 writer 面向模型的证据清单里。
+    """处理 `_wiki_format_evidence_blocks` 的内部逻辑，围绕 Wiki 编译、format、证据、blocks 完成当前步骤需要的转换或编排。"""
     real_evidence = [ev for ev in (evidence or []) if not ev.get("_synthetic")]
     if not real_evidence:
         return "(no pre-extracted evidence — extract facts directly from the source document text above)"
@@ -2678,6 +2424,7 @@ def _wiki_format_evidence_blocks(evidence: list[dict]) -> str:
 
 
 def _wiki_collect_evidence_chunk_ids(evidence: list[dict]) -> list[str]:
+    """处理 `_wiki_collect_evidence_chunk_ids` 的内部逻辑，围绕 Wiki 编译、collect、证据、分块 完成当前步骤需要的转换或编排。"""
     seen: list[str] = []
     for ev in evidence:
         for cid in ev.get("chunk_ids") or []:
@@ -2691,18 +2438,7 @@ async def _wiki_load_chunks_by_id(
     tenant_id: str,
     kb_id: str,
 ) -> dict[str, str]:
-    """Fetch chunks from ES by id. Returns ``{chunk_id: content_with_weight}``.
-
-    Tries a batch search first (``condition={"id": [chunk_ids]}``) and falls
-    back to ``docStoreConn.get(chunk_id, …)`` per missing id. The fallback
-    exists because the ``id`` filter is translated differently by each
-    backend (ES uses a bool/should over the ``id`` keyword and the reserved
-    ``_id``; Infinity translates to SQL ``id IN (...)``; OpenSearch routes
-    to the ``ids`` query). A chunk that was inserted without populating the
-    queryable ``id`` field — or whose dataset/table doesn't expose it the
-    same way — silently drops out of the batch query but is still
-    addressable via the primary-key ``get()``. The fallback heals both.
-    """
+    """处理 `_wiki_load_chunks_by_id` 的内部逻辑，围绕 Wiki 编译、load、分块、by 完成当前步骤需要的转换或编排。"""
     if not chunk_ids:
         return {}
     from common import settings
@@ -2742,8 +2478,9 @@ async def _wiki_load_chunks_by_id(
             if isinstance(content, str) and content:
                 out[cid] = content
 
-    # Per-id fallback for anything the batch missed — robust against backend-
-    # specific quirks in how ``condition={"id": [list]}`` is translated.
+    # 这里提供按单个 ID 回退的补查路径，
+    # 用来兜住批量查询漏掉的项目，并规避不同后端在
+    # `condition={"id": [list]}` 翻译上的实现差异。
     missing = [cid for cid in unique_ids if cid not in out]
     if missing:
         logging.warning(
@@ -2755,13 +2492,14 @@ async def _wiki_load_chunks_by_id(
         )
 
         def _get_one(cid: str):
+            """获取one相关信息，供当前流程继续使用。"""
             try:
                 return cid, settings.docStoreConn.get(cid, index, [kb_id])
             except Exception:
                 logging.exception("wiki_refine: per-id get failed for %s", cid)
                 return cid, None
 
-        # Run the per-id gets concurrently to keep latency reasonable.
+        # 这些按 ID 的补查会并发执行，避免回退路径拖慢整体时延。
         results = await asyncio.gather(*[thread_pool_exec(_get_one, cid) for cid in missing], return_exceptions=False)
 
         recovered = 0
@@ -2798,12 +2536,7 @@ async def _wiki_build_source_context(
     kb_id: str,
     budget: int = WIKI_REFINE_SOURCE_BUDGET_CHARS,
 ) -> str:
-    """Concatenate evidence chunks into a labelled source-context block.
-
-    Budget is char-based. Evidence chunks come first (preserve their order of
-    appearance in the evidence list); if total exceeds budget the tail is
-    truncated with a marker.
-    """
+    """按证据分块拼接页面写作所需的源文上下文。"""
     chunk_ids = _wiki_collect_evidence_chunk_ids(evidence)
     if not chunk_ids:
         return "(no source chunks available)"
@@ -2844,32 +2577,27 @@ _WIKILINK_SIMPLE_RE = re.compile(r"\[\[([^\[\]\|]+?)\]\]")
 
 
 def _wiki_transform_links(content_md: str, kb_id: str) -> tuple[str, list[str]]:
-    """Rewrite ``[[slug]]`` / ``[[slug|display]]`` wikilinks to standard
-    markdown links whose href encodes ``(kb_id, slug)`` so a renderer can
-    fetch the target page from ES.
-
-    Returns ``(rewritten_md, unique_outlinks)`` — outlinks are slug strings
-    in first-seen order. The href format is ``artifact/{kb_id}/{slug}`` which is
-    relative; clients are expected to map this to whatever route serves the
-    page (e.g. ``/api/v1/artifact/{kb_id}/{slug}``).
-    """
+    """处理 `_wiki_transform_links` 的内部逻辑，围绕 Wiki 编译、transform、links 完成当前步骤需要的转换或编排。"""
     kb_id_str = str(kb_id)
     seen: set[str] = set()
     outlinks: list[str] = []
 
     def _track(slug: str) -> None:
+        """处理 `_track` 的内部逻辑，围绕 track 完成当前步骤需要的转换或编排。"""
         s = slug.strip()
         if s and s not in seen:
             seen.add(s)
             outlinks.append(s)
 
     def _piped(m: re.Match) -> str:
+        """处理 `_piped` 的内部逻辑，围绕 piped 完成当前步骤需要的转换或编排。"""
         slug = m.group(1).strip()
         text = m.group(2).strip()
         _track(slug)
         return f"[{text}](artifact/{kb_id_str}/{slug})"
 
     def _simple(m: re.Match) -> str:
+        """处理 `_simple` 的内部逻辑，围绕 simple 完成当前步骤需要的转换或编排。"""
         slug = m.group(1).strip()
         _track(slug)
         return f"[{slug}](artifact/{kb_id_str}/{slug})"
@@ -2884,14 +2612,7 @@ async def _wiki_collect_doc_ids(
     tenant_id: str,
     kb_id: str,
 ) -> list[str]:
-    """Look up ``doc_id`` for each chunk by id. Returns the unique list in
-    first-seen order (subset of the source chunks' parents).
-
-    Defensive: handles both string and list shapes of the ``doc_id`` field
-    (different doc-store connectors normalize scalar keyword fields
-    differently). Logs when nothing comes back so the empty-source_doc_ids
-    failure mode is diagnosable.
-    """
+    """处理 `_wiki_collect_doc_ids` 的内部逻辑，围绕 Wiki 编译、collect、文档、标识 完成当前步骤需要的转换或编排。"""
     if not chunk_ids:
         return []
     from common import settings
@@ -2905,6 +2626,7 @@ async def _wiki_collect_doc_ids(
     total_rows_seen = 0
 
     def _accept(did) -> None:
+        """处理 `_accept` 的内部逻辑，围绕 accept 完成当前步骤需要的转换或编排。"""
         if isinstance(did, str):
             if did and did not in seen:
                 seen.add(did)
@@ -2956,9 +2678,7 @@ async def _wiki_get_existing_page(
     tenant_id: str,
     kb_id: str,
 ) -> Optional[dict]:
-    """Fetch a wiki_page row by slug from this KB. Returns ``{id, content_md,
-    content_md_raw, title, page_type}`` or None. ``content_md_raw`` is the
-    pre-link-transform markdown — what the merger should consume."""
+    """处理 `_wiki_get_existing_page` 的内部逻辑，围绕 Wiki 编译、get、existing、页面 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -3011,8 +2731,7 @@ async def _wiki_chat_text(
     temperature: float,
     llm_timeout: int,
 ) -> str:
-    """Single chat call returning the raw text. Trims to chat_mdl.max_length
-    via message_fit_in and strips a leading </think> block."""
+    """处理 `_wiki_chat_text` 的内部逻辑，围绕 Wiki 编译、对话、文本 完成当前步骤需要的转换或编排。"""
     msg = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
@@ -3047,12 +2766,7 @@ async def _wiki_write_page_simple(
     llm_timeout: int,
     example: Optional[str] = None,
 ) -> str:
-    """Single LLM call → markdown content.
-
-    ``example`` is the per-template ``parser_config.example`` override
-    for the writer's page-structure section. Falsy / whitespace-only
-    values fall through to ``WIKI_TEMPLATE_EXAMPLE``.
-    """
+    """根据单个页面计划和证据上下文生成页面正文草稿。"""
     own_slug = plan_item.get("slug") or ""
     available = [s for s in all_plan_slugs if s and s != own_slug]
     slugs_block = "\n".join(f"- [[{s}]]" for s in available) if available else "(none — this is the only page)"
@@ -3091,8 +2805,7 @@ async def _wiki_merge_page_content(
     shrink_threshold: float = WIKI_MERGE_BODY_SHRINK_THRESHOLD,
     llm_timeout: int = WIKI_MERGE_TIMEOUT,
 ) -> str:
-    """LLM-merge existing vs new. Falls back to ``new_md`` on shrink-check
-    failure or LLM error."""
+    """在更新现有页面时合并新旧内容，尽量保留已有信息与结构。"""
     if not existing_md or len(existing_md.strip()) < 50:
         return new_md
     if existing_md.strip() == (new_md or "").strip():
@@ -3133,7 +2846,7 @@ async def _wiki_merge_page_content(
 
 
 def _wiki_extract_summary(content_md: str, max_chars: int = 300) -> str:
-    """First non-heading paragraph of the markdown, capped at ``max_chars``."""
+    """处理 `_wiki_extract_summary` 的内部逻辑，围绕 Wiki 编译、extract、摘要 完成当前步骤需要的转换或编排。"""
     if not isinstance(content_md, str) or not content_md.strip():
         return ""
     buf: list[str] = []
@@ -3150,6 +2863,7 @@ def _wiki_extract_summary(content_md: str, max_chars: int = 300) -> str:
 
 
 def _wiki_draft_row_id(kb_id: str, slug: str) -> str:
+    """处理 `_wiki_draft_row_id` 的内部逻辑，围绕 Wiki 编译、草稿、记录、标识 完成当前步骤需要的转换或编排。"""
     return _stable_row_id(WIKI_DRAFT_COMPILE_KWD, kb_id, slug)
 
 
@@ -3159,13 +2873,7 @@ async def _wiki_persist_draft(
     kb_id: str,
     plan_input_hash: str = "",
 ) -> None:
-    """Upsert one non-searchable wiki_page_draft row (resume cache).
-
-    ``plan_input_hash`` is the PLAN's ``input_hash_kwd`` at the time this
-    draft was produced. The next REFINE re-entry compares it against the
-    current PLAN hash to decide whether the cached draft is still
-    valid; a mismatch forces a rewrite for that slug.
-    """
+    """处理 `_wiki_persist_draft` 的内部逻辑，围绕 Wiki 编译、persist、草稿 完成当前步骤需要的转换或编排。"""
     from common import settings
     from rag.nlp import search as _rag_search
 
@@ -3182,7 +2890,7 @@ async def _wiki_persist_draft(
         "source_id": [str(kb_id)],
         "input_hash_kwd": plan_input_hash,
         "content_with_weight": content_with_weight,
-        "available_int": 0,  # non-searchable
+        "available_int": 0,  # 说明：non-searchable
     }
     try:
         try:
@@ -3203,13 +2911,7 @@ async def _wiki_load_refine_resume(
     tenant_id: str,
     kb_id: str,
 ) -> dict[str, tuple[dict, str]]:
-    """Load all cached wiki_page_draft rows for this KB.
-
-    Returns ``{slug: (page, stored_plan_input_hash)}``. The hash lets
-    REFINE invalidate drafts whose upstream plan has shifted on a
-    re-run; legacy rows without the field show up as ``""`` and are
-    treated as always-stale.
-    """
+    """处理 `_wiki_load_refine_resume` 的内部逻辑，围绕 Wiki 编译、load、细化、续跑 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -3261,7 +2963,7 @@ async def _wiki_load_refine_resume(
     return out
 
 
-# --- public entry ---------------------------------------------------------
+# --- 公开入口 ---------------------------------------------------------
 
 
 async def wiki_refine_from_plan(
@@ -3277,35 +2979,12 @@ async def wiki_refine_from_plan(
     callback: Optional[Callable] = None,
     example: Optional[str] = None,
 ) -> list[dict]:
-    """Phase 4 (REFINE) — KB-scoped.
-
-    Reads the cached ``wiki_compilation_plan`` for this KB and writes one
-    wiki page per planned entry. Writers run in parallel under
-    ``asyncio.Semaphore(max_workers)``. UPDATE pages are LLM-merged against
-    their existing content (sanity-checked at ``merge_shrink_threshold``).
-    Each finished page is persisted as a searchable ``wiki_page`` row in ES,
-    plus a non-searchable ``wiki_page_draft`` row for resume.
-
-    Args:
-        chat_mdl, embd_mdl: ragflow LLMBundle instances.
-        tenant_id, kb_id: address the doc-store index.
-        max_workers: max concurrent writers (default 4).
-        llm_timeout: seconds per writer LLM call (default 300).
-        source_budget_chars: max chars of source-chunk context per writer call.
-        merge_shrink_threshold: a merged body shorter than this fraction of
-            the longest input falls back to the new content.
-        force_rerun: ignore the wiki_page_draft cache and re-write everything.
-        callback: optional ``(progress: float, msg: str)`` callback.
-
-    Returns the list of page dicts (one per planned entry). Each page dict
-    has ``slug, title, page_type, topic, action, content_md, summary,
-    entity_names, related_kb_pages, source_chunk_ids``.
-    """
-    # Defensive: some callers accidentally pass the result of
-    # ``LLMBundle.encode()`` (a tuple) instead of the bundle itself. Earlier
-    # phases often hit a resume cache so this surfaces here for the first
-    # time. ``_ensure_llm_bundle`` unwraps the tuple if possible, otherwise
-    # logs and returns ``None`` so we bail cleanly.
+    """执行 Wiki 编译的 REFINE 阶段，按页面计划生成、更新并持久化最终内容。"""
+    # 防御性处理：有些调用方会误把 `LLMBundle.encode()` 的返回值
+    # （一个元组）当成 bundle 本身传进来。由于前置阶段常常会命中续跑缓存，
+    # 这个问题可能直到这里才第一次暴露。
+    # `_ensure_llm_bundle` 会尽量帮忙解包；如果无法恢复，
+    # 就记录日志并返回 `None`，让流程以可控方式退出。
     embd_mdl = _ensure_llm_bundle(embd_mdl, "encode", label="wiki_refine: embd_mdl")
     if embd_mdl is None:
         return []
@@ -3332,10 +3011,9 @@ async def wiki_refine_from_plan(
     if not pages_spec:
         logging.info("wiki_refine: plan has no pages for kb=%s", kb_id)
         return []
-    # Sort by priority then dedupe by slug, keeping the first (highest-priority)
-    # entry. The planning LLM sometimes emits the same slug multiple times,
-    # which both wastes writer calls and bloats every prompt's "Available
-    # pages" list with duplicates.
+    # 这里先按优先级排序，再按 slug 去重，保留第一条也就是优先级最高的记录。
+    # 规划模型偶尔会把同一个 slug 重复输出多次，
+    # 不去重的话既会浪费 writer 调用，也会让每次提示词里的 `Available pages` 膨胀。
     sorted_spec = sorted(
         [p for p in pages_spec if isinstance(p, dict) and p.get("slug")],
         key=lambda p: float(p.get("priority", 99)),
@@ -3360,15 +3038,15 @@ async def wiki_refine_from_plan(
         )
 
     all_claims = plan.get("_claims") or []
-    # ``all_plan_slugs`` is implicitly deduped now (pages_spec is unique).
+    # 说明：``all_plan_slugs`` is implicitly deduped now (pages_spec is unique).
     all_plan_slugs = [p["slug"] for p in pages_spec]
 
-    # Build canonical entity/concept lookups for evidence fallback. When MAP
-    # produced no claims (a real failure mode we've seen on Chinese / dense
-    # technical content), provenance still resolves via the chunk_ids on
-    # the entities and concepts themselves. The lookups index every name
-    # variant (canonical + aliases) so the planner LLM picking an alias
-    # spelling still hits the right canonical record.
+    # 说明：Build canonical entity/concept lookups for evidence fallback. When MAP
+    # 说明：produced no claims (a real failure mode we've seen on Chinese / dense
+    # 说明：technical content), provenance still resolves via the chunk_ids on
+    # 说明：the entities and concepts themselves. The lookups index every name
+    # 说明：variant (canonical + aliases) so the planner LLM picking an alias
+    # 说明：spelling still hits the right canonical record.
     entity_by_name: dict[str, dict] = {}
     for e in plan.get("_entities") or []:
         if not isinstance(e, dict):
@@ -3387,16 +3065,16 @@ async def wiki_refine_from_plan(
         term = (c.get("term") or "").strip()
         if term:
             concept_by_term.setdefault(term.lower(), c)
-        # Concepts in REDUCE output rarely carry aliases, but accept them if
-        # present so a future MAP schema change is forward-compatible.
+        # REDUCE 输出里的概念通常不会携带别名，
+        # 但这里只要存在就照单接收，给未来 MAP 模式变化留出兼容空间。
         for alias in c.get("aliases") or []:
             if isinstance(alias, str) and alias.strip():
                 concept_by_term.setdefault(alias.strip().lower(), c)
 
-    # Resume cache — only honour drafts whose stored PLAN input_hash
-    # matches the current plan's. Mismatch (or missing on legacy rows)
-    # forces that slug to be rewritten. ``force_rerun`` still nukes
-    # everything for the admin "rebuild from scratch" path.
+    # 续跑缓存只认那些 `input_hash` 与当前 PLAN 一致的草稿。
+    # 如果哈希不匹配，或者旧行里根本没有这个字段，
+    # 就强制把该 slug 重新写一遍。`force_rerun` 仍然会覆盖一切，
+    # 服务后台“从零重建”的管理员路径。
     cached: dict[str, dict] = {}
     stale_drafts = 0
     if not force_rerun:
@@ -3428,6 +3106,7 @@ async def wiki_refine_from_plan(
     completed_lock = asyncio.Lock()
 
     async def _write_one(plan_item: dict) -> Optional[dict]:
+        """写入one相关内容，服务当前模块的内部流程。"""
         nonlocal completed
         slug = plan_item.get("slug") or ""
         action = (plan_item.get("action") or "CREATE").upper()
@@ -3435,6 +3114,7 @@ async def wiki_refine_from_plan(
         page_type = plan_item.get("page_type") or "concept"
 
         async def _run() -> Optional[dict]:
+            """处理 `_run` 的内部逻辑，围绕 run 完成当前步骤需要的转换或编排。"""
             nonlocal completed
             try:
                 evidence = _wiki_assemble_evidence(
@@ -3451,9 +3131,9 @@ async def wiki_refine_from_plan(
                     budget=source_budget_chars,
                 )
 
-                # Use the raw [[slug]] form for the writer and merger so the
-                # LLM sees a stable, well-known artifactlink notation; we render
-                # to clickable links once at persist time.
+                # writer 和 merger 阶段统一使用原始的 `[[slug]]` 形式，
+                # 让模型始终看到稳定且熟悉的 artifactlink 记法；
+                # 真正转成可点击链接放到持久化阶段统一完成。
                 existing_md_raw: Optional[str] = None
                 if action == "UPDATE":
                     existing = await _wiki_get_existing_page(slug, tenant_id, kb_id)
@@ -3482,7 +3162,7 @@ async def wiki_refine_from_plan(
                         shrink_threshold=merge_shrink_threshold,
                     )
 
-                # Render artifactlinks once, here, after all LLM transforms.
+                # 等所有 LLM 变换都结束后，再在这里统一渲染 artifactlinks。
                 content_md_rendered, outlinks = _wiki_transform_links(content_md_raw, kb_id)
                 source_doc_ids = await _wiki_collect_doc_ids(source_chunk_ids, tenant_id, kb_id)
                 summary = _wiki_extract_summary(content_md_rendered) or title
@@ -3497,9 +3177,9 @@ async def wiki_refine_from_plan(
                     "page_type": page_type,
                     "topic": topic.strip(),
                     "action": action,
-                    # Rendered content (with clickable artifact/{kb_id}/{slug} links) is
-                    # what callers and the UI consume; the raw [[slug]] form is
-                    # preserved for LLM-facing re-reads and the merger.
+                    # 带有可点击 `artifact/{kb_id}/{slug}` 链接的渲染结果
+                    # 才是调用方和 UI 真正消费的内容；
+                    # 原始 `[[slug]]` 形式则保留给后续 LLM 重读与内容合并使用。
                     "content_md": content_md_rendered,
                     "content_md_rendered": content_md_rendered,
                     "content_md_raw": content_md_raw,
@@ -3515,10 +3195,10 @@ async def wiki_refine_from_plan(
                 logging.exception("wiki_refine: writer failed for slug=%s", slug)
                 return None
 
-            # Searchable artifact_page persistence has moved to the task
-            # handler (TaskHandler._persist_wiki_pages_to_es) so the ES
-            # schema can be controlled in one place at the ingest layer.
-            # REFINE now just builds the page dict and resume cache.
+            # 可检索的 `artifact_page` 持久化已经迁到任务处理器
+            # `TaskHandler._persist_wiki_pages_to_es` 中，
+            # 这样 ES schema 就能在摄取层统一维护。
+            # 因此 REFINE 这里只负责组装页面字典与续跑缓存。
             try:
                 await _wiki_persist_draft(
                     page,
@@ -3558,7 +3238,7 @@ async def wiki_refine_from_plan(
         new_pages = []
 
     results: list[dict] = []
-    # Cached pages first (in plan order), then freshly written ones.
+    # 说明：Cached pages first (in plan order), then freshly written ones.
     for p in pages_spec:
         slug = p.get("slug")
         if not slug:
@@ -3566,7 +3246,7 @@ async def wiki_refine_from_plan(
         if slug in cached:
             results.append(cached[slug])
         else:
-            # Look up the freshly produced page (None on writer failure).
+            # 说明：Look up the freshly produced page (None on writer failure).
             for np in new_pages:
                 if np and np.get("slug") == slug:
                     results.append(np)

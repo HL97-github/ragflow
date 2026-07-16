@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖智谱模型供应商配置与默认模型持久化的端到端用例。
+
+核心对象：
+    包含端到端步骤函数、共享状态写入以及最终流程断言。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import re
 import os
 import pytest
@@ -27,6 +41,7 @@ def step_01_open_login(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开登录页。"""
     api_key = os.getenv("ZHIPU_AI_API_KEY")
     if not api_key:
         pytest.skip("ZHIPU_AI_API_KEY not set; skipping model providers test.")
@@ -54,6 +69,7 @@ def step_02_login(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：登录。"""
     require(flow_state, "login_opened", "email", "password")
     page = flow_page
     form, _ = active_auth_context()
@@ -89,6 +105,7 @@ def step_03_open_settings(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开设置页。"""
     require(flow_state, "logged_in")
     page = flow_page
     with step("open settings"):
@@ -108,6 +125,7 @@ def step_04_open_model_providers(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：打开模型供应商页面。"""
     require(flow_state, "settings_open")
     page = flow_page
     with step("open model providers"):
@@ -130,6 +148,7 @@ def step_05_filter_zhipu(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：筛选智谱供应商。"""
     require(flow_state, "model_providers_open")
     page = flow_page
     with step("filter providers"):
@@ -159,6 +178,7 @@ def step_06_add_api_key(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：添加 API Key。"""
     require(flow_state, "provider_filtered", "api_key")
     page = flow_page
     available_section = page.locator("[data-testid='available-models-section']")
@@ -212,6 +232,7 @@ def step_07_set_defaults(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：设置默认模型。"""
     require(flow_state, "provider_added")
     page = flow_page
     with step("set default models"):
@@ -254,6 +275,7 @@ def step_08_verify_persist(
     auth_click,
     seeded_user_credentials,
 ):
+    """执行步骤：验证配置持久化。"""
     require(flow_state, "defaults_set")
     page = flow_page
     with step("reload and verify defaults"):
@@ -296,6 +318,7 @@ def test_add_zhipu_ai_set_defaults_persist_flow(
     auth_click,
     seeded_user_credentials,
 ):
+    """验证智谱供应商配置与默认模型持久化流程。"""
     step_fn(
         flow_page,
         flow_state,

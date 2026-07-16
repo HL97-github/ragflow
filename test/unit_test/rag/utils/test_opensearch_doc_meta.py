@@ -14,19 +14,17 @@
 #  limitations under the License.
 #
 """
-Unit tests for the document-metadata helpers added to OSConnection.
+模块概述：
+本模块收集 `test/unit_test/rag/utils/test_opensearch_doc_meta.py` 的单元测试，围绕 `opensearch doc meta` 相关行为组织断言。
 
-Covers issue #14570: PATCH /api/v1/datasets/{ds}/documents/{doc} with
-{"meta_fields": {...}} previously raised
-``'OSConnection' object has no attribute 'create_doc_meta_idx'`` when the
-backend was OpenSearch. These tests pin the new dispatch surface so the same
-regression cannot return: every helper that DocMetadataService dispatches to
-on the ES path must exist on OSConnection too, with semantically equivalent
-behaviour.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
 
-The OpenSearch and Elasticsearch SDKs are imported at module load; mocking
-the underlying client lets us exercise OSConnection methods in isolation
-without a live cluster.
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from __future__ import annotations
@@ -38,12 +36,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 
-# Importing OSConnection touches opensearchpy at module load, so guard for
-# environments where the package isn't installed.
+# 中文学习注释：这里先做导入隔离或依赖打桩，避免测试拉起真实重依赖。
+# 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
 opensearchpy = pytest.importorskip("opensearchpy")
 
 
 def _install_module(name: str, **attrs) -> types.ModuleType:
+    """执行 `install 模块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = sys.modules.get(name)
     if mod is None:
         mod = types.ModuleType(name)
@@ -55,14 +54,7 @@ def _install_module(name: str, **attrs) -> types.ModuleType:
 
 
 def _install_module_stubs() -> None:
-    """Bypass heavy optional backends for connection-only tests.
-
-    ``rag.utils.opensearch_conn`` imports ``common.settings`` and ``rag.nlp``
-    at module load. ``common.settings`` in turn pulls every storage backend
-    (Infinity, OceanBase, Azure, MinIO, GCS …), which is more surface than
-    these connection-only tests need. We replace just the modules opensearch_conn
-    captures so the real ``OSConnection`` class loads.
-    """
+    """执行 `install 模块 stubs` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     _install_module(
         "common.settings",
         OS={"hosts": "stub", "username": "u", "password": "p"},
@@ -83,17 +75,19 @@ _install_module_stubs()
 
 
 class _FakeFile:
-    """Minimal file-like stand-in supporting ``json.load``."""
+    """提供 `FakeFile` 的测试替身，帮助隔离外部依赖或稳定输入输出。"""
 
     def __init__(self, content: str) -> None:
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._content = content
 
     def read(self, *_args, **_kwargs) -> str:
+        """执行 `read` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return self._content
 
 
 def _open_returning_payload(payload: dict):
-    """Build a context-manager mock for ``open`` that yields the JSON payload."""
+    """执行 `open returning 载荷` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     import json as _json
 
     fake_handle = MagicMock()
@@ -103,14 +97,7 @@ def _open_returning_payload(payload: dict):
 
 
 def _resolve_os_connection_class():
-    """Return the real OSConnection class.
-
-    ``@singleton`` from ``common.decorator`` wraps the class with a closure
-    that returns the cached instance on call. ``OSConnection`` at module
-    scope is therefore a function, not a type. We unwrap it to recover the
-    underlying class so we can call ``__new__`` directly without going through
-    ``__init__`` (which would attempt a real OpenSearch handshake).
-    """
+    """执行 `resolve os connection class` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     from rag.utils import opensearch_conn
 
     candidate = opensearch_conn.OSConnection
@@ -125,7 +112,7 @@ def _resolve_os_connection_class():
 
 
 def _make_os_connection():
-    """Build an OSConnection without invoking its real network-dependent __init__."""
+    """构造 `make os connection` 所需的测试数据或替身对象，便于复用场景搭建。"""
     cls = _resolve_os_connection_class()
     instance = cls.__new__(cls)
     instance.os = MagicMock()
@@ -135,38 +122,43 @@ def _make_os_connection():
 
 
 class TestOSConnectionMetaSurface:
-    """The OSConnection class must expose the dispatch surface
-    DocMetadataService relies on."""
+    """归类 `TestOSConnectionMetaSurface` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_create_doc_meta_idx_exists(self):
+        """验证 `测试 创建 doc meta idx 存在` 场景的行为与断言结果保持一致。"""
         cls = _resolve_os_connection_class()
         assert callable(getattr(cls, "create_doc_meta_idx", None)), (
             "OSConnection.create_doc_meta_idx is required so the metadata PATCH path does not raise AttributeError on OpenSearch backends (issue #14570)."
         )
 
     def test_refresh_idx_exists(self):
+        """验证 `测试 refresh idx 存在` 场景的行为与断言结果保持一致。"""
         cls = _resolve_os_connection_class()
         assert callable(getattr(cls, "refresh_idx", None))
 
     def test_count_idx_exists(self):
+        """验证 `测试 计数 idx 存在` 场景的行为与断言结果保持一致。"""
         cls = _resolve_os_connection_class()
         assert callable(getattr(cls, "count_idx", None))
 
     def test_replace_meta_fields_exists(self):
+        """验证 `测试 replace meta fields 存在` 场景的行为与断言结果保持一致。"""
         cls = _resolve_os_connection_class()
         assert callable(getattr(cls, "replace_meta_fields", None))
 
 
 class TestCreateDocMetaIdx:
-    """Behavioural tests for OSConnection.create_doc_meta_idx."""
+    """归类 `TestCreateDocMetaIdx` 相关的测试场景，便于集中阅读断言意图。"""
 
     def test_returns_true_when_index_already_exists(self):
+        """验证 `测试 返回 true when index already 存在` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         with patch.object(_resolve_os_connection_class(), "index_exist", return_value=True) as exist:
             assert conn.create_doc_meta_idx("ragflow_doc_meta_t1") is True
         exist.assert_called_once_with("ragflow_doc_meta_t1", "")
 
     def test_creates_index_with_doc_meta_mapping(self):
+        """验证 `测试 创建 index with doc meta mapping` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         fake_indices = MagicMock()
         fake_indices.create.return_value = {"acknowledged": True}
@@ -198,15 +190,14 @@ class TestCreateDocMetaIdx:
         assert body["mappings"]["properties"]["meta_fields"]["type"] == "object"
 
     def test_returns_false_when_mapping_file_missing(self):
+        """验证 `测试 返回 false when mapping 文件 missing` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         cls = _resolve_os_connection_class()
         with patch.object(cls, "index_exist", return_value=False), patch("rag.utils.opensearch_conn.os.path.exists", return_value=False):
             assert conn.create_doc_meta_idx("ragflow_doc_meta_t1") is False
 
     def test_returns_false_when_create_call_explodes(self):
-        """If the underlying IndicesClient.create raises, the helper must
-        swallow the exception and return False so the service layer can fall
-        back gracefully (mirrors ESConnectionBase.create_doc_meta_idx)."""
+        """验证 `测试 返回 false when 创建 调用 explodes` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         cls = _resolve_os_connection_class()
         fake_indices = MagicMock()
@@ -226,42 +217,52 @@ class TestCreateDocMetaIdx:
 
 
 class TestRefreshIdx:
+    """归类 `TestRefreshIdx` 相关的测试场景，便于集中阅读断言意图。"""
     def test_calls_indices_refresh(self):
+        """验证 `测试 调用次数 indices refresh` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         assert conn.refresh_idx("ragflow_doc_meta_t1") is True
         conn.os.indices.refresh.assert_called_once_with(index="ragflow_doc_meta_t1")
 
     def test_returns_false_on_not_found(self):
+        """验证 `测试 返回 false on 不 found` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         conn.os.indices.refresh.side_effect = opensearchpy.NotFoundError(404, "index_not_found_exception", {})
         assert conn.refresh_idx("missing_idx") is False
 
     def test_swallows_other_errors_and_returns_false(self):
+        """验证 `测试 swallows 其他 错误 并且 返回 false` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         conn.os.indices.refresh.side_effect = RuntimeError("transient")
         assert conn.refresh_idx("ragflow_doc_meta_t1") is False
 
 
 class TestCountIdx:
+    """归类 `TestCountIdx` 相关的测试场景，便于集中阅读断言意图。"""
     def test_returns_count_value(self):
+        """验证 `测试 返回 计数 值` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         conn.os.count.return_value = {"count": 42}
         assert conn.count_idx("ragflow_doc_meta_t1") == 42
         conn.os.count.assert_called_once_with(index="ragflow_doc_meta_t1")
 
     def test_missing_index_reads_as_zero(self):
+        """验证 `测试 missing index reads 作为 zero` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         conn.os.count.side_effect = opensearchpy.NotFoundError(404, "index_not_found_exception", {})
         assert conn.count_idx("ragflow_doc_meta_t1") == 0
 
     def test_other_failure_returns_negative_one(self):
+        """验证 `测试 其他 failure 返回 negative 一次` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         conn.os.count.side_effect = RuntimeError("bad")
         assert conn.count_idx("ragflow_doc_meta_t1") == -1
 
 
 class TestReplaceMetaFields:
+    """归类 `TestReplaceMetaFields` 相关的测试场景，便于集中阅读断言意图。"""
     def test_emits_full_assignment_script(self):
+        """验证 `测试 emits full assignment script` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         conn.os.update.return_value = {"_id": "doc-1", "result": "updated"}
         meta = {"author": "alice", "year": 2026}
@@ -275,12 +276,13 @@ class TestReplaceMetaFields:
         assert kwargs["id"] == "doc-1"
         assert kwargs["refresh"] is True
         body = kwargs["body"]
-        # The script must fully assign meta_fields, otherwise removed keys
-        # would persist via deep merge.
+        # 必须 meta_fields,
+        # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
         assert body["script"]["source"] == "ctx._source.meta_fields = params.meta_fields"
         assert body["script"]["params"]["meta_fields"] == meta
 
     def test_returns_false_when_doc_missing(self):
+        """验证 `测试 返回 false when doc missing` 场景的行为与断言结果保持一致。"""
         conn = _make_os_connection()
         conn.os.update.side_effect = opensearchpy.NotFoundError(404, "document_missing_exception", {})
         assert conn.replace_meta_fields("ragflow_doc_meta_t1", "absent", {"a": 1}) is False

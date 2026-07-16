@@ -44,6 +44,7 @@ class TelegramAccount:
 
 
 def _chat_type(chat) -> str:
+    """处理对话type。"""
     t = getattr(chat, "type", "")
     if t == "private":
         return "p2p"
@@ -58,12 +59,14 @@ class TelegramChannel(Channel):
     channel_id = "telegram"
 
     def __init__(self, account: TelegramAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
         self._app: Optional[Application] = None
 
     async def start(self) -> None:
+        """处理start。"""
         self._app = Application.builder().token(self.account.token).build()
         self._app.add_handler(MessageHandler(filters.ALL, self._on_update))
         LOGGER.info("[telegram:%s] starting long-poll", self.account_id)
@@ -72,6 +75,7 @@ class TelegramChannel(Channel):
         await self._app.updater.start_polling(drop_pending_updates=True)
 
     async def stop(self) -> None:
+        """处理stop。"""
         if self._app is None:
             return
         try:
@@ -85,6 +89,7 @@ class TelegramChannel(Channel):
             self._app = None
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         if self._app is None:
             return
         try:
@@ -112,6 +117,7 @@ class TelegramChannel(Channel):
             LOGGER.error("[telegram:%s] send failed", self.account_id, exc_info=True)
 
     async def _on_update(self, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """处理onupdate。"""
         try:
             msg = update.effective_message
             if msg is None or msg.from_user is None or msg.from_user.is_bot:
@@ -133,6 +139,7 @@ class TelegramChannel(Channel):
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     token = cfg.get("token")
     if not token:
         raise ValueError(f"telegram account '{account_id}' is missing token")

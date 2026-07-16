@@ -26,8 +26,8 @@
   - 真正初始化根日志的常见入口是 ``common.log_utils.init_root_logger``，
     由 `api/ragflow_server.py` 在启动时调用。
 
-【给初学者的建议】
-  - 查「日志怎么打」请跟 common.log_utils 与 logging.getLogger(__name__) 的用法。
+【几个初学者需要知道的概念】
+  - 查「日志怎么打」请跟 `common.log_utils` 与 `logging.getLogger(__name__)` 的用法。
   - 本文件可作为日后 API 层日志辅助（如统一 request id）的落点。
 
 【谁调用它？】

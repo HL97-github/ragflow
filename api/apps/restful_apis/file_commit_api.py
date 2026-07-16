@@ -63,10 +63,12 @@ def _register_resolver(entity_type):
     """
 
     def decorator(func):
+        """构造装饰器函数。"""
         _ENTITY_RESOLVERS[entity_type] = func
 
         @wraps(func)
         def wrapper(entity_id):
+            """执行包装后的函数调用。"""
             return func(entity_id)
 
         return wrapper
@@ -120,6 +122,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     _n = _route_suffix[0]
 
     def _resolve(entity_id):
+        """解析相关数据。"""
         if resolver_type is None:
             return entity_id  # 这里本身就是 folder_id
         folder_id = _resolve_folder_id(resolver_type, entity_id)
@@ -132,6 +135,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @login_required
     @validate_request("message", "files")
     async def create_commit(entity_id):
+        """创建commit。"""
         folder_id = _resolve(entity_id)
         req = await get_request_json()
         try:
@@ -162,6 +166,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @manager.route(f"{prefix}/commits", methods=["GET"], endpoint=f"list_commits_{_n}")  # noqa: F821
     @login_required
     async def list_commits(entity_id):
+        """列出commits。"""
         folder_id = _resolve(entity_id)
         try:
             page = int(request.args.get("page", 1))
@@ -219,6 +224,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @manager.route(f"{prefix}/commits/<commit_id>", methods=["GET"], endpoint=f"get_commit_{_n}")  # noqa: F821
     @login_required
     async def get_commit(entity_id, commit_id):
+        """获取commit。"""
         folder_id = _resolve(entity_id)
         try:
             commit = FileCommitService.get_commit(commit_id)
@@ -268,6 +274,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @manager.route(f"{prefix}/commits/<commit_id>/files", methods=["GET"], endpoint=f"list_commit_files_{_n}")  # noqa: F821
     @login_required
     async def list_commit_files(entity_id, commit_id):
+        """列出commit文件列表。"""
         folder_id = _resolve(entity_id)
         try:
             commit = FileCommitService.get_commit(commit_id)
@@ -299,6 +306,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @manager.route(f"{prefix}/commits/diff", methods=["GET"], endpoint=f"diff_commits_{_n}")  # noqa: F821
     @login_required
     async def diff_commits(entity_id):
+        """处理diffcommits。"""
         folder_id = _resolve(entity_id)
         from_id = request.args.get("from")
         to_id = request.args.get("to")
@@ -320,6 +328,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @manager.route(f"{prefix}/changes", methods=["GET"], endpoint=f"get_uncommitted_changes_{_n}")  # noqa: F821
     @login_required
     async def get_uncommitted_changes(entity_id):
+        """获取uncommittedchanges。"""
         folder_id = _resolve(entity_id)
         try:
             changes = FileCommitService.get_uncommitted_changes(folder_id)
@@ -331,6 +340,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @manager.route(f"{prefix}/commits/<commit_id>/tree", methods=["GET"], endpoint=f"get_commit_tree_{_n}")  # noqa: F821
     @login_required
     async def get_commit_tree(entity_id, commit_id):
+        """获取committree。"""
         folder_id = _resolve(entity_id)
         try:
             commit = FileCommitService.get_commit(commit_id)
@@ -347,6 +357,7 @@ def _register_commit_routes(prefix, param_name, resolver_type=None):
     @manager.route(f"{prefix}/commits/<commit_id>/files/<file_id>/content", methods=["GET"], endpoint=f"get_commit_file_content_{_n}")  # noqa: F821
     @login_required
     async def get_commit_file_content(entity_id, commit_id, file_id):
+        """获取commit文件content。"""
         folder_id = _resolve(entity_id)
         try:
             commit = FileCommitService.get_commit(commit_id)

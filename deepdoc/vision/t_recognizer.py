@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+版面与表格识别调试脚本模块
+================================================================================
+
+【这个文件是干什么的？】
+  这是一个版面识别与表格结构识别的调试脚本，用来批量跑布局或表格任务并输出图片与 HTML 结果。
+
+【在项目中的角色】
+  - 位于 DeepDoc 视觉调试层，负责在开发阶段快速验证 `layout` 与 `tsr` 两类任务。
+  - 必要时还会结合 OCR 结果把表格结构渲染成 HTML。
+
+【几个初学者需要知道的概念】
+  - `layout` 模式和 `tsr` 模式共用输入读取逻辑，但输出形式不同。
+  - 表格 HTML 是通过结构元素和 OCR 文本对齐后拼装出来的。
+
+【谁调用它？】
+  - 开发者会直接执行本脚本做本地效果检查。
+  - 脚本内部会调用 `LayoutRecognizer`、`TableStructureRecognizer`、`OCR` 和 `draw_box()`。
+================================================================================
+"""
+
 import logging
 import os
 import sys
@@ -28,6 +50,7 @@ import numpy as np
 
 
 def main(args):
+    """按命令行模式执行版面识别或表格结构识别调试流程。"""
     images, outputs = init_in_out(args)
     if args.mode.lower() == "layout":
         detr = LayoutRecognizer("layout")
@@ -38,7 +61,7 @@ def main(args):
         layouts = detr(images, thr=float(args.threshold))
     for i, lyt in enumerate(layouts):
         if args.mode.lower() == "tsr":
-            # lyt = [t for t in lyt if t["type"] == "table column"]
+            # 如需只保留表格列，可启用下面这行过滤逻辑：lyt = [t for t in lyt if t["type"] == "table column"]
             html = get_table_html(images[i], lyt, ocr)
             with open(outputs[i] + ".html", "w+", encoding="utf-8") as f:
                 f.write(html)
@@ -49,6 +72,7 @@ def main(args):
 
 
 def get_table_html(img, tb_cpns, ocr):
+    """结合 OCR 文本与表格结构元素，生成可直接查看的 HTML 表格。"""
     boxes = ocr(np.array(img))
     boxes = LayoutRecognizer.sort_Y_firstly(
         [{"x0": b[0][0], "x1": b[1][0], "top": b[0][1], "text": t[0], "bottom": b[-1][1], "layout_type": "table", "page_number": 0} for b, t in boxes if b[0][0] <= b[1][0] and b[0][1] <= b[-1][1]],
@@ -56,6 +80,7 @@ def get_table_html(img, tb_cpns, ocr):
     )
 
     def gather(kwd, fzy=10, ption=0.6):
+        """按标签正则筛选并清理目标结构元素。"""
         nonlocal boxes
         eles = LayoutRecognizer.sort_Y_firstly([r for r in tb_cpns if re.match(kwd, r["label"])], fzy)
         eles = LayoutRecognizer.layouts_cleanup(boxes, eles, 5, ption)

@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/prompts/test_kb_prompt_metadata.py` 的单元测试，围绕 `kb prompt metadata` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import pytest
 
 from rag.prompts.generator import kb_prompt
@@ -20,17 +34,11 @@ from rag.prompts.generator import kb_prompt
 
 @pytest.mark.p1
 class TestKbPromptDocumentMetadata:
-    """Regression tests for kb_prompt's handling of `document_metadata` on chunks."""
+    """归类 `TestKbPromptDocumentMetadata` 相关的测试场景，便于集中阅读断言意图。"""
 
     @pytest.mark.p1
     def test_null_document_metadata_does_not_crash(self):
-        """A chunk with `document_metadata: None` must not raise AttributeError.
-
-        Regression for issue #14651: chunks retrieved from the index can carry
-        an explicit null metadata field, which made `dict.get(..., {})` return
-        `None` and crash citation generation with
-        `AttributeError: 'NoneType' object has no attribute 'items'`.
-        """
+        """验证 `测试 null document metadata 会 不 crash` 场景的行为与断言结果保持一致。"""
         kbinfos = {
             "chunks": [
                 {
@@ -50,7 +58,7 @@ class TestKbPromptDocumentMetadata:
 
     @pytest.mark.p1
     def test_missing_document_metadata_key(self):
-        """A chunk with no `document_metadata` key at all should also work."""
+        """验证 `测试 missing document metadata key` 场景的行为与断言结果保持一致。"""
         kbinfos = {
             "chunks": [
                 {
@@ -68,7 +76,7 @@ class TestKbPromptDocumentMetadata:
 
     @pytest.mark.p1
     def test_populated_document_metadata_renders_fields(self):
-        """When metadata is a dict, its key/value pairs must be rendered."""
+        """验证 `测试 populated document metadata renders fields` 场景的行为与断言结果保持一致。"""
         kbinfos = {
             "chunks": [
                 {

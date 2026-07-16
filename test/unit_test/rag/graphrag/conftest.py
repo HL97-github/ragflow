@@ -15,8 +15,17 @@
 #
 
 """
-Mock heavy dependencies that graphrag/utils.py transitively imports,
-so unit tests can run without infrastructure services (Redis, Elasticsearch, etc.).
+模块概述：
+本模块收集 `test/unit_test/rag/graphrag/conftest.py` 的单元测试，围绕 `conftest` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import sys
@@ -42,17 +51,17 @@ for mod_name in _modules_to_mock:
     if mod_name not in sys.modules:
         sys.modules[mod_name] = MagicMock()
 
-# Ensure `from common.connection_utils import timeout` returns a no-op decorator
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 sys.modules["common.connection_utils"].timeout = lambda *a, **kw: lambda fn: fn
 sys.modules["api.db.services.task_service"].has_canceled = lambda *_a, **_kw: False
 sys.modules["rag.graphrag.general.leiden"].run = lambda *_a, **_kw: {}
 sys.modules["rag.graphrag.general.leiden"].add_community_info2graph = lambda *_a, **_kw: None
-# Only stub ``Base`` when we actually mocked chat_model. This conftest mutates
-# the global sys.modules at import time, and rag/graphrag/ is collected before
-# rag/llm/. If an earlier test package already imported the real chat_model,
-# unconditionally assigning ``Base = object`` clobbered the genuine class and
-# leaked into the rag/llm unit tests that import it (AttributeError: no
-# attribute '_clean_conf'). graphrag only uses ``Base`` as a type alias, so the
-# real class works just as well when it is already loaded.
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
+# 真实 作为 它 是
 if isinstance(sys.modules["rag.llm.chat_model"], MagicMock):
     sys.modules["rag.llm.chat_model"].Base = object

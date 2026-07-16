@@ -21,14 +21,14 @@
 【这个文件是干什么的？】
   Search 应用的保存、列表（绑定知识库与检索参数）。
 
-【在 RAGFlow 中的位置】
+【在项目中的角色】
   api/db/services/ 业务数据访问层。
 
-【主要被谁调用？】
-  search_app
-
-【阅读建议】
+【几个初学者需要知道的概念】
   SearchService
+
+【谁调用它？】
+  search_app
 ================================================================================
 """
 
@@ -50,6 +50,7 @@ class SearchService(CommonService):
 
     @classmethod
     def save(cls, **kwargs):
+        """保存相关数据。"""
         current_ts = current_timestamp()
         current_date = datetime_format(datetime.now())
 
@@ -63,6 +64,7 @@ class SearchService(CommonService):
     @classmethod
     @DB.connection_context()
     def accessible4deletion(cls, search_id, user_id) -> bool:
+        """处理accessible4deletion。"""
         search = (
             cls.model.select(cls.model.id)
             .where(
@@ -77,6 +79,7 @@ class SearchService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_detail(cls, search_id):
+        """获取detail。"""
         fields = [
             cls.model.id,
             cls.model.avatar,
@@ -102,6 +105,7 @@ class SearchService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_tenant_ids(cls, joined_tenant_ids, user_id, page_number, items_per_page, orderby, desc, keywords):
+        """获取by租户ids。"""
         fields = [
             cls.model.id,
             cls.model.avatar,
@@ -138,4 +142,6 @@ class SearchService(CommonService):
     @classmethod
     @DB.connection_context()
     def delete_by_tenant_id(cls, tenant_id):
+
+        """删除by租户id。"""
         return cls.model.delete().where(cls.model.tenant_id == tenant_id).execute()

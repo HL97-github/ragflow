@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Invoke HTTP 调用组件
+================================================================================
+
+【这个文件是干什么的？】
+  定义 `Invoke` 节点。它会把画布变量组装成 HTTP 请求，支持 URL/Headers/Body 模板、
+  JSON 或表单提交、代理配置，以及对返回 HTML 的纯文本清洗。
+
+【在项目中的角色】
+  - 它让 Canvas 可以访问外部 HTTP 服务，是工作流连接外部系统的基础组件之一。
+  - 同时承担 SSRF 安全校验，避免用户配置把服务请求打到危险地址。
+
+【几个初学者需要知道的概念】
+  - 变量既可以出现在 URL 里，也可以出现在 Header 或请求体中。
+  - `datatype=json` 时会尽量把字符串解析成 JSON 原生类型后再发送。
+  - 发送请求前会做主机名/IP 固定（pin DNS），减少 DNS 重绑定类风险。
+
+【谁调用它？】
+  - `agent.canvas.Canvas` 在运行到 Invoke 节点时调用。
+================================================================================
+"""
 import json
 import logging
 import os
@@ -32,10 +54,11 @@ from deepdoc.parser import HtmlParser
 
 class InvokeParam(ComponentParamBase):
     """
-    Define the Invoke component parameters.
+    Invoke 组件的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         self.proxy = None
         self.headers = ""
@@ -47,24 +70,28 @@ class InvokeParam(ComponentParamBase):
         self.datatype = "json"
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_valid_value(self.method.lower(), "Type of content from the crawler", ["get", "post", "put"])
         self.check_empty(self.url, "End point URL")
         self.check_positive_integer(self.timeout, "Timeout time in second")
         self.check_boolean(self.clean_html, "Clean HTML")
-        self.check_valid_value(self.datatype.lower(), "Data post type", ["json", "formdata"])  # Check for valid datapost value
+        self.check_valid_value(self.datatype.lower(), "Data post type", ["json", "formdata"])  # 校验请求体数据类型。
 
 
 class Invoke(ComponentBase, ABC):
+    """根据组件配置发起 HTTP 请求，并把响应写回画布变量。"""
     component_name = "Invoke"
     header_variable_ref_patt = r"\{([a-zA-Z_][a-zA-Z0-9_.@-]*)\}"
 
     def __init__(self, *args, **kwargs):
+        """初始化实例并准备运行所需状态。"""
         super().__init__(*args, **kwargs)
         self._pinned_hostname: str | None = None
         self._pinned_ip: str | None = None
 
     @staticmethod
     def _coerce_json_arg_if_possible(key, value):
+        """处理 `_coerce_json_arg_if_possible` 相关逻辑。"""
         raw_value = value
         if isinstance(value, str):
             try:
@@ -98,6 +125,7 @@ class Invoke(ComponentBase, ABC):
         return value
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         res = {}
         for item in self._param.variables or []:
             if not isinstance(item, dict):
@@ -115,6 +143,7 @@ class Invoke(ComponentBase, ABC):
         return res
 
     def _resolve_variable_value(self, variable_name: str, kwargs: dict | None = None):
+        """解析内部依赖或引用关系。"""
         kwargs = kwargs or {}
         value = kwargs.get(variable_name, self._canvas.get_variable_value(variable_name))
         if isinstance(value, partial):
@@ -123,23 +152,28 @@ class Invoke(ComponentBase, ABC):
         return "" if value is None else value
 
     def _render_template(self, content: str, pattern: str, kwargs: dict | None = None, *, flags: int = 0) -> str:
+        """处理 `_render_template` 相关逻辑。"""
         content = content or ""
         if not content:
             return content
 
         def replace_variable(match_obj):
+            """处理 `replace_variable` 相关逻辑。"""
             return str(self._resolve_variable_value(match_obj.group(1), kwargs))
 
         return re.sub(pattern, replace_variable, content, flags=flags)
 
     def _resolve_template_text(self, content: str, kwargs: dict | None = None) -> str:
+        """解析内部依赖或引用关系。"""
         return self._render_template(content, self.variable_ref_patt, kwargs, flags=re.DOTALL)
 
     def _resolve_header_text(self, content: str, kwargs: dict | None = None) -> str:
-        # Headers support plain {token} placeholders, so they cannot reuse the canvas variable regex.
+        # Header 支持普通 `{token}` 占位符，不能直接复用 Canvas 变量引用正则。
+        """解析内部依赖或引用关系。"""
         return self._render_template(content, self.header_variable_ref_patt, kwargs)
 
     def _resolve_arg_value(self, para: dict, kwargs: dict) -> object:
+        """解析内部依赖或引用关系。"""
         ref = (para.get("ref") or "").strip()
         if ref and (ref in kwargs or self._canvas.get_variable_value(ref) is not None):
             return self._resolve_variable_value(ref, kwargs)
@@ -156,15 +190,17 @@ class Invoke(ComponentBase, ABC):
         return ""
 
     def _is_json_mode(self) -> bool:
+        """判断`json mode`。"""
         return self._param.datatype.lower() == "json"
 
     def _build_request_args(self, kwargs: dict) -> dict:
+        """构建内部结果结构。"""
         args = {}
         for para in self._param.variables:
             key = para["key"]
             value = self._resolve_arg_value(para, kwargs)
             if self._is_json_mode():
-                # JSON mode accepts stringified JSON so complex payloads can be passed through variables.
+                # JSON 模式允许“字符串化 JSON”透传进来，方便复杂对象从变量注入。
                 value = self._coerce_json_arg_if_possible(key, value)
             args[key] = value
 
@@ -173,6 +209,7 @@ class Invoke(ComponentBase, ABC):
         return args
 
     def _build_url(self, kwargs: dict) -> str:
+        """构建内部结果结构。"""
         url = self._resolve_template_text(self._param.url.strip(), kwargs)
         if not url.startswith(("http://", "https://")):
             url = "http://" + url
@@ -182,6 +219,7 @@ class Invoke(ComponentBase, ABC):
         return url
 
     def _build_headers(self, kwargs: dict) -> dict:
+        """构建内部结果结构。"""
         if not self._param.headers:
             return {}
 
@@ -193,12 +231,14 @@ class Invoke(ComponentBase, ABC):
 
     @staticmethod
     def _ssrf_log_target(url: str) -> str:
+        """处理 `_ssrf_log_target` 相关逻辑。"""
         parsed = urlparse(url)
         if not parsed.scheme or not parsed.hostname:
             return "invalid-url"
         return f"{parsed.scheme}://{parsed.hostname}"
 
     def _normalize_proxy_url(self) -> str | None:
+        """归一化内部输入数据。"""
         proxy = (self._param.proxy or "").strip()
         if not re.sub(r"https?:?/?/?", "", proxy):
             return None
@@ -207,12 +247,14 @@ class Invoke(ComponentBase, ABC):
         return proxy
 
     def _build_proxies(self) -> dict | None:
+        """构建内部结果结构。"""
         proxy_url = self._normalize_proxy_url()
         if not proxy_url:
             return None
         return {"http": self._param.proxy, "https": self._param.proxy}
 
     def _send_request(self, url: str, args: dict, headers: dict, proxies: dict | None):
+        """处理 `_send_request` 相关逻辑。"""
         method = self._param.method.lower()
         request = getattr(requests, method)
         request_kwargs = {
@@ -223,7 +265,7 @@ class Invoke(ComponentBase, ABC):
             "allow_redirects": False,
         }
 
-        # GET sends query params; POST/PUT send either JSON or form data based on datatype.
+        # GET 走 query params；POST/PUT 根据 datatype 走 JSON 或 form data。
         if method == "get":
             request_kwargs["params"] = args
             return request(**request_kwargs)
@@ -233,15 +275,17 @@ class Invoke(ComponentBase, ABC):
         return request(**request_kwargs)
 
     def _format_response(self, response) -> str:
+        """格式化`response`。"""
         if not self._param.clean_html:
             return response.text
 
-        # HtmlParser keeps the Invoke output text-focused when the endpoint returns HTML.
+        # 返回 HTML 时，用 HtmlParser 提取更适合后续节点消费的纯文本内容。
         sections = HtmlParser()(None, response.content)
         return "\n".join(sections)
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 3)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("Invoke processing"):
             return
 
@@ -302,4 +346,5 @@ class Invoke(ComponentBase, ABC):
             return f"Http request error: {last_error}"
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Waiting for the server respond..."

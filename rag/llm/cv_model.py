@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装视觉/多模态模型的图片理解与图文对话能力。
+
+=====
+【在项目中的角色】
+它是视觉模型适配层，负责把图片输入格式、厂商请求结构和流式返回统一起来。
+
+=====
+【几个初学者需要知道的概念】
+1. 视觉模型通常要把图片转成 URL、Base64 或特定消息结构。
+2. 多模态模型既要处理文本历史，也要处理图片列表。
+3. 不同厂商对采样参数和额外字段的支持差异较大。
+
+=====
+【谁调用它？】
+文档图片描述、图像理解、视觉问答和其他多模态工作流会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -41,14 +60,33 @@ from common.misc_utils import thread_pool_exec
 
 
 def _qwen3_no_think_extra_body(model_name: str) -> dict[str, bool] | None:
-    """Build DashScope-compatible options that disable Qwen3.x thinking."""
+    """
+    做什么：
+    - 执行 `_qwen3_no_think_extra_body` 对应的核心逻辑，并把结果交给后续流程使用。
+
+    关键参数：
+    - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+
+    返回：
+    - 返回 `dict[str, bool] | None` 类型结果，具体内容由实现逻辑决定。
+    """
     if "qwen3." in model_name.lower():
         return {"enable_thinking": False}
     return None
 
 
 def _remove_sampling_params(model_name: str, gen_conf: dict | None) -> dict:
-    """Remove sampling options from Qwen3.x CV requests for now."""
+    """
+    做什么：
+    - 对输入数据执行 `_remove_sampling_params` 对应的整理或转换。
+
+    关键参数：
+    - `model_name`：模型名称或 provider 侧的模型标识。 类型提示为 `str`。
+    - `gen_conf`：模型生成参数配置。 类型提示为 `dict | None`。
+
+    返回：
+    - 返回 `dict` 类型结果，具体内容由实现逻辑决定。
+    """
     sanitized_gen_conf = dict(gen_conf or {})
     if "qwen3." in model_name.lower():
         for key in ("temperature", "top_p"):
@@ -57,8 +95,29 @@ def _remove_sampling_params(model_name: str, gen_conf: dict | None) -> dict:
 
 
 class Base(ABC):
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, **kwargs):
-        # Configure retry parameters
+        # 配置重试参数。
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.max_retries = kwargs.get("max_retries", int(os.environ.get("LLM_MAX_RETRIES", 5)))
         self.base_delay = kwargs.get("retry_interval", float(os.environ.get("LLM_BASE_DELAY", 2.0)))
         self.max_rounds = kwargs.get("max_rounds", 5)
@@ -68,12 +127,45 @@ class Base(ABC):
         self.extra_body = None
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         raise NotImplementedError("Please implement encode method!")
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         raise NotImplementedError("Please implement encode method!")
 
     def _form_history(self, system, history, images=None):
+        """
+        做什么：
+        - 构造 `_form_history` 对应的结果结构。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `images`：图片列表或多模态输入集合。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         hist = []
         if system:
             hist.append({"role": "system", "content": system})
@@ -86,6 +178,17 @@ class Base(ABC):
 
     @staticmethod
     def _blob_to_data_url(blob, mime_type="image/png"):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_blob_to_data_url` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `blob`：原始字节内容。
+        - `mime_type`：媒体类型。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(blob, str):
             blob = blob.strip()
             if blob.startswith("data:") or blob.startswith("http://") or blob.startswith("https://") or blob.startswith("file://"):
@@ -103,6 +206,16 @@ class Base(ABC):
         return None
 
     def _normalize_image(self, image):
+        """
+        做什么：
+        - 对输入数据执行 `_normalize_image` 对应的整理或转换。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(image, dict):
             inline_data = image.get("inline_data")
             if isinstance(inline_data, dict):
@@ -140,6 +253,17 @@ class Base(ABC):
         return self.image2base64(image)
 
     def _image_prompt(self, text, images):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `_image_prompt` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `images`：图片列表或多模态输入集合。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         if not images:
             return text
 
@@ -156,6 +280,20 @@ class Base(ABC):
         return pmpt
 
     async def async_chat(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             response = await self.async_client.chat.completions.create(
                 model=self.model_name,
@@ -167,6 +305,20 @@ class Base(ABC):
             return "**ERROR**: " + str(e), 0
 
     async def async_chat_streamly(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         ans = ""
         tk_count = 0
         try:
@@ -193,7 +345,17 @@ class Base(ABC):
 
     @staticmethod
     def image2base64_rawvalue(self, image):
-        # Return a base64 string without data URL header
+        # 返回不带 data URL 头的 Base64 字符串。
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `image2base64_rawvalue` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(image, bytes):
             b64 = base64.b64encode(image).decode("utf-8")
             return b64
@@ -205,7 +367,7 @@ class Base(ABC):
             try:
                 image.save(buffered, format="JPEG")
             except Exception:
-                # reset buffer before saving PNG
+                # 在改存 PNG 之前先重置缓冲区。
                 buffered.seek(0)
                 buffered.truncate()
                 image.save(buffered, format="PNG")
@@ -215,9 +377,19 @@ class Base(ABC):
 
     @staticmethod
     def image2base64(image):
-        # Return a data URL with the correct MIME to avoid provider mismatches
+        # 返回携带正确 MIME 的 data URL，避免 provider 侧解析不一致。
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `image2base64` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(image, bytes):
-            # Best-effort magic number sniffing
+            # 尽力根据文件魔数判断图片格式。
             mime = "image/png"
             if len(image) >= 2 and image[0] == 0xFF and image[1] == 0xD8:
                 mime = "image/jpeg"
@@ -235,7 +407,7 @@ class Base(ABC):
             try:
                 image.save(buffered, format="JPEG")
             except Exception:
-                # reset buffer before saving PNG
+                # 在改存 PNG 之前先重置缓冲区。
                 buffered.seek(0)
                 buffered.truncate()
                 image.save(buffered, format="PNG")
@@ -246,6 +418,16 @@ class Base(ABC):
         return f"data:{mime};base64,{b64}"
 
     def prompt(self, b64):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `prompt` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `b64`：参数 `b64`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         return [
             {
                 "role": "user",
@@ -259,13 +441,49 @@ class Base(ABC):
         ]
 
     def vision_llm_prompt(self, b64, prompt=None):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `vision_llm_prompt` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `b64`：参数 `b64`，供当前函数内部逻辑使用。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         return [{"role": "user", "content": self._image_prompt(prompt if prompt else vision_llm_describe_prompt(), b64)}]
 
 
 class GptV4(Base):
+    """
+    做什么：
+    - 对接 `GptV4` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenAI"
 
     def __init__(self, key, model_name="gpt-4-vision-preview", lang="Chinese", base_url="https://api.openai.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.openai.com/v1"
         self.base_url = ensure_v1(base_url)
@@ -277,6 +495,16 @@ class GptV4(Base):
         super().__init__(**kwargs)
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         b64 = self.image2base64(image)
         res = self.client.chat.completions.create(model=self.model_name, messages=self.prompt(b64), extra_body=self.extra_body)
         if not res.choices:
@@ -284,6 +512,17 @@ class GptV4(Base):
         return res.choices[0].message.content.strip(), total_token_count_from_response(res)
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         b64 = self.image2base64(image)
         res = self.client.chat.completions.create(
             model=self.model_name,
@@ -296,6 +535,16 @@ class GptV4(Base):
 
 
 def _resolve_azure_credentials(key):
+    """
+    做什么：
+    - 获取 `_resolve_azure_credentials` 相关的数据、配置或中间结果。
+
+    关键参数：
+    - `key`：模型密钥或认证配置。
+
+    返回：
+    - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+    """
     try:
         key_obj = json.loads(key)
         if isinstance(key_obj, dict):
@@ -307,9 +556,33 @@ def _resolve_azure_credentials(key):
 
 
 class AzureGptV4(GptV4):
+    """
+    做什么：
+    - 对接 `AzureGptV4` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Azure-OpenAI"
 
     def __init__(self, key, model_name, lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         api_key, api_version = _resolve_azure_credentials(key)
         self.base_url = ensure_v1(kwargs["base_url"])
         self.client = AzureOpenAI(api_key=api_key, azure_endpoint=self.base_url, api_version=api_version)
@@ -320,18 +593,68 @@ class AzureGptV4(GptV4):
 
 
 class xAICV(GptV4):
+    """
+    做什么：
+    - 对接 `xAICV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "xAI"
 
     def __init__(self, key, model_name="grok-3", lang="Chinese", base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.x.ai/v1"
         super().__init__(key, model_name, lang=lang, base_url=base_url, **kwargs)
 
 
 class QWenCV(GptV4):
+    """
+    做什么：
+    - 对接 `QWenCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Tongyi-Qianwen"
 
     def __init__(self, key, model_name="qwen-vl-chat-v1", lang="Chinese", base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
         super().__init__(key, model_name, lang=lang, base_url=base_url, **kwargs)
@@ -341,6 +664,16 @@ class QWenCV(GptV4):
 
     @staticmethod
     def _extract_text_from_content(content):
+        """
+        做什么：
+        - 解析或提取 `_extract_text_from_content` 相关信息。
+
+        关键参数：
+        - `content`：当前要分析或转换的正文内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(content, str):
             return content.strip()
         if isinstance(content, list):
@@ -356,6 +689,18 @@ class QWenCV(GptV4):
         return ""
 
     def _resolve_video_prompt(self, system, history, **kwargs):
+        """
+        做什么：
+        - 获取 `_resolve_video_prompt` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         prompt = kwargs.get("video_prompt") or kwargs.get("prompt")
         if isinstance(prompt, str) and prompt.strip():
             return prompt.strip()
@@ -373,6 +718,22 @@ class QWenCV(GptV4):
         return "Please summarize this video in proper sentences."
 
     async def async_chat(self, system, history, gen_conf, images=None, video_bytes=None, filename="", **kwargs):
+        """
+        做什么：
+        - 为 `QWenCV` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `video_bytes`：参数 `video_bytes`，供当前函数内部逻辑使用。
+        - `filename`：参数 `filename`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = _remove_sampling_params(self.model_name, gen_conf)
         if video_bytes:
             try:
@@ -384,6 +745,18 @@ class QWenCV(GptV4):
         return await super().async_chat(system, history, gen_conf, images=images, **kwargs)
 
     def _process_video(self, video_bytes, filename, prompt):
+        """
+        做什么：
+        - 为 `QWenCV` 适配器执行 `_process_video` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `video_bytes`：参数 `video_bytes`，供当前函数内部逻辑使用。
+        - `filename`：参数 `filename`，供当前函数内部逻辑使用。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from dashscope import MultiModalConversation
 
         video_suffix = Path(filename).suffix or ".mp4"
@@ -409,6 +782,16 @@ class QWenCV(GptV4):
         ]
 
         def call_api():
+            """
+            做什么：
+            - 为 `QWenCV` 适配器执行 `call_api` 对应的具体模型交互逻辑。
+
+            关键参数：
+            - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+            返回：
+            - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+            """
             response = MultiModalConversation.call(
                 api_key=self.api_key,
                 model=self.model_name,
@@ -439,18 +822,67 @@ class QWenCV(GptV4):
 
 
 class HunyuanCV(GptV4):
+    """
+    做什么：
+    - 对接 `HunyuanCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Tencent Hunyuan"
 
     def __init__(self, key, model_name, lang="Chinese", base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.hunyuan.cloud.tencent.com/v1"
         super().__init__(key, model_name, lang=lang, base_url=base_url, **kwargs)
 
 
 class Zhipu4V(GptV4):
+    """
+    做什么：
+    - 对接 `Zhipu4V` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "ZHIPU-AI"
 
     def __init__(self, key, model_name="glm-4v", lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.client = OpenAI(api_key=key, base_url="https://open.bigmodel.cn/api/paas/v4/")
         self.async_client = AsyncOpenAI(api_key=key, base_url="https://open.bigmodel.cn/api/paas/v4/")
         self.model_name = model_name
@@ -458,12 +890,32 @@ class Zhipu4V(GptV4):
         Base.__init__(self, **kwargs)
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `Zhipu4V` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if "max_tokens" in gen_conf:
             del gen_conf["max_tokens"]
         gen_conf = self._clean_conf_plealty(gen_conf)
         return gen_conf
 
     def _clean_conf_plealty(self, gen_conf):
+        """
+        做什么：
+        - 为 `Zhipu4V` 适配器执行 `_clean_conf_plealty` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if "presence_penalty" in gen_conf:
             del gen_conf["presence_penalty"]
         if "frequency_penalty" in gen_conf:
@@ -471,6 +923,18 @@ class Zhipu4V(GptV4):
         return gen_conf
 
     def _request(self, msg, stream, gen_conf=None):
+        """
+        做什么：
+        - 为 `Zhipu4V` 适配器执行 `_request` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `msg`：待裁剪或整理的消息结构。
+        - `stream`：参数 `stream`，供当前函数内部逻辑使用。
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         response = requests.post(
             self.base_url,
@@ -484,6 +948,20 @@ class Zhipu4V(GptV4):
         return response.json()
 
     async def async_chat(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `Zhipu4V` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if system and history and history[0].get("role") != "system":
             history.insert(0, {"role": "system", "content": system})
 
@@ -497,6 +975,20 @@ class Zhipu4V(GptV4):
         return cleaned, total_token_count_from_response(response)
 
     async def async_chat_streamly(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `Zhipu4V` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         from rag.llm.chat_model import LENGTH_NOTIFICATION_CN, LENGTH_NOTIFICATION_EN
         from rag.nlp import is_chinese
 
@@ -528,9 +1020,30 @@ class Zhipu4V(GptV4):
         yield tk_count
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self.describe_with_prompt(image)
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         b64 = self.image2base64(image)
         if prompt is None:
             prompt = "Describe this image."
@@ -549,9 +1062,34 @@ class Zhipu4V(GptV4):
 
 
 class StepFunCV(GptV4):
+    """
+    做什么：
+    - 对接 `StepFunCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "StepFun"
 
     def __init__(self, key, model_name="step-1v-8k", lang="Chinese", base_url="https://api.stepfun.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.stepfun.com/v1"
         self.base_url = ensure_v1(base_url)
@@ -563,9 +1101,34 @@ class StepFunCV(GptV4):
 
 
 class VolcEngineCV(GptV4):
+    """
+    做什么：
+    - 对接 `VolcEngineCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "VolcEngine"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="https://ark.cn-beijing.volces.com/api/v3", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://ark.cn-beijing.volces.com/api/v3"
 
@@ -585,9 +1148,34 @@ class VolcEngineCV(GptV4):
 
 
 class LmStudioCV(GptV4):
+    """
+    做什么：
+    - 对接 `LmStudioCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LM-Studio"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local llm url cannot be None")
         self.base_url = ensure_v1(base_url)
@@ -599,9 +1187,34 @@ class LmStudioCV(GptV4):
 
 
 class OpenAI_APICV(GptV4):
+    """
+    做什么：
+    - 对接 `OpenAI_APICV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = ["VLLM", "OpenAI-API-Compatible"]
 
     def __init__(self, key, model_name, lang="Chinese", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         self.base_url = ensure_v1(base_url)
@@ -613,36 +1226,136 @@ class OpenAI_APICV(GptV4):
 
 
 class TogetherAICV(GptV4):
+    """
+    做什么：
+    - 对接 `TogetherAICV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "TogetherAI"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="https://api.together.xyz/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.together.xyz/v1"
         super().__init__(key, model_name, lang, base_url, **kwargs)
 
 
 class YiCV(GptV4):
+    """
+    做什么：
+    - 对接 `YiCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "01.AI"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="https://api.lingyiwanwu.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.lingyiwanwu.com/v1"
         super().__init__(key, model_name, lang, base_url, **kwargs)
 
 
 class SILICONFLOWCV(GptV4):
+    """
+    做什么：
+    - 对接 `SILICONFLOWCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "SILICONFLOW"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="https://api.siliconflow.cn/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.siliconflow.cn/v1"
         super().__init__(key, model_name, lang, base_url, **kwargs)
 
 
 class OpenRouterCV(GptV4):
+    """
+    做什么：
+    - 对接 `OpenRouterCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenRouter"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="https://openrouter.ai/api/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://openrouter.ai/api/v1"
         try:
@@ -661,6 +1374,16 @@ class OpenRouterCV(GptV4):
         if provider_order:
 
             def _to_order_list(x):
+                """
+                做什么：
+                - 把 provider 顺序配置规范化成列表形式。
+
+                关键参数：
+                - `x`：参数 `x`，供当前函数内部逻辑使用。
+
+                返回：
+                - 返回规范化后的 provider 顺序列表。
+                """
                 if x is None:
                     return []
                 if isinstance(x, str):
@@ -677,9 +1400,34 @@ class OpenRouterCV(GptV4):
 
 
 class LocalAICV(GptV4):
+    """
+    做什么：
+    - 对接 `LocalAICV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "LocalAI"
 
     def __init__(self, key, model_name, base_url, lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local cv model url cannot be None")
         base_url = ensure_v1(base_url)
@@ -691,9 +1439,34 @@ class LocalAICV(GptV4):
 
 
 class XinferenceCV(GptV4):
+    """
+    做什么：
+    - 对接 `XinferenceCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xinference"
 
     def __init__(self, key, model_name="", lang="Chinese", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         base_url = ensure_v1(base_url)
         self.client = OpenAI(api_key=key, base_url=base_url)
         self.async_client = AsyncOpenAI(api_key=key, base_url=base_url)
@@ -703,9 +1476,34 @@ class XinferenceCV(GptV4):
 
 
 class GPUStackCV(GptV4):
+    """
+    做什么：
+    - 对接 `GPUStackCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GPUStack"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("Local llm url cannot be None")
         base_url = ensure_v1(base_url)
@@ -717,19 +1515,77 @@ class GPUStackCV(GptV4):
 
 
 class LocalCV(Base):
+    """
+    做什么：
+    - 对接 `LocalCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Local"
 
     def __init__(self, key, model_name="glm-4v", lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         pass
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return "", 0
 
 
 class OllamaCV(Base):
+    """
+    做什么：
+    - 对接 `OllamaCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Ollama"
 
     def __init__(self, key, model_name, lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from ollama import Client
 
         self.base_url = ensure_v1(kwargs["base_url"])
@@ -740,6 +1596,16 @@ class OllamaCV(Base):
         Base.__init__(self, **kwargs)
 
     def _clean_img(self, img):
+        """
+        做什么：
+        - 为 `OllamaCV` 适配器执行 `_clean_img` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `img`：参数 `img`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if not isinstance(img, str):
             return img
 
@@ -749,6 +1615,16 @@ class OllamaCV(Base):
         return img
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `OllamaCV` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         options = {}
         if "temperature" in gen_conf:
             options["temperature"] = gen_conf["temperature"]
@@ -761,6 +1637,18 @@ class OllamaCV(Base):
         return options
 
     def _form_history(self, system, history, images=None):
+        """
+        做什么：
+        - 构造 `_form_history` 对应的结果结构。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `images`：图片列表或多模态输入集合。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         hist = deepcopy(history)
         if system and hist[0]["role"] == "user":
             hist.insert(0, {"role": "system", "content": system})
@@ -776,6 +1664,16 @@ class OllamaCV(Base):
         return hist
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         prompt = self.prompt("")
         try:
             response = self.client.generate(
@@ -789,6 +1687,17 @@ class OllamaCV(Base):
             return "**ERROR**: " + str(e), 0
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         vision_prompt = self.vision_llm_prompt("", prompt) if prompt else self.vision_llm_prompt("")
         try:
             response = self.client.generate(
@@ -802,6 +1711,20 @@ class OllamaCV(Base):
             return "**ERROR**: " + str(e), 0
 
     async def async_chat(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `OllamaCV` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             response = await thread_pool_exec(
                 self.client.chat, model=self.model_name, messages=self._form_history(system, history, images), options=self._clean_conf(gen_conf), keep_alive=self.keep_alive
@@ -813,6 +1736,20 @@ class OllamaCV(Base):
             return "**ERROR**: " + str(e), 0
 
     async def async_chat_streamly(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `OllamaCV` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         ans = ""
         try:
             response = await thread_pool_exec(
@@ -829,9 +1766,33 @@ class OllamaCV(Base):
 
 
 class GeminiCV(Base):
+    """
+    做什么：
+    - 对接 `GeminiCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Gemini"
 
     def __init__(self, key, model_name="gemini-1.0-pro-vision-latest", lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from google import genai
 
         self.api_key = key
@@ -842,6 +1803,16 @@ class GeminiCV(Base):
         logging.info(f"[GeminiCV] Initialized with model={self.model_name} lang={self.lang}")
 
     def _image_to_part(self, image):
+        """
+        做什么：
+        - 为 `GeminiCV` 适配器执行 `_image_to_part` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from google.genai import types
 
         if isinstance(image, str) and image.startswith("data:") and ";base64," in image:
@@ -862,6 +1833,18 @@ class GeminiCV(Base):
         )
 
     def _form_history(self, system, history, images=None):
+        """
+        做什么：
+        - 构造 `_form_history` 对应的结果结构。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `images`：图片列表或多模态输入集合。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from google.genai import types
 
         contents = []
@@ -905,6 +1888,16 @@ class GeminiCV(Base):
         return contents
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from google.genai import types
 
         prompt = (
@@ -930,6 +1923,17 @@ class GeminiCV(Base):
         return res.text, total_token_count_from_response(res)
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         from google.genai import types
 
         vision_prompt = prompt if prompt else vision_llm_describe_prompt()
@@ -951,6 +1955,22 @@ class GeminiCV(Base):
         return res.text, total_token_count_from_response(res)
 
     async def async_chat(self, system, history, gen_conf, images=None, video_bytes=None, filename="", **kwargs):
+        """
+        做什么：
+        - 为 `GeminiCV` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `video_bytes`：参数 `video_bytes`，供当前函数内部逻辑使用。
+        - `filename`：参数 `filename`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if video_bytes:
             try:
                 size = len(video_bytes) if video_bytes else 0
@@ -985,6 +2005,20 @@ class GeminiCV(Base):
             return "**ERROR**: " + str(e), 0
 
     async def async_chat_streamly(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `GeminiCV` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         ans = ""
         response = None
         try:
@@ -1016,6 +2050,17 @@ class GeminiCV(Base):
         yield total_token_count_from_response(response)
 
     def _process_video(self, video_bytes, filename):
+        """
+        做什么：
+        - 为 `GeminiCV` 适配器执行 `_process_video` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `video_bytes`：参数 `video_bytes`，供当前函数内部逻辑使用。
+        - `filename`：参数 `filename`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         from google import genai
         from google.genai import types
 
@@ -1052,9 +2097,34 @@ class GeminiCV(Base):
 
 
 class NvidiaCV(Base):
+    """
+    做什么：
+    - 对接 `NvidiaCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "NVIDIA"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="https://ai.api.nvidia.com/v1/vlm", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = ("https://ai.api.nvidia.com/v1/vlm",)
         self.lang = lang
@@ -1067,6 +2137,17 @@ class NvidiaCV(Base):
         Base.__init__(self, **kwargs)
 
     def _image_prompt(self, text, images):
+        """
+        做什么：
+        - 为 `NvidiaCV` 适配器执行 `_image_prompt` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `images`：图片列表或多模态输入集合。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         if not images:
             return text
         htmls = ""
@@ -1075,6 +2156,16 @@ class NvidiaCV(Base):
         return text + htmls
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         b64 = self.image2base64(image)
         response = requests.post(
             url=self.base_url,
@@ -1093,6 +2184,17 @@ class NvidiaCV(Base):
         )
 
     def _request(self, msg, gen_conf=None):
+        """
+        做什么：
+        - 为 `NvidiaCV` 适配器执行 `_request` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `msg`：待裁剪或整理的消息结构。
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = dict(gen_conf or {})
         response = requests.post(
             url=self.base_url,
@@ -1107,12 +2209,37 @@ class NvidiaCV(Base):
         return response.json()
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         b64 = self.image2base64(image)
         vision_prompt = self.vision_llm_prompt(b64, prompt) if prompt else self.vision_llm_prompt(b64)
         response = self._request(vision_prompt)
         return (response["choices"][0]["message"]["content"].strip(), total_token_count_from_response(response))
 
     async def async_chat(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `NvidiaCV` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             response = await thread_pool_exec(self._request, self._form_history(system, history, images), gen_conf)
             return (response["choices"][0]["message"]["content"].strip(), total_token_count_from_response(response))
@@ -1120,6 +2247,20 @@ class NvidiaCV(Base):
             return "**ERROR**: " + str(e), 0
 
     async def async_chat_streamly(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `NvidiaCV` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         total_tokens = 0
         try:
             response = await thread_pool_exec(self._request, self._form_history(system, history, images), gen_conf)
@@ -1134,9 +2275,33 @@ class NvidiaCV(Base):
 
 
 class AnthropicCV(Base):
+    """
+    做什么：
+    - 对接 `AnthropicCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Anthropic"
 
     def __init__(self, key, model_name, base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import anthropic
 
         self.client = anthropic.Anthropic(api_key=key)
@@ -1149,6 +2314,17 @@ class AnthropicCV(Base):
         Base.__init__(self, **kwargs)
 
     def _image_prompt(self, text, images):
+        """
+        做什么：
+        - 为 `AnthropicCV` 适配器执行 `_image_prompt` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `text`：待处理的文本内容。
+        - `images`：图片列表或多模态输入集合。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         if not images:
             return text
         pmpt = [{"type": "text", "text": text}]
@@ -1166,11 +2342,32 @@ class AnthropicCV(Base):
         return pmpt
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         b64 = self.image2base64(image)
         response = self.client.messages.create(model=self.model_name, max_tokens=self.max_tokens, messages=self.prompt(b64))
         return response["content"][0]["text"].strip(), response["usage"]["input_tokens"] + response["usage"]["output_tokens"]
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         b64 = self.image2base64(image)
         prompt = self.prompt(b64, prompt if prompt else vision_llm_describe_prompt())
 
@@ -1178,6 +2375,16 @@ class AnthropicCV(Base):
         return response["content"][0]["text"].strip(), total_token_count_from_response(response)
 
     def _clean_conf(self, gen_conf):
+        """
+        做什么：
+        - 为 `AnthropicCV` 适配器执行 `_clean_conf` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `gen_conf`：模型生成参数配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if "presence_penalty" in gen_conf:
             del gen_conf["presence_penalty"]
         if "frequency_penalty" in gen_conf:
@@ -1187,6 +2394,20 @@ class AnthropicCV(Base):
         return gen_conf
 
     async def async_chat(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `AnthropicCV` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         gen_conf = self._clean_conf(gen_conf)
         ans = ""
         try:
@@ -1209,6 +2430,20 @@ class AnthropicCV(Base):
             return ans + "\n**ERROR**: " + str(e), 0
 
     async def async_chat_streamly(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `AnthropicCV` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         gen_conf = self._clean_conf(gen_conf)
         total_tokens = 0
         try:
@@ -1240,10 +2475,31 @@ class AnthropicCV(Base):
 
 
 class GoogleCV(AnthropicCV, GeminiCV):
+    """
+    做什么：
+    - 对接 `GoogleCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Google Cloud"
 
     @staticmethod
     def _vertex_http_options(region: str):
+        """
+        做什么：
+        - 为 `GoogleCV` 适配器执行 `_vertex_http_options` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `region`：参数 `region`，供当前函数内部逻辑使用。 类型提示为 `str`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         region_norm = (region or "").strip().lower()
         multipoint_hosts = {
             "eu": "https://aiplatform.eu.rep.googleapis.com/",
@@ -1259,6 +2515,20 @@ class GoogleCV(AnthropicCV, GeminiCV):
         return None
 
     def __init__(self, key, model_name, lang="Chinese", base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import base64
 
         from google.oauth2 import service_account
@@ -1304,24 +2574,73 @@ class GoogleCV(AnthropicCV, GeminiCV):
         Base.__init__(self, **kwargs)
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if "claude" in self.model_name:
             return AnthropicCV.describe(self, image)
         else:
             return GeminiCV.describe(self, image)
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         if "claude" in self.model_name:
             return AnthropicCV.describe_with_prompt(self, image, prompt)
         else:
             return GeminiCV.describe_with_prompt(self, image, prompt)
 
     async def async_chat(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `GoogleCV` 适配器执行 `async_chat` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if "claude" in self.model_name:
             return await AnthropicCV.async_chat(self, system, history, gen_conf, images)
         else:
             return await GeminiCV.async_chat(self, system, history, gen_conf, images)
 
     async def async_chat_streamly(self, system, history, gen_conf, images=None, **kwargs):
+        """
+        做什么：
+        - 为 `GoogleCV` 适配器执行 `async_chat_streamly` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `system`：参数 `system`，供当前函数内部逻辑使用。
+        - `history`：历史消息列表。
+        - `gen_conf`：模型生成参数配置。
+        - `images`：图片列表或多模态输入集合。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         if "claude" in self.model_name:
             async for ans in AnthropicCV.async_chat_streamly(self, system, history, gen_conf, images):
                 yield ans
@@ -1331,18 +2650,68 @@ class GoogleCV(AnthropicCV, GeminiCV):
 
 
 class MoonshotCV(GptV4):
+    """
+    做什么：
+    - 对接 `MoonshotCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Moonshot"
 
     def __init__(self, key, model_name="moonshot-v1-8k-vision-preview", lang="Chinese", base_url="https://api.moonshot.cn/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.moonshot.cn/v1"
         super().__init__(key, model_name, lang=lang, base_url=base_url, **kwargs)
 
 
 class FuturMixCV(GptV4):
+    """
+    做什么：
+    - 对接 `FuturMixCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "FuturMix"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="https://futurmix.ai/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://futurmix.ai/v1"
         super().__init__(key, model_name, lang=lang, base_url=base_url, **kwargs)
@@ -1351,16 +2720,35 @@ class FuturMixCV(GptV4):
 
 class RAGconCV(GptV4):
     """
-    RAGcon CV Provider - routes through LiteLLM proxy
+    做什么：
+    - 对接 `RAGconCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    Supports vision models through LiteLLM.
-    Default Base URL: https://connect.ragcon.ai/v1
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     _FACTORY_NAME = "RAGcon"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="", **kwargs):
 
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://connect.ragcon.com/v1"
 
@@ -1375,15 +2763,49 @@ class RAGconCV(GptV4):
 
 
 class BedrockCV(Base):
+    """
+    做什么：
+    - 对接 `BedrockCV` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Bedrock"
 
     def __init__(self, key, model_name, lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.model_name = f"bedrock/{model_name}"
         self.lang = lang
         self._parse_credentials(key)
         Base.__init__(self, **kwargs)
 
     def _parse_credentials(self, key):
+        """
+        做什么：
+        - 解析或提取 `_parse_credentials` 相关信息。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         bedrock_key = json.loads(key)
         self.auth_mode = bedrock_key.get("auth_mode", "")
         self.aws_region = bedrock_key.get("bedrock_region", "us-east-1")
@@ -1392,6 +2814,16 @@ class BedrockCV(Base):
         self.aws_role_arn = bedrock_key.get("aws_role_arn", "")
 
     def _get_aws_creds(self):
+        """
+        做什么：
+        - 获取 `_get_aws_creds` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         if self.auth_mode == "access_key_secret":
             return {
                 "aws_region_name": self.aws_region,
@@ -1414,6 +2846,17 @@ class BedrockCV(Base):
             return {"aws_region_name": self.aws_region}
 
     def describe_with_prompt(self, image, prompt=None):
+        """
+        做什么：
+        - 结合额外提示词对输入图片执行描述任务。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回拼装好的提示词文本或提示词片段列表。
+        """
         import litellm
 
         b64 = self.image2base64(image)
@@ -1426,13 +2869,48 @@ class BedrockCV(Base):
         return res.choices[0].message.content.strip(), total_token_count_from_response(res)
 
     def describe(self, image):
+        """
+        做什么：
+        - 对输入图片或多模态内容做描述。
+
+        关键参数：
+        - `image`：单张图片、图片 URL 或图片二进制内容。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         return self.describe_with_prompt(image)
 
 
 class NewAPICv(GptV4):
+    """
+    做什么：
+    - 对接 `NewAPICv` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "New API"
 
     def __init__(self, key, model_name, lang="Chinese", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         self.client = OpenAI(api_key=key, base_url=base_url)

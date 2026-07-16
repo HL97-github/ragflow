@@ -14,14 +14,24 @@
 #  limitations under the License.
 #
 
-"""Pure aggregation helpers for search results (no heavy dependencies)."""
+"""
+【这个文件是干什么的？】
+这个文件提供搜索结果聚合辅助函数，用来把消息列表按指定字段归并成计数结果。
+=====
+【在项目中的角色】
+它属于轻量级工具模块，避免高层代码重复写字段统计逻辑。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 输入既可能是原始消息，也可能是已经聚合好的行；2. 这里不会依赖重型存储组件；3. 返回结果是 `(值, 计数)` 元组列表。
+=====
+【谁调用它？】
+通常由各类存储连接器在整理搜索结果时调用。
+"""
 
 
 def aggregate_by_field(messages: list | None, field_name: str) -> list[tuple[str, int]]:
-    """Aggregate message documents by a field; returns [(value, count), ...].
-
-    Handles pre-aggregated rows (dicts with "value" and "count") and
-    per-doc field values (str or list of str).
+    """
+    把消息结果按指定字段聚合成计数列表。
     """
     if not messages:
         return []

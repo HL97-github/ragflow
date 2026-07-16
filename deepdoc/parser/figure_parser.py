@@ -1,18 +1,37 @@
 #
-#  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
+#  Copyright 2025 The InfiniFlow Authors. 保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  本文件遵循 Apache License 2.0（以下简称“许可证”）。
+#  除非遵守该许可证，否则你不得使用本文件。
+#  你可以在下列地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，否则本软件
+#  按“原样”基础分发，不附带任何保证，
+#  无论明示还是默示，均不提供任何形式的担保或条件。
+#  关于权限与限制的具体条款，请参见许可证正文。
+#  本文件受该许可证约束。
 #
+"""
+【这个文件是干什么的？】
+这个文件实现图片与图表增强解析逻辑，负责把 DOCX、PDF、Excel 等解析阶段提取出的图片对象，
+交给视觉模型补充描述，并把增强后的结果重新拼回 DeepDOC 的输出结构。
+=====
+【在项目中的角色】
+它不是主文档解析器，而是 DeepDOC 在“图像补充理解”这一环节上的能力补丁。
+主解析器先拿到图片位置与原始说明，这里再用视觉模型把图片转成更有语义的文字描述。
+=====
+【几个初学者需要知道的概念】
+1. vision model：多模态/视觉大模型，用于理解图片内容。
+2. figure context：图片上下文文字，可辅助模型生成更准确的描述。
+3. wrapper：面向不同文档格式的适配函数，用来统一调用 `VisionFigureParser`。
+4. positions：图片在原文档中的位置坐标，用于回溯来源。
+=====
+【谁调用它？】
+PDF、DOCX、Excel 等解析后的增强流程，以及需要把图像内容补充为文字的上层服务会调用这里。
+"""
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 
@@ -28,8 +47,13 @@ from rag.nlp import append_context2table_image4pdf
 from rag.utils.lazy_image import ensure_pil_image, open_image_for_processing, is_image_like
 
 
-# need to delete before pr
+# 这里是提交前应清理的临时适配代码说明。
 def vision_figure_parser_figure_data_wrapper(figures_data_without_positions):
+    """
+    做什么：把无位置信息的图片数据包装成统一的视觉解析输入格式。
+    关键参数：重点关注 `figures_data_without_positions`。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     if not figures_data_without_positions:
         return []
     res = []
@@ -47,6 +71,11 @@ def vision_figure_parser_figure_data_wrapper(figures_data_without_positions):
 
 
 def vision_figure_parser_docx_wrapper(sections, tbls, callback=None, **kwargs):
+    """
+    做什么：对 DOCX 提取出的图片执行视觉增强，并把结果并回表格列表。
+    关键参数：重点关注 `sections`、`tbls`、`callback`、`**kwargs`。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     if not sections:
         return tbls
     try:
@@ -67,6 +96,11 @@ def vision_figure_parser_docx_wrapper(sections, tbls, callback=None, **kwargs):
 
 
 def vision_figure_parser_figure_xlsx_wrapper(images, callback=None, **kwargs):
+    """
+    做什么：对 Excel 工作表图片执行视觉增强。
+    关键参数：重点关注 `images`、`callback`、`**kwargs`。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     tbls = []
     if not images:
         return []
@@ -100,6 +134,11 @@ def vision_figure_parser_figure_xlsx_wrapper(images, callback=None, **kwargs):
 
 
 def vision_figure_parser_pdf_wrapper(tbls, callback=None, **kwargs):
+    """
+    做什么：对 PDF 中抽出的图片项执行视觉增强。
+    关键参数：重点关注 `tbls`、`callback`、`**kwargs`。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     if not tbls:
         return []
     sections = kwargs.get("sections")
@@ -114,6 +153,11 @@ def vision_figure_parser_pdf_wrapper(tbls, callback=None, **kwargs):
     if vision_model:
 
         def is_figure_item(item):
+            """
+            做什么：判断当前 PDF 提取条目是否属于图片型结果。
+            关键参数：重点关注 `item`。
+            返回：布尔值。
+            """
             return is_image_like(item[0][0]) and isinstance(item[0][1], list)
 
         figures_data = [item for item in tbls if is_figure_item(item)]
@@ -142,6 +186,11 @@ def vision_figure_parser_pdf_wrapper(tbls, callback=None, **kwargs):
 
 
 def vision_figure_parser_docx_wrapper_naive(chunks, idx_lst, callback=None, **kwargs):
+    """
+    做什么：用较直接的方式为文档图片补充视觉描述。
+    关键参数：重点关注 `chunks`、`idx_lst`、`callback`、`**kwargs`。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     if not chunks:
         return []
     try:
@@ -154,6 +203,11 @@ def vision_figure_parser_docx_wrapper_naive(chunks, idx_lst, callback=None, **kw
 
         @timeout(30, 3)
         def worker(idx, ck):
+            """
+            做什么：调用视觉模型处理单张图片，并返回索引与生成描述。
+            关键参数：重点关注 `idx`、`ck`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             img, close_after = open_image_for_processing(ck.get("image"), allow_bytes=True)
             if not isinstance(img, Image.Image):
                 return idx, ""
@@ -161,7 +215,7 @@ def vision_figure_parser_docx_wrapper_naive(chunks, idx_lst, callback=None, **kw
             context_below = ck.get("context_below", "")
             if context_above or context_below:
                 prompt = vision_llm_figure_describe_prompt_with_context(
-                    # context_above + caption if any
+                    # 这里会把上文上下文与可能存在的标题一起交给视觉模型。
                     context_above=ck.get("context_above") + ck.get("text", ""),
                     context_below=ck.get("context_below"),
                 )
@@ -199,7 +253,17 @@ shared_executor = ThreadPoolExecutor(max_workers=10)
 
 
 class VisionFigureParser:
+    """
+    做什么：统一的视觉图片增强解析器。
+    关键参数：无。
+    返回：处理结果；具体类型取决于调用上下文。
+    """
     def __init__(self, vision_model, figures_data, *args, **kwargs):
+        """
+        做什么：初始化视觉模型与图片数据，并拆解输入结构。
+        关键参数：重点关注 `vision_model`、`figures_data`、`*args`、`**kwargs`。
+        返回：无，主要初始化实例状态。
+        """
         self.vision_model = vision_model
         self.figure_contexts = kwargs.get("figure_contexts") or []
         self.context_size = max(0, int(kwargs.get("context_size", 0) or 0))
@@ -208,6 +272,11 @@ class VisionFigureParser:
         assert not self.positions or (len(self.figures) == len(self.positions))
 
     def _extract_figures_info(self, figures_data):
+        """
+        做什么：从多种输入格式中抽取图片、描述与位置信息。
+        关键参数：重点关注 `figures_data`。
+        返回：提取、转换或整理后的结果。
+        """
         self.figures = []
         self.descriptions = []
         self.positions = []
@@ -232,6 +301,11 @@ class VisionFigureParser:
                 self.descriptions.append(item[1])
 
     def _assemble(self):
+        """
+        做什么：把增强后的图片、描述和位置信息重新组装成输出结构。
+        关键参数：无明显业务参数。
+        返回：处理结果；具体类型取决于调用上下文。
+        """
         self.assembled = []
         self.has_positions = len(self.positions) != 0
         for i in range(len(self.figures)):
@@ -249,10 +323,20 @@ class VisionFigureParser:
         return self.assembled
 
     def __call__(self, **kwargs):
+        """
+        做什么：并发调用视觉模型，为全部图片生成增强描述。
+        关键参数：重点关注 `**kwargs`。
+        返回：解析或处理后的结果对象。
+        """
         callback = kwargs.get("callback", lambda prog, msg: None)
 
         @timeout(30, 3)
         def process(figure_idx, figure_binary):
+            """
+            做什么：这是内部辅助函数，用于为外层主流程提供局部计算或封装步骤。
+            关键参数：重点关注 `figure_idx`、`figure_binary`。
+            返回：处理结果；具体类型取决于调用上下文。
+            """
             context_above = ""
             context_below = ""
             if figure_idx < len(self.figure_contexts):

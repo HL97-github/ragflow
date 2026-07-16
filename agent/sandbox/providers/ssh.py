@@ -1,3 +1,27 @@
+"""
+================================================================================
+SSH Sandbox provider（通过远程主机执行 Agent 代码）
+================================================================================
+
+【这个文件是干什么的？】
+  提供一个基于 SSH 的 Sandbox provider：把代码上传到远程主机的临时工作目录，
+  通过 SSH 执行，再回收输出与产出文件。
+
+【在项目中的角色】
+  - 它适合“RAGFlow 服务本机不执行代码，而把执行委托给另一台受控主机”的场景。
+  - 相比本地 provider，它把执行面移到了远端；相比云厂商 provider，它更接近自建基础设施。
+
+【几个初学者需要知道的概念】
+  - SSH provider 的安全边界主要取决于远端主机本身，而不是 Python 这层包装。
+  - `SFTP` 用来上传脚本、下载 artifacts。
+  - `known_hosts` 用来校验远端主机身份，防止静默连到错误主机或遭受 MITM。
+
+【谁调用它？】
+  - `agent/sandbox/client.py`
+  - 需要把代码执行托管到远端 Linux 主机的运行环境
+================================================================================
+"""
+
 #
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -58,9 +82,10 @@ ALLOWED_ARTIFACT_EXTENSIONS = {
 
 
 class SSHProvider(SandboxProvider):
-    """Execute code on a remote host through SSH."""
+    """通过 SSH 在远程主机上执行代码。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.host = ""
         self.port = 22
         self.username = ""
@@ -79,6 +104,7 @@ class SSHProvider(SandboxProvider):
         self._instances: dict[str, dict[str, Any]] = {}
 
     def initialize(self, config: Dict[str, Any]) -> bool:
+        """处理 `initialize` 相关逻辑。"""
         self.host = str(config.get("host", "")).strip()
         self.port = int(config.get("port", 22) or 22)
         self.username = str(config.get("username", "")).strip()
@@ -120,6 +146,7 @@ class SSHProvider(SandboxProvider):
         return True
 
     def create_instance(self, template: str = "python") -> SandboxInstance:
+        """创建`instance`。"""
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
@@ -164,6 +191,7 @@ class SSHProvider(SandboxProvider):
         timeout: int = 10,
         arguments: Optional[Dict[str, Any]] = None,
     ) -> ExecutionResult:
+        """执行`code`。"""
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
         if instance_id not in self._instances:
@@ -217,6 +245,7 @@ class SSHProvider(SandboxProvider):
         )
 
     def destroy_instance(self, instance_id: str) -> bool:
+        """销毁`instance`。"""
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
         if instance_id not in self._instances:
@@ -249,6 +278,7 @@ class SSHProvider(SandboxProvider):
         return True
 
     def health_check(self) -> bool:
+        """检查当前对象的健康状态。"""
         try:
             self._assert_connectivity()
             return True
@@ -256,6 +286,7 @@ class SSHProvider(SandboxProvider):
             return False
 
     def _assert_connectivity(self) -> None:
+        """处理 `_assert_connectivity` 相关逻辑。"""
         try:
             client = self._create_ssh_client()
             try:
@@ -274,10 +305,12 @@ class SSHProvider(SandboxProvider):
             raise SandboxProviderConfigError(f"Failed to connect to SSH host {self.username}@{self.host}:{self.port}: {exc}") from exc
 
     def get_supported_languages(self) -> List[str]:
+        """获取`supported languages`。"""
         return ["python", "javascript", "nodejs"]
 
     @staticmethod
     def get_config_schema() -> Dict[str, Dict]:
+        """获取`config schema`。"""
         return {
             "host": {
                 "type": "string",
@@ -400,6 +433,7 @@ class SSHProvider(SandboxProvider):
         }
 
     def validate_config(self, config: Dict[str, Any]) -> tuple[bool, Optional[str]]:
+        """校验`config`。"""
         host = str(config.get("host", "") or "").strip()
         username = str(config.get("username", "") or "").strip()
         password = str(config.get("password", "") or "")
@@ -439,33 +473,27 @@ class SSHProvider(SandboxProvider):
         return True, None
 
     def _create_ssh_client(self) -> paramiko.SSHClient:
+        """创建`ssh client`。"""
         paramiko = _get_paramiko_module()
         client = paramiko.SSHClient()
-        # Load trusted host keys BEFORE setting the policy. Without
-        # load_system_host_keys() the in-memory store is empty and
-        # RejectPolicy would reject every host on first connect,
-        # breaking the provider for normal setups. The order matters:
-        # load_system_host_keys() populates the store from
-        # ~/.ssh/known_hosts (and the legacy /etc/ssh/ssh_known_hosts);
-        # an optional explicit known_hosts file from `known_hosts`
-        # config is then merged on top.
+        # 必须先加载可信 host key，再设置策略。否则内存中的 host key 仓库为空，
+        # `RejectPolicy` 会在第一次连接时拒绝所有主机，导致正常部署也无法使用。
+        # 顺序之所以重要，是因为 `load_system_host_keys()` 会先把系统已有的
+        # `~/.ssh/known_hosts`（以及传统的 `/etc/ssh/ssh_known_hosts`）加载进来，
+        # 然后再把配置里的显式 `known_hosts` 文件叠加进去。
         client.load_system_host_keys()
         if self.known_hosts:
             try:
                 client.load_host_keys(self.known_hosts)
             except OSError as exc:
-                # Fail closed when the operator-configured trust store
-                # is unreadable: continuing with system keys could let
-                # the connection succeed against an unintended anchor
-                # (e.g. an attacker who can write ~/.ssh/known_hosts).
-                # Match the Go provider's fail-closed posture (see
-                # internal/agent/sandbox/ssh.go::hostKeyCallback).
+                # 如果运维显式配置的 trust store 读不到，就要失败关闭（fail closed）。
+                # 否则继续退回系统 key，可能让连接错误地信任其他锚点
+                #（例如攻击者污染了 `~/.ssh/known_hosts` 的情况）。
+                # 这里保持与 Go 侧 provider 一致的保守姿态。
                 logging.warning("SSH: failed to load configured known_hosts file; refusing connection")
                 raise SandboxProviderConfigError("Failed to load configured SSH known_hosts file.") from exc
-        # Reject unknown hosts: this is the default fail-closed posture
-        # to prevent silent MITM. Operators must either ship a populated
-        # known_hosts file or accept the warning (paramiko will fail the
-        # connect) on first encounter.
+        # 拒绝未知主机是默认的 fail-closed 策略，用来避免静默 MITM。
+        # 运维需要提前准备好 known_hosts；否则首次连接会被 paramiko 拒绝。
         client.set_missing_host_key_policy(paramiko.RejectPolicy())
 
         connect_kwargs: dict[str, Any] = {
@@ -487,6 +515,7 @@ class SSHProvider(SandboxProvider):
         return client
 
     def _load_private_key(self) -> paramiko.PKey:
+        """执行内部加载流程。"""
         paramiko = _get_paramiko_module()
         loaders = (
             paramiko.RSAKey,
@@ -514,6 +543,7 @@ class SSHProvider(SandboxProvider):
         raise SandboxProviderConfigError("Failed to load SSH private key. " + "; ".join(error for error in errors if error))
 
     def _create_remote_workspace(self, client: paramiko.SSHClient) -> str:
+        """创建`remote workspace`。"""
         base_dir = self.work_dir.rstrip("/") or "/tmp"
         template = posixpath.join(base_dir, "ragflow-codeexec.XXXXXX")
         stdout, stderr, exit_code = self._run_remote_command(
@@ -537,6 +567,7 @@ class SSHProvider(SandboxProvider):
         code: str,
         args_json: str,
     ) -> tuple[str, str]:
+        """处理 `_upload_script` 相关逻辑。"""
         if language == "python":
             script_name = "main.py"
             script_content = build_python_wrapper(code, args_json)
@@ -554,6 +585,7 @@ class SSHProvider(SandboxProvider):
         return remote_script_path, command
 
     def _build_execution_command(self, remote_work_dir: str, remote_script_path: str, language: str) -> str:
+        """构建内部结果结构。"""
         normalized_lang = self._normalize_language(language)
         if normalized_lang == "python":
             executable = self.python_bin
@@ -570,6 +602,7 @@ class SSHProvider(SandboxProvider):
         command: str,
         timeout: int,
     ) -> tuple[str, str, int]:
+        """执行内部运行流程。"""
         stdin, stdout_stream, stderr_stream = client.exec_command(command, timeout=timeout)
         stdin.close()
         channel = stdout_stream.channel
@@ -602,6 +635,7 @@ class SSHProvider(SandboxProvider):
         return stdout, stderr, exit_code
 
     def _validate_output_size(self, stdout: str, stderr: str) -> None:
+        """校验内部配置内容。"""
         output_size = len((stdout or "").encode("utf-8")) + len((stderr or "").encode("utf-8"))
         if output_size > self.max_output_bytes:
             raise RuntimeError(f"SSH execution output exceeded {self.max_output_bytes} bytes.")
@@ -611,6 +645,7 @@ class SSHProvider(SandboxProvider):
         sftp: paramiko.SFTPClient,
         artifacts_dir: str,
     ) -> list[dict[str, Any]]:
+        """处理 `_collect_artifacts` 相关逻辑。"""
         artifacts: list[dict[str, Any]] = []
         self._collect_artifacts_recursive(sftp, artifacts_dir, "", artifacts)
         return artifacts
@@ -622,6 +657,7 @@ class SSHProvider(SandboxProvider):
         relative_dir: str,
         artifacts: list[dict[str, Any]],
     ) -> None:
+        """处理 `_collect_artifacts_recursive` 相关逻辑。"""
         try:
             entries = sftp.listdir_attr(current_dir)
         except FileNotFoundError:
@@ -670,6 +706,7 @@ class SSHProvider(SandboxProvider):
 
     @staticmethod
     def _normalize_language(language: str) -> str:
+        """归一化内部输入数据。"""
         lang_lower = (language or "python").lower()
         if lang_lower in {"python", "python3"}:
             return "python"
@@ -679,6 +716,7 @@ class SSHProvider(SandboxProvider):
 
 
 def _get_paramiko_module():
+    """获取`paramiko module`。"""
     try:
         import paramiko
     except ImportError as exc:

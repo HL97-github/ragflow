@@ -14,6 +14,35 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+Browser 组件（让工作流里的智能体真实打开网页、操作页面、上传下载文件）
+================================================================================
+
+【这个文件是干什么的？】
+  定义 Browser 节点的参数和执行逻辑，把画布里的提示词、文件引用、模型配置整理好，
+  然后交给 `browser-use` 驱动浏览器完成网页访问、表单填写、文件上传、文件下载等动作。
+
+【在项目中的角色】
+  - 它是 `agent/component/` 里的执行型组件之一，负责把「LLM 推理」和「浏览器自动化」
+    接起来。
+  - 上游通常提供任务描述、待上传文件、租户模型配置；下游则消费它输出的网页执行结果
+    和下载回来的文件列表。
+
+【几个初学者需要知道的概念】
+  - `browser-use`：一个把大模型和浏览器自动化封装在一起的库，模型负责规划步骤，
+    浏览器负责真实执行。
+  - `profile/user_data_dir`：浏览器用户目录。保留它就能复用登录态、Cookie、站点偏好。
+  - `upload_sources`：这里既可能是 RAGFlow 文件 ID，也可能是可下载的 HTTP/HTTPS URL。
+  - `download_dir`：浏览器下载到本地临时目录后，还要再写回 RAGFlow 存储，工作流里才
+    能继续引用这些文件。
+
+【谁调用它？】
+  - 由 Agent 画布运行时按节点配置实例化并调用 `_invoke()`。
+  - 依赖 `FileService`、租户模型解析逻辑、对象存储实现，以及 `browser-use` 运行时。
+================================================================================
+"""
+
 import asyncio
 import hashlib
 import inspect
@@ -45,17 +74,18 @@ from rag.llm import FACTORY_DEFAULT_BASE_URL
 
 class BrowserParam(LLMParam):
     """
-    Parameters for Browser node.
+    Browser 节点的参数定义。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         super().__init__()
         self.prompts = "{sys.query}"
         self.max_steps = 30
         self.headless = True
         self.enable_default_extensions = False
         self.chromium_sandbox = False
-        # Reuse browser profile across runs of the same agent node by default.
+        # 默认在同一个 Agent 节点的多次运行之间复用浏览器用户目录。
         self.persist_session = True
         self.upload_sources = []
         self.outputs = {
@@ -64,6 +94,7 @@ class BrowserParam(LLMParam):
         }
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         self.check_empty(self.llm_id, "[Browser] LLM")
         self.check_positive_integer(self.max_steps, "[Browser] Max steps")
         self.check_boolean(self.headless, "[Browser] Headless")
@@ -74,6 +105,7 @@ class BrowserParam(LLMParam):
         return True
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {
             "prompts": {"type": "text", "name": "Prompts"},
             "upload_sources": {"type": "line", "name": "Upload sources"},
@@ -81,9 +113,11 @@ class BrowserParam(LLMParam):
 
 
 class Browser(ComponentBase, ABC):
+    """实现 `Browser` 相关功能。"""
     component_name = "Browser"
 
     def _prepare_input_values(self):
+        """处理 `_prepare_input_values` 相关逻辑。"""
         for key, meta in self.get_input_elements().items():
             val = meta.get("value")
             if val is None:
@@ -93,6 +127,7 @@ class Browser(ComponentBase, ABC):
             self.set_input_value(key, val)
 
     def get_input_elements(self) -> dict[str, dict]:
+        """获取`input elements`。"""
         text_parts = [
             str(self._param.prompts or ""),
             json.dumps(self._param.upload_sources, ensure_ascii=False),
@@ -100,6 +135,7 @@ class Browser(ComponentBase, ABC):
         return self.get_input_elements_from_text("\n".join(text_parts))
 
     def _resolve_param_value(self, value: Any) -> Any:
+        """解析内部依赖或引用关系。"""
         if isinstance(value, str):
             direct_ref = value.strip()
             if direct_ref.startswith("{") and direct_ref.endswith("}") and self._canvas.is_reff(direct_ref):
@@ -108,10 +144,12 @@ class Browser(ComponentBase, ABC):
         return value
 
     def _extract_ids(self, value: Any) -> list[str]:
+        """处理 `_extract_ids` 相关逻辑。"""
         ids: list[str] = []
         value = self._resolve_param_value(value)
 
         def collect(item: Any):
+            """处理 `collect` 相关逻辑。"""
             if item is None:
                 return
             if isinstance(item, str):
@@ -165,6 +203,7 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _is_http_url(value: str) -> bool:
+        """判断`http url`。"""
         token = str(value or "").strip()
         if not token:
             return False
@@ -173,9 +212,10 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _extract_url_filename(url: str, headers: Any) -> str:
+        """处理 `_extract_url_filename` 相关逻辑。"""
         content_disposition = str(getattr(headers, "get", lambda *_args, **_kwargs: "")("Content-Disposition", "") or "")
         if content_disposition:
-            # Prefer RFC 5987 encoded filename*=UTF-8''... when present.
+            # 如果有 RFC 5987 编码的 filename*=UTF-8''...，优先使用它。
             m = re.search(r"filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;]+)", content_disposition)
             if m:
                 name = unquote(m.group(1).strip().strip('"'))
@@ -201,6 +241,7 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _resolve_upload_url_max_bytes() -> int:
+        """解析内部依赖或引用关系。"""
         raw = str(os.getenv("RAGFLOW_BROWSER_UPLOAD_URL_MAX_BYTES", "") or "").strip()
         default_max_bytes = 100 * 1024 * 1024
         if not raw:
@@ -213,12 +254,14 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _restore_env_var(key: str, value: str | None):
+        """处理 `_restore_env_var` 相关逻辑。"""
         if value is None:
             os.environ.pop(key, None)
             return
         os.environ[key] = value
 
     def _prepare_upload_url_file(self, url: str, upload_dir: str) -> dict[str, Any] | None:
+        """处理 `_prepare_upload_url_file` 相关逻辑。"""
         max_bytes = self._resolve_upload_url_max_bytes()
         local_path = ""
         local_name = ""
@@ -271,6 +314,7 @@ class Browser(ComponentBase, ABC):
         }
 
     def _resolve_text(self, raw_text: Any) -> str:
+        """解析内部依赖或引用关系。"""
         text = str(self._resolve_param_value(raw_text) or "")
         vars_map = self.get_input_elements_from_text(text)
         kv = {}
@@ -284,6 +328,7 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _as_model_config_dict(cfg_obj: Any) -> dict[str, Any]:
+        """处理 `_as_model_config_dict` 相关逻辑。"""
         if cfg_obj is None:
             return {}
         if isinstance(cfg_obj, dict):
@@ -303,6 +348,7 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _error_chain(exc: Exception) -> str:
+        """处理 `_error_chain` 相关逻辑。"""
         parts = []
         cur = exc
         depth = 0
@@ -314,6 +360,7 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _resolve_browser_executable() -> str:
+        """解析内部依赖或引用关系。"""
         explicit_candidates = [
             os.getenv("BROWSER_USE_EXECUTABLE_PATH", "").strip(),
             os.getenv("BROWSER_USE_BROWSER_BINARY_PATH", "").strip(),
@@ -342,19 +389,21 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _normalize_model_name(model: Any) -> str:
+        """归一化内部输入数据。"""
         name = str(model or "").strip()
         if not name:
             return ""
         if name.startswith("bu-") or name.startswith("browser-use/"):
             return name
         if "@" in name:
-            # RAGFlow model aliases may include provider suffix, e.g. qwen3.5-flash@Tongyi-Qianwen.
-            # browser-use OpenAI-compatible adapters need the pure model name.
+            # RAGFlow 的模型别名里可能带厂商后缀，例如 qwen3.5-flash@Tongyi-Qianwen。
+            # browser-use 的 OpenAI 兼容适配层只需要纯模型名。
             name = name.split("@", 1)[0].strip()
         return name
 
     @staticmethod
     def _safe_path_segment(value: Any) -> str:
+        """处理 `_safe_path_segment` 相关逻辑。"""
         token = str(value or "").strip()
         if not token:
             return "unknown"
@@ -362,6 +411,7 @@ class Browser(ComponentBase, ABC):
         return token.strip("._-") or "unknown"
 
     def _resolve_persistent_profile_dir(self) -> str:
+        """解析内部依赖或引用关系。"""
         root = os.path.join(tempfile.gettempdir(), "ragflow_browser_use_profiles")
         tenant = self._safe_path_segment(self._canvas.get_tenant_id())
         raw_canvas_id = getattr(self._canvas, "_id", "")
@@ -377,9 +427,11 @@ class Browser(ComponentBase, ABC):
         return os.path.join(root, tenant, canvas_id, node_id)
 
     def _should_persist_session(self) -> bool:
+        """判断`persist session`。"""
         return bool(self._param.persist_session)
 
     def _infer_provider_name(self, cfg: dict[str, Any]) -> str:
+        """处理 `_infer_provider_name` 相关逻辑。"""
         provider = str(cfg.get("llm_factory") or "").strip()
         if provider:
             return provider
@@ -389,6 +441,7 @@ class Browser(ComponentBase, ABC):
         return ""
 
     def _resolve_openai_compatible_base_url(self, cfg: dict[str, Any]) -> str:
+        """解析内部依赖或引用关系。"""
         explicit = str(cfg.get("base_url") or cfg.get("api_base") or "").strip()
         if explicit:
             return explicit
@@ -398,6 +451,7 @@ class Browser(ComponentBase, ABC):
         return fallback if fallback else ""
 
     def _build_browser_llm(self):
+        """构建内部结果结构。"""
         from browser_use.llm import ChatBrowserUse, ChatOpenAI
 
         chat_model_config = resolve_model_config(
@@ -411,7 +465,7 @@ class Browser(ComponentBase, ABC):
             raise ValueError(f"Invalid model config for Browser llm_id={self._param.llm_id}")
         base_url = self._resolve_openai_compatible_base_url(cfg)
 
-        # ChatBrowserUse only supports bu-* models. For tenant models, use OpenAI-compatible adapter.
+        # ChatBrowserUse 只支持 bu-* 模型；租户自定义模型走 OpenAI 兼容适配器。
         if model_name.startswith("bu-") or model_name.startswith("browser-use/"):
             llm_kwargs = {
                 "model": model_name,
@@ -423,9 +477,9 @@ class Browser(ComponentBase, ABC):
             llm_kwargs = {k: v for k, v in llm_kwargs.items() if v not in (None, "")}
             return ChatBrowserUse(**llm_kwargs)
 
-        # browser-use Agent defaults to json_schema response_format and may use tool_choice via
-        # ChatDeepSeek. Many providers (e.g. DeepSeek thinking models) reject both. Use ChatOpenAI
-        # with schema-in-prompt and without forced structured output on the first run.
+        # browser-use Agent 默认会使用 json_schema 响应格式，并且可能经由 ChatDeepSeek
+        # 传入 tool_choice。很多提供方（例如 DeepSeek 的思考模型）都不接受这两者。
+        # 因此这里改用 ChatOpenAI，并把 schema 放进系统提示词里，首轮也不强制结构化输出。
         llm_kwargs = {
             "model": model_name,
             "api_key": cfg.get("api_key"),
@@ -445,15 +499,15 @@ class Browser(ComponentBase, ABC):
         available_file_paths: list[str] | None = None,
         profile_dir: str | None = None,
     ):
+        """执行内部运行流程。"""
         from browser_use import Agent as BrowserUseAgent, Browser as BrowserUseBrowser
 
         llm = self._build_browser_llm()
-        # NOTE:
-        # _invoke() uses asyncio.run(), which creates a fresh event loop per task run.
-        # Reusing a Browser object created by a previous loop can deadlock/timestamp out
-        # in browser-use watchdog handlers on subsequent runs.
-        # We keep persistent user_data_dir for session continuity, but we do not keep
-        # browser instances alive across runs.
+        # 注意：
+        # `_invoke()` 通过 `asyncio.run()` 执行，每次任务都会新建一个事件循环。
+        # 如果复用上一次事件循环里创建的 Browser 对象，后续运行时可能在 browser-use
+        # 的 watchdog 处理逻辑里卡死或超时。
+        # 所以这里只保留持久化的 user_data_dir 来延续会话，不跨次运行复用浏览器实例。
         available_file_paths = available_file_paths or []
         agent_kwargs: dict[str, Any] = {
             "task": task_text,
@@ -475,22 +529,22 @@ class Browser(ComponentBase, ABC):
             browser_kwargs = {
                 "headless": self._param.headless,
                 "downloads_path": download_dir,
-                # Docker often runs as root without user namespaces; disable sandbox by default.
+                # Docker 里常常以 root 身份运行且没有 user namespace，因此默认关闭 sandbox。
                 "chromium_sandbox": bool(self._param.chromium_sandbox),
-                # Disable runtime extension download by default for intranet/offline environments.
-                # Enable only when explicitly required and extensions are pre-cached.
+                # 内网/离线环境下默认禁用运行时扩展下载。
+                # 只有明确需要且扩展已提前缓存时才开启。
                 "enable_default_extensions": enable_default_extensions,
             }
             if executable_path:
                 browser_kwargs["executable_path"] = executable_path
-                # Keep browser-use watchdog fallback in sync with our resolved path.
+                # 让 browser-use watchdog 的回退路径和我们解析出的浏览器路径保持一致。
                 os.environ["BROWSER_USE_BROWSER_BINARY_PATH"] = executable_path
             else:
                 logging.warning("Browser no local browser executable found. Set BROWSER_USE_EXECUTABLE_PATH or preinstall chromium in image to avoid runtime playwright install.")
             if profile_dir:
                 browser_kwargs["user_data_dir"] = profile_dir
-                # browser-use expects profile_directory to be a profile name
-                # such as "Default" / "Profile 1", not an absolute path.
+                # browser-use 要求 `profile_directory` 是配置名，
+                # 例如 "Default" / "Profile 1"，而不是绝对路径。
                 browser_kwargs["profile_directory"] = "Default"
 
             browser_obj = BrowserUseBrowser(**browser_kwargs)
@@ -532,6 +586,7 @@ class Browser(ComponentBase, ABC):
         return history
 
     def _prepare_upload_files(self, upload_dir: str) -> list[dict[str, Any]]:
+        """处理 `_prepare_upload_files` 相关逻辑。"""
         upload_refs = self._extract_ids(self._param.upload_sources)
         prepared = []
         for file_ref in upload_refs:
@@ -577,6 +632,7 @@ class Browser(ComponentBase, ABC):
         return prepared
 
     def _save_downloads(self, download_dir: str, parent_id: str) -> list[dict[str, Any]]:
+        """保存`downloads`。"""
         downloaded_files: list[dict[str, Any]] = []
         exists, folder = FileService.get_by_id(parent_id)
         if not exists or folder.type != FileType.FOLDER.value:
@@ -648,10 +704,12 @@ class Browser(ComponentBase, ABC):
 
     @staticmethod
     def _extract_history_text(history: Any) -> str:
+        """处理 `_extract_history_text` 相关逻辑。"""
         if history is None:
             return ""
 
         def pick_final_result(value: Any) -> str:
+            """处理 `pick_final_result` 相关逻辑。"""
             if value is None:
                 return ""
             if isinstance(value, str):
@@ -660,7 +718,7 @@ class Browser(ComponentBase, ABC):
                 return str(value)
             return ""
 
-        # Only trust browser-use's explicit final_result API/property.
+        # 这里只信任 browser-use 明确暴露的 final_result API/属性。
         final_result_fn = getattr(history, "final_result", None)
         if callable(final_result_fn):
             try:
@@ -672,6 +730,7 @@ class Browser(ComponentBase, ABC):
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 20 * 60)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         profile_dir = None
         persist_session = self._should_persist_session()
         try:
@@ -710,4 +769,5 @@ class Browser(ComponentBase, ABC):
                 shutil.rmtree(profile_dir, ignore_errors=True)
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Planning and executing browser actions..."

@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+构建检索基准测试流程，对知识库检索效果做离线评估。
+
+=====
+【在项目中的角色】
+它位于 RAG 核心与数据集评测之间，负责把数据集样本转成索引、执行检索，再计算评价指标。
+
+=====
+【几个初学者需要知道的概念】
+1. Benchmark 会把标准数据集改造成 RAGFlow 可检索的 chunk 文档。
+2. 向量检索评测通常会同时关注召回文本、相似度分数和 `ndcg`、`mrr` 等指标。
+3. 这里的流程既依赖知识库配置，也依赖嵌入模型与底层索引引擎。
+
+=====
+【谁调用它？】
+命令行直接运行该脚本时会调用，也可被需要离线评测检索质量的开发调试流程引用。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -38,7 +57,28 @@ max_docs = sys.maxsize
 
 
 class Benchmark:
+    """
+    做什么：
+    - 封装 `Benchmark` 相关职责，并向外提供可复用的方法集合。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, kb_id):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `kb_id`：`kb_id` 对应的标识符。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.kb_id = kb_id
         e, self.kb = KnowledgebaseService.get_by_id(kb_id)
         self.similarity_threshold = self.kb.similarity_threshold
@@ -50,7 +90,17 @@ class Benchmark:
         self.initialized_index = False
 
     def _get_retrieval(self, qrels):
-        # Need to wait for the ES and Infinity index to be ready
+        # 需要等待 ES 与 Infinity 的索引构建完成。
+        """
+        做什么：
+        - 获取 `_get_retrieval` 相关的数据、配置或中间结果。
+
+        关键参数：
+        - `qrels`：参数 `qrels`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回获取到的数据或配置结果。
+        """
         time.sleep(20)
         run = defaultdict(dict)
         query_list = list(qrels.keys())
@@ -66,6 +116,16 @@ class Benchmark:
         return run
 
     def embedding(self, docs):
+        """
+        做什么：
+        - 执行 `embedding` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - `docs`：文档列表。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         texts = [d["content_with_weight"] for d in docs]
         embeddings, _ = self.embd_mdl.encode(texts)
         assert len(docs) == len(embeddings)
@@ -77,6 +137,16 @@ class Benchmark:
         return docs, vector_size
 
     def init_index(self, vector_size: int):
+        """
+        做什么：
+        - 执行 `init_index` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - `vector_size`：参数 `vector_size`，供当前函数内部逻辑使用。 类型提示为 `int`。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if self.initialized_index:
             return
         if settings.docStoreConn.index_exist(self.index_name, self.kb_id):
@@ -85,6 +155,17 @@ class Benchmark:
         self.initialized_index = True
 
     def ms_marco_index(self, file_path, index_name):
+        """
+        做什么：
+        - 执行 `ms_marco_index` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - `file_path`：`file_path` 对应的路径。
+        - `index_name`：参数 `index_name`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         qrels = defaultdict(dict)
         texts = defaultdict(dict)
         docs_count = 0
@@ -121,6 +202,17 @@ class Benchmark:
         return qrels, texts
 
     def trivia_qa_index(self, file_path, index_name):
+        """
+        做什么：
+        - 执行 `trivia_qa_index` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - `file_path`：`file_path` 对应的路径。
+        - `index_name`：参数 `index_name`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         qrels = defaultdict(dict)
         texts = defaultdict(dict)
         docs_count = 0
@@ -155,6 +247,18 @@ class Benchmark:
         return qrels, texts
 
     def miracl_index(self, file_path, corpus_path, index_name):
+        """
+        做什么：
+        - 执行 `miracl_index` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - `file_path`：`file_path` 对应的路径。
+        - `corpus_path`：`corpus_path` 对应的路径。
+        - `index_name`：参数 `index_name`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         corpus_total = {}
         for corpus_file in os.listdir(corpus_path):
             tmp_data = pd.read_json(os.path.join(corpus_path, corpus_file), lines=True)
@@ -204,6 +308,20 @@ class Benchmark:
         return qrels, texts
 
     def save_results(self, qrels, run, texts, dataset, file_path):
+        """
+        做什么：
+        - 执行 `save_results` 对应的核心逻辑，并把结果交给后续流程使用。
+
+        关键参数：
+        - `qrels`：参数 `qrels`，供当前函数内部逻辑使用。
+        - `run`：参数 `run`，供当前函数内部逻辑使用。
+        - `texts`：待批量处理的文本列表。
+        - `dataset`：参数 `dataset`，供当前函数内部逻辑使用。
+        - `file_path`：`file_path` 对应的路径。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         keep_result = []
         run_keys = list(run.keys())
         for run_i in tqdm(range(len(run_keys)), desc="Calculating ndcg@10 for single query"):
@@ -223,6 +341,18 @@ class Benchmark:
         print(os.path.join(file_path, dataset + "_result.md"), "Saved!")
 
     def __call__(self, dataset, file_path, miracl_corpus=""):
+        """
+        做什么：
+        - 让实例可以像函数一样被调用，并执行该对象的主流程。
+
+        关键参数：
+        - `dataset`：参数 `dataset`，供当前函数内部逻辑使用。
+        - `file_path`：`file_path` 对应的路径。
+        - `miracl_corpus`：参数 `miracl_corpus`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回主流程执行结果，具体结构取决于当前类的实现。
+        """
         if dataset == "ms_marco_v1.1":
             self.tenant_id = "benchmark_ms_marco_v11"
             self.index_name = search.index_name(self.tenant_id)

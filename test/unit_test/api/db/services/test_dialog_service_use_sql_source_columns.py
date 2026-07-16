@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+模块概述：
+本模块收集 `test/unit_test/api/db/services/test_dialog_service_use_sql_source_columns.py` 的单元测试，围绕 `dialog 服务 使用 sql source columns` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import asyncio
 import sys
 import types
@@ -21,8 +35,8 @@ from types import SimpleNamespace
 
 import pytest
 
-# xgboost imports pkg_resources and emits a deprecation warning that is promoted
-# to error in our pytest configuration; ignore it for this unit test module.
+# 导入 并且 一个 该 是
+# 中文学习注释：说明当前测试场景或辅助步骤的目的。
 warnings.filterwarnings(
     "ignore",
     message="pkg_resources is deprecated as an API.*",
@@ -31,6 +45,7 @@ warnings.filterwarnings(
 
 
 def _install_cv2_stub_if_unavailable():
+    """执行 `install cv2 桩对象 如果 unavailable` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     try:
         import cv2  # noqa: F401
 
@@ -40,7 +55,7 @@ def _install_cv2_stub_if_unavailable():
 
     stub = types.ModuleType("cv2")
 
-    # Constants referenced by deepdoc import-time defaults.
+    # 中文学习注释：这里解释当前断言、辅助步骤或边界条件的测试意图。
     stub.INTER_LINEAR = 1
     stub.INTER_CUBIC = 2
     stub.BORDER_CONSTANT = 0
@@ -54,9 +69,11 @@ def _install_cv2_stub_if_unavailable():
     stub.CHAIN_APPROX_SIMPLE = 2
 
     def _missing(*_args, **_kwargs):
+        """执行 `missing` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         raise RuntimeError("cv2 runtime call is unavailable in this test environment")
 
     def _module_getattr(name):
+        """执行 `模块 getattr` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         if name.isupper():
             return 0
         return _missing
@@ -71,11 +88,14 @@ from api.db.services import dialog_service
 
 
 class _StubChatModel:
+    """定义 `StubChatModel` 相关的测试辅助类型，服务当前单元测试。"""
     def __init__(self, outputs):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._outputs = outputs
         self.calls = []
 
     async def async_chat(self, system_prompt, messages, llm_setting):
+        """异步执行 `异步 聊天` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         idx = len(self.calls)
         if idx >= len(self._outputs):
             raise AssertionError("async_chat called more times than expected")
@@ -90,11 +110,14 @@ class _StubChatModel:
 
 
 class _StubRetriever:
+    """定义 `StubRetriever` 相关的测试辅助类型，服务当前单元测试。"""
     def __init__(self, results):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self._results = results
         self.sql_calls = []
 
     def sql_retrieval(self, sql, format="json"):
+        """执行 `sql retrieval` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         assert format == "json"
         idx = len(self.sql_calls)
         if idx >= len(self._results):
@@ -104,26 +127,32 @@ class _StubRetriever:
 
 
 class _StubAsyncRetriever:
+    """定义 `StubAsyncRetriever` 相关的测试辅助类型，服务当前单元测试。"""
     def __init__(self, result):
+        """实现 `__init__` 生命周期钩子，服务当前测试替身的上下文管理。"""
         self.result = result
         self.calls = []
 
     async def retrieval(self, *args, **kwargs):
+        """异步执行 `retrieval` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         self.calls.append({"args": args, "kwargs": kwargs})
         return self.result
 
     def retrieval_by_children(self, chunks, tenant_ids):
+        """执行 `retrieval by children` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         return chunks
 
 
 @pytest.fixture
 def force_es_engine(monkeypatch):
+    """执行 `force es engine` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     monkeypatch.setattr(dialog_service.settings, "DOC_ENGINE_INFINITY", False)
     monkeypatch.setattr(dialog_service.settings, "DOC_ENGINE_OCEANBASE", False)
 
 
 @pytest.mark.p2
 def test_use_sql_repairs_missing_source_columns_for_non_aggregate(monkeypatch, force_es_engine):
+    """验证 `测试 使用 sql repairs missing source columns 用于 non aggregate` 场景的行为与断言结果保持一致。"""
     retriever = _StubRetriever(
         [
             {
@@ -166,6 +195,7 @@ def test_use_sql_repairs_missing_source_columns_for_non_aggregate(monkeypatch, f
 
 @pytest.mark.p2
 def test_use_sql_separator_matches_header_without_doc_name(monkeypatch, force_es_engine):
+    """验证 `测试 使用 sql separator matches header 不依赖 doc name` 场景的行为与断言结果保持一致。"""
     retriever = _StubRetriever(
         [
             {
@@ -197,6 +227,7 @@ def test_use_sql_separator_matches_header_without_doc_name(monkeypatch, force_es
 
 @pytest.mark.p2
 def test_use_sql_keeps_aggregate_flow_without_source_repair(monkeypatch, force_es_engine):
+    """验证 `测试 使用 sql keeps aggregate 流程 不依赖 source repair` 场景的行为与断言结果保持一致。"""
     retriever = _StubRetriever(
         [
             {
@@ -232,6 +263,7 @@ def test_use_sql_keeps_aggregate_flow_without_source_repair(monkeypatch, force_e
 
 @pytest.mark.p2
 def test_use_sql_source_repair_is_bounded_to_single_retry(monkeypatch, force_es_engine):
+    """验证 `测试 使用 sql source repair 是 bounded 到 单个 retry` 场景的行为与断言结果保持一致。"""
     retriever = _StubRetriever(
         [
             {
@@ -272,6 +304,7 @@ def test_use_sql_source_repair_is_bounded_to_single_retry(monkeypatch, force_es_
 
 @pytest.mark.p2
 def test_async_chat_uses_all_docs_when_no_doc_ids_selected(monkeypatch):
+    """验证 `测试 异步 聊天 使用 全部 docs when 没有 doc ids selected` 场景的行为与断言结果保持一致。"""
     retriever = _StubAsyncRetriever(
         {
             "total": 1,
@@ -339,6 +372,7 @@ def test_async_chat_uses_all_docs_when_no_doc_ids_selected(monkeypatch):
     monkeypatch.setattr(dialog_service, "message_fit_in", lambda msg, _max_tokens: (0, msg))
 
     async def _collect():
+        """异步执行 `collect` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
         items = []
         async for item in dialog_service.async_chat(dialog, [{"role": "user", "content": "What does the dataset say?"}], stream=False):
             items.append(item)

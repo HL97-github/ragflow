@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+【这个文件是干什么的？】
+这个文件实现记忆检索时的文本查询构造逻辑，包括向量查询表达式生成，以及针对中英文文本的关键词查询拼装。
+=====
+【在项目中的角色】
+它在项目中承担查询表达式构造器的角色，帮助上层检索流程把自然语言问题转换成底层存储可执行的匹配条件。
+=====
+【几个初学者需要知道的概念】
+初学者需要知道：1. 向量检索依赖 embedding；2. 全文检索会做分词、权重和同义词扩展；3. 中文与英文的分词策略不同。
+=====
+【谁调用它？】
+通常由记忆检索服务调用，也会被底层消息搜索流程间接依赖。
+"""
+
 import re
 import logging
 import json
@@ -25,6 +39,9 @@ from rag.utils.redis_conn import REDIS_CONN
 
 
 def get_vector(txt, emb_mdl, topk=10, similarity=0.1):
+    """
+    把查询文本编码成向量匹配表达式。
+    """
     if isinstance(similarity, str) and len(similarity) > 0:
         try:
             similarity = float(similarity)
@@ -41,12 +58,21 @@ def get_vector(txt, emb_mdl, topk=10, similarity=0.1):
 
 
 class MsgTextQuery(QueryBase):
+    """
+    负责把自然语言问题转换成消息文本检索表达式。
+    """
     def __init__(self):
+        """
+        初始化词权重器、同义词器和默认查询字段。
+        """
         self.tw = term_weight.Dealer()
         self.syn = synonym.Dealer(redis=REDIS_CONN.REDIS if REDIS_CONN.is_alive() else None)
         self.query_fields = ["content"]
 
     def question(self, txt, tbl="messages", min_match: float = 0.6):
+        """
+        针对输入问题生成全文检索表达式与关键词列表。
+        """
         original_query = txt
         txt = MsgTextQuery.add_space_between_eng_zh(txt)
         txt = re.sub(
@@ -69,8 +95,8 @@ class MsgTextQuery(QueryBase):
             syns = []
             for tk, w in tks_w[:256]:
                 syn = self.syn.lookup(tk)
-                # Strip single quotes to avoid Infinity lexer TokenError
-                # (e.g. WordNet returns "cat-o'-nine-tails" for "cat")
+                # 去掉单引号，避免触发 Infinity 词法分析器的 TokenError。
+                # 例如 WordNet 可能会为 `cat` 返回 `cat-o'-nine-tails`。
                 syn = re.sub(r"'", "", rag_tokenizer.tokenize(" ".join(syn))).split()
                 keywords.extend(syn)
                 syn = ['"{}"^{:.4f}'.format(s, w / 4.0) for s in syn if s.strip()]
@@ -95,6 +121,9 @@ class MsgTextQuery(QueryBase):
             return MatchTextExpr(self.query_fields, query, 100, {"original_query": original_query}), keywords
 
         def need_fine_grained_tokenize(tk):
+            """
+            判断某个词是否值得继续做更细粒度分词。
+            """
             if len(tk) < 3:
                 return False
             if re.match(r"[0-9a-z\.\+#_\*-]+$", tk):

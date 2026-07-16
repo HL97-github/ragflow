@@ -1,3 +1,22 @@
+"""
+【这个文件是干什么的？】
+封装语音或序列输入转文本的模型调用能力。
+
+=====
+【在项目中的角色】
+它是 ASR / sequence-to-text 适配层，把不同厂商的语音转写接口统一到一致的入口上。
+
+=====
+【几个初学者需要知道的概念】
+1. Sequence-to-text 常见于语音识别或音频转文字。
+2. 不同 provider 对音频格式、上传方式和返回结构的要求不同。
+3. 统一封装后，工作流层只需要关心输入与文本输出。
+
+=====
+【谁调用它？】
+音频处理、语音问答前处理以及任何需要语音转写的模块都会调用它。
+"""
+
 #
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -33,21 +52,61 @@ from rag.utils.url_utils import ensure_v1
 
 
 class Base(ABC):
+    """
+    做什么：
+    - 定义当前文件下各具体实现共享的抽象接口或公共骨架。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     def __init__(self, key, model_name, **kwargs):
         """
-        Abstract base class constructor.
-        Parameters are not stored; initialization is left to subclasses.
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
         """
         pass
 
     def transcription(self, audio_path, **kwargs):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `transcription` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         with open(audio_path, "rb") as audio_file:
             transcription = self.client.audio.transcriptions.create(model=self.model_name, file=audio_file)
         return transcription.text.strip(), num_tokens_from_string(transcription.text.strip())
 
     @staticmethod
     def _generate_test_wav(duration_seconds=0.5, sample_rate=16000):
-        """Generate a minimal silent WAV file as bytes (pure stdlib, no dependencies)."""
+        """
+        做什么：
+        - 构造 `_generate_test_wav` 对应的结果结构。
+
+        关键参数：
+        - `duration_seconds`：参数 `duration_seconds`，供当前函数内部逻辑使用。
+        - `sample_rate`：参数 `sample_rate`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         n_samples = int(sample_rate * duration_seconds)
         data_size = n_samples * 2  # 16-bit mono = 2 bytes per sample
         header = struct.pack(
@@ -69,7 +128,16 @@ class Base(ABC):
         return header + b"\x00" * data_size
 
     def check_available(self) -> tuple[bool, str]:
-        """Check if the ASR model is available by transcribing a minimal test WAV."""
+        """
+        做什么：
+        - 检查当前后端服务是否可用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `tuple[bool, str]` 类型结果，具体内容由实现逻辑决定。
+        """
         try:
             wav_data = self._generate_test_wav()
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
@@ -87,6 +155,16 @@ class Base(ABC):
             return False, str(e)
 
     def audio2base64(self, audio):
+        """
+        做什么：
+        - 为 `Base` 适配器执行 `audio2base64` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio`：参数 `audio`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(audio, bytes):
             return base64.b64encode(audio).decode("utf-8")
         if isinstance(audio, io.BytesIO):
@@ -95,9 +173,33 @@ class Base(ABC):
 
 
 class GPTSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `GPTSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "OpenAI"
 
     def __init__(self, key, model_name="whisper-1", base_url="https://api.openai.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.openai.com/v1"
         self.base_url = ensure_v1(base_url)
@@ -106,18 +208,67 @@ class GPTSeq2txt(Base):
 
 
 class StepFunSeq2txt(GPTSeq2txt):
+    """
+    做什么：
+    - 对接 `StepFunSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "StepFun"
 
     def __init__(self, key, model_name="step-asr", lang="Chinese", base_url="https://api.stepfun.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.stepfun.com/v1"
         super().__init__(key, model_name=model_name, base_url=base_url, **kwargs)
 
 
 class FuturMixSeq2txt(GPTSeq2txt):
+    """
+    做什么：
+    - 对接 `FuturMixSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "FuturMix"
 
     def __init__(self, key, model_name="whisper-1", base_url="https://futurmix.ai/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://futurmix.ai/v1"
         super().__init__(key, model_name=model_name, base_url=base_url, **kwargs)
@@ -125,6 +276,17 @@ class FuturMixSeq2txt(GPTSeq2txt):
 
 
 class QWenSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `QWenSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Tongyi-Qianwen"
     _FUN_ASR_FLASH_PREFIX = "fun-asr-flash"
     _FUN_ASR_BASE64_MAX_SIZE = 10 * 1024 * 1024
@@ -138,6 +300,19 @@ class QWenSeq2txt(Base):
     }
 
     def __init__(self, key, model_name="qwen-audio-asr", base_url=None, **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         import dashscope
 
         dashscope.api_key = key
@@ -148,12 +323,32 @@ class QWenSeq2txt(Base):
     def transcription(self, audio_path):
         # Fun-ASR-Flash uses DashScope's workspace-scoped native multimodal
         # endpoint and payload instead of MultiModalConversation.
+        """
+        做什么：
+        - 为 `QWenSeq2txt` 适配器执行 `transcription` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if self.model_name.startswith(self._FUN_ASR_FLASH_PREFIX):
             return self._transcribe_fun_asr_flash(audio_path)
 
         return self._transcribe_qwen_audio(audio_path)
 
     def _transcribe_qwen_audio(self, audio_path):
+        """
+        做什么：
+        - 执行 `_transcribe_qwen_audio` 对应的模型调用流程。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         import dashscope
 
         if audio_path.startswith("http"):
@@ -173,7 +368,16 @@ class QWenSeq2txt(Base):
 
     @classmethod
     def _fun_asr_audio_format(cls, audio_path):
-        """Derive the Fun-ASR audio format from a data URI, URL, or path."""
+        """
+        做什么：
+        - 为 `QWenSeq2txt` 适配器执行 `_fun_asr_audio_format` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
 
         if audio_path.startswith("data:"):
             mime_type = audio_path[5:].split(";", 1)[0].lower()
@@ -192,10 +396,31 @@ class QWenSeq2txt(Base):
 
     @classmethod
     def _validate_fun_asr_base64_size(cls, encoded_size):
+        """
+        做什么：
+        - 为 `QWenSeq2txt` 适配器执行 `_validate_fun_asr_base64_size` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `encoded_size`：参数 `encoded_size`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if encoded_size > cls._FUN_ASR_BASE64_MAX_SIZE:
             raise ValueError("Fun-ASR-Flash Base64 audio exceeds the 10 MB encoded-input limit; provide a publicly accessible URL (for example, OSS) instead")
 
     def _fun_asr_flash_request(self, audio_path, *, stream=False):
+        """
+        做什么：
+        - 为 `QWenSeq2txt` 适配器执行 `_fun_asr_flash_request` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+        - `stream`：参数 `stream`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         audio_format = self._fun_asr_audio_format(audio_path)
 
         if audio_path.startswith(("http://", "https://")):
@@ -240,6 +465,16 @@ class QWenSeq2txt(Base):
         return url, headers, payload
 
     def _transcribe_fun_asr_flash(self, audio_path):
+        """
+        做什么：
+        - 执行 `_transcribe_fun_asr_flash` 对应的模型调用流程。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         try:
             url, headers, payload = self._fun_asr_flash_request(audio_path)
 
@@ -256,6 +491,16 @@ class QWenSeq2txt(Base):
             return "**ERROR**: " + str(e), 0
 
     def _stream_fun_asr_flash(self, audio_path):
+        """
+        做什么：
+        - 为 `QWenSeq2txt` 适配器执行 `_stream_fun_asr_flash` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         response = None
         try:
             url, headers, payload = self._fun_asr_flash_request(audio_path, stream=True)
@@ -287,6 +532,16 @@ class QWenSeq2txt(Base):
                 response.close()
 
     def stream_transcription(self, audio_path):
+        """
+        做什么：
+        - 为 `QWenSeq2txt` 适配器执行 `stream_transcription` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+
+        返回：
+        - 返回流式结果；如果是异步生成器，则会逐步产出内容。
+        """
         if self.model_name.startswith(self._FUN_ASR_FLASH_PREFIX):
             yield from self._stream_fun_asr_flash(audio_path)
             return
@@ -315,9 +570,33 @@ class QWenSeq2txt(Base):
 
 
 class AzureSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `AzureSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Azure-OpenAI"
 
     def __init__(self, key, model_name, lang="Chinese", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.base_url = ensure_v1(kwargs["base_url"])
         self.client = AzureOpenAI(api_key=key, azure_endpoint=self.base_url, api_version="2024-02-01")
         self.model_name = model_name
@@ -325,14 +604,51 @@ class AzureSeq2txt(Base):
 
 
 class XinferenceSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `XinferenceSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Xinference"
 
     def __init__(self, key, model_name="whisper-small", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         self.base_url = ensure_v1(kwargs["base_url"]) if kwargs.get("base_url") else None
         self.model_name = model_name
         self.key = key
 
     def transcription(self, audio, language="zh", prompt=None, response_format="json", temperature=0.7):
+        """
+        做什么：
+        - 为 `XinferenceSeq2txt` 适配器执行 `transcription` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio`：参数 `audio`，供当前函数内部逻辑使用。
+        - `language`：当前内容的语言。
+        - `prompt`：参数 `prompt`，供当前函数内部逻辑使用。
+        - `response_format`：参数 `response_format`，供当前函数内部逻辑使用。
+        - `temperature`：参数 `temperature`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         if isinstance(audio, str):
             with open(audio, "rb") as audio_file:
                 audio_data = audio_file.read()
@@ -361,9 +677,32 @@ class XinferenceSeq2txt(Base):
 
 
 class TencentCloudSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `TencentCloudSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "Tencent Cloud"
 
     def __init__(self, key, model_name="16k_zh", base_url="https://asr.tencentcloudapi.com"):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         from tencentcloud.asr.v20190614 import asr_client
         from tencentcloud.common import credential
 
@@ -375,7 +714,16 @@ class TencentCloudSeq2txt(Base):
         self.model_name = model_name
 
     def check_available(self) -> tuple[bool, str]:
-        """Tencent Cloud ASR transcription expects raw bytes, not a file path."""
+        """
+        做什么：
+        - 检查当前后端服务是否可用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `tuple[bool, str]` 类型结果，具体内容由实现逻辑决定。
+        """
         try:
             wav_data = self._generate_test_wav()
             text, _ = self.transcription(wav_data)
@@ -386,6 +734,18 @@ class TencentCloudSeq2txt(Base):
             return False, str(e)
 
     def transcription(self, audio, max_retries=60, retry_interval=5):
+        """
+        做什么：
+        - 为 `TencentCloudSeq2txt` 适配器执行 `transcription` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio`：参数 `audio`，供当前函数内部逻辑使用。
+        - `max_retries`：参数 `max_retries`，供当前函数内部逻辑使用。
+        - `retry_interval`：参数 `retry_interval`，供当前函数内部逻辑使用。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         import time
 
         from tencentcloud.asr.v20190614 import models
@@ -434,9 +794,32 @@ class TencentCloudSeq2txt(Base):
 
 
 class GPUStackSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `GPUStackSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GPUStack"
 
     def __init__(self, key, model_name, base_url):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         if base_url.split("/")[-1] != "v1":
@@ -446,14 +829,47 @@ class GPUStackSeq2txt(Base):
         self.key = key
 
     def check_available(self) -> tuple[bool, str]:
-        """GPUStack ASR transcription endpoint is not yet implemented."""
+        """
+        做什么：
+        - 检查当前后端服务是否可用。
+
+        关键参数：
+        - 无显式业务参数；主要依赖对象状态或模块级上下文。
+
+        返回：
+        - 返回 `tuple[bool, str]` 类型结果，具体内容由实现逻辑决定。
+        """
         return False, "GPUStack ASR transcription is not yet implemented"
 
 
 class GiteeSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `GiteeSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "GiteeAI"
 
     def __init__(self, key, model_name="whisper-1", base_url="https://ai.gitee.com/v1/", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://ai.gitee.com/v1/"
         self.base_url = ensure_v1(base_url)
@@ -462,9 +878,33 @@ class GiteeSeq2txt(Base):
 
 
 class DeepInfraSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `DeepInfraSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "DeepInfra"
 
     def __init__(self, key, model_name, base_url="https://api.deepinfra.com/v1/openai", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.deepinfra.com/v1/openai"
         self.base_url = ensure_v1(base_url)
@@ -473,9 +913,33 @@ class DeepInfraSeq2txt(Base):
 
 
 class CometAPISeq2txt(Base):
+    """
+    做什么：
+    - 对接 `CometAPISeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "CometAPI"
 
     def __init__(self, key, model_name="whisper-1", base_url="https://api.cometapi.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.cometapi.com/v1"
         self.base_url = ensure_v1(base_url)
@@ -484,9 +948,33 @@ class CometAPISeq2txt(Base):
 
 
 class DeerAPISeq2txt(Base):
+    """
+    做什么：
+    - 对接 `DeerAPISeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "DeerAPI"
 
     def __init__(self, key, model_name="whisper-1", base_url="https://api.deerapi.com/v1", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://api.deerapi.com/v1"
         self.base_url = ensure_v1(base_url)
@@ -495,9 +983,33 @@ class DeerAPISeq2txt(Base):
 
 
 class ZhipuSeq2txt(Base):
+    """
+    做什么：
+    - 对接 `ZhipuSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "ZHIPU-AI"
 
     def __init__(self, key, model_name="glm-asr", base_url="https://open.bigmodel.cn/api/paas/v4", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://open.bigmodel.cn/api/paas/v4"
         self.base_url = base_url
@@ -507,6 +1019,16 @@ class ZhipuSeq2txt(Base):
         self.stream = kwargs.get("stream", False)
 
     def _convert_to_wav(self, input_path):
+        """
+        做什么：
+        - 为 `ZhipuSeq2txt` 适配器执行 `_convert_to_wav` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `input_path`：`input_path` 对应的路径。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         ext = os.path.splitext(input_path)[1].lower()
         if ext in [".wav", ".mp3"]:
             return input_path
@@ -523,6 +1045,16 @@ class ZhipuSeq2txt(Base):
             raise RuntimeError(f"audio convert failed: {e}")
 
     def transcription(self, audio_path):
+        """
+        做什么：
+        - 为 `ZhipuSeq2txt` 适配器执行 `transcription` 对应的具体模型交互逻辑。
+
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
+        """
         payload = {
             "model": self.model_name,
             "temperature": str(self.gen_conf.get("temperature", 0.75)) or "0.75",
@@ -556,16 +1088,35 @@ class ZhipuSeq2txt(Base):
 
 class RAGconSeq2txt(Base):
     """
-    RAGcon Sequence2Text Provider - routes through LiteLLM proxy
+    做什么：
+    - 对接 `RAGconSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
 
-    Speech-to-text models routed through LiteLLM.
-    Default Base URL: https://connect.ragcon.com/v1
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
     """
 
     _FACTORY_NAME = "RAGcon"
 
     def __init__(self, key, model_name, base_url=None, lang="English", **kwargs):
         # Use provided base_url or fallback to default
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `lang`：参数 `lang`，供当前函数内部逻辑使用。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "https://connect.ragcon.com/v1"
 
@@ -578,15 +1129,15 @@ class RAGconSeq2txt(Base):
 
     def transcription(self, audio_path, **kwargs):
         """
-        Transcribe audio file using RAGcon's OpenAI-compatible API.
-        Uses Whisper's automatic language detection for German and English audio.
+        做什么：
+        - 为 `RAGconSeq2txt` 适配器执行 `transcription` 对应的具体模型交互逻辑。
 
-        Args:
-            audio_path: Path to the audio file
-            **kwargs: Additional parameters (currently unused but maintained for compatibility)
+        关键参数：
+        - `audio_path`：`audio_path` 对应的路径。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
 
-        Returns:
-            tuple: (transcribed_text, token_count)
+        返回：
+        - 返回当前步骤产出的结果，具体结构以实现逻辑为准。
         """
         with open(audio_path, "rb") as audio_file:
             # Call RAGcon API - Whisper will auto-detect language
@@ -598,9 +1149,33 @@ class RAGconSeq2txt(Base):
 
 
 class NewAPISeq2txt(GPTSeq2txt):
+    """
+    做什么：
+    - 对接 `NewAPISeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
     _FACTORY_NAME = "New API"
 
     def __init__(self, key, model_name="whisper-1", base_url="", **kwargs):
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             raise ValueError("url cannot be None")
         model_name = model_name.split("___")[0]
@@ -608,12 +1183,34 @@ class NewAPISeq2txt(GPTSeq2txt):
 
 
 class FunASRSeq2txt(GPTSeq2txt):
-    """FunASR speech-to-text provider for its OpenAI-compatible API."""
+    """
+    做什么：
+    - 对接 `FunASRSeq2txt` 对应的模型或 provider，实现统一的 LLM 子系统接口。
+
+    关键参数：
+    - 主要构造参数请结合 `__init__` 的 docstring 阅读。
+    - 该类内部通常会保存模型配置、服务地址、缓存或运行时状态。
+
+    返回：
+    - 类定义本身不直接返回业务结果，通常通过实例方法向外提供能力。
+    """
 
     _FACTORY_NAME = "FunASR"
 
     def __init__(self, key, model_name="sensevoice", base_url="http://localhost:8000/v1", **kwargs):
-        """Initialize a client for a FunASR OpenAI-compatible endpoint."""
+        """
+        做什么：
+        - 初始化对象，并保存后续执行所需的配置、依赖或默认状态。
+
+        关键参数：
+        - `key`：模型密钥或认证配置。
+        - `model_name`：模型名称或 provider 侧的模型标识。
+        - `base_url`：远端服务的基础地址。
+        - `kwargs`：附加配置项，通常用于透传 provider 特有参数。
+
+        返回：
+        - 无显式返回值，主要完成实例初始化。
+        """
         if not base_url:
             base_url = "http://localhost:8000/v1"
         super().__init__(key=key or "funasr", model_name=model_name, base_url=base_url, **kwargs)

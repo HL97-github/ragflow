@@ -179,6 +179,7 @@ def safe_json_parse(data: str | dict) -> dict:
 
 
 def get_float(req: dict, key: str, default: float | int = 10.0) -> float:
+    """获取float。"""
     try:
         parsed = float(req.get(key, default))
         return parsed if parsed > 0 else default
@@ -187,6 +188,7 @@ def get_float(req: dict, key: str, default: float | int = 10.0) -> float:
 
 
 async def send_email_html(to_email: str, subject: str, template_key: str, **context):
+    """发送emailhtml。"""
     body = await render_template_string(EMAIL_TEMPLATES.get(template_key), **context)
     msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"] = Header(subject, "utf-8")
@@ -209,6 +211,7 @@ async def send_email_html(to_email: str, subject: str, template_key: str, **cont
 
 async def send_invite_email(to_email, invite_url, tenant_id, inviter):
     # 复用通用 HTML 邮件发送逻辑，套用 invite 模板
+    """发送inviteemail。"""
     await send_email_html(
         to_email=to_email,
         subject="RAGFlow Invitation",
@@ -232,6 +235,7 @@ def otp_keys(email: str):
 
 
 def hash_code(code: str, salt: bytes) -> str:
+    """处理hashcode。"""
     import hashlib
     import hmac
 
@@ -239,4 +243,6 @@ def hash_code(code: str, salt: bytes) -> str:
 
 
 def captcha_key(email: str) -> str:
+
+    """处理captcha密钥。"""
     return f"captcha:{email}"

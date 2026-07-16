@@ -13,6 +13,29 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+"""
+================================================================================
+提供 RAGFlow Python SDK 的顶层客户端，封装数据集、聊天助手、检索、智能体和记忆等常用接口
+================================================================================
+
+【这个文件是干什么的？】
+    提供 RAGFlow Python SDK 的顶层客户端，封装数据集、聊天助手、检索、智能体和记忆等常用接口。
+
+    定义 `RAGFlow` 类，统一管理鉴权请求头、基础 API 路径，以及各资源对象的创建、查询、更新和删除操作。
+
+【在项目中的角色】
+  - 作为 Python SDK 的统一入口，负责发送请求并创建数据集、聊天、智能体和记忆等资源对象。
+
+【几个初学者需要知道的概念】
+    调用方先实例化 `RAGFlow(api_key, base_url)`，再通过实例方法获取 `DataSet`、`Chat`、`Agent`、`Memory` 等对象继续操作。
+
+    本模块只负责 HTTP 调用与响应对象包装；接口失败时会直接抛出后端返回的错误信息，调用方需自行处理异常。
+
+【谁调用它？】
+  - 由业务代码直接实例化 `RAGFlow(...)`；其他 SDK 资源对象通常从这里创建或返回。
+================================================================================
+"""
+
 from typing import Optional, Any
 
 import requests
@@ -25,31 +48,48 @@ from .modules.memory import Memory
 
 
 class RAGFlow:
+    """RAGFlow SDK 的统一入口客户端。"""
+
     def __init__(self, api_key, base_url, version="v1"):
         """
-        api_url: http://<host_address>/api/v1
+        功能概述：
+            初始化 SDK 客户端并保存访问所需的基础配置。
+
+        参数说明：
+            `api_key` 为访问令牌，`base_url` 为服务地址，`version` 为 API 版本号。
+
+        返回结果：
+            无返回值，实例会记录基础请求地址和鉴权请求头。
+
+        注意事项：
+            `base_url` 应传入站点根地址，本方法会自动拼接 `/api/{version}`。
         """
         self.user_key = api_key
         self.api_url = f"{base_url}/api/{version}"
         self.authorization_header = {"Authorization": "{} {}".format("Bearer", self.user_key)}
 
     def post(self, path, json=None, stream=False, files=None):
+        """发送 POST 请求并返回原始响应对象。"""
         res = requests.post(url=self.api_url + path, json=json, headers=self.authorization_header, stream=stream, files=files)
         return res
 
     def get(self, path, params=None, json=None):
+        """发送 GET 请求并返回原始响应对象。"""
         res = requests.get(url=self.api_url + path, params=params, headers=self.authorization_header, json=json)
         return res
 
     def delete(self, path, json):
+        """发送 DELETE 请求并返回原始响应对象。"""
         res = requests.delete(url=self.api_url + path, json=json, headers=self.authorization_header)
         return res
 
     def put(self, path, json):
+        """发送 PUT 请求并返回原始响应对象。"""
         res = requests.put(url=self.api_url + path, json=json, headers=self.authorization_header)
         return res
 
     def patch(self, path, json):
+        """发送 PATCH 请求并返回原始响应对象。"""
         res = requests.patch(url=self.api_url + path, json=json, headers=self.authorization_header)
         return res
 
@@ -64,6 +104,7 @@ class RAGFlow:
         parser_config: Optional[DataSet.ParserConfig] = None,
         auto_metadata_config: Optional[dict[str, Any]] = None,
     ) -> DataSet:
+        """创建数据集并返回对应的 `DataSet` 对象。"""
         payload = {
             "name": name,
             "avatar": avatar,
@@ -84,18 +125,21 @@ class RAGFlow:
         raise Exception(res["message"])
 
     def delete_datasets(self, ids: list[str] | None = None, delete_all: bool = False):
+        """按 ID 批量删除数据集，或按标志删除全部数据集。"""
         res = self.delete("/datasets", {"ids": ids, "delete_all": delete_all})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res["message"])
 
     def get_dataset(self, name: str):
+        """按名称查找单个数据集，不存在时抛出异常。"""
         _list = self.list_datasets(name=name)
         if len(_list) > 0:
             return _list[0]
         raise Exception("Dataset %s not found" % name)
 
     def list_datasets(self, page: int = 1, page_size: int = 30, orderby: str = "create_time", desc: bool = True, id: str | None = None, name: str | None = None) -> list[DataSet]:
+        """分页列出数据集，并将结果包装为 `DataSet` 对象列表。"""
         res = self.get(
             "/datasets",
             {
@@ -125,6 +169,7 @@ class RAGFlow:
         prompt_config: dict | None = None,
         **kwargs,
     ) -> Chat:
+        """创建聊天助手并返回对应的 `Chat` 对象。"""
         payload = {"name": name, "icon": icon, "dataset_ids": dataset_ids or []}
         if llm_id is not None:
             payload["llm_id"] = llm_id
@@ -140,12 +185,14 @@ class RAGFlow:
         raise Exception(res["message"])
 
     def delete_chats(self, ids: list[str] | None = None, delete_all: bool = False):
+        """按 ID 批量删除聊天助手，或按标志删除全部助手。"""
         res = self.delete("/chats", {"ids": ids, "delete_all": delete_all})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res["message"])
 
     def get_chat(self, chat_id: str) -> Chat:
+        """按 ID 获取单个聊天助手。"""
         res = self.get(f"/chats/{chat_id}")
         res = res.json()
         if res.get("code") == 0:
@@ -163,6 +210,7 @@ class RAGFlow:
         keywords: str | None = None,
         owner_ids: str | list[str] | None = None,
     ) -> list[Chat]:
+        """分页列出聊天助手，并将结果包装为 `Chat` 对象列表。"""
         res = self.get(
             "/chats",
             {
@@ -201,6 +249,7 @@ class RAGFlow:
         use_kg: bool = False,
         toc_enhance: bool = False,
     ):
+        """执行检索请求，并将命中的分块结果包装为 `Chunk` 对象列表。"""
         if document_ids is None:
             document_ids = []
         data_json = {
@@ -219,7 +268,7 @@ class RAGFlow:
             "use_kg": use_kg,
             "toc_enhance": toc_enhance,
         }
-        # Send a POST request to the backend service (using requests library as an example, actual implementation may vary)
+        # 向后端检索接口发送 POST 请求，具体传输细节由 `requests` 库处理。
         res = self.post("/retrieval", json=data_json)
         res = res.json()
         if res.get("code") == 0:
@@ -231,6 +280,7 @@ class RAGFlow:
         raise Exception(res.get("message"))
 
     def list_agents(self, page: int = 1, page_size: int = 30, orderby: str = "update_time", desc: bool = True) -> list[Agent]:
+        """分页列出智能体，并返回 `Agent` 对象列表。"""
         res = self.get(
             "/agents",
             {
@@ -251,6 +301,7 @@ class RAGFlow:
         raise Exception(res["message"])
 
     def get_agent(self, agent_id: str) -> Agent:
+        """按 ID 获取单个智能体。"""
         res = self.get(f"/agents/{agent_id}")
         res = res.json()
         if res.get("code") == 0:
@@ -264,6 +315,7 @@ class RAGFlow:
         description: str | None = None,
         canvas_type: str | None = None,
     ) -> None:
+        """创建智能体。"""
         req = {"title": title, "dsl": dsl}
 
         if description is not None:
@@ -286,6 +338,7 @@ class RAGFlow:
         dsl: dict | None = None,
         canvas_type: str | None = None,
     ) -> None:
+        """更新指定智能体的标题、描述、DSL 或画布类型。"""
         req = {}
 
         if title is not None:
@@ -307,6 +360,7 @@ class RAGFlow:
             raise Exception(res["message"])
 
     def delete_agent(self, agent_id: str) -> None:
+        """删除指定的智能体。"""
         res = self.delete(f"/agents/{agent_id}", {})
         res = res.json()
 
@@ -314,6 +368,7 @@ class RAGFlow:
             raise Exception(res["message"])
 
     def create_memory(self, name: str, memory_type: list[str], embd_id: str, llm_id: str):
+        """创建记忆体并返回 `Memory` 对象。"""
         payload = {"name": name, "memory_type": memory_type, "embd_id": embd_id, "llm_id": llm_id}
         res = self.post("/memories", payload)
         res = res.json()
@@ -322,6 +377,7 @@ class RAGFlow:
         return Memory(self, res["data"])
 
     def list_memory(self, page: int = 1, page_size: int = 50, tenant_id: str | list[str] = None, memory_type: str | list[str] = None, storage_type: str = None, keywords: str = None) -> dict:
+        """分页列出记忆体，并返回包装后的结果字典。"""
         res = self.get(
             "/memories",
             {
@@ -342,13 +398,14 @@ class RAGFlow:
         return {"code": res.get("code", 0), "message": res.get("message"), "memory_list": result_list, "total_count": res["data"]["total_count"]}
 
     def delete_memory(self, memory_id: str):
+        """删除指定记忆体。"""
         res = self.delete(f"/memories/{memory_id}", {})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res["message"])
 
     def add_message(self, memory_id: list[str], agent_id: str, session_id: str, user_input: str, agent_response: str, user_id: str = "") -> str:
-        """Append messages to memories; ``user_id`` is forwarded only for API-key auth (external subject)."""
+        """向记忆体追加一组对话消息，`user_id` 仅在 API Key 鉴权场景下透传。"""
         payload = {"memory_id": memory_id, "agent_id": agent_id, "session_id": session_id, "user_input": user_input, "agent_response": agent_response, "user_id": user_id}
         res = self.post("/messages", payload)
         res = res.json()
@@ -367,6 +424,7 @@ class RAGFlow:
         keywords_similarity_weight: float = 0.7,
         top_n: int = 10,
     ) -> list[dict]:
+        """按查询条件搜索记忆消息。"""
         params = {
             "query": query,
             "memory_id": memory_id,
@@ -384,6 +442,7 @@ class RAGFlow:
         return res["data"]
 
     def get_recent_messages(self, memory_id: list[str], agent_id: str = None, session_id: str = None, limit: int = 10) -> list[dict]:
+        """获取最近的记忆消息列表。"""
         params = {"memory_id": memory_id, "agent_id": agent_id, "session_id": session_id, "limit": limit}
         res = self.get("/messages", params)
         res = res.json()

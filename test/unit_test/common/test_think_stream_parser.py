@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/common/test_think_stream_parser.py` 的单元测试，围绕 `think stream parser` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import asyncio
 import io
 import sys
@@ -313,11 +327,13 @@ CASES = [
 
 
 async def _iter_chunks(chunks):
+    """异步执行 `iter 分块` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     for chunk in chunks:
         yield chunk
 
 
 async def _collect_case(chunks, min_tokens):
+    """异步执行 `collect case` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     think_parts = []
     answer_parts = []
     markers = []
@@ -337,7 +353,9 @@ async def _collect_case(chunks, min_tokens):
 
 
 class TestThinkStreamParser(unittest.TestCase):
+    """归类 `TestThinkStreamParser` 相关的测试场景，便于集中阅读断言意图。"""
     def test_think_stream_parser_cases(self):
+        """验证 `测试 think stream parser cases` 场景的行为与断言结果保持一致。"""
         for case_name, case in CASES:
             with self.subTest(case=case_name):
                 buf = io.StringIO()

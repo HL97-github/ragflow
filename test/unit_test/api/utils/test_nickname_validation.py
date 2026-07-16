@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+模块概述：
+本模块收集 `test/unit_test/api/utils/test_nickname_validation.py` 的单元测试，围绕 `nickname validation` 相关行为组织断言。
+
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
+"""
+
 import pytest
 
 from api.constants import NICKNAME_MAX_LENGTH
@@ -32,6 +46,7 @@ from common.constants import RetCode
     ],
 )
 def test_validate_nickname_accepts_valid_values(nickname):
+    """验证 `测试 validate nickname accepts valid values` 场景的行为与断言结果保持一致。"""
     message, code = validate_nickname(nickname)
     assert message is None
     assert code is None
@@ -50,12 +65,14 @@ def test_validate_nickname_accepts_valid_values(nickname):
     ],
 )
 def test_validate_nickname_rejects_invalid_values(nickname, expected_message):
+    """验证 `测试 validate nickname rejects invalid values` 场景的行为与断言结果保持一致。"""
     message, code = validate_nickname(nickname)
     assert message == expected_message
     assert code == RetCode.ARGUMENT_ERROR
 
 
 def test_validate_nickname_rejects_non_string_input():
+    """验证 `测试 validate nickname rejects non 字符串 输入` 场景的行为与断言结果保持一致。"""
     message, code = validate_nickname(123)
     assert message == "Nickname must be a string."
     assert code == RetCode.ARGUMENT_ERROR

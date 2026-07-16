@@ -44,6 +44,8 @@ def string_to_bytes(string):
 
 
 def bytes_to_string(byte):
+
+    """处理bytestostring。"""
     return byte.decode(encoding="utf-8")
 
 

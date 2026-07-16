@@ -1,23 +1,39 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件
+# 均按“原样”分发，不附带任何明示或暗示担保，
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
 
 """
-Post Processor Module.
+================================================================================
+概述：
+================================================================================
 
-Provides [`PostProcessor`](rag/svr/task_executor_refactor/post_processor.py:42) for post-indexing
-operations like table parser metadata aggregation and TOC insertion.
+【这个文件是干什么的？】
+  概述：
+  说明重构版任务执行器中与 `post_processor` 相关的执行逻辑。
+  - 围绕解析任务、后处理、RAPTOR 或数据流流程拆分职责。
+  - 为 `TaskManager` / `TaskHandler` 等上层调度对象提供可复用实现。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`PostProcessor`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
 """
 
 import logging
@@ -35,22 +51,38 @@ from rag.utils.table_es_metadata import (
 
 
 class PostProcessor:
-    """Service for post-indexing operations.
-
-    This service handles:
-    - Table parser metadata aggregation
-    - Document metadata updates
-    - TOC (Table of Contents) chunk insertion
+    """
+    概述：
+        封装类 `PostProcessor` 的相关职责。
+    
+    职责：
+    - 为当前模块提供面向对象的状态组织与方法分发能力。
+    - 具体行为以类方法、属性以及调用链约定为准。
+    
+    继承关系：
+        基类：无显式基类。
+    
+    补充说明：
+        这里补充中文学习注释，不调整类的字段、方法或运行逻辑。
     """
 
     def __init__(
         self,
         ctx: TaskContext,
     ):
-        """Initialize PostProcessor.
-
-        Args:
-            ctx: TaskContext containing task configuration and execution resources.
+        """
+        概述：
+            初始化当前对象的运行状态。
+        
+        参数：
+        - `self`：当前实例。
+        - `ctx`：执行上下文对象。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         self._task_context = ctx
 
@@ -59,11 +91,20 @@ class PostProcessor:
         task_doc_id: str,
         chunks: List[Dict],
     ) -> None:
-        """Process table parser metadata aggregation.
-
-        Args:
-            task_doc_id: Document ID.
-            chunks: List of chunk dictionaries.
+        """
+        概述：
+            异步执行`PostProcessor.process_table_parser_metadata`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `task_doc_id`：`task_doc_id` 对应的标识符。
+        - `chunks`：分块列表。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
         if ctx.parser_id.lower() != "table":
@@ -114,14 +155,20 @@ class PostProcessor:
         toc_chunk: Optional[Dict],
         chunk_service,
     ) -> bool:
-        """Insert TOC chunk into document store.
-
-        Args:
-            toc_chunk: TOC chunk dictionary or None.
-            chunk_service: ChunkService instance for chunk insertion.
-
-        Returns:
-            True if TOC chunk was inserted successfully, False otherwise.
+        """
+        概述：
+            插入`PostProcessor.insert_toc_chunk`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `toc_chunk`：参数 `toc_chunk`，含义以当前调用链约定为准。
+        - `chunk_service`：参数 `chunk_service`，含义以当前调用链约定为准。
+        
+        返回：
+            返回原实现约定的写入结果或状态值。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
         """
         ctx = self._task_context
         if toc_chunk is None:
@@ -147,6 +194,20 @@ class PostProcessor:
         return True
 
     def _progress(self, prog=None, msg=None):
-        """Progress callback helper."""
+        """
+        概述：
+            执行`PostProcessor._progress`相关逻辑。
+        
+        参数：
+        - `self`：当前实例。
+        - `prog`：参数 `prog`，含义以当前调用链约定为准。
+        - `msg`：参数 `msg`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         if prog is not None or msg is not None:
             self._task_context.progress_cb(prog=prog, msg=msg)

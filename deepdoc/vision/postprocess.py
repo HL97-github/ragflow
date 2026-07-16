@@ -14,6 +14,28 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+视觉后处理模块
+================================================================================
+
+【这个文件是干什么的？】
+  实现 OCR 检测与识别阶段的后处理逻辑，包括 DB 检测框恢复、文本标签解码以及统一的后处理构造入口。
+
+【在项目中的角色】
+  - 位于 DeepDoc 视觉基础层，负责把模型原始输出还原成可读的文本框和字符序列。
+  - 同时提供按配置构造后处理器的工厂函数。
+
+【几个初学者需要知道的概念】
+  - 检测后处理关注几何框恢复，识别后处理关注字符索引到文本的解码。
+  - 字符字典和阈值配置会显著影响最终 OCR 可读性。
+
+【谁调用它？】
+  - `ocr.py` 会通过 `build_post_process()` 构建这里的后处理对象。
+  - 其他需要复用 DB 或 CTC 解码逻辑的视觉模块也可能直接调用本模块。
+================================================================================
+"""
+
 import copy
 import re
 import numpy as np
@@ -23,6 +45,7 @@ import pyclipper
 
 
 def build_post_process(config, global_config=None):
+    """根据配置创建并返回对应的后处理对象。"""
     support_dict = {"DBPostProcess": DBPostProcess, "CTCLabelDecode": CTCLabelDecode}
 
     config = copy.deepcopy(config)
@@ -38,11 +61,11 @@ def build_post_process(config, global_config=None):
 
 
 class DBPostProcess:
-    """
-    The post process for Differentiable Binarization (DB).
-    """
+    """DB 检测后处理器，把概率图还原成文本检测框。"""
+
 
     def __init__(self, thresh=0.3, box_thresh=0.7, max_candidates=1000, unclip_ratio=2.0, use_dilation=False, score_mode="fast", box_type="quad", **kwargs):
+        """记录 DB 后处理所需的阈值、候选框和扩张参数。"""
         self.thresh = thresh
         self.box_thresh = box_thresh
         self.max_candidates = max_candidates
@@ -55,10 +78,8 @@ class DBPostProcess:
         self.dilation_kernel = None if not use_dilation else np.array([[1, 1], [1, 1]])
 
     def polygons_from_bitmap(self, pred, _bitmap, dest_width, dest_height):
-        """
-        _bitmap: single map with shape (1, H, W),
-            whose values are binarized as {0, 1}
-        """
+        """从二值图中恢复多边形文本框及其分数。"""
+
 
         bitmap = _bitmap
         height, width = bitmap.shape
@@ -99,10 +120,8 @@ class DBPostProcess:
         return boxes, scores
 
     def boxes_from_bitmap(self, pred, _bitmap, dest_width, dest_height):
-        """
-        _bitmap: single map with shape (1, H, W),
-                whose values are binarized as {0, 1}
-        """
+        """从二值图中恢复四边形文本框及其分数。"""
+
 
         bitmap = _bitmap
         height, width = bitmap.shape
@@ -143,6 +162,7 @@ class DBPostProcess:
         return np.array(boxes, dtype="int32"), scores
 
     def unclip(self, box, unclip_ratio):
+        """对检测框做外扩，恢复更完整的文本区域。"""
         poly = Polygon(box)
         distance = poly.area * unclip_ratio / poly.length
         offset = pyclipper.PyclipperOffset()
@@ -151,6 +171,7 @@ class DBPostProcess:
         return expanded
 
     def get_mini_boxes(self, contour):
+        """为轮廓计算最小外接矩形并整理顶点顺序。"""
         bounding_box = cv2.minAreaRect(contour)
         points = sorted(list(cv2.boxPoints(bounding_box)), key=lambda x: x[0])
 
@@ -172,9 +193,8 @@ class DBPostProcess:
         return box, min(bounding_box[1])
 
     def box_score_fast(self, bitmap, _box):
-        """
-        box_score_fast: use bbox mean score as the mean score
-        """
+        """用矩形包围区域的均值近似文本框分数。"""
+
         h, w = bitmap.shape[:2]
         box = _box.copy()
         xmin = np.clip(np.floor(box[:, 0].min()).astype("int32"), 0, w - 1)
@@ -189,9 +209,8 @@ class DBPostProcess:
         return cv2.mean(bitmap[ymin : ymax + 1, xmin : xmax + 1], mask)[0]
 
     def box_score_slow(self, bitmap, contour):
-        """
-        box_score_slow: use polygon mean score as the mean score
-        """
+        """用多边形精确区域的均值计算文本框分数。"""
+
         h, w = bitmap.shape[:2]
         contour = contour.copy()
         contour = np.reshape(contour, (-1, 2))
@@ -210,6 +229,7 @@ class DBPostProcess:
         return cv2.mean(bitmap[ymin : ymax + 1, xmin : xmax + 1], mask)[0]
 
     def __call__(self, outs_dict, shape_list):
+        """把检测模型输出的概率图批量还原为文本框集合。"""
         pred = outs_dict["maps"]
         if not isinstance(pred, np.ndarray):
             pred = pred.numpy()
@@ -235,9 +255,11 @@ class DBPostProcess:
 
 
 class BaseRecLabelDecode:
-    """Convert between text-label and text-index"""
+    """识别标签解码基类，负责字符表构建与索引转文本。"""
+
 
     def __init__(self, character_dict_path=None, use_space_char=False):
+        """初始化字符表、特殊标记与可选的空格字符支持。"""
         self.beg_str = "sos"
         self.end_str = "eos"
         self.reverse = False
@@ -265,6 +287,7 @@ class BaseRecLabelDecode:
         self.character = dict_character
 
     def pred_reverse(self, pred):
+        """为阿拉伯语等反向书写场景重排预测文本。"""
         pred_re = []
         c_current = ""
         for c in pred:
@@ -281,10 +304,12 @@ class BaseRecLabelDecode:
         return "".join(pred_re[::-1])
 
     def add_special_char(self, dict_character):
+        """为字符表补充任务所需的特殊字符。"""
         return dict_character
 
     def decode(self, text_index, text_prob=None, is_remove_duplicate=False):
-        """convert text-index into text-label."""
+        """把字符索引序列解码为文本和平均置信度。"""
+
         result_list = []
         ignored_tokens = self.get_ignored_tokens()
         batch_size = len(text_index)
@@ -305,23 +330,27 @@ class BaseRecLabelDecode:
 
             text = "".join(char_list)
 
-            if self.reverse:  # for arabic rec
+            if self.reverse:  # 适配阿拉伯语等从右向左书写的识别结果
                 text = self.pred_reverse(text)
 
             result_list.append((text, np.mean(conf_list).tolist()))
         return result_list
 
     def get_ignored_tokens(self):
-        return [0]  # for ctc blank
+        """返回解码时需要忽略的占位标记索引。"""
+        return [0]  # 这里的 0 表示 CTC 的 blank 占位符
 
 
 class CTCLabelDecode(BaseRecLabelDecode):
-    """Convert between text-label and text-index"""
+    """基于 CTC 的识别结果解码器。"""
+
 
     def __init__(self, character_dict_path=None, use_space_char=False, **kwargs):
+        """初始化基于 CTC 的字符解码器。"""
         super(CTCLabelDecode, self).__init__(character_dict_path, use_space_char)
 
     def __call__(self, preds, label=None, *args, **kwargs):
+        """把识别模型输出解码为文本，必要时同时解码标签。"""
         if isinstance(preds, tuple) or isinstance(preds, list):
             preds = preds[-1]
         if not isinstance(preds, np.ndarray):
@@ -335,5 +364,6 @@ class CTCLabelDecode(BaseRecLabelDecode):
         return text, label
 
     def add_special_char(self, dict_character):
+        """为 CTC 字符表头部补上 blank 占位符。"""
         dict_character = ["blank"] + dict_character
         return dict_character

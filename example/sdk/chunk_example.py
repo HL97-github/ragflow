@@ -15,8 +15,26 @@
 #
 
 """
-The example demonstrates chunk management (Add, List, Update, Delete, Retrieve)
-within a RAGFlow dataset using the Python SDK.
+================================================================================
+演示如何通过 Python SDK 在数据集中管理分块，包括新增、查询、更新和删除
+================================================================================
+
+【这个文件是干什么的？】
+    演示如何通过 Python SDK 在数据集中管理分块，包括新增、查询、更新和删除。
+
+    示例会创建数据集、上传文档、触发解析、等待完成、手动新增分块并执行后续维护操作。
+
+【在项目中的角色】
+  - 作为可直接运行的示例脚本，展示 Python SDK 在真实流程中的典型调用顺序。
+
+【几个初学者需要知道的概念】
+    设置环境变量后运行脚本，即可查看文档解析和分块管理的完整流程。
+
+    解析流程包含超时等待逻辑；脚本结束时会清理创建出的测试数据集。
+
+【谁调用它？】
+  - 由开发者手动运行，用来学习接口、验证环境或作为二次开发起点。
+================================================================================
 """
 
 from ragflow_sdk import RAGFlow
@@ -30,23 +48,24 @@ API_KEY = os.environ.get("RAGFLOW_API_KEY", "ragflow-IzZmY1MGVhYTBhMjExZWZiYTdjM
 try:
     rag = RAGFlow(api_key=API_KEY, base_url=HOST_ADDRESS)
 
-    # 1. Create a dataset
+    # 1. 创建数据集。
     print("Creating dataset...")
     dataset = rag.create_dataset(name="chunk_example_dataset")
 
-    # 2. Upload a document
+    # 2. 上传文档。
     print("Uploading document...")
-    # Using a simple text content for example
+    # 这里使用简单文本内容作为示例文档。
     content = "RAGFlow is an open-source RAG (Retrieval-Augmented Generation) engine based on deep document understanding."
     docs = dataset.upload_documents([{"display_name": "sample.txt", "blob": content.encode("utf-8")}])
     doc = docs[0]
 
-    # 3. Parse the document (required before manual chunk operations if you want it to be processed)
+    # 3. 解析文档。
+    # 如果后续想执行手动分块操作，通常需要先完成文档解析。
     print("Parsing document...")
     dataset.async_parse_documents([doc.id])
 
-    # Wait for parsing to complete with timeout
-    MAX_WAIT = 120  # seconds
+    # 带超时地等待解析完成。
+    MAX_WAIT = 120  # 秒。
     elapsed = 0
     while elapsed < MAX_WAIT:
         doc_status = dataset.list_documents(id=doc.id)[0]
@@ -60,27 +79,27 @@ try:
         print("Parsing timed out.")
         sys.exit(-1)
 
-    # 4. Add a manual chunk
+    # 4. 手动新增一个分块。
     print("Adding a manual chunk...")
     chunk = doc.add_chunk(content="RAGFlow features a streamlined RAG workflow.")
     print(f"Added chunk ID: {chunk.id}")
 
-    # 5. List chunks
+    # 5. 列出分块。
     print("Listing chunks...")
     chunks = doc.list_chunks(page=1, page_size=10)
     print(f"Total chunks found: {len(chunks)}")
     for i, c in enumerate(chunks):
         print(f"Chunk {i}: {c.content[:50]}...")
 
-    # 6. Update a chunk
+    # 6. 更新分块。
     print("Updating chunk...")
     chunk.update({"content": "RAGFlow features a streamlined and powerful RAG workflow."})
 
-    # 7. Delete the chunk
+    # 7. 删除分块。
     print("Deleting chunk...")
     doc.delete_chunks([chunk.id])
 
-    # Cleanup
+    # 清理示例资源。
     print("Cleaning up dataset...")
     rag.delete_datasets(ids=[dataset.id])
 

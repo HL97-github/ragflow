@@ -45,6 +45,7 @@ class DiscordAccount:
 
 
 def _chat_type(channel: discord.abc.Messageable) -> str:
+    """处理对话type。"""
     if isinstance(channel, discord.DMChannel):
         return "p2p"
     if isinstance(channel, discord.Thread):
@@ -58,6 +59,7 @@ class DiscordChannel(Channel):
     channel_id = "discord"
 
     def __init__(self, account: DiscordAccount) -> None:
+        """初始化实例。"""
         super().__init__()
         self.account = account
         self.account_id = account.account_id
@@ -70,8 +72,10 @@ class DiscordChannel(Channel):
         self._register_handlers()
 
     def _register_handlers(self) -> None:
+        """注册handlers。"""
         @self._client.event
         async def on_ready() -> None:
+            """处理onready。"""
             try:
                 user = self._client.user
                 LOGGER.info(
@@ -85,6 +89,7 @@ class DiscordChannel(Channel):
 
         @self._client.event
         async def on_message(message: discord.Message) -> None:
+            """处理on消息。"""
             try:
                 if message.author.bot:
                     return
@@ -106,10 +111,12 @@ class DiscordChannel(Channel):
                 LOGGER.error("[discord:%s] inbound message handling error", self.account_id, exc_info=True)
 
     async def start(self) -> None:
+        """处理start。"""
         LOGGER.info("[discord:%s] starting gateway client", self.account_id)
         self._run_task = asyncio.create_task(self._client.start(self.account.token))
 
     async def stop(self) -> None:
+        """处理stop。"""
         if not self._client.is_closed():
             await self._client.close()
         if self._run_task and not self._run_task.done():
@@ -119,6 +126,7 @@ class DiscordChannel(Channel):
                 pass
 
     async def send(self, message: OutgoingMessage) -> None:
+        """发送相关数据。"""
         try:
             channel_id = int(message.chat_id)
         except (TypeError, ValueError):
@@ -151,6 +159,7 @@ class DiscordChannel(Channel):
 
 
 def _build(account_id: str, cfg: dict) -> Channel:
+    """构建相关数据。"""
     token = cfg.get("token")
     if not token:
         raise ValueError(f"discord account '{account_id}' is missing token")

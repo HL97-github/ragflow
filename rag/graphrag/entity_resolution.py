@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+功能概述：负责 GraphRAG 相关的通用能力，实现图谱抽取、检索、消歧或持…
+================================================================================
+
+【这个文件是干什么的？】
+  功能概述：负责 GraphRAG 相关的通用能力，实现图谱抽取、检索、消歧或持久化环节的一部分。
+  核心流程：主要流程围绕图数据组织、检索增强与阶段状态管理展开。
+  关键对象：关键对象通常包括 `entity_resolution` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
+"""
+
 import asyncio
 import logging
 import itertools
@@ -41,14 +63,14 @@ DEFAULT_RESOLUTION_RESULT_DELIMITER = "&&"
 
 @dataclass
 class EntityResolutionResult:
-    """Entity resolution result class definition."""
+    """封装 实体、resolution、result 相关能力，作为当前模块的核心对象之一。"""
 
     graph: nx.Graph
     change: GraphChange
 
 
 class EntityResolution(Extractor):
-    """Entity resolution class definition."""
+    """封装 实体、resolution 相关能力，作为当前模块的核心对象之一。"""
 
     _resolution_prompt: str
     _output_formatter_prompt: str
@@ -60,6 +82,7 @@ class EntityResolution(Extractor):
         self,
         llm_invoker: CompletionLLM,
     ):
+        """初始化 `EntityResolution` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         super().__init__(llm_invoker)
         """Init method definition."""
         self._llm = llm_invoker
@@ -79,11 +102,11 @@ class EntityResolution(Extractor):
         checkpoints: dict[str, Any] | None = None,
         save_checkpoint: Callable[[str, Any], Awaitable[bool]] | None = None,
     ) -> EntityResolutionResult:
-        """Call method definition."""
+        """执行 `EntityResolution` 的主入口逻辑，并返回本轮处理结果。"""
         if prompt_variables is None:
             prompt_variables = {}
 
-        # Wire defaults into the prompt variables
+        # 说明：Wire defaults into the prompt variables
         self.prompt_variables = {
             **prompt_variables,
             self._record_delimiter_key: prompt_variables.get(self._record_delimiter_key) or DEFAULT_RECORD_DELIMITER,
@@ -113,6 +136,7 @@ class EntityResolution(Extractor):
         checkpoints = checkpoints or {}
 
         async def limited_resolve_candidate(candidate_batch, result_set, result_lock):
+            """在限流或受控并发条件下执行 `limited_resolve_candidate` 对应处理逻辑。"""
             nonlocal remain_candidates_to_resolve, callback
             async with semaphore:
                 try:
@@ -169,6 +193,7 @@ class EntityResolution(Extractor):
         merge_lock = asyncio.Lock()
 
         async def limited_merge_nodes(graph, nodes, change):
+            """在限流或受控并发条件下执行 `limited_merge_nodes` 对应处理逻辑。"""
             async with merge_lock:
                 await self._merge_graph_nodes(graph, nodes, change, task_id)
 
@@ -185,7 +210,7 @@ class EntityResolution(Extractor):
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
 
-        # Update pagerank
+        # 说明：Update pagerank
         pr = nx.pagerank(graph)
         for node_name, pagerank in pr.items():
             graph.nodes[node_name]["pagerank"] = pagerank
@@ -196,6 +221,7 @@ class EntityResolution(Extractor):
         )
 
     async def _resolve_candidate(self, candidate_resolution_i: tuple[str, list[tuple[str, str]]], resolution_result: set[str], resolution_result_lock: asyncio.Lock, task_id: str = ""):
+        """解析候选项相关内容，服务当前模块的内部流程。"""
         if task_id:
             if has_canceled(task_id):
                 logging.info(f"Task {task_id} cancelled during entity resolution candidate processing.")
@@ -242,6 +268,7 @@ class EntityResolution(Extractor):
         return selected_pairs
 
     def _process_results(self, records_length: int, results: str, record_delimiter: str, entity_index_delimiter: str, resolution_result_delimiter: str) -> list:
+        """处理results相关内容，服务当前模块的内部流程。"""
         ans_list = []
         records = [r.strip() for r in results.split(record_delimiter)]
         for record in records:
@@ -262,7 +289,9 @@ class EntityResolution(Extractor):
         return ans_list
 
     def _has_digit_in_2gram_diff(self, a, b):
+        """判断 digit、in、2gram、diff 是否满足当前流程约束，并返回对应结论。"""
         def to_2gram_set(s):
+            """把输入内容转换成 2gram、set 形式，便于后续步骤处理。"""
             return {s[i : i + 2] for i in range(len(s) - 1)}
 
         set_a = to_2gram_set(a)
@@ -272,6 +301,7 @@ class EntityResolution(Extractor):
         return any(any(c.isdigit() for c in pair) for pair in diff)
 
     def is_similarity(self, a, b):
+        """判断 similarity 是否满足当前流程约束，并返回对应结论。"""
         if self._has_digit_in_2gram_diff(a, b):
             return False
 

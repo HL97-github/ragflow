@@ -1,3 +1,27 @@
+"""
+================================================================================
+本地 Sandbox provider（把代码当作本机子进程执行）
+================================================================================
+
+【这个文件是干什么的？】
+  提供一个“本地执行”版 provider：把 Agent 生成的 Python 或 JavaScript 代码写入临时目录，
+  再以当前机器上的子进程方式执行，并收集 stdout、stderr 与 artifacts。
+
+【在项目中的角色】
+  - 它是最容易理解、最方便本地开发调试的 provider。
+  - 但它不是严格的安全边界，所以更适合受控环境或低权限账号下运行。
+
+【几个初学者需要知道的概念】
+  - provider 不一定都是真正的“沙箱”；本地 provider 更像“带限制的本机执行器”。
+  - `artifacts` 指执行过程中产出的文件，例如 csv、png、pdf。
+  - `resource limit` 是对子进程 CPU、内存、输出大小等资源做约束，防止失控。
+
+【谁调用它？】
+  - `agent/sandbox/client.py`
+  - 本地开发与相关测试
+================================================================================
+"""
+
 #
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
@@ -53,13 +77,13 @@ LOCAL_PYTHON_THREAD_ENV_VARS = (
 
 class LocalProvider(SandboxProvider):
     """
-    Execute code as a local child process.
+    以本地子进程方式执行代码。
 
-    This provider is intentionally gated by SANDBOX_LOCAL_ENABLED because it is
-    not a sandbox boundary. Use a low-privilege runtime account.
+    它并不提供真正的隔离边界，因此应只在受控环境中启用，并尽量使用低权限账号运行。
     """
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.python_bin = "python3"
         self.node_bin = "node"
         self.work_dir = Path("/tmp/ragflow-codeexec")
@@ -72,6 +96,7 @@ class LocalProvider(SandboxProvider):
         self._instances: dict[str, Path] = {}
 
     def initialize(self, config: Dict[str, Any]) -> bool:
+        """处理 `initialize` 相关逻辑。"""
         self.python_bin = str(config.get("python_bin", "python3"))
         self.node_bin = str(config.get("node_bin", "node"))
         self.work_dir = Path(str(config.get("work_dir", "/tmp/ragflow-codeexec"))).resolve()
@@ -87,6 +112,7 @@ class LocalProvider(SandboxProvider):
         return True
 
     def create_instance(self, template: str = "python") -> SandboxInstance:
+        """创建`instance`。"""
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
@@ -112,6 +138,7 @@ class LocalProvider(SandboxProvider):
         timeout: int = 10,
         arguments: Optional[Dict[str, Any]] = None,
     ) -> ExecutionResult:
+        """执行`code`。"""
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
@@ -171,6 +198,7 @@ class LocalProvider(SandboxProvider):
         )
 
     def destroy_instance(self, instance_id: str) -> bool:
+        """销毁`instance`。"""
         if not self._initialized:
             raise RuntimeError("Provider not initialized. Call initialize() first.")
 
@@ -179,13 +207,16 @@ class LocalProvider(SandboxProvider):
         return True
 
     def health_check(self) -> bool:
+        """检查当前对象的健康状态。"""
         return self._initialized and self.work_dir.exists() and os.access(self.work_dir, os.W_OK)
 
     def get_supported_languages(self) -> List[str]:
+        """获取`supported languages`。"""
         return ["python", "javascript", "nodejs"]
 
     @staticmethod
     def get_config_schema() -> Dict[str, Dict]:
+        """获取`config schema`。"""
         return {
             "python_bin": {
                 "type": "string",
@@ -206,7 +237,7 @@ class LocalProvider(SandboxProvider):
                 "required": False,
                 "default": "/tmp/ragflow-codeexec",
                 "label": "Working Directory",
-                "description": "Directory used to store temporary scripts and artifacts on the current host.",
+                "description": "当前主机上用于保存临时脚本和产出文件的目录。",
             },
             "timeout": {
                 "type": "integer",
@@ -256,6 +287,7 @@ class LocalProvider(SandboxProvider):
         }
 
     def _validate_limits(self) -> None:
+        """校验内部配置内容。"""
         if self.timeout <= 0:
             raise SandboxProviderConfigError("SANDBOX_LOCAL_TIMEOUT must be greater than 0.")
         if self.max_memory_mb <= 0:
@@ -268,6 +300,7 @@ class LocalProvider(SandboxProvider):
             raise SandboxProviderConfigError("SANDBOX_LOCAL_MAX_ARTIFACT_BYTES must be greater than 0.")
 
     def _prepare_script(self, instance_dir: Path, language: str, code: str, args_json: str) -> tuple[list[str], Path]:
+        """处理 `_prepare_script` 相关逻辑。"""
         if language == "python":
             script_path = instance_dir / "main.py"
             script_path.write_text(build_python_wrapper(code, args_json), encoding="utf-8")
@@ -279,6 +312,7 @@ class LocalProvider(SandboxProvider):
         raise RuntimeError(f"Unsupported language for local provider: {language}")
 
     def _build_child_env(self, instance_dir: Path) -> dict[str, str]:
+        """构建内部结果结构。"""
         env = {
             "HOME": str(instance_dir),
             "MPLBACKEND": "Agg",
@@ -293,6 +327,7 @@ class LocalProvider(SandboxProvider):
         return env
 
     def _limit_child_process(self) -> None:
+        """处理 `_limit_child_process` 相关逻辑。"""
         import resource
 
         self._set_resource_limit(resource.RLIMIT_CPU, self.timeout + 1)
@@ -302,6 +337,7 @@ class LocalProvider(SandboxProvider):
 
     @staticmethod
     def _set_resource_limit(kind: int, value: int) -> None:
+        """设置`resource limit`。"""
         import resource
 
         _, hard = resource.getrlimit(kind)
@@ -309,11 +345,13 @@ class LocalProvider(SandboxProvider):
         resource.setrlimit(kind, (limit, limit))
 
     def _validate_output_size(self, stdout: str, stderr: str) -> None:
+        """校验内部配置内容。"""
         output_size = len((stdout or "").encode("utf-8")) + len((stderr or "").encode("utf-8"))
         if output_size > self.max_output_bytes:
             raise RuntimeError(f"Local execution output exceeded {self.max_output_bytes} bytes.")
 
     def _collect_artifacts(self, artifacts_dir: Path) -> list[dict[str, Any]]:
+        """处理 `_collect_artifacts` 相关逻辑。"""
         artifacts: list[dict[str, Any]] = []
         for path in sorted(artifacts_dir.rglob("*")):
             if path.is_symlink():
@@ -346,6 +384,7 @@ class LocalProvider(SandboxProvider):
 
     @staticmethod
     def _normalize_language(language: str) -> str:
+        """归一化内部输入数据。"""
         lang_lower = (language or "python").lower()
         if lang_lower in {"python", "python3"}:
             return "python"

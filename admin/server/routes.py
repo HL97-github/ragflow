@@ -1,17 +1,35 @@
+"""
+================================================================================
+管理端 HTTP 路由
+================================================================================
+
+【这个文件是干什么的？】
+  定义管理端所有 HTTP 接口，包括管理员登录、用户管理、服务管理、角色管理、
+  系统变量、环境信息、沙箱配置和日志级别等运维能力。
+【在项目中的角色】
+  - 作为管理端 Flask Blueprint 的路由入口
+  - 负责接收请求、做基础参数校验，再调用 `services.py` / `roles.py`
+  - 统一把成功结果或异常转换成标准 JSON 响应
+【几个初学者需要知道的概念】
+  - 路由函数：一个 URL 对应的处理函数
+  - Blueprint：把一组路由组织到一个逻辑模块下
+  - 装饰器栈：这里常见 `@login_required` 和 `@check_admin_auth`
+【谁调用它？】
+  - `admin_server.py` 注册蓝图后，由 Flask/Werkzeug 在收到 HTTP 请求时调用
+================================================================================
+"""
 #
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+#  采用 Apache License 2.0 许可证（下称“许可证”）；
+#  除非遵守该许可证，否则你不能使用此文件。
+#  你可以在以下地址获取许可证副本：
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+#  除非适用法律要求或书面同意，本软件按“原样”分发，
+#  不附带任何明示或暗示担保或条件。
+#  许可证中关于权限和限制的具体语言同样适用于此文件。
 #
 
 import secrets
@@ -37,11 +55,25 @@ admin_bp = Blueprint("admin", __name__, url_prefix="/api/v1/admin")
 
 @admin_bp.route("/ping", methods=["GET"])
 def ping():
+    """
+    返回管理端存活探针响应。
+
+    返回：
+        固定的成功响应，消息体为 `pong`。
+    """
     return success_response(message="pong")
 
 
 @admin_bp.route("/login", methods=["POST"])
 def login():
+    """
+    处理管理员登录请求。
+
+    做什么：
+        从请求体读取邮箱和密码，调用鉴权逻辑登录管理员。
+    返回：
+        登录成功时返回用户与 token 信息；失败时返回错误响应。
+    """
     if not request.json:
         return error_response("Authorize admin failed.", 400)
     try:
@@ -55,6 +87,14 @@ def login():
 @admin_bp.route("/logout", methods=["GET"])
 @login_required
 def logout():
+    """
+    处理管理员退出登录请求。
+
+    做什么：
+        使当前用户的访问令牌失效，并清理登录态。
+    返回：
+        退出成功时返回布尔值 `True`；失败时返回错误响应。
+    """
     try:
         current_user.access_token = f"INVALID_{secrets.token_hex(16)}"
         current_user.save()
@@ -67,6 +107,12 @@ def logout():
 @admin_bp.route("/auth", methods=["GET"])
 @login_verify
 def auth_admin():
+    """
+    校验当前基础认证是否通过。
+
+    返回：
+        通过时返回“管理员已授权”的成功响应；异常时返回错误响应。
+    """
     try:
         return success_response(None, "Admin is authorized", 0)
     except Exception as e:
@@ -77,6 +123,12 @@ def auth_admin():
 @login_required
 @check_admin_auth
 def list_users():
+    """
+    列出系统中的全部用户概要信息。
+
+    返回：
+        包含用户列表的成功响应；失败时返回错误响应。
+    """
     try:
         users = UserMgr.get_all_users()
         return success_response(users, "Get all users", 0)
@@ -88,6 +140,14 @@ def list_users():
 @login_required
 @check_admin_auth
 def create_user():
+    """
+    创建一个新用户。
+
+    做什么：
+        校验请求体中是否包含用户名和密码，再调用用户管理逻辑完成创建。
+    返回：
+        创建成功时返回脱敏后的用户信息；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "username" not in data or "password" not in data:
@@ -100,7 +160,7 @@ def create_user():
         res = UserMgr.create_user(username, password, role)
         if res["success"]:
             user_info = res["user_info"]
-            user_info.pop("password")  # do not return password
+            user_info.pop("password")  # 不要把密码返回给调用方。
             return success_response(user_info, "User created successfully")
         else:
             return error_response("create user failed")
@@ -115,6 +175,14 @@ def create_user():
 @login_required
 @check_admin_auth
 def delete_user(username):
+    """
+    删除指定用户及其关联数据。
+
+    关键参数：
+        username: 要删除的用户名，这里实际是邮箱。
+    返回：
+        删除成功时返回成功响应；失败时返回错误响应。
+    """
     try:
         res = UserMgr.delete_user(username)
         if res["success"]:
@@ -132,6 +200,14 @@ def delete_user(username):
 @login_required
 @check_admin_auth
 def change_password(username):
+    """
+    修改指定用户的密码。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        修改成功时返回提示信息；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "new_password" not in data:
@@ -151,6 +227,14 @@ def change_password(username):
 @login_required
 @check_admin_auth
 def alter_user_activate_status(username):
+    """
+    调整指定用户的启用状态。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        更新成功时返回提示信息；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if current_user.email == username:
@@ -170,6 +254,14 @@ def alter_user_activate_status(username):
 @login_required
 @check_admin_auth
 def grant_admin(username):
+    """
+    将指定用户提升为管理员。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        授权成功时返回提示信息；失败时返回错误响应。
+    """
     try:
         if current_user.email == username:
             return error_response(f"can't grant current user: {username}", 409)
@@ -186,6 +278,14 @@ def grant_admin(username):
 @login_required
 @check_admin_auth
 def revoke_admin(username):
+    """
+    撤销指定用户的管理员权限。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        撤销成功时返回提示信息；失败时返回错误响应。
+    """
     try:
         if current_user.email == username:
             return error_response(f"can't grant current user: {username}", 409)
@@ -202,6 +302,14 @@ def revoke_admin(username):
 @login_required
 @check_admin_auth
 def get_user_details(username):
+    """
+    查询指定用户的详细信息。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        包含用户详情的成功响应；失败时返回错误响应。
+    """
     try:
         user_details = UserMgr.get_user_details(username)
         return success_response(user_details)
@@ -216,6 +324,14 @@ def get_user_details(username):
 @login_required
 @check_admin_auth
 def get_user_datasets(username):
+    """
+    查询指定用户可见的数据集列表。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        包含数据集列表的成功响应；失败时返回错误响应。
+    """
     try:
         datasets_list = UserServiceMgr.get_user_datasets(username)
         return success_response(datasets_list)
@@ -230,6 +346,14 @@ def get_user_datasets(username):
 @login_required
 @check_admin_auth
 def get_user_agents(username):
+    """
+    查询指定用户可见的智能体列表。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        包含智能体列表的成功响应；失败时返回错误响应。
+    """
     try:
         agents_list = UserServiceMgr.get_user_agents(username)
         return success_response(agents_list)
@@ -244,6 +368,12 @@ def get_user_agents(username):
 @login_required
 @check_admin_auth
 def get_services():
+    """
+    获取管理端识别到的全部服务状态。
+
+    返回：
+        包含服务列表的成功响应；失败时返回错误响应。
+    """
     try:
         services = ServiceMgr.get_all_services()
         return success_response(services, "Get all services", 0)
@@ -255,6 +385,14 @@ def get_services():
 @login_required
 @check_admin_auth
 def get_services_by_type(service_type_str):
+    """
+    按服务类型筛选服务列表。
+
+    关键参数：
+        service_type_str: 服务类型字符串。
+    返回：
+        包含筛选结果的成功响应；失败时返回错误响应。
+    """
     try:
         services = ServiceMgr.get_services_by_type(service_type_str)
         return success_response(services)
@@ -266,6 +404,14 @@ def get_services_by_type(service_type_str):
 @login_required
 @check_admin_auth
 def get_service(service_id):
+    """
+    获取单个服务的详细状态。
+
+    关键参数：
+        service_id: 服务在配置列表中的编号。
+    返回：
+        包含服务详情的成功响应；失败时返回错误响应。
+    """
     try:
         services = ServiceMgr.get_service_details(service_id)
         return success_response(services)
@@ -277,6 +423,14 @@ def get_service(service_id):
 @login_required
 @check_admin_auth
 def shutdown_service(service_id):
+    """
+    请求关闭指定服务。
+
+    关键参数：
+        service_id: 服务在配置列表中的编号。
+    返回：
+        包含关闭结果的成功响应；失败时返回错误响应。
+    """
     try:
         services = ServiceMgr.shutdown_service(service_id)
         return success_response(services)
@@ -288,6 +442,14 @@ def shutdown_service(service_id):
 @login_required
 @check_admin_auth
 def restart_service(service_id):
+    """
+    请求重启指定服务。
+
+    关键参数：
+        service_id: 服务在配置列表中的编号。
+    返回：
+        包含重启结果的成功响应；失败时返回错误响应。
+    """
     try:
         services = ServiceMgr.restart_service(service_id)
         return success_response(services)
@@ -299,6 +461,12 @@ def restart_service(service_id):
 @login_required
 @check_admin_auth
 def create_role():
+    """
+    创建一个角色。
+
+    返回：
+        创建成功时返回角色创建结果；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "role_name" not in data:
@@ -315,6 +483,14 @@ def create_role():
 @login_required
 @check_admin_auth
 def update_role(role_name: str):
+    """
+    更新角色描述。
+
+    关键参数：
+        role_name: 目标角色名。
+    返回：
+        更新成功时返回结果；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "description" not in data:
@@ -330,6 +506,14 @@ def update_role(role_name: str):
 @login_required
 @check_admin_auth
 def delete_role(role_name: str):
+    """
+    删除指定角色。
+
+    关键参数：
+        role_name: 目标角色名。
+    返回：
+        删除成功时返回结果；失败时返回错误响应。
+    """
     try:
         res = RoleMgr.delete_role(role_name)
         return success_response(res)
@@ -341,6 +525,12 @@ def delete_role(role_name: str):
 @login_required
 @check_admin_auth
 def list_roles():
+    """
+    获取角色列表。
+
+    返回：
+        角色列表成功响应；失败时返回错误响应。
+    """
     try:
         res = RoleMgr.list_roles()
         return success_response(res)
@@ -352,6 +542,14 @@ def list_roles():
 @login_required
 @check_admin_auth
 def get_role_permission(role_name: str):
+    """
+    查询角色权限。
+
+    关键参数：
+        role_name: 目标角色名。
+    返回：
+        权限查询结果；失败时返回错误响应。
+    """
     try:
         res = RoleMgr.get_role_permission(role_name)
         return success_response(res)
@@ -363,6 +561,14 @@ def get_role_permission(role_name: str):
 @login_required
 @check_admin_auth
 def grant_role_permission(role_name: str):
+    """
+    给角色授予权限。
+
+    关键参数：
+        role_name: 目标角色名。
+    返回：
+        授权结果成功响应；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "actions" not in data or "resource" not in data:
@@ -379,6 +585,14 @@ def grant_role_permission(role_name: str):
 @login_required
 @check_admin_auth
 def revoke_role_permission(role_name: str):
+    """
+    撤销角色权限。
+
+    关键参数：
+        role_name: 目标角色名。
+    返回：
+        撤权结果成功响应；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "actions" not in data or "resource" not in data:
@@ -395,6 +609,14 @@ def revoke_role_permission(role_name: str):
 @login_required
 @check_admin_auth
 def update_user_role(user_name: str):
+    """
+    修改用户所属角色。
+
+    关键参数：
+        user_name: 目标用户名。
+    返回：
+        调整结果成功响应；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "role_name" not in data:
@@ -410,6 +632,14 @@ def update_user_role(user_name: str):
 @login_required
 @check_admin_auth
 def get_user_permission(user_name: str):
+    """
+    查询用户权限。
+
+    关键参数：
+        user_name: 目标用户名。
+    返回：
+        用户权限成功响应；失败时返回错误响应。
+    """
     try:
         res = RoleMgr.get_user_permission(user_name)
         return success_response(res)
@@ -421,6 +651,12 @@ def get_user_permission(user_name: str):
 @login_required
 @check_admin_auth
 def set_variable():
+    """
+    设置一个系统变量。
+
+    返回：
+        设置成功时返回提示信息；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "var_name" not in data:
@@ -443,13 +679,21 @@ def set_variable():
 @login_required
 @check_admin_auth
 def get_variable():
+    """
+    获取系统变量。
+
+    做什么：
+        当请求体为空时列出全部变量；否则按名称查询指定变量。
+    返回：
+        变量列表或变量详情的成功响应；失败时返回错误响应。
+    """
     try:
         if request.content_length is None or request.content_length == 0:
-            # list variables
+            # 列出全部变量。
             res = list(SettingsMgr.get_all())
             return success_response(res)
 
-        # get var
+        # 获取单个变量。
         data = request.get_json()
         if not data or "var_name" not in data:
             return error_response("Var name is required", 400)
@@ -466,6 +710,12 @@ def get_variable():
 @login_required
 @check_admin_auth
 def get_config():
+    """
+    获取已加载的服务配置列表。
+
+    返回：
+        配置列表成功响应；失败时返回错误响应。
+    """
     try:
         res = list(ConfigMgr.get_all())
         return success_response(res)
@@ -479,6 +729,12 @@ def get_config():
 @login_required
 @check_admin_auth
 def get_environments():
+    """
+    获取管理端关注的关键环境变量。
+
+    返回：
+        环境变量列表成功响应；失败时返回错误响应。
+    """
     try:
         res = list(EnvironmentsMgr.get_all())
         return success_response(res)
@@ -492,6 +748,14 @@ def get_environments():
 @login_required
 @check_admin_auth
 def generate_user_api_key(username: str) -> tuple[Response, int]:
+    """
+    为指定用户生成一条新的 API Key。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        生成成功时返回 Key 详情；失败时返回错误响应。
+    """
     try:
         user_details: list[dict[str, Any]] = UserMgr.get_user_details(username)
         if not user_details:
@@ -524,6 +788,14 @@ def generate_user_api_key(username: str) -> tuple[Response, int]:
 @login_required
 @check_admin_auth
 def get_user_api_keys(username: str) -> tuple[Response, int]:
+    """
+    获取指定用户的全部 API Key。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+    返回：
+        API Key 列表成功响应；失败时返回错误响应。
+    """
     try:
         api_keys: list[dict[str, Any]] = UserMgr.get_user_api_key(username)
         return success_response(api_keys, "Get user API keys")
@@ -537,6 +809,15 @@ def get_user_api_keys(username: str) -> tuple[Response, int]:
 @login_required
 @check_admin_auth
 def delete_user_api_key(username: str, key: str) -> tuple[Response, int]:
+    """
+    删除指定用户的一条 API Key。
+
+    关键参数：
+        username: 目标用户名，这里实际是邮箱。
+        key: 要删除的 API Key 字符串。
+    返回：
+        删除成功时返回成功响应；失败时返回错误响应。
+    """
     try:
         deleted = UserMgr.delete_api_key(username, key)
         if deleted:
@@ -553,6 +834,12 @@ def delete_user_api_key(username: str, key: str) -> tuple[Response, int]:
 @login_required
 @check_admin_auth
 def show_version():
+    """
+    获取当前管理端对应的 RAGFlow 版本。
+
+    返回：
+        包含版本号的成功响应；失败时返回错误响应。
+    """
     try:
         res = {"version": get_ragflow_version()}
         return success_response(res)
@@ -564,7 +851,12 @@ def show_version():
 @login_required
 @check_admin_auth
 def list_sandbox_providers():
-    """List all available sandbox providers."""
+    """
+    列出所有可用的沙箱提供方。
+
+    返回：
+        包含提供方列表的成功响应；失败时返回错误响应。
+    """
     try:
         res = SandboxMgr.list_providers()
         return success_response(res)
@@ -578,7 +870,14 @@ def list_sandbox_providers():
 @login_required
 @check_admin_auth
 def get_sandbox_provider_schema(provider_id: str):
-    """Get configuration schema for a specific provider."""
+    """
+    获取指定沙箱提供方的配置模式。
+
+    关键参数：
+        provider_id: 沙箱提供方标识。
+    返回：
+        包含配置字段定义的成功响应；失败时返回错误响应。
+    """
     try:
         res = SandboxMgr.get_provider_config_schema(provider_id)
         return success_response(res)
@@ -592,7 +891,12 @@ def get_sandbox_provider_schema(provider_id: str):
 @login_required
 @check_admin_auth
 def get_sandbox_config():
-    """Get current sandbox configuration."""
+    """
+    获取当前生效的沙箱配置。
+
+    返回：
+        包含当前提供方与配置内容的成功响应；失败时返回错误响应。
+    """
     try:
         res = SandboxMgr.get_config()
         return success_response(res)
@@ -606,7 +910,14 @@ def get_sandbox_config():
 @login_required
 @check_admin_auth
 def set_sandbox_config():
-    """Set sandbox provider configuration."""
+    """
+    设置沙箱提供方配置。
+
+    做什么：
+        从请求体读取提供方类型、配置内容与是否设为当前激活项，然后写入系统设置。
+    返回：
+        更新后的配置成功响应；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data:
@@ -619,7 +930,7 @@ def set_sandbox_config():
             return error_response("provider_type is required", 400)
 
         config = data.get("config", {})
-        set_active = data.get("set_active", True)  # Default to True for backward compatibility
+        set_active = data.get("set_active", True)  # 默认设为 True，以兼容旧调用方。
 
         logging.info(f"set_sandbox_config: provider_type={provider_type}, set_active={set_active}")
         logging.info(f"set_sandbox_config: config keys={list(config.keys())}")
@@ -638,7 +949,12 @@ def set_sandbox_config():
 @login_required
 @check_admin_auth
 def test_sandbox_connection():
-    """Test connection to sandbox provider."""
+    """
+    测试指定沙箱提供方的连通性。
+
+    返回：
+        包含测试结果、输出与耗时的成功响应；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data:
@@ -661,7 +977,12 @@ def test_sandbox_connection():
 @login_required
 @check_admin_auth
 def get_logger_levels():
-    """Get current log levels for all packages."""
+    """
+    获取各个包当前的日志级别。
+
+    返回：
+        日志级别列表成功响应；失败时返回错误响应。
+    """
     try:
         res = get_log_levels()
         return success_response(res, "Get log levels", 0)
@@ -673,7 +994,12 @@ def get_logger_levels():
 @login_required
 @check_admin_auth
 def set_logger_level():
-    """Set log level for a package."""
+    """
+    设置指定包的日志级别。
+
+    返回：
+        设置成功时返回新级别；失败时返回错误响应。
+    """
     try:
         data = request.get_json()
         if not data or "pkg_name" not in data or "level" not in data:

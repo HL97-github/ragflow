@@ -1,3 +1,17 @@
+"""
+模块说明：
+    覆盖可选注册成功路径的 Playwright 认证流程用例。
+
+核心对象：
+    包含分步操作函数与最终测试函数，用于覆盖认证相关交互流程。
+
+阅读提示：
+    建议结合共享夹具、helper 模块与页面 testid 一起阅读交互步骤。
+
+注意事项：
+    这里只补充学习性中文注释，不修改任何选择器、等待条件或断言逻辑。
+"""
+
 import json
 import os
 
@@ -20,6 +34,7 @@ RESULT_TIMEOUT_MS = 15000
 
 
 def _debug_register_response(page, response_info: dict) -> None:
+    """输出调试、注册、响应。"""
     if not os.getenv("PW_DEBUG_DUMP"):
         return
     message = response_info.get("message")
@@ -39,11 +54,13 @@ def _debug_register_response(page, response_info: dict) -> None:
 
 
 def _is_already_registered(toast_text: str) -> bool:
+    """判断already、registered。"""
     text = (toast_text or "").lower()
     return "already" in text and ("register" in text or "registered" in text)
 
 
 def _wait_for_auth_not_loading(page, timeout_ms: int = 5000) -> None:
+    """等待等待、for、认证、not、loading。"""
     auth_status_selector = json.dumps(AUTH_STATUS)
     page.wait_for_function(
         """
@@ -73,6 +90,7 @@ def step_01_open_login(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：打开登录页。"""
     page = flow_page
     with step("open login page"):
         page.goto(login_url, wait_until="domcontentloaded")
@@ -95,6 +113,7 @@ def step_02_switch_to_register(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：切换到注册表单。"""
     require(flow_state, "login_opened")
     form, card = active_auth_context()
     toggle_button = card.locator(REGISTER_TAB)
@@ -124,6 +143,7 @@ def step_03_submit_registration(
     reg_nickname,
     reg_email_unique,
 ):
+    """执行步骤：提交注册表单。"""
     require(flow_state, "login_opened", "register_toggle_available")
     page = flow_page
     form, _ = active_auth_context()
@@ -235,6 +255,7 @@ def test_register_success_optional_flow(
     reg_nickname,
     reg_email_unique,
 ):
+    """验证可选注册成功路径。"""
     step_fn(
         flow_page,
         flow_state,

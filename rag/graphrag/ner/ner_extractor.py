@@ -14,19 +14,25 @@
 #  limitations under the License.
 #
 """
-NERExtractor — semantica-style full pipeline extraction.
+================================================================================
+功能概述：负责 GraphRAG 的 NER 抽取链路，围绕实体识别、依存关系…
+================================================================================
 
-Pipeline: tokenize → tag(POS) → parse(dep) → NER → typed relations
+【这个文件是干什么的？】
+  功能概述：负责 GraphRAG 的 NER 抽取链路，围绕实体识别、依存关系解析与图谱节点构建提供实现。
+  核心流程：主要流程通常包括语言模型或 spaCy 模型准备、实体抽取、关系抽取与结果整理。
+  关键对象：关键对象通常包括 `ner_extractor` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
 
-All components share a single spaCy `doc` object (one forward pass).
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
 
-Output includes:
-- Entities (from NER, enriched with POS/dep)
-- Typed relations (from dependency patterns)
-- Dependency tree (heads + labels per token)
-- POS tags per token
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
 
-Supports 7 languages: en, zh, de, fr, es, pt, ja
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 import logging
@@ -38,7 +44,7 @@ from spacy import Language
 from .dep_relation_extractor import DepRelationExtractor
 from .types import Entity, ExtractionResult
 
-# Language → spaCy model
+# 语言到 spaCy 模型的映射
 _MODEL_MAP = {
     "en": "en_core_web_sm",
     "zh": "zh_core_web_sm",
@@ -49,28 +55,18 @@ _MODEL_MAP = {
     "ja": "ja_core_news_sm",
 }
 
-# SpaCy labels to skip from NER output
+# 需要从 NER 输出中过滤掉的 spaCy 标签
 _SKIP_LABELS = {"ORDINAL", "CARDINAL"}
 
-# Labels by confidence tier (for NER confidence scoring)
+# 按置信层级划分的标签，用于 NER 置信度评分
 _HIGH_CONF = {"PERSON", "ORG", "GPE", "LOC", "DATE"}
 _MED_CONF = {"PRODUCT", "EVENT", "WORK_OF_ART", "LAW", "LANGUAGE", "NORP", "MONEY", "TIME", "PERCENT", "FAC", "QUANTITY"}
 
 
 class NERExtractor:
-    """
-    Full semantic extraction pipeline (NER + tagger + parser + relations).
+    """封装 nerextractor 相关能力，作为当前模块的核心对象之一。"""
 
-    Usage:
-        ext = NERExtractor(language="en")
-        result = ext.extract("Apple Inc. was founded by Steve Jobs.")
-
-        # result.entities → [Entity]
-        # result.relations → [Relation]
-        # result.tokens → [TokenInfo] (text, head, dep, tag, index)
-    """
-
-    # Model cache: language → nlp (shared singleton per process)
+    # 模型缓存：语言到 `nlp` 的映射，按进程共享单例。
     _nlp_cache: Dict[str, Language] = {}
 
     def __init__(
@@ -79,6 +75,7 @@ class NERExtractor:
         spacy_model: Optional[str] = None,
         confidence_threshold: float = 0.3,
     ):
+        """初始化 `NERExtractor` 实例，保存后续执行所需的配置、依赖与运行状态。"""
         if language not in _MODEL_MAP and spacy_model is None:
             language = "en"
         self.language = language
@@ -87,12 +84,11 @@ class NERExtractor:
         self._nlp: Optional[Language] = None
 
     # ------------------------------------------------------------------
-    # Model lifecycle
+    # 模型生命周期
     # ------------------------------------------------------------------
 
     def _ensure_model(self):
-        """Lazy-load shared spaCy model. Keeps ALL pipes needed for
-        dependency parsing (tagger, parser, ner, lemmatizer, attribute_ruler)."""
+        """处理 `_ensure_model` 的内部逻辑，围绕 ensure、model 完成当前步骤需要的转换或编排。"""
         if self.model_name in self._nlp_cache:
             self._nlp = self._nlp_cache[self.model_name]
             return
@@ -105,7 +101,7 @@ class NERExtractor:
             raise
 
     # ------------------------------------------------------------------
-    # Main extraction
+    # 主抽取流程
     # ------------------------------------------------------------------
 
     def extract(
@@ -114,19 +110,19 @@ class NERExtractor:
         extract_relations: bool = True,
         include_tokens: bool = True,
     ) -> ExtractionResult:
-        """Run full pipeline on text."""
+        """处理 `extract` 的内部逻辑，围绕 extract 完成当前步骤需要的转换或编排。"""
 
-        # 1. Single forward pass through spaCy
+        # 1. 先执行一次 spaCy 前向处理
         self._ensure_model()
         doc = self._nlp(text)
 
-        # 2. Extract entities from NER
+        # 2. 从 NER 结果中抽取实体
         entities = self._extract_entities(doc)
 
-        # 3. Build token list (with POS, dep)
+        # 3. 构建带词性与依存信息的 token 列表
         tokens = self._build_tokens(doc) if include_tokens else []
 
-        # 4. Extract typed relations using dependency parse
+        # 4. 利用依存分析抽取带类型的关系
         relations = []
         if extract_relations and len(entities) >= 2:
             dep_ext = DepRelationExtractor(
@@ -135,7 +131,7 @@ class NERExtractor:
             )
             relations = dep_ext.extract(text, entities, doc=doc)
 
-        # 5. Build result
+        # 5. 组装最终结果
         result = ExtractionResult(
             entities=entities,
             relations=relations,
@@ -159,7 +155,7 @@ class NERExtractor:
         include_tokens: bool = False,
         batch_size: int = 32,
     ) -> List[ExtractionResult]:
-        """Batch extraction using spaCy's nlp.pipe() for efficiency."""
+        """抽取批次相关内容，服务当前模块的内部流程。"""
         self._ensure_model()
         results = []
         for doc in self._nlp.pipe(texts, batch_size=batch_size):
@@ -183,11 +179,12 @@ class NERExtractor:
         return results
 
     # ------------------------------------------------------------------
-    # Helpers
+    # 辅助函数
     # ------------------------------------------------------------------
 
     @staticmethod
     def _label_confidence(label: str) -> float:
+        """处理 `_label_confidence` 的内部逻辑，围绕 label、confidence 完成当前步骤需要的转换或编排。"""
         if label in _HIGH_CONF:
             return 0.85
         if label in _MED_CONF:
@@ -195,7 +192,7 @@ class NERExtractor:
         return 0.50
 
     def _extract_entities(self, doc) -> List[Entity]:
-        """Extract NER entities from spaCy doc, enriched with POS."""
+        """抽取实体相关内容，服务当前模块的内部流程。"""
         entities = []
         seen = set()
         for ent in doc.ents:
@@ -222,7 +219,7 @@ class NERExtractor:
 
     @staticmethod
     def _build_tokens(doc) -> List[Dict[str, Any]]:
-        """Build token list with POS tags and dependency info."""
+        """构建tokens相关内容，服务当前模块的内部流程。"""
         return [
             {
                 "text": t.text,
@@ -238,8 +235,8 @@ class NERExtractor:
 
     @staticmethod
     def clear_cache():
-        """Clear the NLP model cache (e.g., for testing)."""
+        """处理 `clear_cache` 的内部逻辑，围绕 clear、缓存 完成当前步骤需要的转换或编排。"""
         NERExtractor._nlp_cache.clear()
 
 
-# Patch ExtractionResult to support metadata
+# 为 `ExtractionResult` 打补丁以支持元数据。

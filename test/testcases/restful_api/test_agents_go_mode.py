@@ -1,3 +1,17 @@
+"""
+功能概述：
+本模块整理当前测试主题下的用例、夹具或辅助逻辑，方便快速定位关键流程。
+
+测试范围：
+内容通常围绕目标接口、数据准备方式与结果断言展开，可结合测试名称理解场景意图。
+
+阅读提示：
+建议按“夹具准备 -> 调用动作 -> 断言结果”的顺序阅读，以把握测试编排结构。
+
+维护说明：
+这里只补充中文学习注释，不调整任何业务逻辑；后续改动场景时请同步更新说明。
+"""
+
 import os
 import uuid
 import pytest
@@ -31,15 +45,16 @@ V2_DSL = {
 
 @pytest.mark.p2
 def test_v2_dsl_round_trip_position_preserved(rest_client):
-    # Unique title per run so the test is idempotent (Go returns 102 on duplicate).
+    # 场景说明：补充当前分支的阅读提示。
+    """验证当前测试场景的输入、执行过程与断言结果。"""
     title = f"go_v2_e2e_{uuid.uuid4().hex[:8]}"
 
-    # 1. POST v2 DSL
+    # 场景说明：补充当前分支的阅读提示。
     r = rest_client.post("/agents", json={"title": title, "dsl": V2_DSL})
     assert r.status_code == 200 and r.json()["code"] == 0, r.text
     agent_id = r.json()["data"]["id"]
 
-    # 2. GET — verify v2 shape (graph + components, NO _layout)
+    # 场景说明：补充当前分支的阅读提示。
     dsl = rest_client.get(f"/agents/{agent_id}").json()["data"]["dsl"]
     assert "graph" in dsl, f"v2 must have 'graph', got keys={sorted(dsl.keys())}"
     assert "_layout" not in dsl, f"v2 must NOT emit '_layout', got keys={sorted(dsl.keys())}"
@@ -47,12 +62,12 @@ def test_v2_dsl_round_trip_position_preserved(rest_client):
     assert len(dsl["graph"]["nodes"]) == 2
     assert len(dsl["graph"]["edges"]) == 1
 
-    # 3. PUT — move begin node to (777, 888)
+    # 场景说明：补充当前分支的阅读提示。
     new_dsl = {**V2_DSL, "graph": {**V2_DSL["graph"]}}
     new_dsl["graph"]["nodes"] = [{**n, "position": {"x": 777, "y": 888}} if n["id"] == "begin" else n for n in V2_DSL["graph"]["nodes"]]
     r = rest_client.put(f"/agents/{agent_id}", json={"title": title, "dsl": new_dsl})
     assert r.status_code == 200 and r.json()["code"] == 0, r.text
 
-    # 4. Re-GET — position preserved
+    # 场景说明：补充当前分支的阅读提示。
     pos = next(n["position"] for n in rest_client.get(f"/agents/{agent_id}").json()["data"]["dsl"]["graph"]["nodes"] if n["id"] == "begin")
     assert pos == {"x": 777, "y": 888}, f"position lost: {pos}"

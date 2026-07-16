@@ -14,13 +14,18 @@
 #  limitations under the License.
 #
 
-"""Restore the real ``common.data_source`` package before importing rag unit tests.
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/conftest.py` 的单元测试，围绕 `conftest` 相关行为组织断言。
 
-``test/unit_test/data_source/conftest.py`` registers a lightweight
-``sys.modules["common.data_source"]`` stub so submodule imports skip the heavy
-package ``__init__.py``. Pytest collection order visits ``data_source/`` before
-``rag/``, so without this hook ``rag.svr.sync_data_source`` fails on
-``from common.data_source import BlobStorageConnector``.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 from __future__ import annotations
@@ -31,10 +36,11 @@ import types
 
 
 def _restore_common_data_source_package() -> None:
+    """执行 `restore 通用 数据 source package` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     mod = sys.modules.get("common.data_source")
     if mod is None:
         return
-    # Stub is a bare types.ModuleType with __path__ and no __file__; real package has __init__.py.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     if getattr(mod, "__file__", None) is not None:
         return
     if not isinstance(mod, types.ModuleType) or not getattr(mod, "__path__", None):

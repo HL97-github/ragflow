@@ -13,24 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Shared helpers for the knowlege_compile pipelines (structure + wiki).
+"""
+================================================================================
+功能概述：负责高级索引中的知识编译能力，是 Wiki、结构化编译或数据导航流程…
+================================================================================
 
-Both ``structure.py`` (compile_structure_from_text / merge_compiled_structures)
-and ``wiki.py`` (the MAP→REDUCE→PLAN→REFINE artifact pipeline) need the same set
-of plumbing: encode-through-LLMBundle, stable id minting, search-tokenizer
-pairs, order-preserving chunk-id unions, defensive LLMBundle validation, the
-``chat_mdl.max_length * INPUT_UTILIZATION - prompt_overhead`` token-budget
-calculation, and thin ES I/O wrappers.
+【这个文件是干什么的？】
+  功能概述：负责高级索引中的知识编译能力，是 Wiki、结构化编译或数据导航流程的一部分。
+  核心流程：主要流程围绕抽取、归并、规划、写作、图重建或索引导航展开。
+  关键对象：关键对象通常包括 `_common` 模块中的类、函数与常量，它们共同完成当前文件承载的子流程。
+  阅读提示：阅读时可先看模块公开入口，再顺着辅助函数向下追踪数据如何被整理、判断与写回。
 
-Anything in this module is meant to be:
-  - LLMBundle-aware but provider-agnostic;
-  - Safe to import from either pipeline without circular references;
-  - Synchronous unless an awaitable behaviour is required.
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
 
-Heavier shared logic that is conceptually identical but happens to differ in
-shape between the two pipelines (e.g. pairwise-cosine dedup, LLM "are these
-the same?" batching) intentionally stays in each pipeline file for now —
-extract those only when their shapes converge.
+【几个初学者需要知道的概念】
+  阅读本文件中的类与函数说明即可。
+
+【谁调用它？】
+  任务执行器、检索流程或上层 API/Agent 相关代码。
+================================================================================
 """
 
 from __future__ import annotations
@@ -49,32 +51,23 @@ from rag.prompts.generator import INPUT_UTILIZATION, gen_json, split_chunks
 
 
 # ---------------------------------------------------------------------------
-# ID minting
+# 说明：ID minting
 # ---------------------------------------------------------------------------
 
 
 def stable_row_id(*parts) -> str:
-    """xxh64 hexdigest of ``":".join(parts)`` — stable per part tuple, used
-    as the ES row id when we want idempotent upserts.
-
-    ``None`` parts become empty strings, everything else is ``str()``-ified.
-    """
+    """处理 `stable_row_id` 的内部逻辑，围绕 stable、记录、标识 完成当前步骤需要的转换或编排。"""
     key = ":".join("" if p is None else str(p) for p in parts)
     return xxhash.xxh64(key.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 # ---------------------------------------------------------------------------
-# Embedding
+# 说明：Embedding
 # ---------------------------------------------------------------------------
 
 
 async def encode(embd_mdl, texts: list[str]) -> list:
-    """``LLMBundle.encode`` wrapped in ``thread_pool_exec``.
-
-    Returns the embeddings list (drops the ``used_tokens`` count); empty
-    input returns ``[]``. Caller is responsible for ensuring ``embd_mdl``
-    is a real bundle — use :func:`ensure_llm_bundle` to validate at entry.
-    """
+    """处理 `encode` 的内部逻辑，围绕 encode 完成当前步骤需要的转换或编排。"""
     if not texts:
         return []
     embeddings, _ = await thread_pool_exec(embd_mdl.encode, texts)
@@ -82,16 +75,12 @@ async def encode(embd_mdl, texts: list[str]) -> list:
 
 
 # ---------------------------------------------------------------------------
-# Tokenization for keyword search
+# 说明：Tokenization for keyword search
 # ---------------------------------------------------------------------------
 
 
 def tokenize_for_search(text: str) -> tuple[str, str]:
-    """Returns ``(content_ltks, content_sm_ltks)`` for a piece of text.
-
-    Empty / non-string input returns ``("", "")``. Used wherever we write a
-    searchable ES row that needs both tokenizations.
-    """
+    """处理 `tokenize_for_search` 的内部逻辑，围绕 tokenize、for、检索 完成当前步骤需要的转换或编排。"""
     if not isinstance(text, str) or not text:
         return "", ""
     ltks = rag_tokenizer.tokenize(text)
@@ -102,14 +91,12 @@ def tokenize_for_search(text: str) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Order-preserving union of string lists
+# 说明：Order-preserving union of string lists
 # ---------------------------------------------------------------------------
 
 
 def union_ordered(*lists: Optional[Iterable]) -> list[str]:
-    """Concatenate iterables and dedupe, preserving first-seen order.
-    Falsy values and non-strings are silently dropped.
-    """
+    """合并ordered相关内容，服务当前模块的内部流程。"""
     seen_set: set[str] = set()
     seen: list[str] = []
     for lst in lists:
@@ -126,7 +113,7 @@ def union_ordered(*lists: Optional[Iterable]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Token-budget calculation for split_chunks
+# 说明：Token-budget calculation for split_chunks
 # ---------------------------------------------------------------------------
 
 
@@ -136,35 +123,19 @@ def make_input_budget(
     floor: int = 1024,
     utilization: float = INPUT_UTILIZATION,
 ) -> int:
-    """``chat_mdl.max_length * utilization - num_tokens(sum of prompts)``,
-    floored at ``floor``.
-
-    Mirrors the budget idiom used by ``compile_structure_from_text`` and
-    ``wiki_map_from_chunks``: caller passes the constant prompt scaffolding
-    (system prompt + user template) — ``split_chunks`` then sizes batches
-    to leave that much room.
-    """
+    """生成input、budget相关内容，服务当前模块的内部流程。"""
     overhead = num_tokens_from_string("".join(p or "" for p in prompts))
     budget = int(chat_mdl.max_length * utilization) - overhead
     return max(budget, floor)
 
 
 # ---------------------------------------------------------------------------
-# Defensive LLMBundle validation
+# 说明：Defensive LLMBundle validation
 # ---------------------------------------------------------------------------
 
 
 def ensure_llm_bundle(mdl, method: str, *, label: str = "model"):
-    """Return ``mdl`` if it exposes ``method``; otherwise try to unwrap a
-    tuple, otherwise return ``None`` and log an error.
-
-    Common cause for tuple inputs at call sites: ``LLMBundle.encode()`` and
-    similar methods return ``(embeddings, used_tokens)``. If a caller stores
-    the *result* of ``encode()`` into a variable named like
-    ``embedding_model`` and passes that in, we end up with a tuple here.
-    We unwrap with a warning so the pipeline keeps working while the caller
-    is fixed.
-    """
+    """处理 `ensure_llm_bundle` 的内部逻辑，围绕 ensure、模型、bundle 完成当前步骤需要的转换或编排。"""
     if hasattr(mdl, method):
         return mdl
     if isinstance(mdl, tuple) and mdl and hasattr(mdl[0], method):
@@ -185,7 +156,7 @@ def ensure_llm_bundle(mdl, method: str, *, label: str = "model"):
 
 
 # ---------------------------------------------------------------------------
-# ES I/O wrappers
+# 说明：ES I/O wrappers
 # ---------------------------------------------------------------------------
 
 
@@ -200,12 +171,7 @@ async def es_search(
     limit: int = 1000,
     label: str = "es_search",
 ) -> dict:
-    """Thin wrapper around ``docStoreConn.search`` + ``get_fields``.
-
-    Returns ``{row_id: row_dict}``. Returns ``{}`` on failure (with a
-    logged exception). ``label`` is included in the failure log so each
-    call site is identifiable.
-    """
+    """处理 `es_search` 的内部逻辑，围绕 ES、检索 完成当前步骤需要的转换或编排。"""
     from common import settings
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as _rag_search
@@ -237,7 +203,7 @@ async def es_insert(
     *,
     label: str = "es_insert",
 ) -> None:
-    """Bulk insert wrapped in ``thread_pool_exec``. Logs on failure."""
+    """处理 `es_insert` 的内部逻辑，围绕 ES、insert 完成当前步骤需要的转换或编排。"""
     if not rows:
         return
     from common import settings
@@ -257,8 +223,7 @@ async def es_delete(
     *,
     label: str = "es_delete",
 ) -> None:
-    """Bulk delete wrapped in ``thread_pool_exec``. Best-effort; logs on
-    failure (some callers rely on id-based upsert as a fallback)."""
+    """处理 `es_delete` 的内部逻辑，围绕 ES、delete 完成当前步骤需要的转换或编排。"""
     from common import settings
     from rag.nlp import search as _rag_search
 
@@ -277,27 +242,18 @@ async def es_upsert_one(
     *,
     label: str = "es_upsert_one",
 ) -> None:
-    """Delete-by-filter then insert. Used when an in-place update would
-    require knowing the existing row's id and we'd rather drop+re-create.
-
-    Best-effort delete (failures are debug-logged) followed by the insert.
-    Set ``row["id"]`` to a stable value derived from the filter
-    (:func:`stable_row_id`) so id-based dedup at the connector catches any
-    race that bypasses the delete.
-    """
+    """处理 `es_upsert_one` 的内部逻辑，围绕 ES、upsert、one 完成当前步骤需要的转换或编排。"""
     await es_delete(filter_condition, tenant_id, kb_id, label=f"{label}.delete")
     await es_insert([row], tenant_id, kb_id, label=f"{label}.insert")
 
 
 # ---------------------------------------------------------------------------
-# Doc-vector field discovery
+# 说明：Doc-vector field discovery
 # ---------------------------------------------------------------------------
 
 
 def find_vec_field(doc: dict) -> tuple[Optional[str], Optional[list]]:
-    """Locate the ``q_<dim>_vec`` field on an ES doc dict. Returns
-    ``(field_name, vec)`` or ``(None, None)`` if the doc carries no
-    embedding."""
+    """查找vec、字段相关信息，供当前流程继续使用。"""
     for k, v in doc.items():
         if isinstance(k, str) and k.startswith("q_") and k.endswith("_vec"):
             return k, v
@@ -305,26 +261,27 @@ def find_vec_field(doc: dict) -> tuple[Optional[str], Optional[list]]:
 
 
 # ---------------------------------------------------------------------------
-# Chunked-LLM pipeline engine
+# 说明：Chunked-LLM pipeline engine
 # ---------------------------------------------------------------------------
 #
-# Both artifact MAP and compile_structure_from_text follow the same outer shape:
+# 说明：Both artifact MAP and compile_structure_from_text follow the same outer shape:
 #
-#   1. Filter chunks (drop empty text, optionally skip a "resume" set);
-#   2. Pack remaining chunks into batches via ``split_chunks`` sized to leave
-#      room for the prompt scaffolding;
-#   3. Run an LLM-driven ``process_batch`` over each batch in parallel under
-#      an ``asyncio.Semaphore(max_workers)``;
-#   4. Aggregate the per-batch results into a single value.
+#   说明：1. Filter chunks (drop empty text, optionally skip a "resume" set);
+#   说明：2. Pack remaining chunks into batches via ``split_chunks`` sized to leave
+#      说明：room for the prompt scaffolding;
+#   说明：3. Run an LLM-driven ``process_batch`` over each batch in parallel under
+#      说明：an ``asyncio.Semaphore(max_workers)``;
+#   说明：4. Aggregate the per-batch results into a single value.
 #
-# The inner LLM call shape diverges between the pipelines — artifact uses a
-# single ``gen_json`` per batch with ``[CHUNK_ID Cn]``-labelled bodies,
-# structure uses two ``gen_json`` calls (nodes then edges) with ``---``
-# separators and no per-chunk attribution. That divergence lives in each
-# pipeline's ``process_batch`` closure; this engine only owns the scaffold.
+# 说明：The inner LLM call shape diverges between the pipelines — artifact uses a
+# 说明：single ``gen_json`` per batch with ``[CHUNK_ID Cn]``-labelled bodies,
+# 说明：structure uses two ``gen_json`` calls (nodes then edges) with ``---``
+# 说明：separators and no per-chunk attribution. That divergence lives in each
+# 说明：pipeline's ``process_batch`` closure; this engine only owns the scaffold.
 
 
 def _default_chunk_text(chunk: dict) -> str:
+    """处理 `_default_chunk_text` 的内部逻辑，围绕 default、分块、文本 完成当前步骤需要的转换或编排。"""
     if not isinstance(chunk, dict):
         return ""
     text = chunk.get("text") or chunk.get("content_with_weight") or chunk.get("content") or ""
@@ -332,6 +289,7 @@ def _default_chunk_text(chunk: dict) -> str:
 
 
 def _default_label(position_in_batch: int) -> str:
+    """处理 `_default_label` 的内部逻辑，围绕 default、label 完成当前步骤需要的转换或编排。"""
     return f"C{position_in_batch + 1}"
 
 
@@ -348,25 +306,7 @@ def build_chunk_batches(
     batch_size_cap: Optional[int] = None,
     window_fraction: Optional[float] = None,
 ) -> tuple[list[list[dict]], dict]:
-    """Filter chunks, pack into batches, return per-batch entries.
-
-    Each batch entry is ``{"label": str, "chunk_id": str, "text": str}``
-    where ``label`` is per-batch positional (default ``C1``, ``C2``, …) and
-    ``text`` is the post-scrub chunk body. Empty or resume-skipped chunks
-    are dropped.
-
-    Two packing modes:
-      - **Default (split_chunks)**: ``input_budget`` derived from
-        ``chat_mdl.max_length * INPUT_UTILIZATION - prompt_overhead_tokens``.
-        Used by ``structure.py`` and the legacy artifact MAP path.
-      - **Cap+fraction (greedy)**: when ``batch_size_cap`` is provided,
-        chunks are packed greedily with two cutoffs — chunk-count exceeds
-        ``batch_size_cap`` OR accumulated tokens exceed
-        ``chat_mdl.max_length * window_fraction``. This is the artifact
-        compilation rule (BS=8, window=0.5).
-
-    Returns ``(batches, info)`` where ``info`` is a small stats dict.
-    """
+    """构建分块、batches相关内容，服务当前模块的内部流程。"""
     if not chunks:
         return [], {"total": 0, "kept": 0, "skipped_resume": 0, "skipped_empty": 0, "input_budget": 0, "n_batches": 0}
 
@@ -412,7 +352,7 @@ def build_chunk_batches(
     input_budget: int
 
     if batch_size_cap is not None:
-        # Artifact mode — greedy bin-packing with chunk-count + token caps.
+        # 说明：Artifact mode — greedy bin-packing with chunk-count + token caps.
         fraction = window_fraction if window_fraction is not None else 0.5
         token_cap = max(int(chat_mdl.max_length * fraction), budget_floor)
         input_budget = token_cap
@@ -478,17 +418,7 @@ async def run_chunked_pipeline(
     callback: Optional[Callable] = None,
     log_prefix: str = "chunked_pipeline",
 ) -> Any:
-    """Run ``process_batch`` over each batch in parallel.
-
-    ``process_batch`` is called as
-    ``await process_batch(entries: list[dict], batch_idx: int, total: int)``
-    and may return anything; ``aggregate`` (if given) is called with the
-    list of per-batch results and its return value is the engine's return.
-    Without ``aggregate`` the raw per-batch results list is returned.
-
-    Cancel-on-error semantics: if any task raises, all sibling tasks are
-    cancelled and the exception propagates.
-    """
+    """处理 `run_chunked_pipeline` 的内部逻辑，围绕 run、chunked、pipeline 完成当前步骤需要的转换或编排。"""
     if not batches:
         return aggregate([]) if aggregate else []
 
@@ -496,7 +426,9 @@ async def run_chunked_pipeline(
     semaphore = asyncio.Semaphore(max_workers) if max_workers and max_workers > 0 else None
 
     async def _one(idx: int, entries: list[dict]) -> Any:
+        """处理 `_one` 的内部逻辑，围绕 one 完成当前步骤需要的转换或编排。"""
         async def _do() -> Any:
+            """处理 `_do` 的内部逻辑，围绕 do 完成当前步骤需要的转换或编排。"""
             return await process_batch(entries, idx, total)
 
         if semaphore is not None:
@@ -526,14 +458,14 @@ async def run_chunked_pipeline(
 
 
 # ---------------------------------------------------------------------------
-# Bulk dedup engine — exact + embedding + LLM disambiguation
+# 说明：Bulk dedup engine — exact + embedding + LLM disambiguation
 # ---------------------------------------------------------------------------
 #
-# Replaces wiki's _wiki_exact_dedup_entities / _wiki_exact_dedup_concepts /
-# _wiki_embedding_dedup_entities / _wiki_resolve_ambiguous_entities /
-# _wiki_apply_merges with one parameterised engine. structure.py's
-# merge_compiled_structures uses a different algorithm (incremental
-# kept-set + per-pair LLM judgement) and stays as-is.
+# 说明：Replaces wiki's _wiki_exact_dedup_entities / _wiki_exact_dedup_concepts /
+# 说明：_wiki_embedding_dedup_entities / _wiki_resolve_ambiguous_entities /
+# 说明：_wiki_apply_merges with one parameterised engine. structure.py's
+# 说明：merge_compiled_structures uses a different algorithm (incremental
+# 说明：kept-set + per-pair LLM judgement) and stays as-is.
 
 
 _PUNCT_TABLE = str.maketrans("", "", string.punctuation)
@@ -543,8 +475,7 @@ DEFAULT_DISAMBIGUATE_SYSTEM = "You are a named-entity resolution assistant. Retu
 
 
 def normalize_key(name) -> str:
-    """Lowercase + strip whitespace + strip ASCII punctuation. Used as the
-    bucket key for exact dedup."""
+    """规范化key相关内容，服务当前模块的内部流程。"""
     if not isinstance(name, str):
         return ""
     return name.lower().strip().translate(_PUNCT_TABLE)
@@ -557,19 +488,7 @@ def _exact_dedup_by_key(
     type_key: Optional[str] = None,
     aggregate_extra: Optional[Callable[[list[dict]], dict]] = None,
 ) -> list[dict]:
-    """Group items by ``(normalize(item[name_key]), item.get(type_key))``.
-
-    Canonical record per group:
-      - ``<name_key>``: the most-common spelling across the group
-      - ``<type_key>`` (if given): the group's shared value
-      - ``aliases``: sorted union of every name + every input alias, minus
-        the canonical name
-      - ``mention_count``: sum of input ``mention_count`` values (defaults
-        to ``1`` per missing)
-      - ``chunk_ids``: order-preserving union
-      - ``_norm``: the normalized key (stripped by ``bulk_dedup_items``)
-      - any extras from ``aggregate_extra(group)``
-    """
+    """处理 `_exact_dedup_by_key` 的内部逻辑，围绕 exact、dedup、by、key 完成当前步骤需要的转换或编排。"""
     groups: dict[tuple, list[dict]] = {}
     for it in items:
         if not isinstance(it, dict):
@@ -633,14 +552,7 @@ async def _embedding_dedup(
     merge_threshold: float = 0.90,
     ambiguous_low: float = 0.75,
 ) -> tuple[dict[int, int], list[tuple[int, int]], Optional[list]]:
-    """Vectorised pairwise cosine; same-type-only when ``type_key`` given.
-
-    Returns ``(merged_into, ambiguous_pairs, vectors)``. ``merged_into``
-    is a union-find map ``index → parent_index``. ``ambiguous_pairs`` is the
-    [ambiguous_low, merge_threshold) bucket (after removing pairs already
-    linked by auto-merges). ``vectors`` is ``None`` on embedding failure
-    (caller should skip dedup).
-    """
+    """处理 `_embedding_dedup` 的内部逻辑，围绕 向量、dedup 完成当前步骤需要的转换或编排。"""
     n = len(canonical)
     if n <= 1:
         return {}, [], []
@@ -667,6 +579,7 @@ async def _embedding_dedup(
     merged_into: dict[int, int] = {}
 
     def _root(i: int) -> int:
+        """处理 `_root` 的内部逻辑，围绕 root 完成当前步骤需要的转换或编排。"""
         while i in merged_into:
             i = merged_into[i]
         return i
@@ -709,11 +622,12 @@ async def _resolve_ambiguous_pairs(
     llm_timeout: int = 60,
     system_prompt: str = DEFAULT_DISAMBIGUATE_SYSTEM,
 ) -> dict[int, int]:
-    """LLM-judged disambiguation in batches; returns updated ``merged_into``."""
+    """解析ambiguous、pairs相关内容，服务当前模块的内部流程。"""
     if not ambiguous_pairs:
         return merged_into
 
     def _root(i: int) -> int:
+        """处理 `_root` 的内部逻辑，围绕 root 完成当前步骤需要的转换或编排。"""
         while i in merged_into:
             i = merged_into[i]
         return i
@@ -782,10 +696,10 @@ def _apply_dedup_merges(
     *,
     name_key: str,
 ) -> list[dict]:
-    """Union-find collapse: sum ``mention_count``, union ``aliases`` and
-    ``chunk_ids`` per canonical."""
+    """处理 `_apply_dedup_merges` 的内部逻辑，围绕 apply、dedup、merges 完成当前步骤需要的转换或编排。"""
 
     def _root(i: int) -> int:
+        """处理 `_root` 的内部逻辑，围绕 root 完成当前步骤需要的转换或编排。"""
         while i in merged_into:
             i = merged_into[i]
         return i
@@ -829,30 +743,7 @@ async def bulk_dedup_items(
     aggregate_extra: Optional[Callable[[list[dict]], dict]] = None,
     strip_norm_key: bool = True,
 ) -> list[dict]:
-    """Three-phase dedup → canonical items.
-
-    Phase 1 (always): exact dedup by ``(normalize(item[name_key]),
-    item.get(type_key))`` — groups by normalized key, sums mention_count,
-    unions aliases and chunk_ids, optionally adds extras via
-    ``aggregate_extra(group)``.
-
-    Phase 2 (when ``embd_mdl`` is provided AND ``len(canonical) > 1``):
-    vectorised pairwise cosine over the canonical ``name_key`` values.
-    Pairs at similarity ≥ ``merge_threshold`` auto-merge; pairs in
-    ``[ambiguous_low, merge_threshold)`` move to phase 3. When ``type_key``
-    is given, pairs are only considered when both endpoints share the same
-    type. Embedding failures cause this phase (and 3) to be skipped.
-
-    Phase 3 (when ``chat_mdl`` is provided AND ambiguous pairs remain):
-    batched LLM disambiguation via ``gen_json`` — each batch asks for a
-    JSON array of booleans. True verdicts join the union-find.
-
-    Apply: union-find collapse — sum mention_count, union aliases /
-    chunk_ids per canonical.
-
-    Setting both ``chat_mdl`` and ``embd_mdl`` to ``None`` makes this an
-    exact-dedup-only call (which is what artifact uses for concepts).
-    """
+    """处理 `bulk_dedup_items` 的内部逻辑，围绕 bulk、dedup、items 完成当前步骤需要的转换或编排。"""
     canonical = _exact_dedup_by_key(
         items,
         name_key=name_key,
@@ -904,7 +795,7 @@ __all__ = [
     "es_delete",
     "es_upsert_one",
     "find_vec_field",
-    # New engines
+    # 说明：New engines
     "normalize_key",
     "build_chunk_batches",
     "run_chunked_pipeline",

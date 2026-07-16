@@ -13,6 +13,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+BGPT 科学证据检索工具
+================================================================================
+
+【这个文件是干什么的？】
+这个文件封装对 BGPT 检索接口的调用，用于获取论文中的结构化科学证据，而不仅仅是摘要或标题。
+【在项目中的角色】
+它适合需要判断科学主张、比较实验结果、查看局限性和证据质量的 Agent 场景。
+【几个初学者需要知道的概念】
+- BGPT 返回的是结构化论文证据字段，而不是普通网页摘要。
+- 工具会把结果整理成可引用的 chunk，并保留 JSON 原始结果。
+- 对 4xx 错误会快速失败，避免无意义重试。
+【谁调用它？】
+通常由科研分析 Agent、证据核查流程，或 LLM 在需要结构化学术证据时调用。
+================================================================================
+"""
+
 import logging
 import os
 import time
@@ -27,9 +45,10 @@ BGPT_SEARCH_URL = "https://bgpt.pro/api/mcp-search"
 
 
 class BGPTParam(ToolParamBase):
-    """Define the BGPT component parameters."""
+    """定义 BGPT 工具的参数结构。"""
 
     def __init__(self):
+        """初始化实例并准备运行所需状态。"""
         self.meta: ToolMeta = {
             "name": "bgpt_search",
             "description": (
@@ -53,6 +72,7 @@ class BGPTParam(ToolParamBase):
         self.days_back = None
 
     def check(self):
+        """处理 `check` 相关逻辑。"""
         try:
             if isinstance(self.top_n, str):
                 self.top_n = int(self.top_n.strip())
@@ -67,14 +87,17 @@ class BGPTParam(ToolParamBase):
             self.check_positive_integer(self.days_back, "Days back")
 
     def get_input_form(self) -> dict[str, dict]:
+        """获取`input form`。"""
         return {"query": {"name": "Query", "type": "line"}}
 
 
 class BGPT(ToolBase, ABC):
+    """实现 `BGPT` 相关功能。"""
     component_name = "BGPT"
 
     @timeout(int(os.environ.get("COMPONENT_EXEC_TIMEOUT", 30)))
     def _invoke(self, **kwargs):
+        """处理 `_invoke` 相关逻辑。"""
         if self.check_if_canceled("BGPT processing"):
             return
 
@@ -119,8 +142,8 @@ class BGPT(ToolBase, ABC):
                 return self.output("formalized_content")
 
             except requests.HTTPError as e:
-                # Non-retryable 4xx (e.g. 400/401/403/404) should fail fast
-                # rather than wasting retries on bad requests or auth failures.
+                # 不可重试的 4xx（例如 400/401/403/404）应当立即失败，
+                # 不要把重试次数浪费在错误请求或鉴权失败上。
                 status = e.response.status_code if e.response is not None else None
                 if status is not None and 400 <= status < 500 and status != 429:
                     last_e = f"HTTP error: {e}"
@@ -154,7 +177,9 @@ class BGPT(ToolBase, ABC):
         assert False, self.output()
 
     def _format_bgpt_paper(self, paper: dict) -> str:
+        """格式化`bgpt paper`。"""
         def field(*names: str) -> str:
+            """处理 `field` 相关逻辑。"""
             for name in names:
                 value = paper.get(name)
                 if value is None:
@@ -185,4 +210,5 @@ class BGPT(ToolBase, ABC):
         return "\n".join(lines)
 
     def thoughts(self) -> str:
+        """返回当前运行状态说明。"""
         return "Searching BGPT for structured scientific evidence on `{}`.".format(self.get_input().get("query", "-_-!"))

@@ -47,12 +47,15 @@ from api.utils.common import string_to_bytes, bytes_to_string
 
 class BaseType:
     def to_dict(self):
+
+        """转换为dict。"""
         return dict([(k.lstrip("_"), v) for k, v in self.__dict__.items()])
 
     def to_dict_with_type(self):
         """递归导出，每个节点带 ``type`` / ``data`` / ``module``，
 方便配合 object_hook 还原。"""
         def _dict(obj):
+            """处理dict。"""
             module = None
             if issubclass(obj.__class__, BaseType):
                 data = {}
@@ -78,10 +81,12 @@ class BaseType:
 class CustomJSONEncoder(json.JSONEncoder):
     def __init__(self, **kwargs):
         # with_type 不是标准 json 参数，先弹出再交给父类，避免 TypeError
+        """初始化实例。"""
         self._with_type = kwargs.pop("with_type", False)
         super().__init__(**kwargs)
 
     def default(self, obj):
+        """处理default。"""
         if isinstance(obj, datetime.datetime):
             return obj.strftime("%Y-%m-%d %H:%M:%S")
         elif isinstance(obj, datetime.date):
@@ -113,6 +118,7 @@ def json_dumps(src, byte=False, indent=None, with_type=False):
 
 
 def json_loads(src, object_hook=None, object_pairs_hook=None):
+    """处理JSONloads。"""
     if isinstance(src, bytes):
         src = bytes_to_string(src)
     return json.loads(src, object_hook=object_hook, object_pairs_hook=object_pairs_hook)

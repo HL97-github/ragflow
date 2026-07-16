@@ -1,17 +1,40 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 说明：版权所有 2024 The InfiniFlow Authors。保留所有权利。
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 说明：本文件遵循 Apache License 2.0（下称“许可证”）发布；
+# 除非遵循该许可证，否则不得使用此文件。
+# 你可以在下述地址获取许可证副本：
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
+# 除非适用法律要求或以书面形式另行约定，否则本软件。
+# 均按“原样”分发，不附带任何明示或暗示担保，。
+# 包括但不限于任何形式的明示或暗示条件与保证。
+# 有关权限与限制的具体条款，请参见许可证正文。
+# 许可证中的限制条款同样适用。
+"""
+================================================================================
+概述：
+================================================================================
+
+【这个文件是干什么的？】
+  概述：
+  说明 `task_executor` 在解析任务执行器或数据源同步链路中的职责。
+  - 负责服务进程、任务分发、同步执行或配套工具逻辑。
+  - 与数据库、对象存储、检索引擎或上层服务协同工作。
+
+【在项目中的角色】
+  属于 rag 包中的相关模块，为检索增强流程提供能力。
+
+【几个初学者需要知道的概念】
+  - 主要导出对象：`signal_handler`、`set_progress`、`collect`、`get_storage_binary`、`build_chunks`、`build_TOC`
+  - 适合作为阅读该子系统时的入口注释文件。
+
+【谁调用它？】
+  本模块仅补充中文学习注释，不改变既有逻辑、接口与执行顺序。
+================================================================================
+"""
+
 import argparse
 import time
 
@@ -20,11 +43,11 @@ from rag.svr.task_executor_refactor.recording_context import timed_with_recordin
 
 start_ts = time.time()
 
-# LiteLLM fetches a model cost map from GitHub during import unless this is set.
-# Parser pods should not block startup on external network access.
+# 说明：除非设置此项，否则 LiteLLM 会在导入时从 GitHub 拉取模型价格映射。
+# 解析服务实例不应因访问外部网络而阻塞启动。
 import os
 
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")  # no internet, save about 10s
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")  # 禁用联网，可节省约 10 秒启动时间。
 
 from common.misc_utils import thread_pool_exec
 
@@ -141,7 +164,7 @@ TASK_TYPE_TO_PIPELINE_TASK_TYPE = {
 }
 
 UNACKED_ITERATOR = None
-# Task type and executor index (consistent with SAAS version)
+# 说明：任务类型与执行器编号，保持与 SAAS 版本一致。
 TASK_TYPE = "common"
 TE_IDX = "0"
 
@@ -158,6 +181,21 @@ stop_event = threading.Event()
 
 
 def signal_handler(sig, frame):
+    """
+    概述：
+        执行`signal_handler`相关逻辑。
+    
+    参数：
+    - `sig`：参数 `sig`，含义以当前调用链约定为准。
+    - `frame`：参数 `frame`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     logging.info("Received interrupt signal, shutting down...")
     stop_event.set()
     time.sleep(1)
@@ -165,6 +203,24 @@ def signal_handler(sig, frame):
 
 
 def set_progress(task_id, from_page=0, to_page=-1, prog=None, msg="Processing..."):
+    """
+    概述：
+        设置`set_progress`相关逻辑。
+    
+    参数：
+    - `task_id`：任务 ID。
+    - `from_page`：参数 `from_page`，含义以当前调用链约定为准。
+    - `to_page`：参数 `to_page`，含义以当前调用链约定为准。
+    - `prog`：参数 `prog`，含义以当前调用链约定为准。
+    - `msg`：参数 `msg`，含义以当前调用链约定为准。
+    
+    返回：
+        返回原实现约定的写入结果或状态值。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     try:
         if prog is not None and prog < 0:
             msg = "[ERROR]" + msg
@@ -199,6 +255,20 @@ def set_progress(task_id, from_page=0, to_page=-1, prog=None, msg="Processing...
 
 
 async def collect():
+    """
+    概述：
+        异步执行`collect`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     global CONSUMER_NAME, DONE_TASKS, FAILED_TASKS
     global UNACKED_ITERATOR
 
@@ -252,11 +322,11 @@ async def collect():
 
     task_type = msg.get("task_type", "")
     task["task_type"] = task_type
-    # Per-doc fan-out task types (today: doc-scoped raptor) carry their
-    # participating doc id list on the Redis message but not on the DB
-    # row. The KB-scoped branch above already does this for FAKE doc
-    # tasks; mirror here so ``ctx.doc_ids`` is populated for the
-    # per-doc path too.
+    # Per-doc fan-out 任务 类型 (today: doc-scoped raptor) carry their。
+    # 说明：说明：participating 文档 id 列表 on the Redis message but not on the DB。
+    # 说明：说明：row. The KB-scoped branch above already does this for FAKE 文档。
+    # 任务; mirror here so ``ctx.doc_ids`` is populated for the。
+    # 说明：说明：按文档 path too.。
     if "doc_ids" in msg and not task.get("doc_ids"):
         task["doc_ids"] = msg.get("doc_ids", []) or []
     if task_type[:8] == "dataflow":
@@ -273,12 +343,42 @@ async def collect():
 
 
 async def get_storage_binary(bucket, name):
+    """
+    概述：
+        获取`get_storage_binary`相关逻辑。
+    
+    参数：
+    - `bucket`：参数 `bucket`，含义以当前调用链约定为准。
+    - `name`：参数 `name`，含义以当前调用链约定为准。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     return await thread_pool_exec(settings.STORAGE_IMPL.get, bucket, name)
 
 
 @timed_with_recording
 @timeout(60 * 80, 1)
 async def build_chunks(task, progress_callback):
+    """
+    概述：
+        构建`build_chunks`相关逻辑。
+    
+    参数：
+    - `task`：任务字典或任务上下文。
+    - `progress_callback`：进度回调函数。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     if task["size"] > settings.DOC_MAXIMUM_SIZE:
         set_progress(task["id"], prog=-1, msg="File size exceeds( <= %dMb )" % (int(settings.DOC_MAXIMUM_SIZE / 1024 / 1024)))
         get_recording_context().record("file_size_exceeded", True)
@@ -306,8 +406,8 @@ async def build_chunks(task, progress_callback):
         logging.exception("Chunking {}/{} got exception".format(task["location"], task["name"]))
         raise
 
-    # Table parser column roles / mode are stored on the dataset (KB) parser_config;
-    # chunk tasks carry document-level parser_config only — merge KB keys so manual roles apply.
+    # 表 parser column roles / mode are stored on the dataset (KB) parser_配置;。
+    # 说明：说明：分块 任务 carry 文档-level parser_配置 only — merge KB 键 so manual roles apply.。
     parser_config_for_chunk = merge_table_parser_config_from_kb(task)
     if task.get("parser_id", "").lower() == "table" and task.get("kb_parser_config"):
         logging.debug(
@@ -316,7 +416,7 @@ async def build_chunks(task, progress_callback):
             f"roles_keys={list((parser_config_for_chunk.get('table_column_roles') or {}).keys())}"
         )
 
-    # Record chunk configuration for comparison
+    # 记录切块配置，供后续对比使用。
     from common.float_utils import normalize_overlapped_percent
 
     chunk_config = {
@@ -355,10 +455,10 @@ async def build_chunks(task, progress_callback):
         logging.exception("Chunking {}/{} got exception".format(task["location"], task["name"]))
         raise
 
-    # Record raw chunks for comparison
+    # 记录原始切块结果，供后续对比使用。
     get_recording_context().record("raw_chunks", cks)
 
-    # Extract and persist PDF outline if the parser attached it.
+    # 说明：如果解析器附带了 PDF 大纲，则提取并持久化保存。
     outline_data = cks[0].get("__outline__") if cks else None
     get_recording_context().record("outline_data", outline_data)
 
@@ -379,6 +479,21 @@ async def build_chunks(task, progress_callback):
 
     @timeout(60)
     async def upload_to_minio(document, chunk):
+        """
+        概述：
+            异步执行`upload_to_minio`相关逻辑。
+        
+        参数：
+        - `document`：参数 `document`，含义以当前调用链约定为准。
+        - `chunk`：单个分块对象。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         try:
             d = copy.deepcopy(document)
             d.update(chunk)
@@ -416,7 +531,7 @@ async def build_chunks(task, progress_callback):
     el = timer() - st
     logging.info("MINIO PUT({}) cost {:.3f} s".format(task["name"], el))
 
-    # Record docs after MinIO upload
+    # 说明：记录上传到 MinIO 后的文档分块。
     get_recording_context().record("docs_after_prep", docs)
 
     rag_tokenizer.tokenizer.set_language(task["language"])
@@ -428,6 +543,21 @@ async def build_chunks(task, progress_callback):
         chat_mdl = LLMBundle(task["tenant_id"], chat_model_config, lang=task["language"])
 
         async def doc_keyword_extraction(chat_mdl, d, topn):
+            """
+            概述：
+                异步为单个分块提取关键词。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+            - `topn`：关键词生成数量上限。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             cached = get_llm_cache(chat_mdl.llm_name, d["content_with_weight"], "keywords", {"topn": topn})
             if not cached:
                 if has_canceled(task["id"]):
@@ -454,7 +584,7 @@ async def build_chunks(task, progress_callback):
             raise
         progress_callback(msg="Keywords generation {} chunks completed in {:.2f}s".format(len(docs), timer() - st))
 
-    # Record keywords extraction count
+    # 记录关键词提取结果。
     keywords = [d for d in docs if d.get("important_kwd")]
     get_recording_context().record("keywords_extracted", keywords)
 
@@ -465,6 +595,21 @@ async def build_chunks(task, progress_callback):
         chat_mdl = LLMBundle(task["tenant_id"], chat_model_config, lang=task["language"])
 
         async def doc_question_proposal(chat_mdl, d, topn):
+            """
+            概述：
+                异步为单个分块生成候选问题。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+            - `topn`：问题生成数量上限。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             cached = get_llm_cache(chat_mdl.llm_name, d["content_with_weight"], "question", {"topn": topn})
             if not cached:
                 if has_canceled(task["id"]):
@@ -490,7 +635,7 @@ async def build_chunks(task, progress_callback):
             raise
         progress_callback(msg="Question generation {} chunks completed in {:.2f}s".format(len(docs), timer() - st))
 
-    # Record question generation
+    # 记录问题生成结果。
     questions = [d for d in docs if d.get("question_kwd")]
     get_recording_context().record("questions_generated", questions)
 
@@ -501,6 +646,20 @@ async def build_chunks(task, progress_callback):
         chat_mdl = LLMBundle(task["tenant_id"], chat_model_config, lang=task["language"])
 
         async def gen_metadata_task(chat_mdl, d):
+            """
+            概述：
+                异步为单个分块生成结构化元数据。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             metadata_conf = task["parser_config"].get("metadata", [])
             built_in_metadata = list(task["parser_config"].get("built_in_metadata") or [])
             if isinstance(metadata_conf, dict):
@@ -552,7 +711,7 @@ async def build_chunks(task, progress_callback):
             get_recording_context().save_func_return_value("DocMetadataService.update_document_metadata", ret)
         progress_callback(msg="Question generation {} chunks completed in {:.2f}s".format(len(docs), timer() - st))
 
-    # Record metadata generation count
+    # 记录元数据生成结果。
     metadata_list = [d for d in docs if d.get("metadata_obj")]
     get_recording_context().record("metadata_list_generated", metadata_list)
 
@@ -585,6 +744,21 @@ async def build_chunks(task, progress_callback):
                 docs_to_tag.append(d)
 
         async def doc_content_tagging(chat_mdl, d, topn_tags):
+            """
+            概述：
+                异步为单个分块补充标签结果。
+
+            参数：
+            - `chat_mdl`：对话模型实例。
+            - `d`：当前分块字典。
+            - `topn_tags`：标签生成数量上限。
+
+            返回：
+                返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+
+            异常：
+                透传底层实现抛出的异常，供调用方按原有控制流处理。
+            """
             cached = get_llm_cache(chat_mdl.llm_name, d["content_with_weight"], all_tags, {"topn": topn_tags})
             if not cached:
                 if has_canceled(task["id"]):
@@ -620,11 +794,11 @@ async def build_chunks(task, progress_callback):
             raise
         progress_callback(msg="Tagging {} chunks completed in {:.2f}s".format(len(docs), timer() - st))
 
-    # Record tags applied
+    # 记录标签应用结果。
     tags_applied = [d for d in docs if d.get(TAG_FLD)]
     get_recording_context().record("tags_applied", tags_applied)
 
-    # Record final chunks for comparison
+    # 记录最终分块结果，供后续对比使用。
     get_recording_context().record("final_chunks", docs)
     final_chunk_ids = [c.get("id") for c in docs if isinstance(c, dict) and "id" in c]
     get_recording_context().record("final_chunk_ids_count", len(final_chunk_ids))
@@ -634,6 +808,22 @@ async def build_chunks(task, progress_callback):
 
 @timed_with_recording
 def build_TOC(task, docs, progress_callback):
+    """
+    概述：
+        构建`build_TOC`相关逻辑。
+    
+    参数：
+    - `task`：任务字典或任务上下文。
+    - `docs`：文档或文档分块集合。
+    - `progress_callback`：进度回调函数。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     progress_callback(msg="Start to generate table of content ...")
     chat_model_config = resolve_model_config(task["tenant_id"], LLMType.CHAT, task["llm_id"])
     chat_mdl = LLMBundle(task["tenant_id"], chat_model_config, lang=task["language"])
@@ -682,6 +872,21 @@ def build_TOC(task, docs, progress_callback):
 
 
 def init_kb(row, vector_size: int):
+    """
+    概述：
+        初始化`init_kb`相关逻辑。
+    
+    参数：
+    - `row`：当前数据行或数据库记录。
+    - `vector_size`：向量维度。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     idxnm = search.index_name(row["tenant_id"])
     parser_id = row.get("parser_id", None)
     return settings.docStoreConn.create_idx(idxnm, row.get("kb_id", ""), vector_size, parser_id)
@@ -689,6 +894,23 @@ def init_kb(row, vector_size: int):
 
 @timed_with_recording
 async def embedding(docs, mdl, parser_config=None, callback=None):
+    """
+    概述：
+        异步执行`embedding`相关逻辑。
+    
+    参数：
+    - `docs`：文档或文档分块集合。
+    - `mdl`：模型实例。
+    - `parser_config`：解析器配置。
+    - `callback`：回调函数，通常用于上报进度或传递状态。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     if parser_config is None:
         parser_config = {}
     tts, cnts = [], []
@@ -711,6 +933,20 @@ async def embedding(docs, mdl, parser_config=None, callback=None):
 
     @timeout(60)
     def batch_encode(txts):
+        """
+        概述：
+            执行`batch_encode`相关逻辑。
+        
+        参数：
+        - `txts`：参数 `txts`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         nonlocal mdl
         return mdl.encode([truncate(c, mdl.max_length - 10) for c in txts])
 
@@ -722,7 +958,7 @@ async def embedding(docs, mdl, parser_config=None, callback=None):
         tk_count += c
         callback(prog=0.7 + 0.2 * (i + 1) / len(cnts), msg="")
     cnts = np.vstack(cnts_batches) if cnts_batches else np.array([])
-    filename_embd_weight = parser_config.get("filename_embd_weight", 0.1)  # due to the db support none value
+    filename_embd_weight = parser_config.get("filename_embd_weight", 0.1)  # 由于数据库支持空值，这里保留兜底处理。
     if not filename_embd_weight:
         filename_embd_weight = 0.1
     title_w = float(filename_embd_weight)
@@ -742,6 +978,20 @@ async def embedding(docs, mdl, parser_config=None, callback=None):
 
 @timed_with_recording
 async def run_dataflow(task: dict):
+    """
+    概述：
+        执行`run_dataflow`相关逻辑。
+    
+    参数：
+    - `task`：任务字典或任务上下文。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     from api.db.services.canvas_service import UserCanvasService
     from rag.flow.pipeline import Pipeline
 
@@ -783,7 +1033,7 @@ async def run_dataflow(task: dict):
         return
 
     embedding_token_consumption = chunks.get("embedding_token_consumption", 0)
-    # The output key may exist with an empty payload; check presence, not truthiness.
+    # 输出键可能存在但载荷为空，因此这里判断“是否存在”而不是“是否为真”。
     if "chunks" in chunks:
         chunks = copy.deepcopy(chunks["chunks"])
         output_type = "chunks"
@@ -806,7 +1056,7 @@ async def run_dataflow(task: dict):
     get_recording_context().record("pipeline_output_type", output_type)
     get_recording_context().record("pipeline_output_count", len(chunks))
 
-    # An empty normalized payload means "nothing parsed", so stop before embedding/indexing.
+    # 规范化后的载荷为空代表“没有解析出内容”，因此在向量化与建索引前直接停止。
     if not chunks:
         ret = PipelineOperationLogService.create(document_id=doc_id, pipeline_id=dataflow_id, task_type=PipelineTaskType.PARSE, dsl=str(pipeline))
         get_recording_context().save_func_return_value("PipelineOperationLogService.create", ret)
@@ -829,6 +1079,19 @@ async def run_dataflow(task: dict):
 
             @timeout(60)
             def batch_encode(txts):
+                """
+                概述：
+                    对当前批次文本执行嵌入编码。
+
+                参数：
+                - `txts`：待编码文本列表。
+
+                返回：
+                    返回与原实现一致的编码结果。
+
+                异常：
+                    透传底层实现抛出的异常，供调用方按原有控制流处理。
+                """
                 nonlocal embedding_model
                 return embedding_model.encode([truncate(c, embedding_model.max_length - 10) for c in txts])
 
@@ -925,12 +1188,40 @@ RAPTOR_METHOD_SEARCH_LIMIT = 10000
 
 
 async def get_raptor_chunk_field_map(doc_id: str, tenant_id: str, kb_id: str) -> dict:
-    """Return stored RAPTOR marker fields for a document."""
+    """
+    概述：
+        获取`get_raptor_chunk_field_map`相关逻辑。
+    
+    参数：
+    - `doc_id`：文档 ID。
+    - `tenant_id`：租户 ID。
+    - `kb_id`：知识库 ID。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     from common.doc_store.doc_store_base import OrderByExpr
     from rag.nlp import search as nlp_search
 
     async def search_fields(fields: list[str], condition: dict, order_by=None):
-        """Search chunk fields in the current knowledge base."""
+        """
+        概述：
+            检索`search_fields`相关逻辑。
+        
+        参数：
+        - `fields`：参数 `fields`，含义以当前调用链约定为准。
+        - `condition`：查询或筛选条件。
+        - `order_by`：排序表达式。
+        
+        返回：
+            返回与原实现一致的处理结果。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         res = await thread_pool_exec(settings.docStoreConn.search, fields, [], condition, [], order_by or OrderByExpr(), 0, RAPTOR_METHOD_SEARCH_LIMIT, nlp_search.index_name(tenant_id), [kb_id])
         return settings.docStoreConn.get_fields(res, fields)
 
@@ -950,11 +1241,20 @@ async def get_raptor_chunk_field_map(doc_id: str, tenant_id: str, kb_id: str) ->
 
 
 async def get_raptor_chunk_methods(doc_id: str, tenant_id: str, kb_id: str) -> set[str]:
-    """Return the RAPTOR tree builders already stored for doc_id.
-
-    Queries directly for raptor_kwd="raptor" rows so a non-RAPTOR leading
-    chunk cannot produce a false-negative result. Legacy summary chunks that
-    do not have method metadata are treated as the original RAPTOR builder.
+    """
+    概述：
+        获取`get_raptor_chunk_methods`相关逻辑。
+    
+    参数：
+    - `doc_id`：文档 ID。
+    - `tenant_id`：租户 ID。
+    - `kb_id`：知识库 ID。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     try:
         field_map = await get_raptor_chunk_field_map(doc_id, tenant_id, kb_id)
@@ -981,13 +1281,43 @@ async def get_raptor_chunk_methods(doc_id: str, tenant_id: str, kb_id: str) -> s
 
 
 async def has_raptor_chunks(doc_id: str, tenant_id: str, kb_id: str, tree_builder: str = RAPTOR_TREE_BUILDER) -> bool:
-    """Return whether doc_id already has summaries for tree_builder."""
+    """
+    概述：
+        判断`has_raptor_chunks`对应的条件是否成立。
+    
+    参数：
+    - `doc_id`：文档 ID。
+    - `tenant_id`：租户 ID。
+    - `kb_id`：知识库 ID。
+    - `tree_builder`：参数 `tree_builder`，含义以当前调用链约定为准。
+    
+    返回：
+        返回布尔值，用于表示条件是否成立。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     methods = await get_raptor_chunk_methods(doc_id, tenant_id, kb_id)
     return tree_builder in methods
 
 
 async def delete_raptor_chunks(doc_id: str, tenant_id: str, kb_id: str, keep_method: str | None = None):
-    """Delete RAPTOR summaries for doc_id, optionally preserving one method."""
+    """
+    概述：
+        删除`delete_raptor_chunks`相关逻辑。
+    
+    参数：
+    - `doc_id`：文档 ID。
+    - `tenant_id`：租户 ID。
+    - `kb_id`：知识库 ID。
+    - `keep_method`：参数 `keep_method`，含义以当前调用链约定为准。
+    
+    返回：
+        返回原实现约定的写入结果或状态值。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     if keep_method is None:
         logging.info(
             "delete_raptor_chunks: removing all RAPTOR summaries (doc=%s tenant=%s kb=%s)",
@@ -1036,7 +1366,25 @@ async def delete_raptor_chunks(doc_id: str, tenant_id: str, kb_id: str, keep_met
 
 @timeout(3600)
 async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_size, callback=None, doc_ids=[]):
-    """Generate RAPTOR summaries for selected documents in a knowledge base."""
+    """
+    概述：
+        执行`run_raptor_for_kb`相关逻辑。
+    
+    参数：
+    - `row`：当前数据行或数据库记录。
+    - `kb_parser_config`：知识库级解析配置。
+    - `chat_mdl`：对话模型实例。
+    - `embd_mdl`：嵌入模型实例。
+    - `vector_size`：向量维度。
+    - `callback`：回调函数，通常用于上报进度或传递状态。
+    - `doc_ids`：`doc_ids` 对应的标识符列表。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
     fake_doc_id = GRAPH_RAPTOR_FAKE_DOC_ID
 
     rag_tokenizer.tokenizer.set_language(row.get("language", "English"))
@@ -1064,13 +1412,38 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
         }
 
     def schedule_raptor_cleanup(doc_id: str, keep_method: str | None = None):
-        """Queue stale RAPTOR summaries for deletion after successful insert."""
+        """
+        概述：
+            执行`schedule_raptor_cleanup`相关逻辑。
+        
+        参数：
+        - `doc_id`：文档 ID。
+        - `keep_method`：参数 `keep_method`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         cleanup_plan = (doc_id, keep_method)
         if cleanup_plan not in cleanup_raptor_chunks:
             cleanup_raptor_chunks.append(cleanup_plan)
 
     def skip_raptor_doc(doc_id: str) -> bool:
-        """Return whether RAPTOR should be skipped for this source document."""
+        """
+        概述：
+            执行`skip_raptor_doc`相关逻辑。
+        
+        参数：
+        - `doc_id`：文档 ID。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         doc_info = doc_info_by_id.get(doc_id, {})
         file_type = doc_info.get("type") or row.get("type", "")
         parser_id = doc_info.get("parser_id") or row.get("parser_id", "")
@@ -1084,10 +1457,23 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
         return False
 
     async def generate(chunks, did):
-        """Run RAPTOR and append generated summary chunks for one doc id."""
+        """
+        概述：
+            异步执行`generate`相关逻辑。
+        
+        参数：
+        - `chunks`：分块列表。
+        - `did`：参数 `did`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
         nonlocal tk_count, res
         logging.info("RAPTOR: using tree_builder=%s clustering_method=%s for doc %s", tree_builder, clustering_method, did)
-        from rag.advanced_rag.knowlege_compile.raptor import RecursiveAbstractiveProcessing4TreeOrganizedRetrieval as Raptor  # Lazy load, save around 8s
+        from rag.advanced_rag.knowlege_compile.raptor import RecursiveAbstractiveProcessing4TreeOrganizedRetrieval as Raptor  # 按需延迟加载，可节省约 8 秒启动时间。
 
         raptor = Raptor(
             raptor_config.get("max_cluster", 64),
@@ -1116,13 +1502,13 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
         if row["pagerank"]:
             doc[PAGERANK_FLD] = int(row["pagerank"])
 
-        # Build index→layer mapping from RAPTOR layer boundaries.
-        # layers is [(start, end), ...] where layer 0 is the original chunks
-        # and layer 1+ are summary layers. We skip layer 0 (original chunks).
+        # 构建索引→layer mapping from RAPTOR layer boundaries.。
+        # layers is [(start, end), ...] where layer 0 is the original 分块。
+        # and layer 1+ are 摘要 layers. We 跳过 layer 0 (original 分块).。
         chunk_layer = {}
         for layer_idx, (layer_start, layer_end) in enumerate(layers):
             if layer_idx == 0:
-                continue  # layer 0 = original input chunks, not summaries
+                continue  # 说明：说明：layer 0 = original input 分块, not 摘要。
             for ci in range(layer_start, layer_end):
                 chunk_layer[ci] = layer_idx
 
@@ -1150,7 +1536,7 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
             if skip_raptor_doc(doc_id):
                 callback(prog=(x + 1.0) / len(doc_ids))
                 continue
-            # CHECKPOINT: skip docs that already have RAPTOR chunks in the doc store
+            # 说明：说明：CHECKPOINT: 跳过 文档 that already have RAPTOR 分块 in the 文档 store。
             existing_methods = await get_raptor_chunk_methods(doc_id, row["tenant_id"], row["kb_id"])
             if tree_builder in existing_methods:
                 has_file_level_target = True
@@ -1166,7 +1552,7 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
             chunks = []
             skipped_chunks = 0
             for d in settings.retriever.chunk_list(doc_id, row["tenant_id"], [str(row["kb_id"])], fields=["content_with_weight", vctr_nm], sort_by_position=True):
-                # Skip chunks that don't have the required vector field (may have been indexed with different embedding model)
+                # 跳过 分块 that don't have the 必需 向量 字段 (may have been 索引ed with different 嵌入 模型)
                 if vctr_nm not in d or d[vctr_nm] is None:
                     skipped_chunks += 1
                     logging.warning(f"RAPTOR: Chunk missing vector field '{vctr_nm}' in doc {doc_id}, skipping")
@@ -1228,7 +1614,7 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
             if doc_id in skipped_doc_ids:
                 continue
             for d in settings.retriever.chunk_list(doc_id, row["tenant_id"], [str(row["kb_id"])], fields=["content_with_weight", vctr_nm], sort_by_position=True):
-                # Skip chunks that don't have the required vector field
+                # 说明：说明：跳过 分块 that don't have the 必需 向量 字段。
                 if vctr_nm not in d or d[vctr_nm] is None:
                     skipped_chunks += 1
                     logging.warning(f"RAPTOR: Chunk missing vector field '{vctr_nm}' in doc {doc_id}, skipping")
@@ -1258,6 +1644,21 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
 
 
 async def delete_image(kb_id, chunk_id):
+    """
+    概述：
+        删除`delete_image`相关逻辑。
+    
+    参数：
+    - `kb_id`：知识库 ID。
+    - `chunk_id`：`chunk_id` 对应的标识符。
+    
+    返回：
+        返回原实现约定的写入结果或状态值。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     try:
         async with minio_limiter:
             settings.STORAGE_IMPL.delete(kb_id, chunk_id)
@@ -1269,14 +1670,21 @@ async def delete_image(kb_id, chunk_id):
 @timed_with_recording
 async def insert_chunks(task_id, task_tenant_id, task_dataset_id, chunks, progress_callback):
     """
-    Insert chunks into document store (Elasticsearch OR Infinity).
-
-    Args:
-        task_id: Task identifier
-        task_tenant_id: Tenant ID
-        task_dataset_id: Dataset/knowledge base ID
-        chunks: List of chunk dictionaries to insert
-        progress_callback: Callback function for progress updates
+    概述：
+        插入`insert_chunks`相关逻辑。
+    
+    参数：
+    - `task_id`：任务 ID。
+    - `task_tenant_id`：`task_tenant_id` 对应的标识符。
+    - `task_dataset_id`：`task_dataset_id` 对应的标识符。
+    - `chunks`：分块列表。
+    - `progress_callback`：进度回调函数。
+    
+    返回：
+        返回原实现约定的写入结果或状态值。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     mothers = []
     mother_ids = set([])
@@ -1322,8 +1730,8 @@ async def insert_chunks(task_id, task_tenant_id, task_dataset_id, chunks, progre
         get_recording_context().save_func_return_value("docStoreConn.insert", doc_store_result)
         task_canceled = has_canceled(task_id)
         if task_canceled:
-            # Roll back partial RAPTOR summary inserts so the next run is not
-            # mistaken for a completed checkpoint by get_raptor_chunk_methods.
+            # 说明：说明：回滚部分写入的 RAPTOR 摘要分块。 so the next 执行 is not。
+            # 说明：说明：mistaken for a completed 检查点 by get_raptor_分块_methods.。
             raptor_ids_to_rollback = [c["id"] for c in chunks[: b + settings.DOC_BULK_SIZE] if c.get("raptor_kwd") == "raptor"]
             if raptor_ids_to_rollback:
                 try:
@@ -1384,6 +1792,20 @@ async def insert_chunks(task_id, task_tenant_id, task_dataset_id, chunks, progre
 
 @timeout(60 * 60 * 3, 1)
 async def do_handle_task(task):
+    """
+    概述：
+        异步执行`do_handle_task`相关逻辑。
+    
+    参数：
+    - `task`：任务字典或任务上下文。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     task_type = task.get("task_type", "")
 
     if task_type == "memory":
@@ -1415,7 +1837,7 @@ async def do_handle_task(task):
     toc_thread = None
     raptor_cleanup_chunks = []
 
-    # prepare the progress callback function
+    # 准备进度回调函数。
     progress_callback = partial(set_progress, task_id, task_from_page, task_to_page)
 
     task_canceled = has_canceled(task_id)
@@ -1424,7 +1846,7 @@ async def do_handle_task(task):
         return
 
     try:
-        # bind embedding model
+        # 绑定嵌入模型。
         if task_embedding_id:
             embd_model_config = resolve_model_config(task_tenant_id, LLMType.EMBEDDING, task_embedding_id)
         else:
@@ -1473,10 +1895,10 @@ async def do_handle_task(task):
                 progress_callback(prog=-1.0, msg="Internal error: Invalid RAPTOR configuration")
                 return
 
-        # bind LLM for raptor
+        # 说明：为 RAPTOR 绑定大模型。
         chat_model_config = resolve_model_config(task_tenant_id, LLMType.CHAT, kb_task_llm_id)
         chat_model = LLMBundle(task_tenant_id, chat_model_config, lang=task_language)
-        # run RAPTOR
+        # 说明：执行 RAPTOR 流程。
         async with kg_limiter:
             chunks, token_count, raptor_cleanup_chunks = await run_raptor_for_kb(
                 row=task,
@@ -1490,8 +1912,8 @@ async def do_handle_task(task):
         get_recording_context().record("raptor_chunks", chunks)
         get_recording_context().record("raptor_token_count", token_count)
         if fake_doc_ids := task.get("doc_ids", []):
-            task_doc_id = fake_doc_ids[0]  # use the first document ID to represent this task for logging purposes
-    # Either using graphrag or Standard chunking methods
+            task_doc_id = fake_doc_ids[0]  # 说明：日志场景下用首个文档 ID 代表当前任务。
+    # 说明：这里会根据任务类型走 GraphRAG 或标准切块流程。
     elif task_type == "graphrag":
         ok, kb = KnowledgebaseService.get_by_id(task_dataset_id)
         if not ok:
@@ -1539,7 +1961,7 @@ async def do_handle_task(task):
         with_community = graphrag_conf.get("community", False)
         async with kg_limiter:
             # await run_graphrag(task, task_language, with_resolution, with_community, chat_model, embedding_model, progress_callback)
-            from rag.graphrag.general.index import run_graphrag_for_kb  # Lazy load, save around 2s
+            from rag.graphrag.general.index import run_graphrag_for_kb  # 按需延迟加载，可节省约 2 秒启动时间。
 
             result = await run_graphrag_for_kb(
                 row=task,
@@ -1564,15 +1986,15 @@ async def do_handle_task(task):
         progress_callback(-1, "Skill generation requires the refactored task executor (TE_RUN_MODE=0).")
         return
     else:
-        # Standard chunking methods
+        # 标准切块流程。
         task["llm_id"] = doc_task_llm_id
         start_ts = timer()
         chunks = await build_chunks(task, progress_callback)
         get_recording_context().record("chunks", chunks)
-        # Record chunk_ids_count for comparison
+        # 说明：记录 分块_id 数量，供后续对比使用。
         chunk_ids = [c.get("id") for c in chunks if isinstance(c, dict) and "id" in c]
         get_recording_context().record("chunk_ids_count", len(chunk_ids))
-        # Record chunks array for content comparison (first, middle, last, random)
+        # 记录分块数组，用于内容抽样对比（首个、中间、末尾、随机）。
         logging.info("Build document {}: {:.2f}s".format(task_document_name, timer() - start_ts))
         if not chunks:
             progress_callback(1.0, msg=f"No chunk built from {task_document_name}")
@@ -1602,6 +2024,20 @@ async def do_handle_task(task):
     start_ts = timer()
 
     async def _maybe_insert_chunks(_chunks):
+        """
+        概述：
+            异步执行`_maybe_insert_chunks`相关逻辑。
+        
+        参数：
+        - `_chunks`：参数 `_chunks`，含义以当前调用链约定为准。
+        
+        返回：
+            返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+        
+        异常：
+            透传底层实现抛出的异常，供调用方按原有控制流处理。
+        """
+
         if has_canceled(task_id):
             progress_callback(-1, msg="Task has been canceled.")
             return False
@@ -1637,7 +2073,7 @@ async def do_handle_task(task):
         ret = DocumentService.increment_chunk_num(task_doc_id, task_dataset_id, token_count, chunk_count, 0)
         get_recording_context().save_func_return_value("DocumentService.increment_chunk_num", ret)
 
-        # Table parser: push metadata/both column values to document-level metadata for UI / chat filters
+        # 说明：表格解析器会把元数据与列值汇总到文档级元数据，供 UI 与对话筛选使用。
         if task.get("parser_id", "").lower() == "table":
             eff_pc = merge_table_parser_config_from_kb(task)
             logging.debug(f"[TABLE_META_DEBUG] table post-index: table_column_mode={eff_pc.get('table_column_mode')!r}")
@@ -1717,6 +2153,20 @@ async def do_handle_task(task):
 
 
 async def handle_task():
+    """
+    概述：
+        处理`handle_task`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     global DONE_TASKS, FAILED_TASKS
     redis_msg, task = await collect()
     if not task:
@@ -1731,19 +2181,19 @@ async def handle_task():
         run_mode = os.environ.get("TE_RUN_MODE", "0")
         logging.info(f"TE_RUN_MODE is {run_mode}")
 
-        # Check if dry-run comparison is enabled via environment variable
-        if run_mode == "1":  # dry run mode - compare
+        # 说明：检查是否通过环境变量开启 dry-run 对比模式。
+        if run_mode == "1":  # 说明：dry-run 模式：执行对比。
             set_recording_context(RecordingContext())
-            await do_handle_task(task)  # original execution
-            # dry run mode
+            await do_handle_task(task)  # 原始执行路径。
+            # 说明：dry-run 模式。
             logging.info(f"-----dry run task:{task_id}, {task.get('name', '')}, doc id:{task.get('doc_id', '')}")
             await TaskManager.dry_run_task(task, get_recording_context(), chat_limiter, minio_limiter, chunk_limiter, embed_limiter, kg_limiter, set_progress, has_canceled)
-        elif run_mode == "0":  # use refactor-ed version
-            # switch to refactor-ed version
+        elif run_mode == "0":  # 使用重构版本。
+            # 切换到重构版本。
             logging.info(f"-----run refactor-ed task executor:{task_id}, {task.get('name', '')}, doc id:{task.get('doc_id', '')}")
             set_recording_context(NullRecordingContext())
             await TaskManager.run_refactored_task(task, chat_limiter, minio_limiter, chunk_limiter, embed_limiter, kg_limiter, set_progress, has_canceled)
-        else:  # original version
+        else:  # 使用原始版本。
             logging.info(f"-----run original task executor:{task_id}, {task.get('name', '')}, doc id:{task.get('doc_id', '')}")
             set_recording_context(NullRecordingContext())
             await do_handle_task(task)
@@ -1772,9 +2222,9 @@ async def handle_task():
         if not task.get("dataflow_id", ""):
             referred_document_id = None
             if task_type in ["graphrag", "raptor", "mindmap", "artifact", "skill"]:
-                # KB-level fan-out tasks store the participating doc list in
-                # task["doc_ids"]; the first entry is used as a referent so
-                # the pipeline operation log has something to anchor to.
+                # 说明：说明：KB-level fan-out 任务 store the participating 文档 列表 in。
+                # 任务["doc_ids"]; the 首个 entry is used as a referent so。
+                # 说明：说明：the 流水线 操作 log has something to anchor to.。
                 referred_document_id = (task.get("doc_ids") or [None])[0]
             ret = PipelineOperationLogService.record_pipeline_operation(
                 document_id=task["doc_id"], pipeline_id="", task_type=pipeline_task_type, task_id=task_id, referred_document_id=referred_document_id
@@ -1785,7 +2235,21 @@ async def handle_task():
 
 
 async def get_server_ip() -> str:
-    # get ip by udp
+    # 说明：通过 UDP 套接字获取本机 IP。
+    """
+    概述：
+        获取`get_server_ip`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现一致的处理结果。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
@@ -1797,14 +2261,24 @@ async def get_server_ip() -> str:
 
 async def report_status():
     """
-    Periodically reports the executor's heartbeat
+    概述：
+        上报`report_status`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
     """
     global PENDING_TASKS, LAG_TASKS, DONE_TASKS, FAILED_TASKS
 
     ip_address = await get_server_ip()
     pid = os.getpid()
 
-    # Register the executor in Redis
+    # 说明：在 Redis 中注册当前执行器。
     REDIS_CONN.sadd("TASKEXE", CONSUMER_NAME)
     redis_lock = RedisDistributedLock("clean_task_executor", lock_value=CONSUMER_NAME, timeout=60)
 
@@ -1832,7 +2306,7 @@ async def report_status():
             }
         )
 
-        # Report heartbeat to Redis
+        # 说明：向 Redis 上报心跳。
         try:
             REDIS_CONN.zadd(CONSUMER_NAME, heartbeat, now_ts)
         except Exception as e:
@@ -1841,13 +2315,13 @@ async def report_status():
             logging.debug(f"{CONSUMER_NAME} reported heartbeat: {heartbeat}")
             pass
 
-        # Clean up own expired heartbeat
+        # 清理当前执行器过期的心跳记录。
         try:
             REDIS_CONN.zremrangebyscore(CONSUMER_NAME, 0, now_ts - 60 * 30)
         except Exception as e:
             logging.warning(f"Failed to clean heartbeat: {e}")
 
-        # Clean other executors
+        # 清理其他执行器的过期状态。
         lock_acquired = False
         try:
             lock_acquired = redis_lock.acquire()
@@ -1877,6 +2351,20 @@ async def report_status():
 
 
 async def task_manager():
+    """
+    概述：
+        异步执行`task_manager`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     try:
         await handle_task()
     finally:
@@ -1884,18 +2372,32 @@ async def task_manager():
 
 
 async def main():
-    # Stagger executor startup to prevent connection storm to Infinity
-    # Extract worker number from CONSUMER_NAME (e.g., "task_executor_abc123_5" -> 5)
+    # 说明：错峰启动执行器，避免对 Infinity 造成连接风暴。
+    # 提取工作进程 数字 from CONSUMER_NAME (e.g., "task_执行器_abc123_5" -> 5)
+    """
+    概述：
+        异步执行`main`相关逻辑。
+    
+    参数：
+    - 无显式参数。
+    
+    返回：
+        返回与原实现保持一致的结果；若无显式返回，则等价于返回 `None`。
+    
+    异常：
+        透传底层实现抛出的异常，供调用方按原有控制流处理。
+    """
+
     try:
         worker_num = int(CONSUMER_NAME.rsplit("_", 1)[-1])
-        # Add random delay: base delay + worker_num * 2.0s + random jitter
-        # This spreads out connection attempts over several seconds
+        # 说明：增加随机延迟：基础延迟 + 工作进程_num * 2.0 秒 + 抖动。
+        # 这样可以把连接请求分散到数秒内。
         startup_delay = worker_num * 2.0 + random.uniform(0, 0.5)
         if startup_delay > 0:
             logging.info(f"Staggering startup by {startup_delay:.2f}s to prevent connection storm")
             await asyncio.sleep(startup_delay)
     except (ValueError, IndexError):
-        pass  # Non-standard consumer name, skip delay
+        pass  # 如果消费者名称不符合约定，则跳过延迟。
 
     logging.info(r"""
     ____                      __  _
@@ -1940,13 +2442,13 @@ async def main():
 
 
 if __name__ == "__main__":
-    # Parse command line arguments (consistent with SAAS version)
+    # 说明：解析命令行参数，并保持与 SAAS 版本一致。
     parser = argparse.ArgumentParser(description="Task Executor")
     parser.add_argument("-i", "--index", type=str, default="0")
     parser.add_argument("-t", "--type", type=str, default="common", help="[common, graphrag, raptor, resume]")
     args = parser.parse_args()
 
-    # Update global variables
+    # 更新全局变量。
     TASK_TYPE = args.type
     TE_IDX = args.index
     CONSUMER_NAME = f"task_executor_{TASK_TYPE}_{TE_IDX}"

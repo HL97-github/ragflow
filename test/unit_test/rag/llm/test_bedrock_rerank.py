@@ -14,11 +14,18 @@
 #  limitations under the License.
 #
 
-"""Unit tests for the AWS Bedrock reranker connector.
+"""
+模块概述：
+本模块收集 `test/unit_test/rag/llm/test_bedrock_rerank.py` 的单元测试，围绕 `bedrock rerank` 相关行为组织断言。
 
-``BedrockRerank`` talks to the ``bedrock-agent-runtime`` Rerank API via boto3.
-These tests patch ``boto3.client`` so no AWS call is made, and verify the
-score-by-index mapping, per-model document truncation and key/ARN handling.
+测试重点：
+覆盖正常路径、边界条件、回归场景与异常输入，帮助快速理解当前代码约束。
+
+依赖与夹具：
+按需结合 pytest 标记、夹具、mock、monkeypatch 或辅助构造隔离外部依赖。
+
+阅读提示：
+建议先看本文件的辅助函数与夹具，再按 `test_*` 名称理解每个断言要保护的行为。
 """
 
 import json
@@ -43,12 +50,12 @@ KEY = json.dumps(
 
 
 def _rerank_response(scores):
-    """Bedrock returns results out of order; ``index`` maps back to the source doc."""
+    """执行 `rerank 响应` 辅助逻辑，支撑当前测试文件中的场景搭建与断言。"""
     return {"results": [{"index": i, "relevanceScore": s} for i, s in scores]}
 
 
 def _make(model_name="amazon.rerank-v1:0", key=KEY):
-    """Instantiate the connector with ``boto3.client`` patched; return (model, client)."""
+    """构造 `make` 所需的测试数据或替身对象，便于复用场景搭建。"""
     with patch("boto3.client") as client_factory:
         client = MagicMock()
         client_factory.return_value = client
@@ -57,19 +64,22 @@ def _make(model_name="amazon.rerank-v1:0", key=KEY):
 
 
 def test_scores_are_mapped_back_by_index():
+    """验证 `测试 scores 会 mapped back by index` 场景的行为与断言结果保持一致。"""
     mdl, client = _make()
-    # Response deliberately out of source order.
+    # 响应 超出 的 顺序
     client.rerank.return_value = _rerank_response([(2, 0.9), (0, 0.1), (1, 0.5)])
     rank, _ = mdl.similarity("q", ["a", "b", "c"])
     assert np.allclose(rank, [0.1, 0.5, 0.9])
 
 
 def test_model_arn_is_built_from_region_and_name():
+    """验证 `测试 model arn 是 构造得到的 从 region 并且 name` 场景的行为与断言结果保持一致。"""
     mdl, _ = _make(model_name="cohere.rerank-v3-5:0")
     assert mdl.model_arn == "arn:aws:bedrock:eu-central-1::foundation-model/cohere.rerank-v3-5:0"
 
 
 def test_doc_window_depends_on_model():
+    """验证 `测试 doc window depends on model` 场景的行为与断言结果保持一致。"""
     cohere, _ = _make(model_name="cohere.rerank-v3-5:0")
     amazon, _ = _make(model_name="amazon.rerank-v1:0")
     assert cohere.doc_max_tokens == 2048
@@ -77,14 +87,16 @@ def test_doc_window_depends_on_model():
 
 
 def test_documents_are_truncated_before_send():
-    mdl, client = _make(model_name="cohere.rerank-v3-5:0")  # cap 2048
+    """验证 `测试 文档 会 truncated 之前 send` 场景的行为与断言结果保持一致。"""
+    mdl, client = _make(model_name="cohere.rerank-v3-5:0")  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     client.rerank.return_value = _rerank_response([(0, 0.5)])
-    mdl.similarity("q", ["mot " * 5000])  # > 2048 tokens
+    mdl.similarity("q", ["mot " * 5000])  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     sent = client.rerank.call_args.kwargs["sources"][0]["inlineDocumentSource"]["textDocument"]["text"]
     assert num_tokens_from_string(sent) <= 2048
 
 
 def test_number_of_results_covers_all_documents():
+    """验证 `测试 数量 的 results covers 全部 文档` 场景的行为与断言结果保持一致。"""
     mdl, client = _make()
     client.rerank.return_value = _rerank_response([(0, 0.3), (1, 0.6)])
     mdl.similarity("q", ["a", "b"])
@@ -94,12 +106,14 @@ def test_number_of_results_covers_all_documents():
 
 
 def test_missing_auth_mode_raises():
+    """验证 `测试 missing auth mode raises` 场景的行为与断言结果保持一致。"""
     with patch("boto3.client"):
         with pytest.raises(ValueError):
             BedrockRerank(json.dumps({"bedrock_region": "eu-central-1"}), "amazon.rerank-v1:0")
 
 
 def test_access_key_secret_mode_wires_the_client():
+    """验证 `测试 access key secret mode wires client` 场景的行为与断言结果保持一致。"""
     with patch("boto3.client") as client_factory:
         client_factory.return_value = MagicMock()
         BedrockRerank(KEY, "amazon.rerank-v1:0")
@@ -112,6 +126,7 @@ def test_access_key_secret_mode_wires_the_client():
 
 @pytest.mark.parametrize("query, texts", [("", ["a"]), ("q", [])])
 def test_empty_input_short_circuits_without_calling_bedrock(query, texts):
+    """验证 `测试 empty 输入 短 circuits 不依赖 calling bedrock` 场景的行为与断言结果保持一致。"""
     mdl, client = _make()
     rank, tokens = mdl.similarity(query, texts)
     assert tokens == 0
@@ -120,24 +135,27 @@ def test_empty_input_short_circuits_without_calling_bedrock(query, texts):
 
 
 def test_document_is_capped_at_32000_chars():
-    # RerankTextDocument.text is hard-capped at 32,000 chars; a longer doc would
-    # otherwise be rejected by the API. Amazon's 8k-token window can exceed it.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
+    """验证 `测试 document 是 capped at 32000 chars` 场景的行为与断言结果保持一致。"""
     mdl, client = _make(model_name="amazon.rerank-v1:0")
     client.rerank.return_value = _rerank_response([(0, 0.5)])
-    mdl.similarity("q", ["word " * 30000])  # 150k chars -> ~41k after token truncation
+    mdl.similarity("q", ["word " * 30000])  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     sent = client.rerank.call_args.kwargs["sources"][0]["inlineDocumentSource"]["textDocument"]["text"]
     assert len(sent) == 32000
 
 
 def test_query_is_capped_at_32000_chars():
+    """验证 `测试 查询 是 capped at 32000 chars` 场景的行为与断言结果保持一致。"""
     mdl, client = _make(model_name="amazon.rerank-v1:0")
     client.rerank.return_value = _rerank_response([(0, 0.5)])
-    mdl.similarity("q " * 30000, ["doc"])  # oversize query
+    mdl.similarity("q " * 30000, ["doc"])  # 查询
     sent = client.rerank.call_args.kwargs["queries"][0]["textQuery"]["text"]
     assert len(sent) == 32000
 
 
 def test_short_document_is_not_char_capped():
+    """验证 `测试 短 document 是 不 char capped` 场景的行为与断言结果保持一致。"""
     mdl, client = _make(model_name="amazon.rerank-v1:0")
     client.rerank.return_value = _rerank_response([(0, 0.5)])
     mdl.similarity("q", ["short document"])
@@ -146,9 +164,11 @@ def test_short_document_is_not_char_capped():
 
 
 def test_batches_requests_over_the_1000_source_limit():
+    """验证 `测试 分批 请求 over 1000 source 限制` 场景的行为与断言结果保持一致。"""
     mdl, client = _make()
 
     def _fake_rerank(**kwargs):
+        """提供 `伪造 rerank` 的测试替身逻辑，减少外部依赖干扰。"""
         n = len(kwargs["sources"])
         return {"results": [{"index": i, "relevanceScore": 0.5} for i in range(n)]}
 
@@ -156,7 +176,7 @@ def test_batches_requests_over_the_1000_source_limit():
     n = 2001
     rank, _ = mdl.similarity("q", ["doc"] * n)
     assert rank.shape == (n,)
-    assert client.rerank.call_count == 3  # 1000 + 1000 + 1
+    assert client.rerank.call_count == 3  # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     for call in client.rerank.call_args_list:
         cfg = call.kwargs["rerankingConfiguration"]["bedrockRerankingConfiguration"]
         sources = call.kwargs["sources"]
@@ -165,8 +185,9 @@ def test_batches_requests_over_the_1000_source_limit():
 
 
 def test_paginated_results_are_all_consumed():
+    """验证 `测试 paginated results 会 全部 consumed` 场景的行为与断言结果保持一致。"""
     mdl, client = _make()
-    # First page returns one score + a nextToken; second page returns the rest.
+    # 中文学习注释：说明当前测试场景或辅助步骤的目的。
     pages = [
         {"results": [{"index": 0, "relevanceScore": 0.9}], "nextToken": "tok"},
         {"results": [{"index": 1, "relevanceScore": 0.4}, {"index": 2, "relevanceScore": 0.1}]},

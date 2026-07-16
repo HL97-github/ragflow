@@ -93,6 +93,7 @@ DOC_STOP_PARSING_INVALID_STATE_ERROR_CODE = "DOC_STOP_PARSING_INVALID_STATE"
 
 
 def _decode_chunk_image_base64(image_base64):
+    """解码分块图片base64。"""
     if not isinstance(image_base64, str) or not image_base64.strip():
         return None, "`image_base64` must be a non-empty string"
     try:
@@ -105,6 +106,7 @@ def _decode_chunk_image_base64(image_base64):
 
 
 def _store_chunk_image_or_error(dataset_id, chunk_id, image_binary):
+    """处理store分块图片orerror。"""
     try:
         store_chunk_image(dataset_id, chunk_id, image_binary)
     except Exception:
@@ -132,6 +134,7 @@ class Chunk(BaseModel):
 
     @validator("positions")
     def validate_positions(cls, value):
+        """校验positions。"""
         for sublist in value:
             if len(sublist) != 5:
                 raise ValueError("Each sublist in positions must have a length of 5")
@@ -162,6 +165,7 @@ def _map_doc(doc):
 
 
 def _get_query_id_list(args, name: str) -> list[str]:
+    """获取查询idlist。"""
     values = args.getlist(name) if hasattr(args, "getlist") else [args.get(name)]
     ids: list[str] = []
     seen: set[str] = set()
@@ -175,12 +179,14 @@ def _get_query_id_list(args, name: str) -> list[str]:
 
 
 def _strip_chunk_runtime_fields(chunk):
+    """处理strip分块运行时fields。"""
     for name in [name for name in chunk.keys() if re.search(r"(_vec$|_sm_|_tks|_ltks)", name)]:
         del chunk[name]
     return chunk
 
 
 def _get_dataset_tenant_id(dataset_id):
+    """获取数据集租户id。"""
     ok, kb = KnowledgebaseService.get_by_id(dataset_id)
     if not ok:
         return None
@@ -188,6 +194,7 @@ def _get_dataset_tenant_id(dataset_id):
 
 
 def _compilation_template_kind(kind) -> str:
+    """处理compilation模板kind。"""
     if not isinstance(kind, str):
         return ""
     normalized = kind.strip().lower().replace("-", "_")
@@ -197,10 +204,12 @@ def _compilation_template_kind(kind) -> str:
 
 
 def _resolve_reference_metadata(req: dict, search_config: dict | None = None):
+    """解析引用元数据。"""
     return resolve_reference_metadata_preferences(req, search_config)
 
 
 def _enrich_chunks_with_document_metadata(chunks: list[dict], metadata_fields=None) -> None:
+    """处理enrich分块列表with文档元数据。"""
     enrich_chunks_with_document_metadata(chunks, metadata_fields)
 
 
@@ -208,6 +217,7 @@ def _enrich_chunks_with_document_metadata(chunks: list[dict], metadata_fields=No
 @login_required
 @add_tenant_id_to_kwargs
 async def parse(tenant_id, dataset_id):
+    """解析相关数据。"""
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         return get_error_data_result(message=f"You don't own the dataset {dataset_id}.")
     dataset_tenant_id = _get_dataset_tenant_id(dataset_id)
@@ -283,6 +293,7 @@ async def parse(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def stop_parsing(tenant_id, dataset_id):
+    """处理stopparsing。"""
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
         return get_error_data_result(message=f"You don't own the dataset {dataset_id}.")
     dataset_tenant_id = _get_dataset_tenant_id(dataset_id)
@@ -336,6 +347,7 @@ async def stop_parsing(tenant_id, dataset_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def retrieval_test(tenant_id):
+    """处理检索test。"""
     req = await get_request_json()
     if not req.get("dataset_ids"):
         return get_error_data_result("`dataset_ids` is required.")
@@ -467,6 +479,7 @@ async def retrieval_test(tenant_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def list_chunks(tenant_id, dataset_id, document_id):
+    """列出分块列表。"""
     from rag.nlp import search
 
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
@@ -556,6 +569,7 @@ async def list_chunks(tenant_id, dataset_id, document_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def get_chunk(tenant_id, dataset_id, document_id, chunk_id):
+    """获取分块。"""
     from rag.nlp import search
 
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
@@ -623,6 +637,7 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
     parser_config = docs[0].parser_config or {}
 
     def _group_ids(raw) -> list[str]:
+        """处理分组ids。"""
         if isinstance(raw, str):
             raw = [raw]
         if not isinstance(raw, list):
@@ -727,6 +742,7 @@ async def get_document_structure_graph(tenant_id, dataset_id, document_id):
         rows.update(raptor_rows)
 
     def _row_template_id(row: dict) -> str | None:
+        """处理row模板id。"""
         raw = row.get("compilation_template_ids")
         if isinstance(raw, list):
             for v in raw:
@@ -839,6 +855,7 @@ async def delete_document_structure_graph(tenant_id, dataset_id, document_id):
     index_name = search.index_name(dataset_tenant_id)
 
     def _delete(condition: dict) -> int:
+        """删除相关数据。"""
         return settings.docStoreConn.delete(condition, index_name, dataset_id)
 
     try:
@@ -867,6 +884,7 @@ async def delete_document_structure_graph(tenant_id, dataset_id, document_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def add_chunk(tenant_id, dataset_id, document_id):
+    """新增分块。"""
     from rag.nlp import rag_tokenizer, search
 
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
@@ -957,6 +975,7 @@ async def add_chunk(tenant_id, dataset_id, document_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def rm_chunk(tenant_id, dataset_id, document_id):
+    """处理rm分块。"""
     from rag.nlp import search
 
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
@@ -1011,6 +1030,7 @@ async def rm_chunk(tenant_id, dataset_id, document_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def update_chunk(tenant_id, dataset_id, document_id, chunk_id):
+    """更新分块。"""
     from rag.app.qa import beAdoc, rmPrefix
     from rag.nlp import rag_tokenizer, search
 
@@ -1100,6 +1120,7 @@ async def update_chunk(tenant_id, dataset_id, document_id, chunk_id):
 @login_required
 @add_tenant_id_to_kwargs
 async def switch_chunks(tenant_id, dataset_id, document_id):
+    """处理switch分块列表。"""
     from rag.nlp import search
 
     if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
@@ -1117,6 +1138,7 @@ async def switch_chunks(tenant_id, dataset_id, document_id):
     try:
 
         def _switch_sync():
+            """处理switchsync。"""
             e, doc = DocumentService.get_by_id(document_id)
             if not e:
                 return get_error_data_result(message="Document not found!")
