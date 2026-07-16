@@ -13,6 +13,29 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+文档服务（api/db/services/document_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  知识库文档元数据 CRUD、解析进度汇总、分块计数、删除联动向量库，
+  以及触发解析任务入队（含 RAPTOR/GraphRAG/Mindmap）。
+
+【在 RAGFlow 中的位置】
+  api/db/services/；Document 表是「文档在 MySQL 侧的登记簿」，
+  真实分块在 ES/Infinity，解析由 task_executor 消费 Redis 队列完成。
+
+【主要被谁调用？】
+  - document_app、知识库相关 API
+  - ragflow_server.update_progress、task_executor、file_service
+
+【阅读建议】
+  DocumentService 内按「查询 / 进度 / 计数 / 删除」阅读；文末 queue_* 是入队入口。
+================================================================================
+"""
+
+
 import logging
 import random
 from datetime import datetime
@@ -38,11 +61,17 @@ from rag.nlp import search
 from rag.utils.redis_conn import REDIS_CONN
 
 
+# ----- DocumentService：文档表 CRUD 与解析状态 -----
+
 class DocumentService(CommonService):
+    """文档元数据、解析状态、与 ES/任务队列联动。"""
+
     model = Document
 
+    # ----- 列表与筛选 -----
     @classmethod
     def get_cls_model_fields(cls):
+        """列表接口默认需要查出的 Document 字段集合。"""
         return [
             cls.model.id,
             cls.model.thumbnail,
@@ -74,6 +103,7 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_list(cls, kb_id, page_number, items_per_page, orderby, desc, keywords, id, name, suffix=None, run=None, doc_ids=None):
+        """按知识库分页查询文档列表（支持关键字/后缀/运行状态过滤）。"""
         fields = cls.get_cls_model_fields()
         docs = (
             cls.model.select(*[*fields, UserCanvas.title])
@@ -124,6 +154,7 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def get_by_kb_id(cls, kb_id, page_number, items_per_page, orderby, desc, keywords, run_status, types, suffix, name=None, doc_ids=None, return_empty_metadata=False):
+        """知识库文档分页查询，并可附带 meta_fields。"""
         fields = cls.get_cls_model_fields()
         if keywords:
             docs = (
@@ -184,28 +215,8 @@ class DocumentService(CommonService):
     @DB.connection_context()
     def get_filter_by_kb_id(cls, kb_id, keywords, run_status, types, suffix):
         """
-        returns:
-        {
-            "suffix": {
-                "ppt": 1,
-                "doxc": 2
-            },
-            "run_status": {
-             "1": 2,
-             "2": 2
-            }
-            "metadata": {
-                "key1": {
-                 "key1_value1": 1,
-                 "key1_value2": 2,
-                },
-                "key2": {
-                 "key2_value1": 2,
-                 "key2_value2": 1,
-                },
-            }
-        }, total
-        where "1" => RUNNING, "2" => CANCEL
+        聚合筛选项：文件后缀计数、run_status 计数、metadata 键值计数。
+        返回 (filters_dict, total)。run_status 键如 "1"=RUNNING, "2"=CANCEL。
         """
         fields = cls.get_cls_model_fields()
         if keywords:
@@ -886,9 +897,11 @@ class DocumentService(CommonService):
         docs = cls.model.select(cls.model.id).join(Knowledgebase, on=(Knowledgebase.id == cls.model.kb_id)).where(Knowledgebase.tenant_id == tenant_id)
         return len(docs)
 
+    # ----- 解析进度 -----
     @classmethod
     @DB.connection_context()
     def begin2parse(cls, doc_id, keep_progress=False):
+        """标记文档开始解析（progress=0，除非 keep_progress 保留原进度）。"""
         info = {
             "progress_msg": "Task is queued...",
             "process_begin_at": get_format_time(),
@@ -903,6 +916,7 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_progress(cls):
+        """汇总未完成文档下 Task 进度，写回 Document（供前端进度条轮询）。"""
         docs = cls.get_unfinished_docs()
 
         cls._sync_progress(docs)
@@ -910,6 +924,7 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def update_progress_immediately(cls, docs: list[dict]):
+        """对给定文档列表立刻同步一次进度（不必全表扫未完成文档）。"""
         if not docs:
             return
 
@@ -918,6 +933,7 @@ class DocumentService(CommonService):
     @classmethod
     @DB.connection_context()
     def _sync_progress(cls, docs: list[dict]):
+        """内部：按 Task 进度汇总写回 Document.run / progress / progress_msg。"""
         from api.db.services.task_service import TaskService
 
         for d in docs:
@@ -1064,7 +1080,10 @@ class DocumentService(CommonService):
             queue_tasks(doc, bucket, name, 0)
 
 
+# ----- 高级解析任务入队（RAPTOR / GraphRAG / Mindmap） -----
+
 def queue_raptor_o_graphrag_tasks(sample_doc, ty, priority, fake_doc_id="", doc_ids=None):
+    """为文档投递 RAPTOR/GraphRAG/Mindmap 类后台任务。"""
     """
     You can provide a fake_doc_id to bypass the restriction of tasks at the knowledgebase level.
     Optionally, specify a list of doc_ids to determine which documents participate in the task.
@@ -1103,6 +1122,7 @@ def queue_raptor_o_graphrag_tasks(sample_doc, ty, priority, fake_doc_id="", doc_
 
 
 def get_queue_length(priority):
+    """查询 Redis 中某优先级解析队列长度。"""
     group_info = REDIS_CONN.queue_info(settings.get_svr_queue_name(priority), SVR_CONSUMER_GROUP_NAME)
     if not group_info:
         return 0

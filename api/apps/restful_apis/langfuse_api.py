@@ -1,4 +1,3 @@
-#
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +14,19 @@
 #
 
 
+
+"""
+================================================================================
+Langfuse（可观测性平台）REST API
+================================================================================
+
+【本模块管什么？】
+  管理租户与 Langfuse 的集成配置：保存/查询/删除 API Key，用于 LLM 调用链追踪。
+
+【URL 前缀】
+  完整路径：/api/v1/langfuse/...
+================================================================================
+"""
 from api.apps import current_user, login_required
 from langfuse import Langfuse
 
@@ -23,6 +35,7 @@ from api.db.services.langfuse_service import TenantLangfuseService
 from api.utils.api_utils import get_error_data_result, get_json_result, get_request_json, server_error_response, validate_request
 
 
+# POST/PUT /api/v1/langfuse/api-key - 保存或更新 Langfuse API Key
 @manager.route("/langfuse/api-key", methods=["POST", "PUT"])  # noqa: F821
 @login_required
 @validate_request("secret_key", "public_key", "host")
@@ -58,6 +71,7 @@ async def set_api_key():
             return server_error_response(e)
 
 
+# GET /api/v1/langfuse/api-key - 查询 Langfuse 配置与项目信息
 @manager.route("/langfuse/api-key", methods=["GET"])  # noqa: F821
 @login_required
 @validate_request()
@@ -82,6 +96,7 @@ def get_api_key():
     return get_json_result(data=langfuse_entry)
 
 
+# DELETE /api/v1/langfuse/api-key - 删除 Langfuse 配置
 @manager.route("/langfuse/api-key", methods=["DELETE"])  # noqa: F821
 @login_required
 @validate_request()

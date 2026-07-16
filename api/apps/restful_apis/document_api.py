@@ -1,4 +1,3 @@
-#
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,23 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Document（文档）REST API
+================================================================================
+
+【本模块管什么？】
+  知识库中文档的全生命周期：上传、列表、删除、解析、停止解析、元数据编辑、
+  缩略图、预览/下载、批量状态更新、外部数据同步入库等。
+
+【URL 前缀】
+  完整路径：/api/v1/datasets/.../documents/... 或 /api/v1/documents/...
+
+【阅读建议】
+  文件较大，已用章节分隔符分段；上传逻辑分本地文件、网页、空文档三种路径。
+================================================================================
+"""
 import logging
 import json
 import os
@@ -54,6 +70,9 @@ from common.ssrf_guard import assert_url_is_safe
 from rag.nlp import search
 
 
+
+# ----- 上传与更新 -----
+# POST /api/v1/documents/upload - 预检上传信息（分片上传前）
 @manager.route("/documents/upload", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -117,6 +136,7 @@ async def upload_info(tenant_id: str):
         return server_error_response(e)
 
 
+# PATCH /api/v1/datasets/<dataset_id>/documents/<document_id> - 更新文档属性（名称、解析器等）
 @manager.route("/datasets/<dataset_id>/documents/<document_id>", methods=["PATCH"]) # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -242,6 +262,9 @@ async def update_document(tenant_id, dataset_id, document_id):
     return get_result(data=renamed_doc)
 
 
+
+# ----- 元数据管理 -----
+# GET /api/v1/datasets/<dataset_id>/metadata/summary - 获取知识库元数据字段汇总
 @manager.route("/datasets/<dataset_id>/metadata/summary", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -280,6 +303,7 @@ async def metadata_summary(dataset_id, tenant_id):
         return server_error_response(e)
 
 
+# POST /api/v1/datasets/<dataset_id>/metadata/update - 批量更新文档元数据
 @manager.route("/datasets/<dataset_id>/metadata/update", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -362,6 +386,9 @@ async def metadata_batch_update(dataset_id, tenant_id):
     return get_result(data={"updated": updated, "matched_docs": len(target_doc_ids)})
 
 
+
+# ----- 文档上传 -----
+# POST /api/v1/datasets/<dataset_id>/documents - 向知识库上传/创建文档
 @manager.route("/datasets/<dataset_id>/documents", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -457,7 +484,10 @@ async def upload_document(dataset_id, tenant_id):
     return await _upload_local_documents(kb, tenant_id)
 
 
+
+# ----- 上传辅助函数 -----
 async def _upload_web_document(dataset_id, kb, tenant_id):
+    """处理通过 URL 抓取创建的网页文档。"""
     form = await request.form
     name = (form.get("name") or "").strip()
     url = form.get("url")
@@ -525,6 +555,7 @@ async def _upload_web_document(dataset_id, kb, tenant_id):
 
 
 async def _upload_empty_document(dataset_id, kb, tenant_id):
+    """在知识库中创建空白占位文档。"""
     req = await get_request_json()
     name = (req.get("name") or "").strip()
 
@@ -568,6 +599,7 @@ async def _upload_empty_document(dataset_id, kb, tenant_id):
 
 
 async def _upload_local_documents(kb, tenant_id):
+    """处理 multipart 本地上传的文档文件。"""
     form = await request.form
     files = await request.files
     if "file" not in files:
@@ -608,6 +640,9 @@ async def _upload_local_documents(kb, tenant_id):
     return get_result(data=renamed_doc_list)
 
 
+
+# ----- 文档列表 -----
+# GET /api/v1/datasets/<dataset_id>/documents - 分页列出知识库文档
 @manager.route("/datasets/<dataset_id>/documents", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -741,6 +776,8 @@ def list_docs(dataset_id, tenant_id):
     return get_json_result(data={"total": total, "docs": renamed_doc_list})
 
 
+
+# ----- 列表筛选辅助函数 -----
 def _get_docs_with_request(req, dataset_id:str):
     """Get documents with request parameters from a dataset.
 
@@ -998,6 +1035,9 @@ def _parse_doc_id_filter_with_metadata(req, kb_id):
     return RetCode.SUCCESS, "", list(doc_ids_filter) if doc_ids_filter is not None else None, return_empty_metadata
 
 
+
+# ----- 删除与元数据 -----
+# DELETE /api/v1/datasets/<dataset_id>/documents - 批量删除文档
 @manager.route("/datasets/<dataset_id>/documents", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1089,6 +1129,7 @@ async def delete_documents(tenant_id, dataset_id):
         logging.exception(e)
         return get_error_data_result(message="Internal server error")
 
+# PUT /api/v1/datasets/<dataset_id>/documents/<document_id>/metadata/config - 更新单文档元数据配置
 @manager.route("/datasets/<dataset_id>/documents/<document_id>/metadata/config", methods=["PUT"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1164,6 +1205,7 @@ async def update_metadata_config(tenant_id, dataset_id, document_id):
     return get_result(data=doc.to_dict())
 
 
+# GET /api/v1/thumbnails - 批量获取文档缩略图
 @manager.route("/thumbnails", methods=["GET"])  # noqa: F821
 def list_thumbnails():
     """
@@ -1202,6 +1244,7 @@ def list_thumbnails():
         return server_error_response(e)
 
 
+# PATCH /api/v1/datasets/<dataset_id>/documents/metadatas - 批量 PATCH 文档元数据
 @manager.route("/datasets/<dataset_id>/documents/metadatas", methods=["PATCH"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1330,6 +1373,9 @@ async def update_metadata(tenant_id, dataset_id):
     return get_result(data={"updated": updated, "matched_docs": len(target_doc_ids)})
 
 
+
+# ----- 解析与入库 -----
+# POST /api/v1/documents/ingest - 触发外部连接器数据入库
 @manager.route("/documents/ingest", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1350,6 +1396,7 @@ async def ingest(tenant_id):
         return server_error_response(e)
 
 def _run_sync(user_id:str, req):
+    """在后台线程执行连接器数据同步入库。"""
     for doc_id in req["doc_ids"]:
         if not DocumentService.accessible(doc_id, user_id):
             return RetCode.AUTHENTICATION_ERROR, "No authorization."
@@ -1401,6 +1448,7 @@ def _run_sync(user_id:str, req):
     return None, None
 
 
+# POST /api/v1/datasets/<dataset_id>/documents/parse - 触发文档解析任务
 @manager.route("/datasets/<dataset_id>/documents/parse", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1474,6 +1522,7 @@ async def parse_documents(tenant_id, dataset_id):
 
     try:
         def _run_sync():
+            """在后台线程执行连接器数据同步入库。"""
             kb_table_num_map = {}
             success_count = 0
             for doc_id in valid_doc_ids:
@@ -1513,6 +1562,7 @@ async def parse_documents(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# POST /api/v1/datasets/<dataset_id>/documents/stop - 停止文档解析任务
 @manager.route("/datasets/<dataset_id>/documents/stop", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1583,6 +1633,7 @@ async def stop_parse_documents(tenant_id, dataset_id):
 
     try:
         def _run_sync():
+            """在后台线程执行连接器数据同步入库。"""
             success_count = 0
             for doc_id in valid_doc_ids:
                 e, doc = DocumentService.get_by_id(doc_id)
@@ -1615,6 +1666,7 @@ async def stop_parse_documents(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/documents/images/<image_id> - 获取文档内嵌图片
 @manager.route("/documents/images/<image_id>", methods=["GET"])  # noqa: F821
 async def get_document_image(image_id):
     """
@@ -1663,6 +1715,7 @@ ARTIFACT_CONTENT_TYPES = {
 }
 
 
+# GET /api/v1/documents/artifact/<filename> - 获取解析产物文件
 @manager.route("/documents/artifact/<filename>", methods=["GET"])  # noqa: F821
 @login_required
 async def get_artifact(filename):
@@ -1713,6 +1766,7 @@ async def get_artifact(filename):
         return server_error_response(e)
 
 
+# POST /api/v1/datasets/<dataset_id>/documents/batch-update-status - 批量更新文档启用状态
 @manager.route("/datasets/<dataset_id>/documents/batch-update-status", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1833,6 +1887,9 @@ async def batch_update_document_status(tenant_id, dataset_id):
         return get_json_result(data=result, message="Partial failure", code=RetCode.SERVER_ERROR)
     return get_json_result(data=result)
 
+
+# ----- 预览与下载 -----
+# GET /api/v1/documents/<doc_id>/preview - 预览文档内容
 @manager.route("/documents/<doc_id>/preview", methods=["GET"])  # noqa: F821
 @login_required
 async def get(doc_id):
@@ -1866,6 +1923,7 @@ async def get(doc_id):
         return server_error_response(e)
 
 
+# GET /api/v1/documents/<doc_id>/download - 下载文档或附件
 @manager.route("/documents/<doc_id>/download", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs

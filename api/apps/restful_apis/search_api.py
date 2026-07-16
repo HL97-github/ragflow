@@ -1,4 +1,3 @@
-#
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +13,19 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+Search App（搜索应用）REST API
+================================================================================
+
+【本模块管什么？】
+  管理独立的「搜索应用」：创建、配置、删除，以及基于知识库的问答检索（流式）。
+
+【URL 前缀】
+  完整路径：/api/v1/searches/...
+================================================================================
+"""
 import json
 import logging
 
@@ -31,6 +43,7 @@ from common.constants import RetCode, StatusEnum
 from api.utils.api_utils import get_data_error_result, get_json_result, get_request_json, server_error_response, validate_request
 
 
+# POST /api/v1/searches - 创建搜索应用
 @manager.route("/searches", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("name")
@@ -65,6 +78,7 @@ async def create():
             return server_error_response(e)
 
 
+# GET /api/v1/searches - 列出搜索应用
 @manager.route("/searches", methods=["GET"])  # noqa: F821
 @login_required
 def list_searches():
@@ -106,6 +120,7 @@ def list_searches():
         return server_error_response(e)
 
 
+# GET /api/v1/searches/<search_id> - 获取搜索应用详情
 @manager.route("/searches/<search_id>", methods=["GET"])  # noqa: F821
 @login_required
 def detail(search_id):
@@ -125,6 +140,7 @@ def detail(search_id):
         return server_error_response(e)
 
 
+# PUT /api/v1/searches/<search_id> - 更新搜索应用配置
 @manager.route("/searches/<search_id>", methods=["PUT"])  # noqa: F821
 @login_required
 @validate_request("name", "search_config")
@@ -176,6 +192,7 @@ async def update(search_id):
         return server_error_response(e)
 
 
+# DELETE /api/v1/searches/<search_id> - 删除搜索应用
 @manager.route("/searches/<search_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 def delete_search(search_id):
@@ -190,7 +207,9 @@ def delete_search(search_id):
         return server_error_response(e)
 
 
+# POST /api/v1/searches/<search_id>/completion - 搜索应用问答（流式）
 @manager.route("/searches/<search_id>/completion", methods=["POST"])  # noqa: F821
+# POST /api/v1/searches/<search_id>/completions - 搜索应用问答（流式，复数路径）
 @manager.route("/searches/<search_id>/completions", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("question")

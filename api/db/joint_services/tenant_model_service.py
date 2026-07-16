@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+租户模型配置解析（api/db/joint_services/tenant_model_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  把「租户要用哪个模型」解析成可调用的配置字典（含 API Key 解码）。
+  支持按 ID、按类型+名称、按租户默认模型三种查法。
+
+【在 RAGFlow 中的位置】
+  api/db/joint_services/；被 LLMBundle、对话、记忆等调用，避免各处重复拼配置。
+
+【主要被谁调用？】
+  - api/db/services/llm_service.LLMBundle
+  - dialog_service / memory_message_service / init_data
+
+【阅读建议】
+  get_model_config_by_type_and_name 最长，含 Builtin/TEI/IMAGE2TEXT 回退逻辑。
+================================================================================
+"""
+
+
 import logging
 import os
 import enum
@@ -29,6 +51,7 @@ def get_model_config_by_id(
     allowed_tenant_ids: str | list[str] | set[str] | tuple[str, ...] | None = None,
     requester_tenant_id: str | None = None,
 ) -> dict:
+    """按 tenant_llm 主键 ID 加载模型配置（含 API Key 解码）。"""
     found, model_config = TenantLLMService.get_by_id(tenant_model_id)
     if not found:
         raise LookupError(f"Tenant Model with id {tenant_model_id} not found")
@@ -61,6 +84,7 @@ def get_model_config_by_id(
 
 
 def get_model_config_by_type_and_name(tenant_id: str, model_type: str, model_name: str):
+    """按租户+模型类型+名称解析配置，含 Builtin/TEI 回退逻辑。"""
     if not model_name:
         raise Exception("Model Name is required")
     model_type_val = model_type.value if hasattr(model_type, "value") else model_type
@@ -143,6 +167,7 @@ def get_model_config_by_type_and_name(tenant_id: str, model_type: str, model_nam
 
 
 def get_tenant_default_model_by_type(tenant_id: str, model_type: str|enum.Enum):
+    """读取租户在某类型下的默认模型配置。"""
     exist, tenant = TenantService.get_by_id(tenant_id)
     if not exist:
         raise LookupError("Tenant not found")

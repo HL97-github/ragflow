@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+SDK 会话 / 嵌入式 Bot（Chatbot / Agentbot / Searchbot）API
+================================================================================
+
+【本模块管什么？】
+  提供可嵌入网页的聊天机器人、Agent 机器人、搜索助手等会话与补全接口；
+  以及 Agent 会话删除等。多数接口用 ``@token_required``（API Token）鉴权。
+
+【URL 前缀】
+  完整路径：/api/v1/...
+================================================================================
+"""
 import copy
 import json
 import re
@@ -53,8 +67,11 @@ from api.utils.reference_metadata_utils import (
 logger = logging.getLogger(__name__)
 
 
+# ----- Agent 会话 -----
+# 创建 Agent 会话（供 SDK/嵌入场景调用；鉴权依赖 @token_required）
 @token_required
 async def create_agent_session(tenant_id, agent_id):
+    """根据 Agent DSL 创建新会话，写入开场白消息并返回 session 信息。"""
     req = await get_request_json()
     user_id = req.get("user_id") or request.args.get("user_id", tenant_id)
     release_mode = bool(req.get("release", request.args.get("release", False)))
@@ -90,6 +107,7 @@ async def create_agent_session(tenant_id, agent_id):
     return get_result(data=conv)
 
 
+# DELETE /api/v1/agents/<agent_id>/sessions - 删除 Agent 会话
 @manager.route("/agents/<agent_id>/sessions", methods=["DELETE"])  # noqa: F821
 @token_required
 async def delete_agent_session(tenant_id, agent_id):
@@ -144,6 +162,7 @@ async def delete_agent_session(tenant_id, agent_id):
 
 
 
+# POST /api/v1/chatbots/<dialog_id>/completions - 嵌入式聊天机器人补全
 @manager.route("/chatbots/<dialog_id>/completions", methods=["POST"])  # noqa: F821
 async def chatbot_completions(dialog_id):
     req = await get_request_json()
@@ -221,6 +240,7 @@ async def chatbot_completions(dialog_id):
 
     return None
 
+# GET /api/v1/chatbots/<dialog_id>/info - 获取聊天机器人公开信息/表单
 @manager.route("/chatbots/<dialog_id>/info", methods=["GET"])  # noqa: F821
 async def chatbots_inputs(dialog_id):
     token = request.headers.get("Authorization").split()
@@ -257,6 +277,7 @@ async def chatbots_inputs(dialog_id):
     )
 
 
+# POST /api/v1/agentbots/<agent_id>/completions - 嵌入式 Agent 机器人补全
 @manager.route("/agentbots/<agent_id>/completions", methods=["POST"])  # noqa: F821
 async def agent_bot_completions(agent_id):
     req = await get_request_json()
@@ -345,6 +366,7 @@ async def agent_bot_completions(agent_id):
         return get_error_data_result(message=str(e) or "Unknown error")
 
 
+# GET /api/v1/agentbots/<agent_id>/inputs - 获取 Agent 起始输入字段
 @manager.route("/agentbots/<agent_id>/inputs", methods=["GET"])  # noqa: F821
 async def begin_inputs(agent_id):
     token = request.headers.get("Authorization").split()
@@ -365,6 +387,7 @@ async def begin_inputs(agent_id):
               "prologue": canvas.get_prologue(), "mode": canvas.get_mode()})
 
 
+# POST /api/v1/searchbots/ask - 搜索助手问答（嵌入式）
 @manager.route("/searchbots/ask", methods=["POST"])  # noqa: F821
 @validate_request("question", "kb_ids")
 async def ask_about_embedded():
@@ -404,6 +427,7 @@ async def ask_about_embedded():
     return resp
 
 
+# POST /api/v1/searchbots/retrieval_test - 搜索助手检索测试
 @manager.route("/searchbots/retrieval_test", methods=["POST"])  # noqa: F821
 @validate_request("kb_id", "question")
 async def retrieval_test_embedded():
@@ -560,6 +584,7 @@ async def retrieval_test_embedded():
         return server_error_response(e)
 
 
+# POST /api/v1/searchbots/related_questions - 生成相关问题
 @manager.route("/searchbots/related_questions", methods=["POST"])  # noqa: F821
 @validate_request("question")
 async def related_questions_embedded():
@@ -609,6 +634,7 @@ Related search terms:
     return get_json_result(data=[re.sub(r"^[0-9]\. ", "", a) for a in ans.split("\n") if re.match(r"^[0-9]\. ", a)])
 
 
+# GET /api/v1/searchbots/detail - 获取分享出去的搜索应用详情
 @manager.route("/searchbots/detail", methods=["GET"])  # noqa: F821
 async def detail_share_embedded():
     token = request.headers.get("Authorization").split()
@@ -640,6 +666,7 @@ async def detail_share_embedded():
         return server_error_response(e)
 
 
+# POST /api/v1/searchbots/mindmap - 根据内容生成思维导图
 @manager.route("/searchbots/mindmap", methods=["POST"])  # noqa: F821
 @validate_request("question", "kb_ids")
 async def mindmap():

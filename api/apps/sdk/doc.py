@@ -13,6 +13,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+SDK 文档 / 分块 / 检索 API
+================================================================================
+
+【本模块管什么？】
+  对外 SDK 使用的文档下载、触发/停止解析、向量检索测试等接口。
+
+【URL 前缀】
+  完整路径：/api/v1/...（由 register_page 为 sdk 目录统一挂载）
+================================================================================
+"""
 import logging
 from io import BytesIO
 
@@ -45,12 +58,15 @@ from api.utils.reference_metadata_utils import (
 )
 
 def _resolve_reference_metadata(req: dict, search_config: dict | None = None):
+    """解析请求里「引用结果要带哪些文档元数据」的偏好设置。"""
     return resolve_reference_metadata_preferences(req, search_config)
 
 def _enrich_chunks_with_document_metadata(chunks: list[dict], metadata_fields=None) -> None:
+    """就地给 chunk 列表补充文档元数据字段。"""
     enrich_chunks_with_document_metadata(chunks, metadata_fields)
 
 
+# GET /api/v1/datasets/<dataset_id>/documents/<document_id> - 下载知识库内文档
 @manager.route("/datasets/<dataset_id>/documents/<document_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def download(dataset_id, document_id):
@@ -112,6 +128,7 @@ async def download(dataset_id, document_id):
 DOC_STOP_PARSING_INVALID_STATE_MESSAGE = "Can't stop parsing document that has not started or already completed"
 DOC_STOP_PARSING_INVALID_STATE_ERROR_CODE = "DOC_STOP_PARSING_INVALID_STATE"
 
+# GET /api/v1/documents/<document_id> - 按文档 ID 下载（不绑 dataset_id）
 @manager.route("/documents/<document_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def download_document(document_id):
@@ -169,6 +186,7 @@ async def download_document(document_id):
         mimetype="application/octet-stream",  # Set a default MIME type
     )
 
+# POST /api/v1/datasets/<dataset_id>/chunks - 触发数据集文档解析/分块
 @manager.route("/datasets/<dataset_id>/chunks", methods=["POST"])  # noqa: F821
 @token_required
 async def parse(tenant_id, dataset_id):
@@ -260,6 +278,7 @@ async def parse(tenant_id, dataset_id):
     return get_result()
 
 
+# DELETE /api/v1/datasets/<dataset_id>/chunks - 停止解析任务
 @manager.route("/datasets/<dataset_id>/chunks", methods=["DELETE"])  # noqa: F821
 @token_required
 async def stop_parsing(tenant_id, dataset_id):
@@ -337,6 +356,7 @@ async def stop_parsing(tenant_id, dataset_id):
     return get_result()
 
 
+# POST /api/v1/retrieval - SDK 检索测试（向量召回）
 @manager.route("/retrieval", methods=["POST"])  # noqa: F821
 @token_required
 async def retrieval_test(tenant_id):

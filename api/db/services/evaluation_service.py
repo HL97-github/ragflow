@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+RAG 评测（api/db/services/evaluation_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  评测数据集、用例、运行批次与结果分析。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  evaluation 相关 API
+
+【阅读建议】
+  EvaluationService 按 Dataset/Case/Run 分段阅读
+================================================================================
+"""
+
+
 
 """
 RAG Evaluation Service
@@ -42,11 +62,13 @@ from common.constants import StatusEnum
 
 
 class EvaluationService(CommonService):
+    """RAG 评测数据集、用例、运行批次与结果。"""
+
     """Service for managing RAG evaluations"""
 
     model = EvaluationDataset
 
-    # ==================== Dataset Management ====================
+    # ----- Dataset Management -----
 
     @classmethod
     def create_dataset(cls, name: str, description: str, kb_ids: List[str],
@@ -144,7 +166,7 @@ class EvaluationService(CommonService):
             logging.error(f"Error deleting dataset {dataset_id}: {e}")
             return False
 
-    # ==================== Test Case Management ====================
+    # ----- Test Case Management -----
 
     @classmethod
     def add_test_case(cls, dataset_id: str, question: str,
@@ -258,7 +280,7 @@ class EvaluationService(CommonService):
 
         return success_count, failure_count
 
-    # ==================== Evaluation Execution ====================
+    # ----- Evaluation Execution -----
 
     @classmethod
     def start_evaluation(cls, dataset_id: str, dialog_id: str,
@@ -566,7 +588,7 @@ class EvaluationService(CommonService):
 
         return summary
 
-    # ==================== Results & Analysis ====================
+    # ----- Results & Analysis -----
 
     @classmethod
     def get_run_results(cls, run_id: str) -> Dict[str, Any]:

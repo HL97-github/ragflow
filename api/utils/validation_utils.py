@@ -13,6 +13,32 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+请求参数校验模型（Pydantic）与 JSON/Query 解析助手
+================================================================================
+
+【这个文件是干什么的？】
+  为开放 API / REST 接口提供「入参校验」：
+    - validate_and_parse_json_request / validate_and_parse_request_args：
+      从 HTTP 请求拿出 JSON 或 Query，用 Pydantic 模型校验后返回 dict；
+    - 大量 XxxReq 类：定义创建数据集、更新文档、删文件等接口允许的字段与取值范围；
+    - 若干 validator：UUID1、文档名、分块方法等业务规则。
+
+【在项目中的角色】
+  - RESTful API（尤其 datasets/documents/files）在业务逻辑前先过这里，拒绝脏数据。
+
+【几个初学者需要知道的概念】
+  - Pydantic BaseModel：声明字段类型后，非法值会 ValidationError。
+  - extra=\"forbid\"：请求多传未知字段会直接失败（防止静默忽略 typo）。
+  - Annotated + Field：同时写类型、默认值、大小限制、文档说明。
+  - UUID1：RAGFlow 业务主键常使用版本 1 的 UUID（与随机 UUID4 不同）。
+
+【谁调用它？】
+  - `api/apps/restful_apis/` 下的 dataset / document / file 等接口。
+================================================================================
+"""
 import logging
 import math
 import pathlib
@@ -327,13 +353,13 @@ def validate_uuid1_hex(v: Any) -> str:
 
 
 class Base(BaseModel):
-    """Strict base model that rejects unknown request fields."""
+    """严格基类：额外未知字段一律拒绝（extra=forbid），且开启 strict 类型。"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
 class RaptorConfig(Base):
-    """Dataset parser configuration for RAPTOR summary generation."""
+    """RAPTOR 摘要聚类相关的解析配置（是否启用、prompt、聚类参数等）。"""
 
     use_raptor: Annotated[bool, Field(default=False)]
     prompt: Annotated[
@@ -355,7 +381,7 @@ class RaptorConfig(Base):
 
 
 class GraphragConfig(Base):
-    """Dataset parser configuration for GraphRAG generation."""
+    """GraphRAG 知识图谱相关配置（实体类型、方法 light/general/ner 等）。"""
 
     use_graphrag: Annotated[bool, Field(default=False)]
     entity_types: Annotated[list[str], Field(default_factory=lambda: ["organization", "person", "geo", "event", "category"])]
@@ -366,14 +392,14 @@ class GraphragConfig(Base):
 
 
 class ParentChildConfig(Base):
-    """Dataset parser configuration for parent-child chunking."""
+    """父子分块（parent-child）配置：是否启用及子块分隔符。"""
 
     use_parent_child: Annotated[bool, Field(default=False)]
     children_delimiter: Annotated[str, Field(default=r"\n", min_length=1)]
 
 
 class AutoMetadataField(Base):
-    """Schema for a single auto-metadata field configuration."""
+    """自动元数据单个字段的定义：key、类型、描述、可选枚举。"""
 
     key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255), Field(...)]
     type: Annotated[Literal["string", "list", "time", "number"], Field(...)]
@@ -382,7 +408,7 @@ class AutoMetadataField(Base):
 
 
 class AutoMetadataConfig(Base):
-    """Top-level auto-metadata configuration attached to a dataset."""
+    """挂在数据集上的自动元数据总配置（自定义 + 内置字段列表）。"""
 
     metadata: Annotated[list[AutoMetadataField], Field(default_factory=list)]
     built_in_metadata: Annotated[list[AutoMetadataField], Field(default_factory=list)]
@@ -392,7 +418,7 @@ TableColumnRole = Literal["indexing", "metadata", "both"]
 
 
 class ParserConfig(Base):
-    """Complete parser configuration accepted by dataset APIs."""
+    """数据集解析器完整配置（分块、RAPTOR、GraphRAG、表格列角色等）。"""
 
     auto_keywords: Annotated[int, Field(default=0, ge=0, le=32)]
     auto_questions: Annotated[int, Field(default=0, ge=0, le=10)]
@@ -432,10 +458,9 @@ class ParserConfig(Base):
 
 class UpdateDocumentReq(Base):
     """
-    Request model for updating a document.
+    更新文档请求模型。
 
-    This model validates the request parameters for updating a document,
-    including name, chunk method, enabled status, and other metadata.
+    校验名称、分块方法、启用状态等字段；extra=ignore 表示多余字段会被忽略。
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -491,7 +516,7 @@ class UpdateDocumentReq(Base):
 
 
 class CreateDatasetReq(Base):
-    """Request model for creating a dataset."""
+    """创建数据集请求：名称、权限、分块方法、parser_config、embedding 等。"""
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=DATASET_NAME_LIMIT), Field(...)]
     avatar: Annotated[str | None, Field(default=None, max_length=65535)]
@@ -762,7 +787,7 @@ class CreateDatasetReq(Base):
 
 
 class UpdateDatasetReq(CreateDatasetReq):
-    """Request model for updating a dataset."""
+    """更新数据集请求：在创建模型基础上强制带 dataset_id，并放宽部分默认值。"""
 
     dataset_id: Annotated[str, Field(...)]
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=DATASET_NAME_LIMIT), Field(default="")]
@@ -778,7 +803,7 @@ class UpdateDatasetReq(CreateDatasetReq):
 
 
 class DeleteReq(Base):
-    """Base request model for batch delete APIs."""
+    """批量删除请求基类：ids 列表或 delete_all 开关。"""
 
     ids: Annotated[list[str] | None, Field(default=None)]
     delete_all: Annotated[bool, Field(default=False)]
@@ -858,13 +883,13 @@ class DeleteReq(Base):
 
 
 class DeleteDatasetReq(DeleteReq):
-    """Request model for deleting datasets."""
+    """删除数据集请求（继承 DeleteReq）。"""
 
     ...
 
 
 class DeleteDocumentReq(DeleteReq):
-    """Request model for deleting documents."""
+    """删除文档请求；ids 不强制 UUID1（连接器文档可能用非 UUID）。"""
 
     @field_validator("ids", mode="after")
     @classmethod
@@ -891,7 +916,7 @@ class DeleteDocumentReq(DeleteReq):
 
 
 class SearchDatasetReq(BaseModel):
-    """Request model for searching one dataset."""
+    """单数据集检索请求：问题、分页、相似度阈值、是否用知识图谱等。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -912,7 +937,7 @@ class SearchDatasetReq(BaseModel):
 
 
 class SearchDatasetsReq(BaseModel):
-    """Request model for searching multiple datasets."""
+    """跨多个数据集检索请求：必填 dataset_ids + 检索参数。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -934,7 +959,7 @@ class SearchDatasetsReq(BaseModel):
 
 
 class BaseListReq(BaseModel):
-    """Shared pagination and sorting fields for list APIs."""
+    """列表类接口共用的分页/排序字段。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -953,17 +978,18 @@ class BaseListReq(BaseModel):
 
 
 class ListDatasetReq(BaseListReq):
-    """Request model for listing datasets."""
+    """列出数据集请求（可附带解析状态）。"""
 
     include_parsing_status: Annotated[bool, Field(default=False)]
     ext: Annotated[dict, Field(default={})]
 
 
 # ---- File Management Request Models ----
+# 文件管理相关请求体
 
 
 class CreateFolderReq(Base):
-    """Request model for creating a folder."""
+    """创建文件夹请求。"""
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255), Field(...)]
     parent_id: Annotated[str | None, Field(default=None)]
@@ -971,13 +997,13 @@ class CreateFolderReq(Base):
 
 
 class DeleteFileReq(Base):
-    """Request model for deleting files."""
+    """删除文件请求（至少一个 id）。"""
 
     ids: Annotated[list[str], Field(min_length=1)]
 
 
 class MoveFileReq(Base):
-    """Request model for moving or renaming files."""
+    """移动或重命名文件：至少提供目标目录或新文件名之一。"""
 
     src_file_ids: Annotated[list[str], Field(min_length=1)]
     dest_file_id: Annotated[str | None, Field(default=None)]
@@ -985,7 +1011,7 @@ class MoveFileReq(Base):
 
     @model_validator(mode="after")
     def check_operation(self):
-        """Require either a destination folder or a new file name."""
+        """必须提供 dest_file_id 或 new_name；重命名时 src 只能有一个文件。"""
         if not self.dest_file_id and not self.new_name:
             raise ValueError("At least one of dest_file_id or new_name must be provided")
         if self.new_name and len(self.src_file_ids) > 1:
@@ -994,7 +1020,7 @@ class MoveFileReq(Base):
 
 
 class ListFileReq(BaseModel):
-    """Request model for listing files."""
+    """列出文件请求：父目录、关键字、分页排序。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1008,6 +1034,8 @@ class ListFileReq(BaseModel):
 
 def validate_immutable_fields(update_doc_req: UpdateDocumentReq, doc):
     """
+    校验更新请求是否试图改动不可变字段（chunk_count / token_count / progress）。
+
     Validate that immutable fields have not been changed.
 
     Checks that fields like chunk_count, token_count, and progress

@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+MCP 服务器（api/db/services/mcp_server_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  租户 MCP 工具服务注册信息（地址、变量等）。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  mcp_api、Agent 工具
+
+【阅读建议】
+  MCPServerService
+================================================================================
+"""
+
+
 from peewee import fn
 
 from api.db.db_models import DB, MCPServer
@@ -20,6 +40,8 @@ from api.db.services.common_service import CommonService
 
 
 class MCPServerService(CommonService):
+    """租户 MCP 工具服务注册信息。"""
+
     """Service class for managing MCP server related database operations.
 
     This class extends CommonService to provide specialized functionality for MCP server management,

@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+文件↔文档映射（api/db/services/file2document_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  File 与 Document 多对多关联及存储地址解析。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  上传解析、document_service
+
+【阅读建议】
+  File2DocumentService
+================================================================================
+"""
+
+
 from datetime import datetime
 
 from common.constants import FileSource
@@ -24,6 +44,8 @@ from common.time_utils import current_timestamp, datetime_format
 
 
 class File2DocumentService(CommonService):
+    """维护 File 与 Document 的对应关系。"""
+
     model = File2Document
 
     @classmethod

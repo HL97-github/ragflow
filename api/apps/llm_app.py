@@ -13,6 +13,25 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+LLM 模型工厂配置 API（Web 控制台「模型提供商」相关）
+================================================================================
+
+【本模块管什么？】
+  配置租户可用的大模型：列出厂商、设置 API Key、添加/删除/启用模型等。
+  对应前端「系统设置 → 模型提供商」一类页面。
+
+【URL 前缀】
+  本文件是 ``*_app.py``，由 ``register_page`` 挂到：``/v1/llm``
+  例如完整路径：GET /v1/llm/factories
+  （注意：不是 /api/v1，那是 restful_apis / sdk 的前缀。）
+
+【阅读建议】
+  看每条 ``@manager.route`` 上方的中文一行注释；复杂逻辑在 add_llm / set_api_key。
+================================================================================
+"""
 import asyncio
 import logging
 import json
@@ -28,6 +47,10 @@ from api.db.db_models import TenantLLM
 
 
 def _resolve_my_llm_is_tools(o_dict: dict) -> bool:
+    """判断该模型配置是否支持 Tools（函数调用）。
+
+    优先从 api_key 编码配置里读 is_tools；读不到再查全局 LLM 元数据表。
+    """
     decode_api_key_config = getattr(TenantLLMService, "_decode_api_key_config", None)
     if callable(decode_api_key_config):
         _, is_tools, _ = decode_api_key_config(o_dict.get("api_key", ""))
@@ -44,6 +67,7 @@ def _resolve_my_llm_is_tools(o_dict: dict) -> bool:
         return False
 
 
+# GET /v1/llm/factories - 列出允许使用的 LLM 厂商及其模型类型
 @manager.route("/factories", methods=["GET"])  # noqa: F821
 @login_required
 def factories():
@@ -71,6 +95,7 @@ def factories():
         return server_error_response(e)
 
 
+# POST /v1/llm/set_api_key - 为某厂商设置/校验 API Key，并写入租户模型配置
 @manager.route("/set_api_key", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("llm_factory", "api_key")
@@ -173,6 +198,7 @@ async def set_api_key():
     return get_json_result(data=True)
 
 
+# POST /v1/llm/add_llm - 新增或更新单个模型配置（含各厂商特殊 api_key 拼装）
 @manager.route("/add_llm", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("llm_factory")
@@ -430,6 +456,7 @@ async def add_llm():
     return get_json_result(data=True)
 
 
+# POST /v1/llm/delete_llm - 删除租户下某个模型配置
 @manager.route("/delete_llm", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("llm_factory", "llm_name")
@@ -439,6 +466,7 @@ async def delete_llm():
     return get_json_result(data=True)
 
 
+# POST /v1/llm/enable_llm - 启用/禁用某个模型（改 status 字段）
 @manager.route("/enable_llm", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("llm_factory", "llm_name")
@@ -450,6 +478,7 @@ async def enable_llm():
     return get_json_result(data=True)
 
 
+# POST /v1/llm/delete_factory - 删除某厂商下该租户的全部模型配置
 @manager.route("/delete_factory", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("llm_factory")
@@ -459,6 +488,7 @@ async def delete_factory():
     return get_json_result(data=True)
 
 
+# GET /v1/llm/my_llms - 按厂商分组返回当前租户已配置的模型列表
 @manager.route("/my_llms", methods=["GET"])  # noqa: F821
 @login_required
 def my_llms():
@@ -507,6 +537,7 @@ def my_llms():
         return server_error_response(e)
 
 
+# GET /v1/llm/list - 列出可用模型目录（含是否已配置 API Key / available 标记）
 @manager.route("/list", methods=["GET"])  # noqa: F821
 @login_required
 async def list_app():

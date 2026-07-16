@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+文件树（api/db/services/file_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  虚拟文件夹树、上传路径、从 URL/本地导入文件。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  file_app、知识库上传
+
+【阅读建议】
+  FileService.get_by_pf_id、upload
+================================================================================
+"""
+
+
 import asyncio
 import base64
 import logging
@@ -45,6 +65,8 @@ from common import settings
 
 
 class FileService(CommonService):
+    """虚拟文件树、上传路径、文件夹操作。"""
+
     # Service class for managing file operations and storage
     model = File
 

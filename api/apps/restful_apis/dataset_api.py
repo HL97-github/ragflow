@@ -1,4 +1,3 @@
-#
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,23 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Dataset（知识库）REST API
+================================================================================
+
+【本模块管什么？】
+  知识库（Dataset/Knowledge Base）的增删改查：创建知识库、配置解析器、标签管理、
+  知识图谱、向量索引、嵌入任务、入库日志、元数据配置等。
+
+【URL 前缀】
+  完整路径：/api/v1/datasets/...
+
+【阅读建议】
+  dataset 在代码里有时也叫 kb（knowledge base）；tenant_id 通过装饰器注入。
+================================================================================
+"""
 import logging
 
 from peewee import OperationalError
@@ -33,6 +49,9 @@ from api.utils.validation_utils import (
 from api.apps.services import dataset_api_service
 
 
+
+# ----- 标签与元数据 -----
+# GET /api/v1/datasets/tags/aggregation - 跨知识库聚合标签统计
 @manager.route("/datasets/tags/aggregation", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -55,6 +74,7 @@ def aggregate_tags(tenant_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/metadata/flattened - 获取扁平化元数据字段列表
 @manager.route("/datasets/metadata/flattened", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -77,6 +97,9 @@ def get_flattened_metadata(tenant_id):
         return get_error_data_result(message="Internal server error")
 
 
+
+# ----- 知识库 CRUD -----
+# POST /api/v1/datasets - 创建知识库
 @manager.route("/datasets", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -155,6 +178,7 @@ async def create(tenant_id: str = None):
         return get_error_data_result(message="Internal server error")
 
 
+# DELETE /api/v1/datasets - 批量删除知识库
 @manager.route("/datasets", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -214,6 +238,7 @@ async def delete(tenant_id):
         return get_error_data_result(message="Internal server error")
 
 
+# PUT /api/v1/datasets/<dataset_id> - 更新知识库配置
 @manager.route("/datasets/<dataset_id>", methods=["PUT"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -301,6 +326,7 @@ async def update(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets - 分页列出知识库
 @manager.route("/datasets", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -378,6 +404,7 @@ def list_datasets(tenant_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/<dataset_id> - 获取知识库详情
 @manager.route("/datasets/<dataset_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -395,6 +422,7 @@ def get_dataset(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/<dataset_id>/ingestions/summary - 获取入库任务汇总
 @manager.route("/datasets/<dataset_id>/ingestions/summary", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -412,6 +440,7 @@ def get_ingestion_summary(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/<dataset_id>/tags - 列出知识库标签
 @manager.route("/datasets/<dataset_id>/tags", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -429,6 +458,7 @@ def list_tags(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# DELETE /api/v1/datasets/<dataset_id>/tags - 删除知识库标签
 @manager.route("/datasets/<dataset_id>/tags", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -452,6 +482,7 @@ async def delete_tags(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# PUT /api/v1/datasets/<dataset_id>/tags - 重命名知识库标签
 @manager.route("/datasets/<dataset_id>/tags", methods=["PUT"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -478,6 +509,9 @@ async def rename_tag(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+
+# ----- 检索与图谱 -----
+# POST /api/v1/datasets/search - 跨知识库检索
 @manager.route("/datasets/search", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -507,6 +541,7 @@ async def search_datasets(tenant_id):
         return get_error_data_result(message="Internal server error")
 
 
+# POST /api/v1/datasets/<dataset_id>/search - 在单个知识库内检索
 @manager.route("/datasets/<dataset_id>/search", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -537,6 +572,7 @@ async def search(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/<dataset_id>/graph - 获取知识图谱数据
 @manager.route("/datasets/<dataset_id>/graph", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -559,6 +595,9 @@ async def get_knowledge_graph(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+
+# ----- 索引与嵌入 -----
+# POST /api/v1/datasets/<dataset_id>/index - 触发知识库索引构建
 @manager.route("/datasets/<dataset_id>/index", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -578,6 +617,7 @@ async def run_index(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/<dataset_id>/index - 查询索引构建进度
 @manager.route("/datasets/<dataset_id>/index", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -597,7 +637,9 @@ def trace_index(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# DELETE /api/v1/datasets/<dataset_id>/<index_type> - 删除指定类型索引
 @manager.route("/datasets/<dataset_id>/<index_type>", methods=["DELETE"])  # noqa: F821
+# DELETE /api/v1/datasets/<dataset_id>/index - 删除知识库全部索引
 @manager.route("/datasets/<dataset_id>/index", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -624,6 +666,7 @@ def delete_index(tenant_id, dataset_id, index_type=None):
         return get_error_data_result(message="Internal server error")
 
 
+# POST /api/v1/datasets/<dataset_id>/embedding - 触发向量嵌入任务
 @manager.route("/datasets/<dataset_id>/embedding", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -639,6 +682,7 @@ async def run_embedding(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# POST /api/v1/datasets/<dataset_id>/embedding/check - 检查嵌入模型与维度
 @manager.route("/datasets/<dataset_id>/embedding/check", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -659,6 +703,9 @@ async def check_embedding(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+
+# ----- 入库日志 -----
+# GET /api/v1/datasets/<dataset_id>/ingestions - 列出入库操作日志
 @manager.route("/datasets/<dataset_id>/ingestions", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -685,6 +732,7 @@ def list_ingestion_logs(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/<dataset_id>/ingestions/<log_id> - 获取单条入库日志详情
 @manager.route("/datasets/<dataset_id>/ingestions/<log_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -702,6 +750,7 @@ def get_ingestion_log(tenant_id, dataset_id, log_id):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/datasets/<dataset_id>/metadata/config - 获取自动元数据提取配置
 @manager.route("/datasets/<dataset_id>/metadata/config", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -743,6 +792,7 @@ def get_auto_metadata(tenant_id, dataset_id):
         return get_error_data_result(message="Internal server error")
 
 
+# PUT /api/v1/datasets/<dataset_id>/metadata/config - 更新自动元数据提取配置
 @manager.route("/datasets/<dataset_id>/metadata/config", methods=["PUT"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs

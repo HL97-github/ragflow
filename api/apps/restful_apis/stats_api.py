@@ -1,4 +1,3 @@
-#
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Stats（使用统计）REST API
+================================================================================
+
+【本模块管什么？】
+  返回租户维度的使用统计：PV/UV、Token 消耗、响应速度、对话轮次、点赞数等时序数据。
+
+【URL 前缀】
+  完整路径：/api/v1/system/stats
+================================================================================
+"""
 from datetime import datetime, timedelta
 from quart import request
 from api.db.services.api_service import API4ConversationService
@@ -20,6 +32,7 @@ from api.db.services.user_service import UserTenantService
 from api.utils.api_utils import get_data_error_result, get_json_result, server_error_response
 from api.apps import login_required, current_user
 
+# GET /api/v1/system/stats - 获取租户使用统计时序数据
 @manager.route('/system/stats', methods=['GET'])  # noqa: F821
 @login_required
 def stats():

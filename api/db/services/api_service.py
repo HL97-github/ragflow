@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+API Token / API 会话（api/db/services/api_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  管理 OpenAI 兼容 API Token 与 API4Conversation 会话记录。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  openai_api、对外开放聊天接口
+
+【阅读建议】
+  APITokenService、API4ConversationService
+================================================================================
+"""
+
+
 from datetime import datetime
 
 import peewee
@@ -23,6 +43,8 @@ from common.time_utils import current_timestamp, datetime_format
 
 
 class APITokenService(CommonService):
+    """管理开放 API 访问令牌（APIToken 表）。"""
+
     model = APIToken
 
     @classmethod
@@ -42,6 +64,8 @@ class APITokenService(CommonService):
 
 
 class API4ConversationService(CommonService):
+    """管理通过 SDK/API 创建的会话（API4Conversation 表）。"""
+
     model = API4Conversation
 
     @staticmethod

@@ -14,6 +14,24 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+OIDC（OpenID Connect）登录客户端
+================================================================================
+
+【本模块管什么？】
+  OIDC = OAuth2 + 「用 JWT（ID Token）证明你是谁」。
+
+本类相对通用 OAuthClient 的额外能力：
+  1. 只需配置 ``issuer``，自动请求
+     ``{issuer}/.well-known/openid-configuration`` 发现授权/Token/UserInfo 地址
+  2. 可选解析并校验 ``id_token``（JWT，经 JWKS 验签）
+  3. 用户信息 = ID Token 声明 ∪ UserInfo 接口返回
+
+企业 SSO（如 Keycloak、Okta、Azure AD）常用这种接入方式。
+================================================================================
+"""
+
 import jwt
 from common.http_client import sync_request
 from .oauth import OAuthClient
@@ -21,10 +39,7 @@ from .oauth import OAuthClient
 
 class OIDCClient(OAuthClient):
     def __init__(self, config):
-        """
-        Initialize the OIDCClient with the provider's configuration.
-        Use `issuer` as the single source of truth for configuration discovery.
-        """
+        """用 issuer 拉取 OIDC 元数据，补全 authorization_url / token_url 等后再初始化父类。"""
         self.issuer = config.get("issuer")
         if not self.issuer:
             raise ValueError("Missing issuer in configuration.")
@@ -45,9 +60,7 @@ class OIDCClient(OAuthClient):
 
     @staticmethod
     def _load_oidc_metadata(issuer):
-        """
-        Load OIDC metadata from `/.well-known/openid-configuration`.
-        """
+        """请求 OpenID Provider 的发现文档，拿到各端点 URL。"""
         try:
             metadata_url = f"{issuer}/.well-known/openid-configuration"
             response = sync_request("GET", metadata_url, timeout=7)
@@ -58,8 +71,10 @@ class OIDCClient(OAuthClient):
 
 
     def parse_id_token(self, id_token):
-        """
-        Parse and validate OIDC ID Token (JWT format) with signature verification.
+        """解析并验签 OIDC ID Token（JWT）。
+
+        步骤简述：读 JWT 头拿到算法 → 从 jwks_uri 取公钥 → decode 并校验
+        audience(=client_id) 与 issuer。
         """
         try:
             # Decode JWT header without verifying signature
@@ -86,9 +101,7 @@ class OIDCClient(OAuthClient):
 
 
     def fetch_user_info(self, access_token, id_token=None, **kwargs):
-        """
-        Fetch user info.
-        """
+        """优先用 id_token 里的声明，再与 UserInfo 接口结果合并。"""
         user_info = {}
         if id_token:
             user_info = self.parse_id_token(id_token)
@@ -96,6 +109,7 @@ class OIDCClient(OAuthClient):
         return self.normalize_user_info(user_info)
 
     async def async_fetch_user_info(self, access_token, id_token=None, **kwargs):
+        """``fetch_user_info`` 的异步版本。"""
         user_info = {}
         if id_token:
             user_info = self.parse_id_token(id_token)
@@ -104,4 +118,5 @@ class OIDCClient(OAuthClient):
 
 
     def normalize_user_info(self, user_info):
+        """复用父类字段归一化逻辑。"""
         return super().normalize_user_info(user_info)

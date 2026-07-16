@@ -13,9 +13,33 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+可重载配置基类（api/db/reload_config_base.py）
+================================================================================
+
+【这个文件是干什么的？】
+  给「用类变量保存配置」的类提供两个通用方法：get_all / get。
+  RuntimeConfig 就继承自它。
+
+【在 RAGFlow 中的位置】
+  api/db 配置辅助工具；不连接数据库。
+
+【主要被谁调用？】
+  - api/db/runtime_config.py（RuntimeConfig 父类）
+
+【阅读建议】
+  十几行代码：会 Python 的 `cls.__dict__` / `getattr` 就能读懂。
+================================================================================
+"""
+
+
 class ReloadConfigBase:
+    """配置类基类：遍历类属性，导出非私有、非方法字段。"""
+
     @classmethod
     def get_all(cls):
+        """返回当前类上所有「普通配置项」组成的字典（排除 __xxx__ 和方法）。"""
         configs = {}
         for k, v in cls.__dict__.items():
             if not callable(getattr(cls, k)) and not k.startswith(
@@ -25,4 +49,5 @@ class ReloadConfigBase:
 
     @classmethod
     def get(cls, config_name):
+        """按名字取单个配置；不存在则返回 None。"""
         return getattr(cls, config_name) if hasattr(cls, config_name) else None

@@ -14,15 +14,27 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+GitHub OAuth 登录客户端
+================================================================================
+
+【本模块管什么？】
+  继承 ``OAuthClient``，对接 GitHub 登录；有两点特殊：
+  1. 授权/Token/User API 地址写死为 GitHub 官方 URL（构造时自动写入 config）
+  2. ``/user`` 接口未必返回邮箱，需再请求 ``/user/emails`` 取 primary 邮箱
+
+配置 type 填 ``github`` 时由 ``auth.get_auth_client`` 选用本类。
+================================================================================
+"""
+
 from common.http_client import async_request, sync_request
 from .oauth import OAuthClient, UserInfo
 
 
 class GithubOAuthClient(OAuthClient):
     def __init__(self, config):
-        """
-        Initialize the GithubOAuthClient with the provider's configuration.
-        """
+        """填入 GitHub 固定端点与 scope=user:email，再调用父类初始化。"""
         config.update({
             "authorization_url": "https://github.com/login/oauth/authorize",
             "token_url": "https://github.com/login/oauth/access_token",
@@ -33,15 +45,14 @@ class GithubOAuthClient(OAuthClient):
 
 
     def fetch_user_info(self, access_token, **kwargs):
-        """
-        Fetch GitHub user info (synchronous).
-        """
+        """拉取 GitHub 用户资料 + 主邮箱（同步）。"""
         user_info = {}
         try:
             headers = {"Authorization": f"Bearer {access_token}"}
             response = sync_request("GET", self.userinfo_url, headers=headers, timeout=self.http_request_timeout)
             response.raise_for_status()
             user_info.update(response.json())
+            # GitHub 常把邮箱放在单独接口；取 primary=True 的那一条
             email_response = sync_request(
                 "GET", self.userinfo_url + "/emails", headers=headers, timeout=self.http_request_timeout
             )
@@ -53,7 +64,7 @@ class GithubOAuthClient(OAuthClient):
             raise ValueError(f"Failed to fetch github user info: {e}")
 
     async def async_fetch_user_info(self, access_token, **kwargs):
-        """Async variant of fetch_user_info using httpx."""
+        """``fetch_user_info`` 的异步版本。"""
         user_info = {}
         headers = {"Authorization": f"Bearer {access_token}"}
         try:
@@ -81,6 +92,7 @@ class GithubOAuthClient(OAuthClient):
 
 
     def normalize_user_info(self, user_info):
+        """GitHub 字段：login→username，name→nickname。"""
         email = user_info.get("email")
         username = user_info.get("login", str(email).split("@")[0])
         nickname = user_info.get("name", username)

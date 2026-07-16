@@ -1,4 +1,3 @@
-#
 #  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+User（用户与认证）REST API
+================================================================================
+
+【本模块管什么？】
+  用户注册登录、OAuth、个人资料、租户模型配置、忘记密码/重置密码等认证与用户管理。
+
+【URL 前缀】
+  完整路径：/api/v1/auth/... 与 /api/v1/users/...
+================================================================================
+"""
 import logging
 import string
 import os
@@ -61,6 +73,9 @@ from api.utils.web_utils import (
 from common import settings
 
 
+
+# ----- 登录与 OAuth -----
+# POST /api/v1/auth/login - 邮箱密码登录
 @manager.route("/auth/login", methods=["POST"])  # noqa: F821
 async def login():
     """
@@ -138,6 +153,7 @@ async def login():
         )
 
 
+# GET /api/v1/auth/login/channels - 获取可用 OAuth 登录渠道
 @manager.route("/auth/login/channels", methods=["GET"])  # noqa: F821
 async def get_login_channels():
     """
@@ -159,6 +175,7 @@ async def get_login_channels():
         return get_json_result(data=[], message=f"Load channels failure, error: {str(e)}", code=RetCode.EXCEPTION_ERROR)
 
 
+# GET /api/v1/auth/login/<channel> - 跳转 OAuth 登录
 @manager.route("/auth/login/<channel>", methods=["GET"])  # noqa: F821
 async def oauth_login(channel):
     channel_config = settings.OAUTH_CONFIG.get(channel)
@@ -172,6 +189,7 @@ async def oauth_login(channel):
     return redirect(auth_url)
 
 
+# GET /api/v1/auth/oauth/<channel>/callback - OAuth 授权回调
 @manager.route("/auth/oauth/<channel>/callback", methods=["GET"])  # noqa: F821
 async def oauth_callback(channel):
     """
@@ -267,6 +285,7 @@ async def oauth_callback(channel):
         return redirect(f"/?error={str(e)}")
 
 
+# POST /api/v1/auth/logout - 退出登录
 @manager.route("/auth/logout", methods=["POST"])  # noqa: F821
 @login_required
 async def log_out():
@@ -289,6 +308,9 @@ async def log_out():
     return get_json_result(data=True)
 
 
+
+# ----- 用户资料 -----
+# PATCH /api/v1/users/me - 更新当前用户资料
 @manager.route("/users/me", methods=["PATCH"])  # noqa: F821
 @login_required
 async def setting_user():
@@ -357,6 +379,7 @@ async def setting_user():
         return get_json_result(data=False, message="Update failure!", code=RetCode.EXCEPTION_ERROR)
 
 
+# GET /api/v1/users/me - 获取当前用户资料
 @manager.route("/users/me", methods=["GET"])  # noqa: F821
 @login_required
 async def user_profile():
@@ -386,7 +409,10 @@ async def user_profile():
     return get_json_result(data=current_user.to_dict())
 
 
+
+# ----- 注册辅助函数 -----
 def rollback_user_registration(user_id):
+    """注册失败时回滚已创建的用户与租户数据。"""
     try:
         UserService.delete_by_id(user_id)
     except Exception:
@@ -408,6 +434,7 @@ def rollback_user_registration(user_id):
 
 
 def user_register(user_id, user):
+    """完成用户注册：创建用户、租户及默认配置。"""
     user["id"] = user_id
     tenant = {
         "id": user_id,
@@ -448,6 +475,9 @@ def user_register(user_id, user):
     return UserService.query(email=user["email"])
 
 
+
+# ----- 用户注册 -----
+# POST /api/v1/users - 注册新用户
 @manager.route("/users", methods=["POST"])  # noqa: F821
 @validate_request("nickname", "email", "password")
 async def user_add():
@@ -542,6 +572,9 @@ async def user_add():
         )
 
 
+
+# ----- 租户模型配置 -----
+# GET /api/v1/users/me/models - 获取租户默认模型配置
 @manager.route("/users/me/models", methods=["GET"])  # noqa: F821
 @login_required
 async def tenant_info():
@@ -580,6 +613,7 @@ async def tenant_info():
         return server_error_response(e)
 
 
+# PATCH /api/v1/users/me/models - 更新租户默认模型配置
 @manager.route("/users/me/models", methods=["PATCH"])  # noqa: F821
 @login_required
 @validate_request("tenant_id", "asr_id", "embd_id", "img2txt_id", "llm_id")
@@ -630,6 +664,9 @@ async def set_tenant_info():
         return server_error_response(e)
 
 
+
+# ----- 忘记密码 -----
+# POST /api/v1/auth/password/forgot/captcha - 忘记密码：获取图形验证码
 @manager.route("/auth/password/forgot/captcha", methods=["POST"])  # noqa: F821
 async def forget_get_captcha():
     """
@@ -658,6 +695,7 @@ async def forget_get_captcha():
     return response
 
 
+# POST /api/v1/auth/password/forgot/otp - 忘记密码：发送邮箱验证码
 @manager.route("/auth/password/forgot/otp", methods=["POST"])  # noqa: F821
 async def forget_send_otp():
     """
@@ -725,9 +763,11 @@ async def forget_send_otp():
 
 
 def _verified_key(email: str) -> str:
+    """生成 Redis 中存放邮箱验证状态的键名。"""
     return f"otp:verified:{email}"
 
 
+# POST /api/v1/auth/password/forgot/otp/verify - 忘记密码：校验邮箱验证码
 @manager.route("/auth/password/forgot/otp/verify", methods=["POST"])  # noqa: F821
 async def forget_verify_otp():
     """
@@ -789,6 +829,7 @@ async def forget_verify_otp():
     return get_json_result(data=True, code=RetCode.SUCCESS, message="otp verified")
 
 
+# POST /api/v1/auth/password/reset - 使用验证码重置密码
 @manager.route("/auth/password/reset", methods=["POST"])  # noqa: F821
 async def forget_reset_password():
     """

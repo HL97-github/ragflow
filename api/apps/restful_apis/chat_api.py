@@ -1,4 +1,3 @@
-#
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +13,23 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+Chat（对话助手）REST API
+================================================================================
+
+【本模块管什么？】
+  管理「聊天助手」配置与会话：创建对话应用、绑定知识库、管理会话与消息、
+  流式对话补全、语音合成/转写、思维导图与推荐问题等。
+
+【URL 前缀】
+  完整路径：/api/v1 + 路由路径（如 POST /api/v1/chats 创建对话助手）。
+
+【阅读建议】
+  对话补全核心在 session_completion；辅助函数负责校验 LLM/知识库 ID、构建响应结构。
+================================================================================
+"""
 import json
 import logging
 import os
@@ -83,7 +99,10 @@ _READONLY_FIELDS = {"id", "tenant_id", "created_by", "create_time", "create_date
 _PERSISTED_FIELDS = set(DialogService.model._meta.fields)
 
 
+
+# ----- 辅助函数 -----
 def _build_chat_response(chat):
+    """将数据库 Chat 记录转换为 API 响应字典。"""
     data = chat.to_dict() if hasattr(chat, "to_dict") else dict(chat)
     kb_ids, kb_names = _resolve_kb_names(data.get("kb_ids", []))
     data["dataset_ids"] = kb_ids
@@ -93,6 +112,7 @@ def _build_chat_response(chat):
 
 
 def _resolve_kb_names(kb_ids):
+    """根据知识库 ID 列表解析并填充知识库名称。"""
     ids, names = [], []
     for kb_id in kb_ids or []:
         ok, kb = KnowledgebaseService.get_by_id(kb_id)
@@ -104,10 +124,12 @@ def _resolve_kb_names(kb_ids):
 
 
 def _has_knowledge_placeholder(prompt_config):
+    """检查提示词配置是否包含知识库占位符。"""
     return "{knowledge}" in (prompt_config or {}).get("system", "")
 
 
 def _validate_name(name, *, required=True):
+    """校验聊天助手名称非空且长度合法。"""
     if name is None:
         if required:
             return None, "`name` is required."
@@ -123,6 +145,7 @@ def _validate_name(name, *, required=True):
 
 
 def _build_session_response(conv: dict) -> dict:
+    """将会话字典转换为 API 标准响应结构。"""
     conv = dict(conv)
     conv["chat_id"] = conv.pop("dialog_id", conv.get("chat_id"))
     conv["messages"] = conv.pop("message", conv.get("messages", []))
@@ -130,6 +153,7 @@ def _build_session_response(conv: dict) -> dict:
 
 
 async def _ensure_owned_chat(chat_id):
+    """校验 chat_id 属于当前用户，否则抛出错误。"""
     return await thread_pool_exec(
         DialogService.query,
         tenant_id=current_user.id, id=chat_id, status=StatusEnum.VALID.value
@@ -137,6 +161,7 @@ async def _ensure_owned_chat(chat_id):
 
 
 def _build_default_completion_dialog():
+    """构建用于 /chat/completions 的默认对话配置。"""
     return SimpleNamespace(
         tenant_id=current_user.id,
         llm_id="",
@@ -154,6 +179,7 @@ def _build_default_completion_dialog():
 
 
 async def _create_session_for_completion(chat_id, dialog, user_id):
+    """为对话补全请求自动创建或复用会话。"""
     conv = {
         "id": get_uuid(),
         "dialog_id": chat_id,
@@ -170,6 +196,7 @@ async def _create_session_for_completion(chat_id, dialog, user_id):
 
 
 async def _validate_llm_id(llm_id, tenant_id, llm_setting=None):
+    """校验租户是否已配置指定的 LLM 模型。"""
     if not llm_id:
         return None
 
@@ -190,6 +217,7 @@ async def _validate_llm_id(llm_id, tenant_id, llm_setting=None):
 
 
 async def _validate_rerank_id(rerank_id, tenant_id):
+    """校验重排序模型 ID 是否有效。"""
     if not rerank_id:
         return None
     llm_name, llm_factory = TenantLLMService.split_model_name_and_factory(rerank_id)
@@ -216,6 +244,7 @@ async def _validate_rerank_id(rerank_id, tenant_id):
 
 
 async def _validate_dataset_ids(dataset_ids, tenant_id):
+    """校验知识库 ID 列表均可访问。"""
     if dataset_ids is None:
         return []
     if not isinstance(dataset_ids, list):
@@ -242,6 +271,7 @@ async def _validate_dataset_ids(dataset_ids, tenant_id):
 
 
 def _apply_prompt_defaults(req):
+    """为提示词配置填充默认值。"""
     prompt_config = req.setdefault("prompt_config", {})
     for key, value in _DEFAULT_PROMPT_CONFIG.items():
         temp = prompt_config.get(key)
@@ -252,6 +282,9 @@ def _apply_prompt_defaults(req):
         prompt_config["parameters"] = [{"key": "knowledge", "optional": False}]
 
 
+
+# ----- 聊天助手 CRUD -----
+# POST /api/v1/chats - 创建聊天助手
 @manager.route("/chats", methods=["POST"])  # noqa: F821
 @login_required
 async def create():
@@ -337,6 +370,7 @@ async def create():
         return server_error_response(ex)
 
 
+# GET /api/v1/chats - 列出聊天助手
 @manager.route("/chats", methods=["GET"])  # noqa: F821
 @login_required
 async def list_chats():
@@ -388,6 +422,7 @@ async def list_chats():
         return server_error_response(ex)
 
 
+# GET /api/v1/chats/<chat_id> - 获取聊天助手详情
 @manager.route("/chats/<chat_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def get_chat(chat_id):
@@ -414,6 +449,7 @@ async def get_chat(chat_id):
         return server_error_response(ex)
 
 
+# PUT /api/v1/chats/<chat_id> - 全量更新聊天助手配置
 @manager.route("/chats/<chat_id>", methods=["PUT"])  # noqa: F821
 @login_required
 async def update_chat(chat_id):
@@ -500,6 +536,7 @@ async def update_chat(chat_id):
         return server_error_response(ex)
 
 
+# PATCH /api/v1/chats/<chat_id> - 部分更新聊天助手配置
 @manager.route("/chats/<chat_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 async def patch_chat(chat_id):
@@ -591,6 +628,7 @@ async def patch_chat(chat_id):
         return server_error_response(ex)
 
 
+# DELETE /api/v1/chats/<chat_id> - 删除单个聊天助手
 @manager.route("/chats/<chat_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_chat(chat_id):
@@ -607,6 +645,7 @@ async def delete_chat(chat_id):
         return server_error_response(ex)
 
 
+# DELETE /api/v1/chats - 批量删除聊天助手
 @manager.route("/chats", methods=["DELETE"])  # noqa: F821
 @login_required
 async def bulk_delete_chats():
@@ -659,6 +698,9 @@ async def bulk_delete_chats():
     return get_json_result(data={"success_count": success_count})
 
 
+
+# ----- 会话管理 -----
+# POST /api/v1/chats/<chat_id>/sessions - 创建对话会话
 @manager.route("/chats/<chat_id>/sessions", methods=["POST"])  # noqa: F821
 @login_required
 async def create_session(chat_id):
@@ -690,6 +732,7 @@ async def create_session(chat_id):
         return server_error_response(ex)
 
 
+# GET /api/v1/chats/<chat_id>/sessions - 列出会话
 @manager.route("/chats/<chat_id>/sessions", methods=["GET"])  # noqa: F821
 @login_required
 async def list_sessions(chat_id):
@@ -717,6 +760,7 @@ async def list_sessions(chat_id):
         return server_error_response(ex)
 
 
+# GET /api/v1/chats/<chat_id>/sessions/<session_id> - 获取单个会话
 @manager.route("/chats/<chat_id>/sessions/<session_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def get_session(chat_id, session_id):
@@ -741,6 +785,7 @@ async def get_session(chat_id, session_id):
         return server_error_response(ex)
 
 
+# PATCH /api/v1/chats/<chat_id>/sessions/<session_id> - 更新会话（如重命名）
 @manager.route("/chats/<chat_id>/sessions/<session_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 async def update_session(chat_id, session_id):
@@ -770,6 +815,7 @@ async def update_session(chat_id, session_id):
         return server_error_response(ex)
 
 
+# DELETE /api/v1/chats/<chat_id>/sessions - 批量删除会话
 @manager.route("/chats/<chat_id>/sessions", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_sessions(chat_id):
@@ -821,6 +867,7 @@ async def delete_sessions(chat_id):
         return server_error_response(ex)
 
 
+# DELETE /api/v1/chats/<chat_id>/sessions/<session_id>/messages/<msg_id> - 删除会话中的某条消息
 @manager.route("/chats/<chat_id>/sessions/<session_id>/messages/<msg_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_session_message(chat_id, session_id, msg_id):
@@ -845,6 +892,7 @@ async def delete_session_message(chat_id, session_id, msg_id):
         return server_error_response(ex)
 
 
+# PUT /api/v1/chats/<chat_id>/sessions/<session_id>/messages/<msg_id>/feedback - 对消息提交赞/踩反馈
 @manager.route("/chats/<chat_id>/sessions/<session_id>/messages/<msg_id>/feedback", methods=["PUT"])  # noqa: F821
 @login_required
 async def update_message_feedback(chat_id, session_id, msg_id):
@@ -912,6 +960,9 @@ async def update_message_feedback(chat_id, session_id, msg_id):
         return server_error_response(ex)
 
 
+
+# ----- 多媒体与扩展 -----
+# POST /api/v1/chat/audio/speech - 文字转语音（TTS）
 @manager.route("/chat/audio/speech", methods=["POST"])  # noqa: F821
 @login_required
 async def tts():
@@ -940,6 +991,7 @@ async def tts():
     return resp
 
 
+# POST /api/v1/chat/audio/transcription - 语音转文字（ASR）
 @manager.route("/chat/audio/transcription", methods=["POST"])  # noqa: F821
 @login_required
 async def transcription():
@@ -998,6 +1050,7 @@ async def transcription():
     return Response(event_stream(), content_type="text/event-stream")
 
 
+# POST /api/v1/chat/mindmap - 根据内容生成思维导图
 @manager.route("/chat/mindmap", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("question", "kb_ids")
@@ -1016,6 +1069,7 @@ async def mindmap():
     return get_json_result(data=mind_map)
 
 
+# POST /api/v1/chat/recommendation - 生成推荐追问问题
 @manager.route("/chat/recommendation", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("question")
@@ -1054,6 +1108,9 @@ async def recommendation():
     return get_json_result(data=[re.sub(r"^[0-9]\. ", "", a) for a in ans.split("\n") if re.match(r"^[0-9]\. ", a)])
 
 
+
+# ----- 对话补全 -----
+# POST /api/v1/chat/completions - 对话补全（流式 SSE）
 @manager.route("/chat/completions", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("messages")

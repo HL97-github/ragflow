@@ -13,6 +13,25 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+对话与 RAG 问答（api/db/services/dialog_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  Dialog 配置、检索、调用 LLM 生成回答
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  dialog_app、conversation
+
+【阅读建议】
+  DialogService 与 chat 相关函数
+================================================================================
+"""
+
 import asyncio
 import logging
 import re
@@ -142,7 +161,11 @@ def _enrich_chunks_with_document_metadata(chunks, metadata_fields=None):
 
 
 
+# ----- DialogService：对话应用配置 -----
+
 class DialogService(CommonService):
+    """对话应用配置与 RAG 问答核心逻辑。"""
+
     model = Dialog
 
     @classmethod
@@ -293,7 +316,9 @@ class DialogService(CommonService):
         return list(objs)
 
 
+# ----- 无知识库的纯聊天（Solo）-----
 async def async_chat_solo(dialog, messages, stream=True):
+    """不绑定知识库时的多轮聊天：可带附件/图片，支持流式输出。"""
     llm_type = TenantLLMService.llm_id2llm_type(dialog.llm_id)
     attachments = ""
     image_attachments = []
@@ -346,7 +371,10 @@ async def async_chat_solo(dialog, messages, stream=True):
         yield {"answer": answer, "reference": {}, "audio_binary": tts(tts_mdl, answer), "prompt": "", "created_at": time.time()}
 
 
+# ----- 模型与多模态消息处理 -----
+
 def get_models(dialog):
+    """根据 Dialog 配置加载 chat/rerank/embedding 等 LLMBundle。"""
     embd_mdl, chat_mdl, rerank_mdl, tts_mdl = None, None, None, None
     kbs = KnowledgebaseService.get_by_ids(dialog.kb_ids)
     embedding_list = list(set([kb.embd_id for kb in kbs]))
@@ -380,6 +408,7 @@ def get_models(dialog):
 
 
 def split_file_attachments(files: list[dict] | None, raw: bool = False) -> tuple[list[str], list[str] | list[dict]]:
+    """把上传附件拆成「文本内容列表」和「图片 data URI / 原始文件」两部分。"""
     if not files:
         return [], []
 
@@ -407,6 +436,7 @@ _DATA_URI_RE = re.compile(r"^data:(?P<mime>[^;]+);base64,(?P<b64>[A-Za-z0-9+/=\s
 
 
 def _parse_data_uri_or_b64(s: str, default_mime: str = "image/png") -> tuple[str, str]:
+    """解析 data:URI 或纯 base64，返回 (mime, b64)。"""
     s = (s or "").strip()
     match = _DATA_URI_RE.match(s)
     if match:
@@ -417,6 +447,7 @@ def _parse_data_uri_or_b64(s: str, default_mime: str = "image/png") -> tuple[str
 
 
 def _normalize_text_from_content(content) -> str:
+    """把消息 content（字符串或多模态 block 列表）收成纯文本。"""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -436,6 +467,7 @@ def _normalize_text_from_content(content) -> str:
 
 
 def convert_last_user_msg_to_multimodal(msg: list[dict], image_data_uris: list[str], factory: str) -> None:
+    """把最后一条 user 消息改成多模态格式（按厂商差异拼 image_url / input_image）。"""
     if not msg or not image_data_uris:
         return
 
@@ -503,6 +535,7 @@ CITATION_MARKER_PATTERN = re.compile(r"\[(?:ID:)?([0-9\u0660-\u0669\u06F0-\u06F9
 
 
 def repair_bad_citation_formats(answer: str, kbinfos: dict, idx: set):
+    """修复 LLM 输出中不规范的引用标记格式。"""
     max_index = len(kbinfos["chunks"])
     normalized_answer = normalize_arabic_digits(answer) or ""
 
@@ -549,7 +582,12 @@ def repair_bad_citation_formats(answer: str, kbinfos: dict, idx: set):
     return answer, idx
 
 
+# ----- RAG 主聊天链路（检索 + 生成）-----
 async def async_chat(dialog, messages, stream=True, **kwargs):
+    """
+    Dialog 问答主入口：知识库检索（或联网）→ 拼 Prompt → 调 LLM → 装饰引用/TTS。
+    stream=True 时以 async generator yield 增量；否则 yield 一次完整结果。
+    """
     logging.debug("Begin async_chat")
     assert messages[-1]["role"] == "user", "The last content of this conversation is not from user."
     use_web_search = _should_use_web_search(dialog.prompt_config, kwargs.get("internet"))
@@ -919,25 +957,13 @@ async def async_chat(dialog, messages, stream=True, **kwargs):
     return
 
 
+# ----- 表格/结构化字段的 SQL 问答 -----
 async def use_sql(question, field_map, tenant_id, chat_mdl, quota=True, kb_ids=None):
-    """Answer a natural-language question by generating and executing SQL against the document index.
+    """
+    用自然语言生成 SQL，在文档索引（ES / Infinity / OceanBase）上执行并返回答案+引用。
 
-    Detects the active document engine (Infinity, OceanBase, or Elasticsearch), asks the
-    chat model to produce the appropriate SQL, injects a validated kb_id filter, executes
-    the query, and returns formatted results with optional source citations.
-
-    Args:
-        question: Natural-language question from the user.
-        field_map: Mapping of field names to types describing the indexed document schema.
-        tenant_id: Tenant identifier used to derive the target index/table name.
-        chat_mdl: LLM bundle used to generate SQL from the question.
-        quota: Whether to enforce token-quota checks (default True).
-        kb_ids: Optional list of knowledge-base UUIDs to restrict the query scope.
-
-    Returns:
-        A dict with keys ``answer`` (formatted response string), ``reference``
-        (dict of supporting document chunks and doc_aggs), and ``prompt``
-        (the system prompt used), or ``None`` if SQL generation or execution fails.
+    流程：识别引擎 → LLM 写 SQL → 注入合法 kb_id 过滤 → 执行 → 格式化结果。
+    失败返回 None。
     """
     logging.debug(f"use_sql: Question: {question}")
 
@@ -1409,7 +1435,10 @@ Please correct the error and write SQL again using json_extract_string(chunk_dat
     return result
 
 
+# ----- TTS 文本清洗与流式思考标签处理 -----
+
 def clean_tts_text(text: str) -> str:
+    """清洗 TTS 输入：去控制字符/emoji、压缩空白、截断过长文本。"""
     if not text:
         return ""
 
@@ -1432,6 +1461,7 @@ def clean_tts_text(text: str) -> str:
 
 
 def tts(tts_mdl, text):
+    """有 TTS 模型时合成语音（带缓存）；否则返回 None。"""
     if not tts_mdl or not text:
         return None
     text = clean_tts_text(text)
@@ -1441,6 +1471,8 @@ def tts(tts_mdl, text):
 
 
 class _ThinkStreamState:
+    """流式输出里拆分 <think>…</think> 时用的内部状态机。"""
+
     def __init__(self) -> None:
         self.full_text = ""
         self.last_idx = 0
@@ -1531,7 +1563,9 @@ async def _stream_with_think_delta(stream_iter, min_tokens: int = 16):
         yield ("marker", "</think>", state)
 
 
+# ----- 简化版检索问答（Search/Ask）-----
 async def async_ask(question, kb_ids, tenant_id, chat_llm_name=None, search_config={}):
+    """面向搜索页的问答：按 search_config 做检索并流式生成回答。"""
     doc_ids = search_config.get("doc_ids", [])
     rerank_mdl = None
     kb_ids = search_config.get("kb_ids", kb_ids)

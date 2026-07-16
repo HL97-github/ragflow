@@ -13,6 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+数据库初始化与种子数据（api/db/init_data.py）
+================================================================================
+
+【这个文件是干什么的？】
+  服务首次启动或升级时，往 MySQL 写入「出厂设置」：超级用户、LLM 厂商列表、
+  Agent 画布模板、系统设置、记忆模块修复任务等。
+
+【在 RAGFlow 中的位置】
+  api/ragflow_server.py 启动流程会调用 init_web_data()。
+
+【主要被谁调用？】
+  - api/ragflow_server.py
+  - 可直接 python api/db/init_data.py 单独执行
+
+【阅读建议】
+  从 init_web_data() 看总流程，再按需展开 init_superuser、init_llm_factory 等。
+================================================================================
+"""
+
 import asyncio
 import logging
 import json
@@ -43,11 +64,15 @@ from common.file_utils import get_project_base_directory
 from common import settings
 from api.common.base64 import encode_to_base64
 
+# ----- 默认超级管理员（可用环境变量覆盖）-----
 DEFAULT_SUPERUSER_NICKNAME = os.getenv("DEFAULT_SUPERUSER_NICKNAME", "admin")
 DEFAULT_SUPERUSER_EMAIL = os.getenv("DEFAULT_SUPERUSER_EMAIL", "admin@ragflow.io")
 DEFAULT_SUPERUSER_PASSWORD = os.getenv("DEFAULT_SUPERUSER_PASSWORD", "admin")
 
+
+# ----- 超级用户初始化 -----
 def init_superuser(nickname=DEFAULT_SUPERUSER_NICKNAME, email=DEFAULT_SUPERUSER_EMAIL, password=DEFAULT_SUPERUSER_PASSWORD, role=UserTenantRole.OWNER):
+    """创建默认超级管理员（若邮箱不存在）：用户+租户+默认模型。"""
     if UserService.query(email=email):
         logging.info("User with email %s already exists, skipping initialization.", email)
         return
@@ -108,7 +133,9 @@ def init_superuser(nickname=DEFAULT_SUPERUSER_NICKNAME, email=DEFAULT_SUPERUSER_
             logging.error("'{}' doesn't work!".format(tenant["embd_id"]))
 
 
+# ----- LLM 厂商与模型目录种子数据 -----
 def init_llm_factory():
+    """从配置刷新 LLM 厂商/模型表，并修复历史数据。"""
     LLMFactoriesService.filter_delete([1 == 1])
     factory_llm_infos = settings.FACTORY_LLM_INFOS
     for factory_llm_info in factory_llm_infos:
@@ -160,7 +187,9 @@ def init_llm_factory():
 
 
 
+# ----- Agent 画布模板导入 -----
 def add_graph_templates():
+    """从 agent/templates/*.json 导入画布模板。"""
     dir = os.path.join(get_project_base_directory(), "agent", "templates")
     CanvasTemplateService.filter_delete([1 == 1])
     if not os.path.exists(dir):
@@ -184,12 +213,15 @@ def add_graph_templates():
             logging.exception("Add agent templates error for %s: %s", template_path, e)
 
 
+# ----- 启动时数据初始化总入口 -----
 def init_web_data():
+    """启动时数据初始化总入口（表数据、模板、记忆修复等）。"""
     start_time = time.time()
 
     init_table()
 
     init_llm_factory()
+    # 历史上这里会自动建超级用户；现在改由 --init-superuser 显式创建
     # if not UserService.get_all().count():
     #    init_superuser()
 
@@ -200,8 +232,10 @@ def init_web_data():
     fix_empty_tenant_model_id()
     logging.info("init web data success:{}".format(time.time() - start_time))
 
+
+# ----- 系统设置表种子 -----
 def init_table():
-    # init system_settings
+    """从 conf/system_settings.json 初始化系统设置表。"""
     with open(os.path.join(get_project_base_directory(), "conf", "system_settings.json"), "r") as f:
         records_from_file = json.load(f)["system_settings"]
 
@@ -226,8 +260,10 @@ def init_table():
             raise e
 
 
+# ----- 升级迁移：补全租户模型外键 -----
 def fix_empty_tenant_model_id():
-    # knowledgebase
+    """升级迁移：补全空的 tenant_llm_id / tenant_embd_id 外键。"""
+    # knowledgebase：按 (tenant_id, embd_id) 分组后回填 tenant_embd_id
     empty_tenant_embd_id_kbs = KnowledgebaseService.get_null_tenant_embd_id_row()
     if empty_tenant_embd_id_kbs:
         logging.info(f"Found {len(empty_tenant_embd_id_kbs)} empty tenant_embd_id knowledgebase.")

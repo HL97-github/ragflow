@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+Peewee ORM 数据模型与数据库连接（api/db/db_models.py）
+================================================================================
+
+【这个文件是干什么的？】
+  定义 RAGFlow 所有 MySQL/PostgreSQL 表结构（User、Document、Dialog 等）、
+  自定义字段类型、连接池、建表与 schema 迁移逻辑。是整个后端的「数据字典」。
+
+【在 RAGFlow 中的位置】
+  api/db/ 核心；所有 Service 通过 model 类读写数据库。
+
+【主要被谁调用？】
+  - api/db/services/*.py（业务 CRUD）
+  - api/ragflow_server.py（init_database_tables）
+  - rag/svr/task_executor.py（任务处理读写字段）
+
+【阅读建议】
+  1. 先看 DataBaseModel、DB 全局连接
+  2. 按需查具体表，如 Document、Knowledgebase
+  3. 文件末尾 migrate_db 是版本升级时的 ALTER TABLE
+================================================================================
+"""
+
+# ----- 标准库与第三方 ORM（Peewee）导入 -----
 import hashlib
 import inspect
 import logging
@@ -59,6 +84,7 @@ from common.constants import ParserType, MAXIMUM_TASK_PAGE_NUMBER
 from common import settings
 
 
+# ----- 自定义字段类型（JSON / 长文本 / 序列化） -----
 CONTINUOUS_FIELD_TYPE = {IntegerField, FloatField, DateTimeField}
 AUTO_DATE_TIMESTAMP_FIELD_PREFIX = {"create", "start", "end", "update", "read_access", "write_access"}
 
@@ -70,10 +96,14 @@ class TextFieldType(Enum):
 
 
 class LongTextField(TextField):
+    """兼容 MySQL/Postgres 的长文本字段类型。"""
+
     field_type = TextFieldType[settings.DATABASE_TYPE.upper()].value
 
 
 class JSONField(LongTextField):
+    """在数据库里存 JSON 字符串，读写时自动序列化/反序列化。"""
+
     default_value = {}
 
     def __init__(self, object_hook=None, object_pairs_hook=None, **kwargs):
@@ -93,10 +123,14 @@ class JSONField(LongTextField):
 
 
 class ListField(JSONField):
+    """JSON 数组字段，默认值为空列表。"""
+
     default_value = []
 
 
 class SerializedField(LongTextField):
+    """支持 PICKLE 或 JSON 方式序列化 Python 对象的大字段。"""
+
     def __init__(self, serialized_type=SerializedType.PICKLE, object_hook=None, object_pairs_hook=None, **kwargs):
         self._serialized_type = serialized_type
         self._object_hook = object_hook
@@ -150,6 +184,8 @@ def remove_field_name_prefix(field_name):
 
 
 class BaseModel(Model):
+    """所有 ORM 模型的基类：统一 create/update 时间戳与 query 辅助方法。"""
+
     create_time = BigIntegerField(null=True, index=True)
     create_date = DateTimeField(null=True, index=True)
     update_time = BigIntegerField(null=True, index=True)
@@ -253,11 +289,17 @@ class BaseModel(Model):
 
 
 class JsonSerializedField(SerializedField):
+    """使用 JSON 序列化的 SerializedField 子类。"""
+
     def __init__(self, object_hook=utils.from_dict_hook, object_pairs_hook=None, **kwargs):
         super(JsonSerializedField, self).__init__(serialized_type=SerializedType.JSON, object_hook=object_hook, object_pairs_hook=object_pairs_hook, **kwargs)
 
 
+# ----- 数据库连接池：断线重试（MySQL / Postgres / OceanBase） -----
+
 class RetryingPooledMySQLDatabase(PooledMySQLDatabase):
+    """带连接断开自动重试的 MySQL 连接池。"""
+
     def __init__(self, *args, **kwargs):
         self.max_retries = kwargs.pop("max_retries", 5)
         self.retry_delay = kwargs.pop("retry_delay", 1)
@@ -331,6 +373,8 @@ class RetryingPooledMySQLDatabase(PooledMySQLDatabase):
 
 
 class RetryingPooledPostgresqlDatabase(PooledPostgresqlDatabase):
+    """带连接断开自动重试的 PostgreSQL 连接池。"""
+
     def __init__(self, *args, **kwargs):
         self.max_retries = kwargs.pop("max_retries", 5)
         self.retry_delay = kwargs.pop("retry_delay", 1)
@@ -493,6 +537,8 @@ class DatabaseMigrator(Enum):
     POSTGRES = PostgresqlMigrator
 
 
+# ----- 单例数据库连接与分布式锁 -----
+
 @singleton
 class BaseDataBase:
     def __init__(self):
@@ -652,6 +698,7 @@ class DatabaseLock(Enum):
     POSTGRES = PostgresDatabaseLock
 
 
+# 全局 Peewee 数据库实例，业务代码通过 DB.connection_context() 使用
 DB = BaseDataBase().database_connection
 DB.lock = DatabaseLock[settings.DATABASE_TYPE.upper()].value
 
@@ -664,7 +711,11 @@ def close_connection():
         logging.exception(e)
 
 
+# ----- 业务表模型基类与建表入口 -----
+
 class DataBaseModel(BaseModel):
+    """绑定全局 DB 连接的业务表基类，所有业务 Model 继承它。"""
+
     class Meta:
         database = DB
 
@@ -672,6 +723,10 @@ class DataBaseModel(BaseModel):
 @DB.connection_context()
 @DB.lock("init_database_tables", 60)
 def init_database_tables(alter_fields=[]):
+    """
+    扫描本模块所有 DataBaseModel 子类：表不存在则 create_table，
+    最后调用 migrate_db() 做增量 ALTER（加分布式锁，多进程只跑一个）。
+    """
     members = inspect.getmembers(sys.modules[__name__], inspect.isclass)
     table_objs = []
     create_failed_list = []
@@ -697,6 +752,7 @@ def init_database_tables(alter_fields=[]):
 
 
 def fill_db_model_object(model_object, human_model_dict):
+    """用字典键值填充 Model 实例上已存在的同名属性。"""
     for k, v in human_model_dict.items():
         attr_name = "%s" % k
         if hasattr(model_object.__class__, attr_name):
@@ -704,7 +760,11 @@ def fill_db_model_object(model_object, human_model_dict):
     return model_object
 
 
+# ----- 用户、租户与权限 -----
+
 class User(DataBaseModel, AuthUser):
+    """用户账号表：邮箱、密码、头像、语言等；实现 Quart AuthUser 接口。"""
+
     id = CharField(max_length=32, primary_key=True)
     access_token = CharField(max_length=255, null=True, index=True)
     nickname = CharField(max_length=100, null=False, help_text="nicky name", index=True)
@@ -734,6 +794,8 @@ class User(DataBaseModel, AuthUser):
 
 
 class Tenant(DataBaseModel):
+    """租户（团队/workspace）：默认 LLM、Embedding、解析器配置。"""
+
     id = CharField(max_length=32, primary_key=True)
     name = CharField(max_length=100, null=True, help_text="Tenant name", index=True)
     public_key = CharField(max_length=255, null=True, index=True)
@@ -758,6 +820,8 @@ class Tenant(DataBaseModel):
 
 
 class UserTenant(DataBaseModel):
+    """用户与租户的多对多关系及角色（owner/admin/normal）。"""
+
     id = CharField(max_length=32, primary_key=True)
     user_id = CharField(max_length=32, null=False, index=True)
     tenant_id = CharField(max_length=32, null=False, index=True)
@@ -770,6 +834,8 @@ class UserTenant(DataBaseModel):
 
 
 class InvitationCode(DataBaseModel):
+    """邀请注册码。"""
+
     id = CharField(max_length=32, primary_key=True)
     code = CharField(max_length=32, null=False, index=True)
     visit_time = DateTimeField(null=True, index=True)
@@ -781,7 +847,11 @@ class InvitationCode(DataBaseModel):
         db_table = "invitation_code"
 
 
+# ----- LLM 厂商与租户模型配置 -----
+
 class LLMFactories(DataBaseModel):
+    """LLM 厂商目录（OpenAI、Anthropic 等）。"""
+
     name = CharField(max_length=128, null=False, help_text="LLM factory name", primary_key=True)
     logo = TextField(null=True, help_text="llm logo base64")
     tags = CharField(max_length=255, null=False, help_text="LLM, Text Embedding, Image2Text, ASR", index=True)
@@ -796,6 +866,8 @@ class LLMFactories(DataBaseModel):
 
 
 class LLM(DataBaseModel):
+    """全局模型清单：厂商 + 模型名 + 类型标签。"""
+
     # LLMs dictionary
     llm_name = CharField(max_length=128, null=False, help_text="LLM name", index=True)
     model_type = CharField(max_length=128, null=False, help_text="LLM, Text Embedding, Image2Text, ASR", index=True)
@@ -815,6 +887,8 @@ class LLM(DataBaseModel):
 
 
 class TenantLLM(DataBaseModel):
+    """租户绑定的模型实例：API Key、用量、api_base。"""
+
     id = PrimaryKeyField()
     tenant_id = CharField(max_length=32, null=False, index=True)
     llm_factory = CharField(max_length=128, null=False, help_text="LLM factory name", index=True)
@@ -837,6 +911,8 @@ class TenantLLM(DataBaseModel):
 
 
 class TenantLangfuse(DataBaseModel):
+    """租户级 Langfuse 可观测性配置。"""
+
     tenant_id = CharField(max_length=32, null=False, primary_key=True)
     secret_key = CharField(max_length=2048, null=False, help_text="SECRET KEY", index=True)
     public_key = CharField(max_length=2048, null=False, help_text="PUBLIC KEY", index=True)
@@ -849,7 +925,11 @@ class TenantLangfuse(DataBaseModel):
         db_table = "tenant_langfuse"
 
 
+# ----- 知识库、文档、文件与解析任务 -----
+
 class Knowledgebase(DataBaseModel):
+    """知识库：名称、Embedding 模型、解析器、权限。"""
+
     id = CharField(max_length=32, primary_key=True)
     avatar = TextField(null=True, help_text="avatar base64 string")
     tenant_id = CharField(max_length=32, null=False, index=True)
@@ -888,6 +968,8 @@ class Knowledgebase(DataBaseModel):
 
 
 class Document(DataBaseModel):
+    """知识库中的文档：解析进度、分块数、状态。"""
+
     id = CharField(max_length=32, primary_key=True)
     thumbnail = TextField(null=True, help_text="thumbnail base64 string")
     kb_id = CharField(max_length=256, null=False, index=True)
@@ -918,6 +1000,8 @@ class Document(DataBaseModel):
 
 
 class File(DataBaseModel):
+    """文件管理虚拟目录树节点。"""
+
     id = CharField(max_length=32, primary_key=True)
     parent_id = CharField(max_length=32, null=False, help_text="parent folder id", index=True)
     tenant_id = CharField(max_length=32, null=False, help_text="tenant id", index=True)
@@ -933,6 +1017,8 @@ class File(DataBaseModel):
 
 
 class File2Document(DataBaseModel):
+    """File 与 Document 的关联表。"""
+
     id = CharField(max_length=32, primary_key=True)
     file_id = CharField(max_length=32, null=True, help_text="file id", index=True)
     document_id = CharField(max_length=32, null=True, help_text="document id", index=True)
@@ -942,6 +1028,8 @@ class File2Document(DataBaseModel):
 
 
 class Task(DataBaseModel):
+    """文档解析/流水线异步任务。"""
+
     id = CharField(max_length=32, primary_key=True)
     doc_id = CharField(max_length=32, null=False, index=True)
     from_page = IntegerField(default=0)
@@ -959,7 +1047,11 @@ class Task(DataBaseModel):
     chunk_ids = LongTextField(null=True, help_text="chunk ids", default="")
 
 
+# ----- 对话、会话与开放 API -----
+
 class Dialog(DataBaseModel):
+    """对话应用配置：关联知识库、Prompt、模型参数。"""
+
     id = CharField(max_length=32, primary_key=True)
     tenant_id = CharField(max_length=32, null=False, index=True)
     name = CharField(max_length=255, null=True, help_text="dialog application name", index=True)
@@ -996,6 +1088,8 @@ class Dialog(DataBaseModel):
 
 
 class Conversation(DataBaseModel):
+    """一次会话的消息列表（JSON）。"""
+
     id = CharField(max_length=32, primary_key=True)
     dialog_id = CharField(max_length=32, null=False, index=True)
     name = CharField(max_length=255, null=True, help_text="conversation name", index=True)
@@ -1008,6 +1102,8 @@ class Conversation(DataBaseModel):
 
 
 class APIToken(DataBaseModel):
+    """开放 API 的访问令牌。"""
+
     tenant_id = CharField(max_length=32, null=False, index=True)
     token = CharField(max_length=255, null=False, index=True)
     dialog_id = CharField(max_length=32, null=True, index=True)
@@ -1020,6 +1116,8 @@ class APIToken(DataBaseModel):
 
 
 class API4Conversation(DataBaseModel):
+    """通过 API 创建的会话记录。"""
+
     id = CharField(max_length=32, primary_key=True)
     name = CharField(max_length=255, null=True, help_text="conversation name", index=False)
     dialog_id = CharField(max_length=32, null=False, index=True)
@@ -1040,7 +1138,11 @@ class API4Conversation(DataBaseModel):
         db_table = "api_4_conversation"
 
 
+# ----- 画布、MCP、搜索应用 -----
+
 class UserCanvas(DataBaseModel):
+    """用户保存的 Agent/DataFlow 画布。"""
+
     id = CharField(max_length=32, primary_key=True)
     avatar = TextField(null=True, help_text="avatar base64 string")
     user_id = CharField(max_length=255, null=False, help_text="user_id", index=True)
@@ -1059,6 +1161,8 @@ class UserCanvas(DataBaseModel):
 
 
 class CanvasTemplate(DataBaseModel):
+    """系统预置画布模板。"""
+
     id = CharField(max_length=32, primary_key=True)
     avatar = TextField(null=True, help_text="avatar base64 string")
     title = JSONField(null=True, default=dict, help_text="Canvas title")
@@ -1073,6 +1177,8 @@ class CanvasTemplate(DataBaseModel):
 
 
 class UserCanvasVersion(DataBaseModel):
+    """画布历史版本快照。"""
+
     id = CharField(max_length=32, primary_key=True)
     user_canvas_id = CharField(max_length=255, null=False, help_text="user_canvas_id", index=True)
 
@@ -1086,6 +1192,8 @@ class UserCanvasVersion(DataBaseModel):
 
 
 class MCPServer(DataBaseModel):
+    """租户注册的 MCP 工具服务。"""
+
     id = CharField(max_length=32, primary_key=True)
     name = CharField(max_length=255, null=False, help_text="MCP Server name")
     tenant_id = CharField(max_length=32, null=False, index=True)
@@ -1100,6 +1208,8 @@ class MCPServer(DataBaseModel):
 
 
 class Search(DataBaseModel):
+    """「搜索」类型应用配置。"""
+
     id = CharField(max_length=32, primary_key=True)
     avatar = TextField(null=True, help_text="avatar base64 string")
     tenant_id = CharField(max_length=32, null=False, index=True)
@@ -1144,7 +1254,11 @@ class Search(DataBaseModel):
         db_table = "search"
 
 
+# ----- 流水线日志、连接器、评测 -----
+
 class PipelineOperationLog(DataBaseModel):
+    """文档解析流水线操作日志。"""
+
     id = CharField(max_length=32, primary_key=True)
     document_id = CharField(max_length=32, index=True)
     tenant_id = CharField(max_length=32, null=False, index=True)
@@ -1171,6 +1285,8 @@ class PipelineOperationLog(DataBaseModel):
 
 
 class Connector(DataBaseModel):
+    """外部数据源连接器配置。"""
+
     id = CharField(max_length=32, primary_key=True)
     tenant_id = CharField(max_length=32, null=False, index=True)
     name = CharField(max_length=128, null=False, help_text="Search name", index=False)
@@ -1191,6 +1307,8 @@ class Connector(DataBaseModel):
 
 
 class Connector2Kb(DataBaseModel):
+    """连接器与知识库的绑定。"""
+
     id = CharField(max_length=32, primary_key=True)
     connector_id = CharField(max_length=32, null=False, index=True)
     kb_id = CharField(max_length=32, null=False, index=True)
@@ -1222,6 +1340,8 @@ class DateTimeTzField(CharField):
 
 
 class SyncLogs(DataBaseModel):
+    """连接器同步批次日志。"""
+
     id = CharField(max_length=32, primary_key=True)
     connector_id = CharField(max_length=32, index=True)
     task_type = CharField(max_length=32, null=False, default="sync", index=True)
@@ -1306,7 +1426,11 @@ class EvaluationResult(DataBaseModel):
         db_table = "evaluation_results"
 
 
+# ----- 记忆与系统设置 -----
+
 class Memory(DataBaseModel):
+    """Agent 长期记忆库配置。"""
+
     id = CharField(max_length=32, primary_key=True)
     name = CharField(max_length=128, null=False, index=False, help_text="Memory name")
     avatar = TextField(null=True, help_text="avatar base64 string")
@@ -1329,12 +1453,16 @@ class Memory(DataBaseModel):
         db_table = "memory"
 
 class SystemSettings(DataBaseModel):
+    """全局系统键值配置（JSON/字符串等）。"""
+
     name = CharField(max_length=128, primary_key=True)
     source = CharField(max_length=32, null=False, index=False)
     data_type = CharField(max_length=32, null=False, index=False)
     value = TextField(null=False, help_text="Configuration value (JSON, string, etc.)")
     class Meta:
         db_table = "system_settings"
+
+# ----- Schema 迁移辅助函数（升级安装时 ALTER TABLE） -----
 
 def alter_db_add_column(migrator, table_name, column_name, column_type):
     try:
@@ -1584,6 +1712,7 @@ def _update_tenant_llm_to_id_primary_key_postgres():
 
 
 def migrate_db():
+    """版本升级时的 schema 迁移：按需 ALTER 加列/改类型等（幂等尽量保证）。"""
     logging.disable(logging.ERROR)
     migrator = DatabaseMigrator[settings.DATABASE_TYPE.upper()].value(DB)
     alter_db_add_column(migrator, "file", "source_type", CharField(max_length=128, null=False, default="", help_text="where dose this document come from", index=True))

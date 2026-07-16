@@ -13,6 +13,29 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+解析任务服务（api/db/services/task_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  Task 表（文档解析子任务）的 CRUD、进度更新、取消标记，
+  以及把文档拆成多个 Task 写入 Redis 队列（queue_tasks / queue_dataflow）。
+
+【在 RAGFlow 中的位置】
+  api/db/services/；对接 Redis 队列与 task_executor 进程。
+
+【主要被谁调用？】
+  - document_service（开始解析时入队）
+  - task_executor（取任务、回写进度）
+  - 取消解析相关 API
+
+【阅读建议】
+  TaskService.get_task / update_progress 看状态机；queue_tasks 看如何分页拆任务。
+================================================================================
+"""
+
+
 import logging
 import os
 import random
@@ -40,12 +63,7 @@ GRAPH_RAPTOR_FAKE_DOC_ID = "graph_raptor_x"
 TASK_MAX_LOG_LENGTH = int(os.environ.get("TASK_MAX_LOG_LENGTH", 3000)) # TEXT MAX is 64 KiB bytes!
 
 def trim_header_by_lines(text: str, max_length) -> str:
-    # Trim header text to maximum length while preserving line breaks
-    # Args:
-    #     text: Input text to trim
-    #     max_length: Maximum allowed length
-    # Returns:
-    #     Trimmed text
+    """从文首裁掉多余内容，尽量在换行处切开，保证剩余长度 ≤ max_length。"""
     len_text = len(text)
     if len_text <= max_length:
         return text
@@ -55,7 +73,11 @@ def trim_header_by_lines(text: str, max_length) -> str:
     return text
 
 
+# ----- TaskService：解析任务表 -----
+
 class TaskService(CommonService):
+    """文档解析 Task 记录、进度、与 Redis 队列协作。"""
+
     """Service class for managing document processing tasks.
 
     This class extends CommonService to provide specialized functionality for document
@@ -353,7 +375,10 @@ class TaskService(CommonService):
         return cls.model.delete().where(cls.model.doc_id.in_(doc_ids)).execute()
 
 
+# ----- 任务入队与 DataFlow 队列 -----
+
 def queue_tasks(doc: dict, bucket: str, name: str, priority: int):
+    """根据文档配置拆分并投递解析 Task 到 Redis 队列。"""
     """Create and queue document processing tasks.
 
     This function creates processing tasks for a document based on its type and configuration.
@@ -461,6 +486,7 @@ def queue_tasks(doc: dict, bucket: str, name: str, priority: int):
 
 
 def reuse_prev_task_chunks(task: dict, prev_tasks: list[dict], chunking_config: dict):
+    """复用上次解析的分块结果以加速重跑。"""
     """Attempt to reuse chunks from previous tasks for optimization.
 
     This function checks if chunks from previously completed tasks can be reused for
@@ -508,6 +534,7 @@ def reuse_prev_task_chunks(task: dict, prev_tasks: list[dict], chunking_config: 
 
 
 def cancel_all_task_of(doc_id):
+    """取消某文档下所有未完成的 Task。"""
     for t in TaskService.query(doc_id=doc_id):
         try:
             REDIS_CONN.set(f"{t.id}-cancel", "x")
@@ -525,7 +552,9 @@ def has_canceled(task_id):
     return False
 
 
+# ----- DataFlow 流水线任务入队 -----
 def queue_dataflow(tenant_id:str, flow_id:str, task_id:str, doc_id:str=CANVAS_DEBUG_DOC_ID, file:dict=None, priority: int=0, rerun:bool=False) -> tuple[bool, str]:
+    """为 DataFlow 画布投递执行任务到 Redis；返回 (成功?, 错误信息)。"""
 
     task = dict(
         id=task_id,

@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+系统设置（api/db/services/system_settings_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  全局 SystemSettings 键值配置的读写。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  init_data、管理后台
+
+【阅读建议】
+  SystemSettingsService
+================================================================================
+"""
+
+
 from datetime import datetime
 from common.time_utils import current_timestamp, datetime_format
 from api.db.db_models import DB
@@ -21,6 +41,8 @@ from api.db.services.common_service import CommonService
 
 
 class SystemSettingsService(CommonService):
+    """系统级键值配置读写。"""
+
     model = SystemSettings
 
     @classmethod

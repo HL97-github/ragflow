@@ -1,4 +1,3 @@
-#
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +13,20 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+OpenAI 兼容对话 REST API
+================================================================================
+
+【本模块管什么？】
+  提供 OpenAI Chat Completions 兼容接口，让外部客户端用标准 OpenAI SDK 调用
+  RAGFlow 聊天助手，支持流式 SSE 与引用片段返回。
+
+【URL 前缀】
+  完整路径：/api/v1/openai/<chat_id>/chat/completions
+================================================================================
+"""
 import json
 import time
 
@@ -30,6 +43,7 @@ from common.token_utils import num_tokens_from_string
 from rag.prompts.generator import chunks_format
 
 def _validate_llm_id(llm_id, tenant_id, llm_setting=None):
+    """校验租户是否拥有请求中指定的 LLM 模型。"""
     if not llm_id:
         return None
 
@@ -52,6 +66,7 @@ import logging
 from api.utils.reference_metadata_utils import enrich_chunks_with_document_metadata
 
 def _build_reference_chunks(reference, include_metadata=False, metadata_fields=None):
+    """格式化引用分块，可选附加文档元数据。"""
     chunks = chunks_format(reference)
     if not include_metadata:
         logging.debug("Skipping document metadata enrichment (include_metadata=False)")
@@ -82,6 +97,7 @@ def _build_reference_chunks(reference, include_metadata=False, metadata_fields=N
 
 
 def _build_sse_response(body):
+    """构建 OpenAI 兼容的 SSE 流式响应对象。"""
     resp = Response(body, mimetype="text/event-stream")
     resp.headers.add_header("Cache-control", "no-cache")
     resp.headers.add_header("Connection", "keep-alive")
@@ -90,6 +106,7 @@ def _build_sse_response(body):
     return resp
 
 
+# POST /api/v1/openai/<chat_id>/chat/completions - OpenAI 兼容的对话补全接口
 @manager.route("/openai/<chat_id>/chat/completions", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("model", "messages")

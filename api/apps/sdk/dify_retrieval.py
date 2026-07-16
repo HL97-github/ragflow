@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Dify 兼容检索 API
+================================================================================
+
+【本模块管什么？】
+  实现与 Dify「外部知识库」协议兼容的检索接口，方便把 RAGFlow 知识库
+  挂到 Dify 工作流里当检索源。
+
+【URL 前缀】
+  完整路径：/api/v1/dify/retrieval
+================================================================================
+"""
 import logging
 
 from quart import jsonify, request
@@ -38,6 +52,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _read_retrieval_request():
+    """统一把 GET query / POST JSON 转成检索请求 dict（供 Dify 协议使用）。"""
     try:
         method = request.method
     except RuntimeError:
@@ -95,6 +110,7 @@ async def _read_retrieval_request():
 
 
 def _parse_retrieval_options(retrieval_setting):
+    """解析 top_k、score_threshold 等检索参数，非法则抛 ValueError。"""
     if retrieval_setting is None:
         retrieval_setting = {}
     if not isinstance(retrieval_setting, dict):
@@ -107,6 +123,7 @@ def _parse_retrieval_options(retrieval_setting):
     return retrieval_setting, similarity_threshold, top
 
 
+# POST|GET /api/v1/dify/retrieval - Dify 兼容：按 knowledge_id 检索
 @manager.route('/dify/retrieval', methods=['POST', 'GET'])  # noqa: F821
 @apikey_required
 async def retrieval(tenant_id):
@@ -313,6 +330,7 @@ async def retrieval(tenant_id):
         return build_error_result(message=str(e), code=RetCode.SERVER_ERROR)
    
   
+# GET /api/v1/dify/retrieval - 健康/可用性检查（无 body 时）
 @manager.route('/dify/retrieval', methods=['GET'])  # noqa: F821
 async def retrieval_health_check():
     """Health check endpoint for Dify external knowledge base connectivity verification."""

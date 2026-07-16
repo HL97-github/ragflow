@@ -1,4 +1,3 @@
-#
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +13,25 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+Agent（智能体 / 工作流画布）REST API
+================================================================================
+
+【本模块管什么？】
+  管理 RAGFlow 的 Agent 工作流（Canvas）：创建/编辑/删除智能体、会话、组件调试、
+  Webhook 触发、对话补全等。Agent 是由多个组件（检索、LLM、分类等）组成的可视化流程。
+
+【URL 前缀】
+  本文件所有路由注册在 Blueprint 上，完整访问路径为：/api/v1 + 路由路径
+  例如：GET /api/v1/agents 表示列出当前租户的智能体。
+
+【阅读建议】
+  先看 @manager.route 上方的中文注释了解每个接口；辅助函数以 _ 开头，负责权限校验、
+  SSE 流式响应封装等。
+================================================================================
+"""
 import asyncio
 import base64
 import copy
@@ -63,7 +81,10 @@ from common.misc_utils import get_uuid, thread_pool_exec
 from peewee import MySQLDatabase, PostgresqlDatabase
 
 
+
+# ----- 权限校验装饰器 -----
 def _require_canvas_access_sync(func):
+    """同步路由装饰器：校验当前用户是否有权访问指定智能体（Canvas）。"""
     @wraps(func)
     def wrapper(*args, **kwargs):
         if not UserCanvasService.accessible(kwargs.get('agent_id'), kwargs.get('tenant_id')):
@@ -73,6 +94,7 @@ def _require_canvas_access_sync(func):
 
 
 def _require_canvas_access_async(func):
+    """异步路由装饰器：在线程池中校验智能体访问权限。"""
     @wraps(func)
     async def wrapper(*args, **kwargs):
         agent_id = kwargs.get('agent_id')
@@ -84,6 +106,7 @@ def _require_canvas_access_async(func):
 
 
 def _require_canvas_owner_sync(func):
+    """同步装饰器：要求当前用户是智能体的所有者。"""
     @wraps(func)
     def wrapper(*args, **kwargs):
         if not UserCanvasService.query(user_id=kwargs.get('tenant_id'), id=kwargs.get('agent_id')):
@@ -93,6 +116,7 @@ def _require_canvas_owner_sync(func):
 
 
 def _get_user_nickname(user_id: str) -> str:
+    """根据用户 ID 查询昵称，查不到则返回空字符串。"""
     exists, user = UserService.get_by_id(user_id)
     if not exists:
         return user_id
@@ -100,6 +124,7 @@ def _get_user_nickname(user_id: str) -> str:
 
 
 def _build_sse_response(body):
+    """将生成器包装为 SSE（Server-Sent Events）流式 HTTP 响应。"""
     resp = Response(body, mimetype="text/event-stream")
     resp.headers.add_header("Cache-control", "no-cache")
     resp.headers.add_header("Connection", "keep-alive")
@@ -109,6 +134,7 @@ def _build_sse_response(body):
 
 
 def _normalize_agent_reference_entry(reference):
+    """规范化 Agent 返回的引用片段字段，便于前端展示。"""
     if not isinstance(reference, dict):
         return {"chunks": [], "doc_aggs": []}
     if "chunks" in reference or "doc_aggs" in reference:
@@ -123,6 +149,7 @@ def _normalize_agent_reference_entry(reference):
 
 
 def _normalize_agent_session(conv):
+    """将数据库会话记录转换为 API 对外 JSON 结构。"""
     conv["message"] = conv.get("message", [])
     for info in conv["message"]:
         if "prompt" in info:
@@ -159,6 +186,7 @@ def _normalize_agent_session(conv):
 
 
 def _agent_session_list_result(data, total):
+    """封装会话列表的分页响应格式。"""
     return jsonify({"code": RetCode.SUCCESS, "message": "success", "data": data, "total": total})
 
 
@@ -178,6 +206,7 @@ async def _run_workflow_session(
     return_trace,
     stream,
 ):
+    """在后台线程执行工作流会话的核心逻辑。"""
     async def commit_runtime_replica():
         commit_ok = CanvasReplicaService.commit_after_run(
             canvas_id=agent_id,
@@ -327,6 +356,9 @@ async def _run_workflow_session(
     return get_result(data=final_ans)
 
 
+
+# ----- 会话管理 -----
+# GET /api/v1/agents/<agent_id>/sessions - 列出指定智能体的会话列表
 @manager.route("/agents/<agent_id>/sessions", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -367,6 +399,7 @@ def list_agent_sessions(agent_id, tenant_id):
     return _agent_session_list_result(sessions, total)
 
 
+# POST /api/v1/agents/<agent_id>/sessions - 为智能体创建新会话
 @manager.route("/agents/<agent_id>/sessions", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -407,6 +440,7 @@ async def create_agent_session(agent_id, tenant_id):
     return get_result(data=_normalize_agent_session(conv))
 
 
+# GET /api/v1/agents/<agent_id>/sessions/<session_id> - 获取智能体单个会话详情
 @manager.route("/agents/<agent_id>/sessions/<session_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -416,6 +450,7 @@ def get_agent_session(agent_id, session_id, tenant_id):
     return get_json_result(data=conv.to_dict())
 
 
+# DELETE /api/v1/agents/<agent_id>/sessions/<session_id> - 删除智能体指定会话
 @manager.route("/agents/<agent_id>/sessions/<session_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -424,6 +459,7 @@ def delete_agent_session_item(agent_id, session_id, tenant_id):
     return get_json_result(data=API4ConversationService.delete_by_id(session_id))
 
 
+# GET /api/v1/agents/download - 下载智能体相关文件
 @manager.route("/agents/download", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -435,6 +471,7 @@ async def download_agent_file(tenant_id):
 
 
 async def _iter_session_completion_events(tenant_id, agent_id, req, return_trace):
+    """异步生成 Agent 对话补全的 SSE 事件流。"""
     # Stream and non-stream session completions share the same event parsing and trace injection.
     trace_items = []
     async for answer in agent_completion(tenant_id=tenant_id, agent_id=agent_id, **req):
@@ -464,12 +501,16 @@ async def _iter_session_completion_events(tenant_id, agent_id, req, return_trace
             yield ans
 
 
+
+# ----- 模板与列表 -----
+# GET /api/v1/agents/templates - 获取智能体画布模板列表
 @manager.route("/agents/templates", methods=["GET"])  # noqa: F821
 @login_required
 def list_agent_template():
     return get_json_result(data=[item.to_dict() for item in CanvasTemplateService.get_all()])
 
 
+# GET /api/v1/agents/prompts - 获取智能体预设提示词
 @manager.route("/agents/prompts", methods=["GET"])  # noqa: F821
 @login_required
 def prompts():
@@ -491,6 +532,7 @@ def prompts():
     )
 
 
+# GET /api/v1/agents - 列出当前租户的智能体
 @manager.route("/agents", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -536,6 +578,7 @@ def list_agents(tenant_id):
     return get_json_result(data={"canvas": canvas, "total": total})
 
 
+# GET /api/v1/agents/tags - 聚合列出智能体标签
 @manager.route("/agents/tags", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -554,6 +597,7 @@ def list_agent_tags(tenant_id):
     return get_json_result(data=[{"tag": k, "count": v} for k, v in sorted(counts.items(), key=lambda x: (-x[1], x[0]))])
 
 
+# PUT /api/v1/agents/<canvas_id>/tags - 更新指定智能体的标签
 @manager.route("/agents/<canvas_id>/tags", methods=["PUT"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -595,6 +639,9 @@ async def update_agent_tags(tenant_id, canvas_id):
     return get_json_result(data=True)
 
 
+
+# ----- 创建与上传 -----
+# POST /api/v1/agents - 创建新智能体（工作流画布）
 @manager.route("/agents", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -663,6 +710,7 @@ async def create_agent(tenant_id):
     return get_json_result(data=created_agent)
 
 
+# POST /api/v1/agents/<agent_id>/upload - 向智能体上传附件文件
 @manager.route("/agents/<agent_id>/upload", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -695,6 +743,7 @@ async def upload_agent_file(agent_id, tenant_id):
         return server_error_response(exc)
 
 
+# GET /api/v1/agents/<agent_id>/components/<component_id>/input-form - 获取组件输入表单 Schema
 @manager.route("/agents/<agent_id>/components/<component_id>/input-form", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -712,6 +761,7 @@ def get_agent_component_input_form(agent_id, component_id, tenant_id):
         return server_error_response(exc)
 
 
+# POST /api/v1/agents/<agent_id>/components/<component_id>/debug - 单独调试工作流中的某个组件
 @manager.route("/agents/<agent_id>/components/<component_id>/debug", methods=["POST"])  # noqa: F821
 @validate_request("params")
 @login_required
@@ -750,6 +800,9 @@ async def debug_agent_component(agent_id, component_id, tenant_id):
         return server_error_response(exc)
 
 
+
+# ----- 详情与版本 -----
+# GET /api/v1/agents/<agent_id> - 获取智能体详情
 @manager.route("/agents/<agent_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -793,6 +846,7 @@ def get_agent(agent_id, tenant_id):
     return get_json_result(data=canvas)
 
 
+# GET /api/v1/agents/<agent_id>/versions - 列出智能体历史版本
 @manager.route("/agents/<agent_id>/versions", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -808,6 +862,7 @@ def list_agent_versions(agent_id, tenant_id):
         return get_data_error_result(message=f"Error getting history files: {exc}")
 
 
+# GET /api/v1/agents/<agent_id>/versions/<version_id> - 获取智能体指定版本内容
 @manager.route("/agents/<agent_id>/versions/<version_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -822,6 +877,7 @@ def get_agent_version(agent_id, version_id, tenant_id):
         return get_data_error_result(message=f"Error getting history file: {exc}")
 
 
+# GET /api/v1/agents/<agent_id>/logs/<message_id> - 获取智能体运行日志
 @manager.route("/agents/<agent_id>/logs/<message_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -841,6 +897,7 @@ async def get_agent_logs(agent_id, message_id, tenant_id):
         return server_error_response(exc)
 
 
+# DELETE /api/v1/agents/<agent_id> - 删除智能体
 @manager.route("/agents/<agent_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -850,6 +907,7 @@ def delete_agent(agent_id, tenant_id):
     return get_json_result(data=True)
 
 
+# PUT /api/v1/agents/<agent_id> - 更新智能体配置
 @manager.route("/agents/<agent_id>", methods=["PUT"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -901,6 +959,7 @@ async def update_agent(agent_id, tenant_id):
     return get_json_result(data=True)
 
 
+# POST /api/v1/agents/<agent_id>/reset - 重置智能体运行状态
 @manager.route("/agents/<agent_id>/reset", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -932,6 +991,7 @@ async def reset_agent(agent_id, tenant_id):
         return server_error_response(exc)
 
 
+# POST /api/v1/agents/rerun - 重新运行智能体任务
 @manager.route("/agents/rerun", methods=["POST"])  # noqa: F821
 @validate_request("id", "dsl", "component_id")
 @login_required
@@ -970,6 +1030,7 @@ async def rerun_agent(tenant_id):
     return get_json_result(data=True)
 
 
+# POST /api/v1/agents/test_db_connection - 测试数据库连接组件配置
 @manager.route("/agents/test_db_connection", methods=["POST"])  # noqa: F821
 @validate_request("db_type", "database", "username", "host", "port", "password")
 @login_required
@@ -1106,7 +1167,11 @@ async def test_db_connection():
         return server_error_response(exc)
 
 
+
+# ----- 对话补全 -----
+# POST /api/v1/agents/chat/completion - 智能体对话补全（流式，兼容旧路径）
 @manager.route("/agents/chat/completion", methods=["POST"])  # noqa: F821
+# POST /api/v1/agents/chat/completions - 智能体对话补全（流式）
 @manager.route("/agents/chat/completions", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1456,7 +1521,11 @@ async def agent_chat_completion(tenant_id, agent_id=None):
     return get_result(data=final_ans)
 
 
+
+# ----- Webhook -----
+# POST/GET/PUT/PATCH/DELETE/HEAD /api/v1/agents/<agent_id>/webhook - 智能体 Webhook 入口（外部触发工作流）
 @manager.route("/agents/<agent_id>/webhook", methods=["POST", "GET", "PUT", "PATCH", "DELETE", "HEAD"])  # noqa: F821
+# POST/GET/PUT/PATCH/DELETE/HEAD /api/v1/agents/<agent_id>/webhook/test - Webhook 测试入口（不落正式日志）
 @manager.route("/agents/<agent_id>/webhook/test",methods=["POST", "GET", "PUT", "PATCH", "DELETE", "HEAD"],)  # noqa: F821
 async def webhook(agent_id: str):
     is_test = request.path.startswith(f"/api/v1/agents/{agent_id}/webhook/test")
@@ -2141,6 +2210,7 @@ async def webhook(agent_id: str):
         )
 
 
+# GET /api/v1/agents/<agent_id>/webhook/logs - 查询 Webhook 调用日志
 @manager.route("/agents/<agent_id>/webhook/logs", methods=["GET"])  # noqa: F821
 @login_required
 async def webhook_trace(agent_id: str):

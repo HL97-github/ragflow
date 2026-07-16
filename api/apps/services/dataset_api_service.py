@@ -13,6 +13,21 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+数据集（知识库）API 业务服务
+================================================================================
+
+【本模块管什么？】
+  给 ``restful_apis/dataset_api.py`` 用的业务逻辑：创建/删除/更新数据集、
+  标签、元数据、知识图谱 / RAPTOR / Mindmap 索引、检索与 Embedding 检查等。
+
+【返回值约定】
+  多数函数返回 ``(success: bool, result)``：成功时 result 为数据，失败时为错误文案。
+  路由层据此调用 get_json_result / get_data_error_result。
+================================================================================
+"""
 import logging
 import json
 import os
@@ -53,13 +68,7 @@ _INDEX_TYPE_TO_DISPLAY_NAME = {
 
 
 async def create_dataset(tenant_id: str, req: dict):
-    """
-    Create a new dataset.
-
-    :param tenant_id: tenant ID
-    :param req: dataset creation request
-    :return: (success, result) or (success, error_message)
-    """
+    """创建数据集（知识库），校验名称/embedding 等并落库。"""
     # Extract ext field for additional parameters
     ext_fields = req.pop("ext", {})
 
@@ -109,14 +118,7 @@ async def create_dataset(tenant_id: str, req: dict):
 
 
 async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = False):
-    """
-    Delete datasets.
-
-    :param tenant_id: tenant ID
-    :param ids: list of dataset IDs
-    :param delete_all: whether to delete all datasets of the tenant (if ids is not provided)
-    :return: (success, result) or (success, error_message)
-    """
+    """按 id 列表或 delete_all 删除数据集，并清理关联资源。"""
     kb_id_instance_pairs = []
     if not ids:
         if not delete_all:
@@ -176,13 +178,7 @@ async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = F
 
 
 def get_dataset(dataset_id: str, tenant_id: str):
-    """
-    Get a single dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """获取单个数据集详情（含权限校验）。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -200,13 +196,7 @@ def get_dataset(dataset_id: str, tenant_id: str):
 
 
 def get_ingestion_summary(dataset_id: str, tenant_id: str):
-    """
-    Get ingestion summary for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """汇总数据集摄入/解析进度概况。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -227,14 +217,7 @@ def get_ingestion_summary(dataset_id: str, tenant_id: str):
 
 
 async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
-    """
-    Update a dataset.
-
-    :param tenant_id: tenant ID
-    :param dataset_id: dataset ID
-    :param req: dataset update request
-    :return: (success, result) or (success, error_message)
-    """
+    """更新数据集配置（名称、解析器、权限等）。"""
     if not req:
         return False, "No properties were modified"
 
@@ -345,13 +328,7 @@ async def update_dataset(tenant_id: str, dataset_id: str, req: dict):
 
 
 def list_datasets(tenant_id: str, args: dict):
-    """
-    List datasets.
-
-    :param tenant_id: tenant ID
-    :param args: query arguments
-    :return: (success, result) or (success, error_message)
-    """
+    """分页列出当前租户可见的数据集。"""
     kb_id = args.get("id")
     name = args.get("name")
     page = int(args.get("page", 1))
@@ -394,13 +371,7 @@ def list_datasets(tenant_id: str, args: dict):
 
 
 async def get_knowledge_graph(dataset_id: str, tenant_id: str):
-    """
-    Get knowledge graph for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """读取数据集知识图谱（GraphRAG）结果。"""
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
@@ -435,13 +406,7 @@ async def get_knowledge_graph(dataset_id: str, tenant_id: str):
 
 
 def delete_knowledge_graph(dataset_id: str, tenant_id: str):
-    """
-    Delete knowledge graph for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """删除知识图谱数据。"""
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
@@ -461,14 +426,7 @@ def delete_knowledge_graph(dataset_id: str, tenant_id: str):
 
 
 def run_index(dataset_id: str, tenant_id: str, index_type: str):
-    """
-    Run an indexing task (graph/raptor/mindmap) for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param index_type: one of "graph", "raptor", "mindmap"
-    :return: (success, result) or (success, error_message)
-    """
+    """启动指定类型索引任务：graph / raptor / mindmap。"""
     if index_type not in _VALID_INDEX_TYPES:
         return False, f"Invalid index type '{index_type}'. Must be one of {sorted(_VALID_INDEX_TYPES)}"
 
@@ -520,14 +478,7 @@ def run_index(dataset_id: str, tenant_id: str, index_type: str):
 
 
 def trace_index(dataset_id: str, tenant_id: str, index_type: str):
-    """
-    Trace an indexing task (graph/raptor/mindmap) for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param index_type: one of "graph", "raptor", "mindmap"
-    :return: (success, result) or (success, error_message)
-    """
+    """查询索引任务进度。"""
     if index_type not in _VALID_INDEX_TYPES:
         return False, f"Invalid index type '{index_type}'. Must be one of {sorted(_VALID_INDEX_TYPES)}"
 
@@ -554,13 +505,7 @@ def trace_index(dataset_id: str, tenant_id: str, index_type: str):
 
 
 def list_tags(dataset_id: str, tenant_id: str):
-    """
-    List tags for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """列出数据集标签。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -575,13 +520,7 @@ def list_tags(dataset_id: str, tenant_id: str):
 
 
 def aggregate_tags(dataset_ids: list[str], tenant_id: str):
-    """
-    Aggregate tags across multiple datasets.
-
-    :param dataset_ids: list of dataset IDs
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """跨多个数据集聚合标签统计。"""
     if not dataset_ids:
         return False, 'Lack of "dataset_ids"'
 
@@ -605,13 +544,7 @@ def aggregate_tags(dataset_ids: list[str], tenant_id: str):
 
 
 def get_flattened_metadata(dataset_ids: list[str], tenant_id: str):
-    """
-    Get flattened metadata for datasets.
-
-    :param dataset_ids: list of dataset IDs
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """获取扁平化后的文档元数据字段。"""
     if not dataset_ids:
         return False, 'Lack of "dataset_ids"'
 
@@ -625,13 +558,7 @@ def get_flattened_metadata(dataset_ids: list[str], tenant_id: str):
 
 
 def get_auto_metadata(dataset_id: str, tenant_id: str):
-    """
-    Get auto-metadata configuration for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """获取自动元数据抽取配置。"""
     kb = KnowledgebaseService.get_or_none(id=dataset_id, tenant_id=tenant_id)
     if kb is None:
         return False, f"User '{tenant_id}' lacks permission for dataset '{dataset_id}'"
@@ -640,14 +567,7 @@ def get_auto_metadata(dataset_id: str, tenant_id: str):
 
 
 async def update_auto_metadata(dataset_id: str, tenant_id: str, cfg: dict):
-    """
-    Update auto-metadata configuration for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param cfg: auto-metadata configuration
-    :return: (success, result) or (success, error_message)
-    """
+    """更新自动元数据配置。"""
     kb = KnowledgebaseService.get_or_none(id=dataset_id, tenant_id=tenant_id)
     if kb is None:
         return False, f"User '{tenant_id}' lacks permission for dataset '{dataset_id}'"
@@ -663,14 +583,7 @@ async def update_auto_metadata(dataset_id: str, tenant_id: str, cfg: dict):
 
 
 def delete_tags(dataset_id: str, tenant_id: str, tags: list[str]):
-    """
-    Delete tags from a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param tags: list of tags to delete
-    :return: (success, result) or (success, error_message)
-    """
+    """从数据集删除指定标签。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -702,22 +615,7 @@ def list_ingestion_logs(
     log_type: str = "dataset",
     keywords: str = None,
 ):
-    """
-    List ingestion logs for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param page: page number
-    :param page_size: items per page
-    :param orderby: order by field
-    :param desc: descending order
-    :param operation_status: filter by operation status
-    :param create_date_from: filter start date
-    :param create_date_to: filter end date
-    :param log_type: "dataset" or "file"
-    :param keywords: search keywords for file logs
-    :return: (success, result) or (success, error_message)
-    """
+    """分页列出摄入/流水线操作日志。返回 (success, result)。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -753,14 +651,7 @@ def list_ingestion_logs(
 
 
 def get_ingestion_log(dataset_id: str, tenant_id: str, log_id: str):
-    """
-    Get a single ingestion log.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param log_id: log ID
-    :return: (success, result) or (success, error_message)
-    """
+    """获取单条摄入日志详情。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -778,18 +669,7 @@ def get_ingestion_log(dataset_id: str, tenant_id: str, log_id: str):
 
 
 def delete_index(dataset_id: str, tenant_id: str, index_type: str, wipe: bool = True):
-    """
-    Delete an indexing task (graph/raptor/mindmap) for a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param index_type: one of "graph", "raptor", "mindmap"
-    :param wipe: when True (default) the persisted artefacts (graph rows,
-        raptor summaries) are removed from the doc store and any GraphRAG
-        phase-completion markers are cleared.  Pass False to cancel the
-        running task while keeping prior progress so it can be resumed.
-    :return: (success, result) or (success, error_message)
-    """
+    """删除某类索引（可选 wipe 清数据）。"""
     if index_type not in _VALID_INDEX_TYPES:
         return False, f"Invalid index type '{index_type}'. Must be one of {sorted(_VALID_INDEX_TYPES)}"
 
@@ -837,13 +717,7 @@ def delete_index(dataset_id: str, tenant_id: str, index_type: str, wipe: bool = 
 
 
 def run_embedding(dataset_id: str, tenant_id: str):
-    """
-    Run embedding for all documents in a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :return: (success, result) or (success, error_message)
-    """
+    """触发数据集向量化/建索引流程。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -877,15 +751,7 @@ def run_embedding(dataset_id: str, tenant_id: str):
 
 
 def rename_tag(dataset_id: str, tenant_id: str, from_tag: str, to_tag: str):
-    """
-    Rename a tag in a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param from_tag: original tag name
-    :param to_tag: new tag name
-    :return: (success, result) or (success, error_message)
-    """
+    """重命名标签（from_tag → to_tag）。"""
     if not dataset_id:
         return False, 'Lack of "Dataset ID"'
 
@@ -904,14 +770,7 @@ def rename_tag(dataset_id: str, tenant_id: str, from_tag: str, to_tag: str):
 
 
 async def search(dataset_id: str, tenant_id: str, req: dict):
-    """
-    Search (retrieval test) within a dataset.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param req: search request
-    :return: (success, result) or (success, error_message)
-    """
+    """在单个数据集内做检索（召回 chunk）。"""
     from api.db.joint_services.tenant_model_service import (
         get_model_config_by_id,
         get_model_config_by_type_and_name,
@@ -1061,15 +920,7 @@ async def search(dataset_id: str, tenant_id: str, req: dict):
 
 
 def check_embedding(dataset_id: str, tenant_id: str, req: dict):
-    """
-    Check embedding model compatibility by sampling random chunks,
-    re-embedding them with the new model, and computing cosine similarity.
-
-    :param dataset_id: dataset ID
-    :param tenant_id: tenant ID
-    :param req: request body with embd_id
-    :return: (success, result) or (success, error_message)
-    """
+    """检查 embedding 模型是否可用、维度是否匹配。"""
     import random
 
     import numpy as np
@@ -1264,13 +1115,7 @@ def check_embedding(dataset_id: str, tenant_id: str, req: dict):
 
 
 async def search_datasets(tenant_id: str, req: dict):
-    """
-    Search (retrieval test) across multiple datasets.
-
-    :param tenant_id: tenant ID
-    :param req: search request containing dataset_ids and other params
-    :return: (success, result) or (success, error_message)
-    """
+    """跨数据集搜索。"""
     from api.db.joint_services.tenant_model_service import (
         get_model_config_by_id,
         get_model_config_by_type_and_name,

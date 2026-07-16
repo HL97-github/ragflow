@@ -13,6 +13,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+文档更新相关 API 业务辅助
+================================================================================
+
+【本模块管什么？】
+  支撑 ``document_api.py`` 的局部更新：改名、改解析方法、重置以便重解析、
+  改启用状态，以及把内部字段映射成对外 API 字段名。
+================================================================================
+"""
 import logging
 
 from api.db.services.document_service import DocumentService
@@ -27,12 +38,7 @@ from rag.nlp import rag_tokenizer, search
 
 
 def update_document_name_only(document_id, req_doc_name):
-    """
-    Update document name only (without validation).
-    :param document_id: id (string) of the document
-    :param req_doc_name: new name (string) from request for the document
-    :return: None if all are good; otherwise returns the error message in the JSON format
-    """
+    """仅更新文档名，并同步文件表与向量库中的标题字段。"""
     if not DocumentService.update_by_id(document_id, {"name": req_doc_name}):
         return get_error_data_result(message="Database error (Document rename)!")
 
@@ -61,21 +67,7 @@ def update_document_name_only(document_id, req_doc_name):
     return None
 
 def update_chunk_method(req, doc, tenant_id):
-    """
-    Update chunk method only (without validation).
-
-    Updates the chunk method and parser configuration for a document,
-    and resets the document's progress if the chunk method changes.
-    Also clears existing chunks from the document store if the method changes.
-
-    Args:
-        req: The request dictionary containing chunk_method and parser_config.
-        doc: The document model from the database.
-        tenant_id: The tenant ID for the document store.
-
-    Returns:
-        None if successful, or an error result dictionary if failed.
-    """
+    """更新文档分块/解析方法（parser）相关配置。"""
     if doc.parser_id.lower() != req["chunk_method"].lower():
         # if chunk method changed, reset document for reparse
         result = reset_document_for_reparse(doc, tenant_id, parser_id=req["chunk_method"])
@@ -88,21 +80,7 @@ def update_chunk_method(req, doc, tenant_id):
 
 
 def reset_document_for_reparse(doc, tenant_id, parser_id=None, pipeline_id=None):
-    """
-    Reset document for reparsing.
-
-    Updates the parser_id and/or pipeline_id for a document, resets its progress,
-    clears existing chunks from the document store, and removes chunk images.
-
-    Args:
-        doc: The document model from the database.
-        tenant_id: The tenant ID for the document store.
-        parser_id: Optional new parser_id (chunk method). If None, keeps existing.
-        pipeline_id: Optional new pipeline_id. If None, keeps existing.
-
-    Returns:
-        None if successful, or an error result dictionary if failed.
-    """
+    """把文档状态重置为可重新解析（清进度、改 parser/pipeline）。"""
 
     # Build update fields
     update_fields = {
@@ -146,20 +124,7 @@ def reset_document_for_reparse(doc, tenant_id, parser_id=None, pipeline_id=None)
 
 
 def update_document_status_only(status:int, doc, kb):
-    """
-    Update document status only (without validation).
-
-    Updates the enabled/disabled status of a document and updates
-    the corresponding index in the document store.
-
-    Args:
-        status: The new status value (0 for disabled, 1 for enabled).
-        doc: The document model from the database.
-        kb: The knowledge base model.
-
-    Returns:
-        None if successful, or an error result dictionary if failed.
-    """
+    """仅更新文档启用/禁用状态，并同步检索侧。"""
     if doc.status is None or (int(doc.status) != status):
         try:
             if not DocumentService.update_by_id(doc.id, {"status": str(status)}):
@@ -171,21 +136,7 @@ def update_document_status_only(status:int, doc, kb):
 
 
 def validate_document_update_fields(update_doc_req:UpdateDocumentReq, doc, req):
-    """
-    Validate document update fields in a single method.
-
-    Performs comprehensive validation of all document update fields,
-    including immutable fields, document name, and chunk method.
-
-    Args:
-        update_doc_req: The validated update document request.
-        doc: The document model from the database.
-        req: The original request dictionary.
-
-    Returns:
-        A tuple of (error_message, error_code) if validation fails,
-        or (None, None) if validation passes.
-    """
+    """校验文档更新请求字段是否合法。"""
     # Validate immutable fields
     error_msg, error_code = validation_utils.validate_immutable_fields(update_doc_req, doc)
     if error_msg:
@@ -208,18 +159,7 @@ def validate_document_update_fields(update_doc_req:UpdateDocumentReq, doc, req):
 
 
 def map_doc_keys(doc):
-    """
-    Rename document keys to match API response format.
-
-    Converts internal document model field names to the external API
-    response field names (e.g., 'chunk_num' -> 'chunk_count').
-
-    Args:
-        doc: The document model from the database.
-
-    Returns:
-        A dictionary with renamed keys for API response.
-    """
+    """把内部文档字段名映射为对外 API 字段。"""
     renamed_doc = _process_key_mappings(doc)
     if "run" in renamed_doc.keys():
         renamed_doc = _process_run_mapping(renamed_doc, renamed_doc["run"])
@@ -227,39 +167,14 @@ def map_doc_keys(doc):
 
 
 def map_doc_keys_with_run_status(doc, run_status):
-    """
-    Map document keys to match API response format.
-
-    Converts internal document model field names to the external API
-    response field names (e.g., 'chunk_num' -> 'chunk_count').
-
-    Args:
-        doc: The document model from the database OR a dictionary.
-        run_status: Optional explicit run status value. If not provided:
-            - If doc has 'run' field, it will be mapped using run_mapping
-            - Otherwise, 'run' will be set to 'UNSTART' (for new uploads)
-
-    Returns:
-        A dictionary with renamed keys for API response.
-    """
+    """映射字段并附带运行状态展示值。"""
     renamed_doc = _process_key_mappings(doc)
     renamed_doc = _process_run_mapping(renamed_doc, run_status)
     return renamed_doc
 
 
 def _process_key_mappings(doc):
-    """
-    Map document keys to match API response format.
-
-    Converts internal document model field names to the external API
-    response field names (e.g., 'chunk_num' -> 'chunk_count').
-
-    Args:
-        doc: The document model from the database OR a dictionary.
-
-    Returns:
-        A dictionary with renamed keys for API response.
-    """
+    """内部：字段名映射核心逻辑。"""
     key_mapping = {
         "chunk_num": "chunk_count",
         "kb_id": "dataset_id",
@@ -278,18 +193,7 @@ def _process_key_mappings(doc):
 
 
 def _process_run_mapping(doc, run_status):
-    """
-    Map document keys to match API response format.
-
-    Args:
-        doc: The document model from the database OR a dictionary.
-        run_status: Optional explicit run status value.
-        If provided, 'run' field of doc will be set to run_status.
-        If not provided, 'run' will be set to 'UNSTART' (for new uploads)
-
-    Returns:
-        A dictionary with renamed keys for API response.
-    """
+    """内部：运行状态枚举映射。"""
     run_mapping = {
         "0": "UNSTART",
         "1": "RUNNING",

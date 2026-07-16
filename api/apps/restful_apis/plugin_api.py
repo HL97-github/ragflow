@@ -1,4 +1,3 @@
-#
 #  Copyright 2025 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,12 +14,26 @@
 #
 
 
+
+"""
+================================================================================
+Plugin（插件工具）REST API
+================================================================================
+
+【本模块管什么？】
+  列出系统已加载的 LLM 插件工具元数据，供 Agent 工作流配置时选择。
+
+【URL 前缀】
+  完整路径：/api/v1/plugin/tools
+================================================================================
+"""
 from quart import Response
 from api.apps import login_required
 from api.utils.api_utils import get_json_result
 from agent.plugin import GlobalPluginManager
 
 
+# GET /api/v1/plugin/tools - 列出已加载的 LLM 插件工具
 @manager.route('/plugin/tools', methods=['GET'])  # noqa: F821
 @login_required
 def llm_tools() -> Response:

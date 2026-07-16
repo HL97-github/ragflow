@@ -1,4 +1,3 @@
-#
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,19 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Tenant（租户/团队）REST API
+================================================================================
+
+【本模块管什么？】
+  团队（租户）成员管理：邀请用户、移除成员、列出团队、接受邀请加入团队。
+
+【URL 前缀】
+  完整路径：/api/v1/tenants/...
+================================================================================
+"""
 import asyncio
 import logging
 
@@ -34,6 +46,7 @@ from common.misc_utils import get_uuid
 from common.time_utils import delta_seconds
 
 
+# GET /api/v1/tenants/<tenant_id>/users - 列出团队成员
 @manager.route("/tenants/<tenant_id>/users", methods=["GET"])  # noqa: F821
 @login_required
 def user_list(tenant_id):
@@ -53,6 +66,7 @@ def user_list(tenant_id):
         return server_error_response(exc)
 
 
+# POST /api/v1/tenants/<tenant_id>/users - 邀请用户加入团队
 @manager.route("/tenants/<tenant_id>/users", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("email")
@@ -118,6 +132,7 @@ async def create(tenant_id):
     return get_json_result(data=user)
 
 
+# DELETE /api/v1/tenants/<tenant_id>/users - 从团队移除成员
 @manager.route("/tenants/<tenant_id>/users", methods=["DELETE"])  # noqa: F821
 @login_required
 @validate_request("user_id")
@@ -138,6 +153,7 @@ async def rm(tenant_id):
         return server_error_response(exc)
 
 
+# GET /api/v1/tenants - 列出当前用户所属团队
 @manager.route("/tenants", methods=["GET"])  # noqa: F821
 @login_required
 def tenant_list():
@@ -150,6 +166,7 @@ def tenant_list():
         return server_error_response(exc)
 
 
+# PATCH /api/v1/tenants/<tenant_id> - 接受团队邀请
 @manager.route("/tenants/<tenant_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 def agree(tenant_id):

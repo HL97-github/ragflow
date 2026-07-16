@@ -1,4 +1,3 @@
-#
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Memory（Agent 长期记忆）REST API
+================================================================================
+
+【本模块管什么？】
+  管理 Agent 的长期记忆库与记忆消息：创建记忆配置、写入对话片段、语义搜索、
+  遗忘/更新消息状态等。
+
+【URL 前缀】
+  完整路径：/api/v1/memories/... 与 /api/v1/messages/...
+================================================================================
+"""
 import logging
 import os
 import time
@@ -26,6 +39,7 @@ from api.apps.services import memory_api_service
 from api.utils.tenant_utils import ensure_tenant_model_id_for_params
 
 
+# POST /api/v1/memories - 创建记忆库
 @manager.route("/memories", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("name", "memory_type", "embd_id", "llm_id")
@@ -87,6 +101,7 @@ async def create_memory():
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# PUT /api/v1/memories/<memory_id> - 更新记忆库配置
 @manager.route("/memories/<memory_id>", methods=["PUT"])  # noqa: F821
 @login_required
 async def update_memory(memory_id):
@@ -112,6 +127,7 @@ async def update_memory(memory_id):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# DELETE /api/v1/memories/<memory_id> - 删除记忆库
 @manager.route("/memories/<memory_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_memory(memory_id):
@@ -126,6 +142,7 @@ async def delete_memory(memory_id):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/memories - 分页列出记忆库
 @manager.route("/memories", methods=["GET"])  # noqa: F821
 @login_required
 async def list_memory():
@@ -143,6 +160,7 @@ async def list_memory():
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/memories/<memory_id>/config - 获取记忆库配置详情
 @manager.route("/memories/<memory_id>/config", methods=["GET"])  # noqa: F821
 @login_required
 async def get_memory_config(memory_id):
@@ -157,6 +175,7 @@ async def get_memory_config(memory_id):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/memories/<memory_id> - 获取记忆库中的消息列表
 @manager.route("/memories/<memory_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def get_memory_messages(memory_id):
@@ -181,6 +200,7 @@ async def get_memory_messages(memory_id):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# POST /api/v1/messages - 向记忆库写入对话消息
 @manager.route("/messages", methods=["POST"]) # noqa: F821
 @login_required
 @validate_request("memory_id", "agent_id", "session_id", "user_input", "agent_response")
@@ -213,6 +233,7 @@ async def add_message():
     return get_json_result(message="Some messages failed to add. Detail:" + msg, code=RetCode.SERVER_ERROR)
 
 
+# DELETE /api/v1/messages/<memory_id>:<message_id> - 遗忘（删除）单条记忆消息
 @manager.route("/messages/<memory_id>:<message_id>", methods=["DELETE"]) # noqa: F821
 @login_required
 async def forget_message(memory_id: str, message_id: int):
@@ -227,6 +248,7 @@ async def forget_message(memory_id: str, message_id: int):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# PUT /api/v1/messages/<memory_id>:<message_id> - 更新记忆消息状态（启用/禁用）
 @manager.route("/messages/<memory_id>:<message_id>", methods=["PUT"]) # noqa: F821
 @login_required
 @validate_request("status")
@@ -250,6 +272,7 @@ async def update_message(memory_id: str, message_id: int):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/messages/search - 语义搜索记忆消息
 @manager.route("/messages/search", methods=["GET"]) # noqa: F821
 @login_required
 async def search_message():
@@ -280,6 +303,7 @@ async def search_message():
     res = await memory_api_service.search_message(filter_dict, params)
     return get_json_result(message=True, data=res)
 
+# GET /api/v1/messages - 按条件获取最近记忆消息
 @manager.route("/messages", methods=["GET"]) # noqa: F821
 @login_required
 async def get_messages():
@@ -300,6 +324,7 @@ async def get_messages():
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/messages/<memory_id>:<message_id>/content - 获取单条记忆消息全文
 @manager.route("/messages/<memory_id>:<message_id>/content", methods=["GET"]) # noqa: F821
 @login_required
 async def get_message_content(memory_id: str, message_id: int):

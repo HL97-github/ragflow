@@ -1,15 +1,44 @@
 #
-#  Copyright 2024 The InfiniFlow Authors. All Rights Reserved.
+# 版权所有 © 2024 InfiniFlow 作者。保留所有权利。
+
 #
-#  Licensed under the Apache License, Version 2.0 (the "License");
-#  you may not use this file except in compliance with the License.
-#  You may obtain a copy of the License at
+# 根据 Apache License, Version 2.0（以下简称“许可证”）授权；
+
+# 除非遵守许可证的规定，否则您不得使用此文件。
+
+# 您可以从以下网址获取许可证副本：
+
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
+
 #
-#  Unless required by applicable law or agreed to in writing, software
-#  distributed under the License is distributed on an "AS IS" BASIS,
-#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#  See the License for the specific language governing permissions and
-#  limitations under the License.
-#
+# 除非适用法律要求或书面同意，否则根据许可证分发的软件
+
+# 按“原样”分发，
+
+# 不提供任何明示或暗示的担保或条件。
+
+# 有关许可证下权限和限制的具体规定，请参阅许可证。
+
+"""
+================================================================================
+api/settings.py 占位说明（当前几乎没有可执行代码）
+================================================================================
+
+【这个文件是干什么的？】
+  历史上/习惯上，很多项目会有一个 `settings.py` 专门放配置。
+  在 RAGFlow 里，真正被广泛使用的配置模块是 `common.settings`
+  （数据库地址、Redis、邮件、MinIO、端口等），而不是本文件。
+
+【当前状态】
+  - 本文件目前没有可 import 的配置项（没有常量、没有函数）。
+  - 全仓库检索时，业务代码一般写的是 `from common import settings`。
+
+【给初学者的阅读建议】
+  - 找配置请去看：`common/settings.py` 以及 `docker/service_conf.yaml.template`。
+  - 若你在做二次开发，不要误以为改本文件就能改端口/数据库——改了也不会生效。
+
+【谁会调用它？】
+  - 目前正常业务流程不应依赖本文件；保留文件/版权头主要用于许可证合规或后续扩展。
+================================================================================
+"""

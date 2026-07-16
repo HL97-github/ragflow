@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+"""
+================================================================================
+检索结果里「引用块」的文档元数据增强
+================================================================================
+
+【这个文件是干什么的？】
+  对话/检索返回的 chunks 往往只有 doc_id；若请求要求带回文档元数据
+  （作者、自定义字段等），本模块负责：
+    1. resolve_reference_metadata_preferences：合并请求与配置里的 include/fields；
+    2. enrich_chunks_with_document_metadata：按 kb 批量查库，原地写入元数据。
+
+【在项目中的角色】
+  - OpenAI 兼容对话、检索 API 在组装 answer 引用前可调用。
+
+【几个初学者需要知道的概念】
+  - 原地修改 (in-place)：函数返回 None，但改了传入的 chunks 列表里的 dict。
+  - 懒加载 import：在函数内再 import DocMetadataService，方便测试 monkeypatch。
+  - 兼容旧参数名：include_metadata / metadata_fields。
+
+【谁调用它？】
+  - chat / search 等需要引用元数据的接口。
+================================================================================
+"""
+
 import logging
 
 logger = logging.getLogger(__name__)

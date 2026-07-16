@@ -1,4 +1,17 @@
 #
+
+"""
+================================================================================
+File2Document（文件关联知识库）REST API
+================================================================================
+
+【本模块管什么？】
+  将文件柜中的文件「关联」到知识库，即把已有文件转为知识库文档（无需重新上传）。
+
+【URL 前缀】
+  完整路径：/api/v1/files/link-to-datasets
+================================================================================
+"""
 #  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -76,6 +89,7 @@ def _convert_files(file_ids, kb_ids, user_id):
             })
 
 
+# POST /api/v1/files/link-to-datasets - 将文件柜文件关联到知识库（转为文档）
 @manager.route('/files/link-to-datasets', methods=['POST'])  # noqa: F821
 @login_required
 @validate_request("file_ids", "kb_ids")

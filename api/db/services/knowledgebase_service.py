@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+知识库（api/db/services/knowledgebase_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  知识库创建、权限校验、文档数量与解析器/Embedding 配置。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  kb_app、dataset API
+
+【阅读建议】
+  KnowledgebaseService
+================================================================================
+"""
+
+
 from datetime import datetime
 
 from peewee import fn, JOIN
@@ -30,6 +50,8 @@ from api.utils.api_utils import get_parser_config, get_data_error_result
 
 
 class KnowledgebaseService(CommonService):
+    """知识库创建、权限校验、文档数量与解析器配置。"""
+
     """Service class for managing dataset operations.
 
     This class extends CommonService to provide specialized functionality for dataset

@@ -13,6 +13,26 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+================================================================================
+外部连接器（api/db/services/connector_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  第三方数据源 Connector、与知识库绑定、同步日志。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  connector_app
+
+【阅读建议】
+  ConnectorService、SyncLogsService
+================================================================================
+"""
+
+
 import logging
 from datetime import datetime
 import os
@@ -36,6 +56,8 @@ LOGGER = logging.getLogger(__name__)
 
 
 class ConnectorService(CommonService):
+    """外部数据源连接器配置。"""
+
     model = Connector
 
     @classmethod
@@ -211,6 +233,8 @@ class ConnectorService(CommonService):
 
 
 class SyncLogsService(CommonService):
+    """连接器同步任务日志。"""
+
     model = SyncLogs
 
     
@@ -480,6 +504,8 @@ class SyncLogsService(CommonService):
 
 
 class Connector2KbService(CommonService):
+    """连接器与知识库绑定关系。"""
+
     model = Connector2Kb
 
     @classmethod
