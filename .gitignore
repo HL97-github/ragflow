@@ -29,6 +29,7 @@ Cargo.lock
 
 # Exclude the log folder
 docker/ragflow-logs/
+docker/.env
 /flask_session
 /logs
 rag/res/deepdoc
