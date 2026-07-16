@@ -13,6 +13,69 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+RAGFlow API 应用工厂与路由注册中心（后端「路由器总控台」）
+================================================================================
+
+【这个文件是干什么的？】
+  `api/ragflow_server.py` 通过 `from api.apps import app` 拿到这里创建的 Quart 应用。
+  本文件负责四件大事：
+    1. 创建全局 HTTP 应用对象 `app`（并配置 CORS、超时、Session、错误处理）
+    2. 实现登录：从 JWT / API Token / Session 解析当前用户
+    3. 提供 `@login_required` 装饰器，保护需要登录的接口
+    4. 自动扫描并注册各业务 Blueprint（页面 App / REST / SDK）
+
+【初学者必懂：Quart / Blueprint / login_required】
+  - Quart：类似 Flask，但是异步友好（async/await）。`app = Quart(__name__)` 就是
+    「整个后端网站」的容器；请求进来后由已注册的路由函数处理。
+  - Blueprint（蓝图）：把一组相关路由打包成「子模块」。例如 llm_app.py 里的
+    `manager = Blueprint(...)`，最后用 `app.register_blueprint(...)` 挂到总应用上。
+    好处：知识库、聊天、Agent 各自一套文件，不会全挤在一个超大脚本里。
+  - `@login_required`：装饰在路由函数上。请求进来先检查有没有合法用户；
+    没有就抛 Unauthorized（最终变成 401 JSON）。注意顺序：
+        @manager.route(...)
+        @login_required          # 必须写在 route 下面（更靠近函数）
+        async def xxx(): ...
+
+【初学者必懂：register_page 如何「把 .py 变成 API」】
+  RAGFlow 不用手写几十次 `app.register_blueprint`。启动时：
+    1. `search_pages_path` 扫描目录，找到 `*_app.py`、`sdk/*.py`、`restful_apis/*.py`
+    2. `register_page` 用 importlib 动态加载该文件，并注入：
+         page.app = app
+         page.manager = Blueprint(...)
+       所以各业务文件可以直接写 `@manager.route(...)`——manager 是运行时注入的。
+    3. 按文件所在路径决定 URL 前缀，再 `register_blueprint`。
+
+【URL 前缀对照表（非常重要）】
+  API_VERSION 常量 = "v1"（见 api/constants.py）
+
+  ┌─────────────────────────────┬──────────────────────────────┬────────────────────────────┐
+  │ 文件位置                     │ url_prefix                   │ 举例（完整路径）            │
+  ├─────────────────────────────┼──────────────────────────────┼────────────────────────────┤
+  │ api/apps/*_app.py           │ /v1/<模块名>                  │ GET /v1/llm/factories       │
+  │ （如 llm_app.py → llm）      │                              │ （前端控制台常用）           │
+  ├─────────────────────────────┼──────────────────────────────┼────────────────────────────┤
+  │ api/apps/restful_apis/*.py  │ /api/v1                      │ GET /api/v1/datasets        │
+  │                              │                              │ （新版 RESTful / HTTP API） │
+  ├─────────────────────────────┼──────────────────────────────┼────────────────────────────┤
+  │ api/apps/sdk/*.py           │ /api/v1                      │ POST /api/v1/retrieval      │
+  │                              │                              │ （SDK / 开放接口兼容层）     │
+  ├─────────────────────────────┼──────────────────────────────┼────────────────────────────┤
+  │ backward_compat             │ /api/v1 另：/v1（部分旧路径） │ 旧路径转发到新实现          │
+  └─────────────────────────────┴──────────────────────────────┴────────────────────────────┘
+
+  记忆口诀：
+    - 带 `/api/v1` 的多半是 REST/SDK（外部集成、OpenAPI）
+    - 只有 `/v1/...` 的多半是 Web 控制台老接口（*_app.py）
+  同一能力可能两套路径并存；新接口优先看 restful_apis。
+
+【阅读建议】
+  先扫一遍：app 创建 → login_required → register_page → 文件末尾的 pages_dir 扫描。
+  再对照任意一个 restful_apis/xxx_api.py，看 `@manager.route` 如何和前缀拼成完整 URL。
+================================================================================
+"""
 import logging
 import os
 import sys
@@ -37,14 +100,17 @@ from api.constants import API_VERSION
 from common.exceptions import ModelException
 from common.misc_utils import get_uuid
 
+# 尽早加载配置（数据库/Redis/密钥等），后面 Session、SECRET_KEY 都依赖它
 settings.init_settings()
 
 __all__ = ["app"]
 
+# 未登录时返回给客户端的默认文案（部分前端会按这个字符串识别 401）
 UNAUTHORIZED_MESSAGE = "<Unauthorized '401: Unauthorized'>"
 
 
 def _unauthorized_message(error):
+    """从异常对象里尽量取出可读的 401 说明；失败则用默认文案。"""
     if error is None:
         return UNAUTHORIZED_MESSAGE
 
@@ -52,35 +118,45 @@ def _unauthorized_message(error):
     if description:
         return description
 
+    # Try JWT decoding —— Web 登录后前端常带这种签名串
     try:
         return repr(error)
     except Exception:
         return UNAUTHORIZED_MESSAGE
 
 
+# 创建 Quart 应用并做基础配置
+# ---------------------------------------------------------------------------
 app = Quart(__name__)
+# 允许任意来源跨域访问（开发/前后端分离常见；生产可按需收紧）
 app = cors(app, allow_origin="*")
 
 # openapi supported
+# 启用 OpenAPI / 结构化请求校验支持（quart-schema）
 QuartSchema(app)
 
+# False：/foo 与 /foo/ 都算合法，不必强制尾斜杠
 app.url_map.strict_slashes = False
 app.json_encoder = CustomJSONEncoder
+# 未捕获异常统一走 server_error_response，返回标准 JSON 错误结构
 app.errorhandler(Exception)(server_error_response)
 
 # Configure Quart timeouts for slow LLM responses (e.g., local Ollama on CPU)
 # Default Quart timeouts are 60 seconds which is too short for many LLM backends
+# LLM 流式回答可能很慢：默认 60s 不够，可通过环境变量调大（单位：秒）
 app.config["RESPONSE_TIMEOUT"] = int(os.environ.get("QUART_RESPONSE_TIMEOUT", 600))
 app.config["BODY_TIMEOUT"] = int(os.environ.get("QUART_BODY_TIMEOUT", 600))
 
 ## convince for dev and debug
 # app.config["LOGIN_DISABLED"] = True
+# app.config["LOGIN_DISABLED"] = True  # 调试时可打开，跳过登录（勿用于生产）
 app.config["SESSION_PERMANENT"] = False
 app.config["SESSION_TYPE"] = "redis"
 app.config["SESSION_REDIS"] = settings.decrypt_database_config(name="redis")
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH", 1024 * 1024 * 1024))
 app.config["SECRET_KEY"] = settings.get_secret_key()
 app.secret_key = settings.get_secret_key()
+# 注册 flask/quart CLI 子命令（如管理脚本）
 commands.register_commands(app)
 
 from functools import wraps
@@ -107,23 +183,21 @@ def _normalize_auth_types(auth_types=None):
     return {str(auth_types).upper()}
 
 
+# 身份认证：如何从请求里「认出当前用户」
+# ---------------------------------------------------------------------------
 def _load_user_from_session():
-    """Resolve the current user from the session cookie set by ``login_user()``.
+    """从服务端 Session（cookie）解析当前用户——OAuth 回调后的兜底路径。
 
-    OAuth/OIDC callbacks call ``login_user(user)`` which writes ``_user_id``
-    into the session. The frontend's response interceptor wipes the
-    Authorization header from localStorage on the first 401, so post-redirect
-    requests can arrive with no header at all — we still want to honour the
-    server-side session in that window.
+OAuth/OIDC 登录成功后会调用 ``login_user(user)``，把 ``_user_id`` 写入 session。
+前端拦截器有时会清掉 Authorization 头，导致后续请求「没有 Bearer」；
+这时仍要根据 cookie 里的 session 识别用户。
 
-    The same access-token validity rules used by the JWT path are applied
-    here so that tokens revoked by ``logout`` (which rewrites the column to
-    ``INVALID_<hex>``) or shortened by data corruption can't keep a stale
-    session authenticated.
-    """
+额外校验 access_token：若库里已是 ``INVALID_...``（登出）或长度异常，
+则拒绝，避免「cookie 还在但账号已失效」的假登录。"""
     user_id = session.get("_user_id")
     if not user_id:
         return None
+    # Try JWT decoding —— Web 登录后前端常带这种签名串
     try:
         users = UserService.query(id=user_id, status=StatusEnum.VALID.value)
     except Exception:
@@ -142,6 +216,14 @@ def _load_user_from_session():
 
 
 def _load_user(auth_types=None):
+    """按优先级解析当前请求的用户，结果写入 ``g.user``。
+
+顺序：
+  1. Authorization: Bearer <JWT> → 解出 access_token，查 User 表
+  2. 若不是合法 JWT → 把整段 token 当 API Token（APIToken 表）查租户用户
+  3. 以上都失败 → ``_load_user_from_session()`` Session 兜底
+
+``g.auth_via_api_token``：True 表示本次是 API Token 登录（部分接口行为可能不同）。"""
     explicit_auth_types = auth_types is not None
     auth_types = _normalize_auth_types(auth_types)
     if getattr(g, "user", None) and (not explicit_auth_types or getattr(g, "auth_type", None) in auth_types):
@@ -229,28 +311,24 @@ def _load_user(auth_types=None):
     return None
 
 
+# LocalProxy：每次访问 current_user 时重新调用 _load_user()，而不是启动时固定一个人
 current_user = LocalProxy(_load_user)
 
 
 def login_required(func: Callable[P, Awaitable[T]] = None, auth_types=None) -> Callable[P, Awaitable[T]]:
-    """A decorator to restrict route access to authenticated users.
+    """限制「只有已登录用户才能访问」的装饰器。
 
-    This should be used to wrap a route handler (or view function) to
-    enforce that only authenticated requests can access it. Note that
-    it is important that this decorator be wrapped by the route
-    decorator and not vice, versa, as below.
+用法（顺序不能反——``@manager.route`` 必须在最外层）：
 
-    .. code-block:: python
+.. code-block:: python
 
-        @app.route('/')
-        @login_required
-        async def index():
-            ...
+    @manager.route('/something')
+    @login_required
+    async def something():
+        ...
 
-    If the request is not authenticated a
-    `quart.exceptions.Unauthorized` exception will be raised.
-
-    """
+未认证时抛出 ``QuartAuthUnauthorized``，由下方 401 errorhandler 转成 JSON。
+设置环境变量 ``RAGFLOW_API_TIMING`` 可打印鉴权耗时（排查慢接口用）。"""
 
     def decorator(func: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
         @wraps(func)
@@ -281,29 +359,12 @@ def login_required(func: Callable[P, Awaitable[T]] = None, auth_types=None) -> C
 
 
 def login_user(user, remember=False, duration=None, force=False, fresh=True):
-    """
-    Logs a user in. You should pass the actual user object to this. If the
-    user's `is_active` property is ``False``, they will not be logged in
-    unless `force` is ``True``.
+    """把用户写入 Session，完成「登录」。（OAuth 回调、账号密码登录成功时调用）
 
-    This will return ``True`` if the login attempt succeeds, and ``False`` if
-    it fails (i.e. because the user is inactive).
-
-    :param user: The user object to log in.
-    :type user: object
-    :param remember: Whether to remember the user after their session expires.
-        Defaults to ``False``.
-    :type remember: bool
-    :param duration: The amount of time before the remember cookie expires. If
-        ``None`` the value set in the settings is used. Defaults to ``None``.
-    :type duration: :class:`datetime.timedelta`
-    :param force: If the user is inactive, setting this to ``True`` will log
-        them in regardless. Defaults to ``False``.
-    :type force: bool
-    :param fresh: setting this to ``False`` will log in the user with a session
-        marked as not "fresh". Defaults to ``True``.
-    :type fresh: bool
-    """
+:param user: 用户对象，至少要有 ``id``、``is_active``
+:param force: 若用户 inactive，仍强制登录
+:param fresh: Session 是否标记为「新鲜登录」（安全敏感操作可检查）
+:return: 成功 True；因 inactive 拒绝则 False"""
     if not force and not user.is_active:
         return False
 
@@ -314,10 +375,7 @@ def login_user(user, remember=False, duration=None, force=False, fresh=True):
 
 
 def logout_user():
-    """
-    Logs a user out. (You do not need to pass the actual user.) This will
-    also clean up the remember me cookie if it exists.
-    """
+    """清除 Session 中的登录信息（并可触发清理 remember cookie）。"""
     if "_user_id" in session:
         session.pop("_user_id")
 
@@ -338,6 +396,12 @@ def logout_user():
 
 
 def search_pages_path(page_path):
+    """在指定目录里找出需要自动注册为 Blueprint 的 Python 文件。
+
+收集三类：
+  - ``*_app.py``          → Web 控制台接口（前缀 /v1/<name>）
+  - ``sdk/*.py``          → SDK 兼容接口（前缀 /api/v1）
+  - ``restful_apis/*.py`` → 新版 REST（前缀 /api/v1）"""
     app_path_list = [path for path in page_path.glob("*_app.py") if not path.name.startswith(".")]
     api_path_list = [path for path in page_path.glob("*sdk/*.py") if not path.name.startswith(".")]
     app_path_list.extend(api_path_list)
@@ -347,6 +411,18 @@ def search_pages_path(page_path):
 
 
 def register_page(page_path):
+    """动态加载单个 API 模块，并按其类型注册到 ``app`` 上。
+
+关键步骤（按代码顺序）：
+  1. 由文件名推断 page_name（llm_app.py → llm）
+  2. ``spec_from_file_location`` 加载模块；执行前注入 ``page.app`` 与 ``page.manager``
+  3. 根据路径是否包含 sdk / restful_apis 决定 url_prefix：
+       - 含 sdk 或 restful_apis → ``/api/v1``
+       - 否则（*_app.py）       → ``/v1/<page_name>``
+  4. ``app.register_blueprint(page.manager, url_prefix=...)``
+
+因此业务文件里写的 ``@manager.route("/datasets")``，
+最终可能是 ``/api/v1/datasets`` 或（若是 *_app）``/v1/xxx/datasets``。"""
     path = f"{page_path}"
 
     page_name = page_path.stem.removesuffix("_app")
@@ -354,6 +430,7 @@ def register_page(page_path):
 
     spec = spec_from_file_location(module_name, page_path)
     page = module_from_spec(spec)
+    # 注入：业务文件可直接使用 `app` 与 `manager`，无需自行创建
     page.app = app
     page.manager = Blueprint(page_name, module_name)
     sys.modules[module_name] = page
@@ -366,6 +443,7 @@ def register_page(page_path):
     return url_prefix
 
 
+# 要扫描的目录（存在重复扫描时，同一文件可能被 glob 多次——以实际 glob 结果为准）
 pages_dir = [
     Path(__file__).parent,
     Path(__file__).parent.parent / "api" / "apps",
@@ -373,16 +451,21 @@ pages_dir = [
     Path(__file__).parent.parent / "api" / "apps" / "sdk",
 ]
 
+# 启动时注册所有页面路由；client_urls_prefix 是已注册前缀列表（调试用）
 client_urls_prefix = [register_page(path) for directory in pages_dir for path in search_pages_path(directory)]
 
 # Register backward compatibility routes for deprecated APIs
+# 旧版路径兼容（见 backward_compat.py）：保证升级后老客户端还能打通
 from api.apps.backward_compat import register_backward_compat_routes
 
 register_backward_compat_routes(app)
 
 
+# 全局错误处理与请求收尾
+# ---------------------------------------------------------------------------
 @app.errorhandler(404)
 async def not_found(error):
+    """找不到路由时返回统一 JSON，而不是 HTML 404 页。"""
     logging.error(f"The requested URL {request.path} was not found")
     message = f"Not Found: {request.path}"
     response = {

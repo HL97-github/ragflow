@@ -13,6 +13,23 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Connector（外部数据源连接器）REST API
+================================================================================
+
+【本模块管什么？】
+  管理从外部系统（Gmail、Google Drive、Box、REST API 等）同步数据到知识库的连接器：
+  创建、配置轮询频率、查看同步日志、OAuth 授权、测试连接等。
+
+【URL 前缀】
+  完整路径：/api/v1/connectors/...
+
+【阅读建议】
+  OAuth 相关路由处理浏览器弹窗回调；_connector_auth_error 统一返回无权限响应。
+================================================================================
+"""
 import asyncio
 import json
 import logging
@@ -46,6 +63,7 @@ def _connector_auth_error(connector_id: str, user_id: str):
     return get_json_result(data=False, message="No authorization.", code=RetCode.AUTHENTICATION_ERROR)
 
 
+# PATCH /api/v1/connectors/<connector_id> - 更新连接器轮询与调度配置
 @manager.route("/connectors/<connector_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 async def update_connector(connector_id):
@@ -86,6 +104,7 @@ async def update_connector(connector_id):
     return get_json_result(data=conn.to_dict())
 
 
+# POST /api/v1/connectors - 创建外部数据源连接器
 @manager.route("/connectors", methods=["POST"])  # noqa: F821
 @login_required
 async def create_connector():
@@ -113,6 +132,7 @@ async def create_connector():
     return get_json_result(data=conn.to_dict())
 
 
+# GET /api/v1/connectors - 列出当前租户的连接器
 @manager.route("/connectors", methods=["GET"])  # noqa: F821
 @login_required
 def list_connector():
@@ -120,6 +140,7 @@ def list_connector():
     return get_json_result(data=ConnectorService.list(current_user.id))
 
 
+# GET /api/v1/connectors/<connector_id> - 获取连接器详情
 @manager.route("/connectors/<connector_id>", methods=["GET"])  # noqa: F821
 @login_required
 def get_connector(connector_id):
@@ -133,6 +154,7 @@ def get_connector(connector_id):
     return get_json_result(data=conn.to_dict())
 
 
+# GET /api/v1/connectors/<connector_id>/logs - 查看连接器同步日志
 @manager.route("/connectors/<connector_id>/logs", methods=["GET"])  # noqa: F821
 @login_required
 def list_logs(connector_id):
@@ -149,6 +171,7 @@ def list_logs(connector_id):
     return get_json_result(data={"total": total, "logs": arr})
 
 
+# POST /api/v1/connectors/<connector_id>/rebuild - 触发连接器全量重建同步
 @manager.route("/connectors/<connector_id>/rebuild", methods=["POST"])  # noqa: F821
 @login_required
 async def rebuild(connector_id):
@@ -166,6 +189,7 @@ async def rebuild(connector_id):
     return get_json_result(data=True)
 
 
+# DELETE /api/v1/connectors/<connector_id> - 删除连接器
 @manager.route("/connectors/<connector_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 def rm_connector(connector_id):
@@ -178,6 +202,7 @@ def rm_connector(connector_id):
     return get_json_result(data=True)
 
 
+# POST /api/v1/connectors/<connector_id>/test - 测试连接器配置（不落库）
 @manager.route("/connectors/<connector_id>/test", methods=["POST"])  # noqa: F821
 @login_required
 async def test_connector(connector_id):
@@ -361,6 +386,7 @@ async def _render_web_oauth_popup(flow_id: str, success: bool, message: str, sou
     return response
 
 
+# POST /api/v1/connectors/google/oauth/web/start - 启动 Google OAuth 授权流程
 @manager.route("/connectors/google/oauth/web/start", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("credentials")
@@ -442,6 +468,7 @@ async def start_google_web_oauth():
     )
 
 
+# GET /api/v1/connectors/gmail/oauth/web/callback - Gmail OAuth 回调
 @manager.route("/connectors/gmail/oauth/web/callback", methods=["GET"])  # noqa: F821
 async def google_gmail_web_oauth_callback():
     state_id = request.args.get("state")
@@ -497,6 +524,7 @@ async def google_gmail_web_oauth_callback():
     return await _render_web_oauth_popup(state_id, True, "Authorization completed successfully.", source)
 
 
+# GET /api/v1/connectors/google-drive/oauth/web/callback - Google Drive OAuth 回调
 @manager.route("/connectors/google-drive/oauth/web/callback", methods=["GET"])  # noqa: F821
 async def google_drive_web_oauth_callback():
     state_id = request.args.get("state")
@@ -552,6 +580,7 @@ async def google_drive_web_oauth_callback():
     return await _render_web_oauth_popup(state_id, True, "Authorization completed successfully.", source)
 
 
+# POST /api/v1/connectors/google/oauth/web/result - 轮询 Google OAuth 授权结果
 @manager.route("/connectors/google/oauth/web/result", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("flow_id")
@@ -573,6 +602,7 @@ async def poll_google_web_result():
     return get_json_result(data={"credentials": result.get("credentials")})
 
 
+# POST /api/v1/connectors/box/oauth/web/start - 启动 Box OAuth 授权流程
 @manager.route("/connectors/box/oauth/web/start", methods=["POST"])  # noqa: F821
 @login_required
 async def start_box_web_oauth():
@@ -618,6 +648,7 @@ async def start_box_web_oauth():
     )
 
 
+# GET /api/v1/connectors/box/oauth/web/callback - Box OAuth 回调
 @manager.route("/connectors/box/oauth/web/callback", methods=["GET"])  # noqa: F821
 async def box_web_oauth_callback():
     flow_id = request.args.get("state")
@@ -661,6 +692,7 @@ async def box_web_oauth_callback():
     return await _render_web_oauth_popup(flow_id, True, "Authorization completed successfully.", "box")
 
 
+# POST /api/v1/connectors/box/oauth/web/result - 轮询 Box OAuth 授权结果
 @manager.route("/connectors/box/oauth/web/result", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("flow_id")

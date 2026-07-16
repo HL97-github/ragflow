@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+依赖组件健康检查（DB / Redis / 文档引擎 / 对象存储 / MinIO / 任务执行器等）
+================================================================================
+
+【这个文件是干什么的？】
+  给运维与系统状态页提供「各中间件是否还活着」的探测函数。
+  ``run_health_checks()`` 汇总 db、redis、doc_engine、storage，返回 ok/nok。
+
+【在项目中的角色】
+  - system API 的 ping / health 接口会调用这里；监控也可直接复用。
+
+【几个初学者需要知道的概念】
+  - DOC_ENGINE 环境变量：elasticsearch / infinity / oceanbase 三选一（或默认 es）。
+  - liveness：活着即可（HTTP 200）；更细的还有 latency、连接池等。
+  - TASKEXE：Redis 里记录 task_executor 进程心跳的集合/有序集合。
+
+【谁调用它？】
+  - `api/apps` 下的 system / stats 类路由。
+================================================================================
+"""
 from datetime import datetime
 import json
 import os
@@ -32,6 +54,7 @@ def _ok_nok(ok: bool) -> str:
 
 
 def check_db() -> tuple[bool, dict]:
+    """轻量探测关系库：执行 SELECT 1，返回 (是否成功, 耗时等元信息)。"""
     st = timer()
     try:
         # lightweight probe; works for MySQL/Postgres
@@ -51,6 +74,7 @@ def check_redis() -> tuple[bool, dict]:
 
 
 def check_doc_engine() -> tuple[bool, dict]:
+    """探测当前文档引擎（ES / Infinity / OceanBase 等，由 settings.docStoreConn 决定）。"""
     st = timer()
     try:
         meta = settings.docStoreConn.health()
@@ -70,6 +94,7 @@ def check_storage() -> tuple[bool, dict]:
 
 
 def get_es_cluster_stats() -> dict:
+    """仅当 DOC_ENGINE=elasticsearch 时返回集群统计；否则抛错。"""
     doc_engine = os.getenv("DOC_ENGINE", "elasticsearch")
     if doc_engine != "elasticsearch":
         raise Exception("Elasticsearch is not in use.")
@@ -83,6 +108,7 @@ def get_es_cluster_stats() -> dict:
 
 
 def get_infinity_status():
+    """仅当 DOC_ENGINE=infinity 时返回 Infinity health。"""
     doc_engine = os.getenv("DOC_ENGINE", "elasticsearch")
     if doc_engine != "infinity":
         raise Exception("Infinity is not in use.")
@@ -247,6 +273,7 @@ def check_minio_alive():
 
 
 def get_redis_info():
+    """返回 Redis INFO 命令的详细信息。"""
     try:
         return {"status": "alive", "message": REDIS_CONN.info()}
     except Exception as e:
@@ -257,6 +284,7 @@ def get_redis_info():
 
 
 def check_ragflow_server_alive():
+    """对本机 HTTP /api/v1/system/ping 发 GET，确认 API 进程可响应。"""
     start_time = timer()
     try:
         url = f"http://{settings.HOST_IP}:{settings.HOST_PORT}/api/v1/system/ping"
@@ -275,6 +303,7 @@ def check_ragflow_server_alive():
 
 
 def check_task_executor_alive():
+    """根据 Redis 中 TASKEXE 成员与近 30 分钟心跳，判断任务执行器是否存活。"""
     task_executor_heartbeats = {}
     try:
         task_executors = REDIS_CONN.smembers("TASKEXE")
@@ -293,6 +322,10 @@ def check_task_executor_alive():
 
 
 def run_health_checks() -> tuple[dict, bool]:
+    """汇总检查 db / redis / doc_engine / storage。
+
+返回:
+    (结果字典, all_ok 布尔值)；结果含各组件 "ok"/"nok" 与可选 _meta。"""
     result: dict[str, str | dict] = {}
 
     db_ok, db_meta = check_db()

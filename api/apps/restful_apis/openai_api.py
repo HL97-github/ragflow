@@ -14,6 +14,20 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+OpenAI 兼容对话 REST API
+================================================================================
+
+【本模块管什么？】
+  提供 OpenAI Chat Completions 兼容接口，让外部客户端用标准 OpenAI SDK 调用
+  RAGFlow 聊天助手，支持流式 SSE 与引用片段返回。
+
+【URL 前缀】
+  完整路径：/api/v1/openai/<chat_id>/chat/completions
+================================================================================
+"""
 import json
 import time
 
@@ -234,6 +248,7 @@ def _normalize_openai_messages(messages):
     return normalized, None
 
 
+# POST /api/v1/openai/<chat_id>/chat/completions - OpenAI 兼容的对话补全接口
 @manager.route("/openai/<chat_id>/chat/completions", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("model", "messages")

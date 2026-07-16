@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+解析任务服务（api/db/services/task_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  Task 表（文档解析子任务）的 CRUD、进度更新、取消标记，
+  以及把文档拆成多个 Task 写入 Redis 队列（queue_tasks / queue_dataflow）。
+
+【在 RAGFlow 中的位置】
+  api/db/services/；对接 Redis 队列与 task_executor 进程。
+
+【主要被谁调用？】
+  - document_service（开始解析时入队）
+  - task_executor（取任务、回写进度）
+  - 取消解析相关 API
+
+【阅读建议】
+  TaskService.get_task / update_progress 看状态机；queue_tasks 看如何分页拆任务。
+================================================================================
+"""
 import logging
 import os
 import random
@@ -615,6 +637,7 @@ def has_canceled(task_id):
 
 def queue_dataflow(tenant_id: str, flow_id: str, task_id: str, doc_id: str = CANVAS_DEBUG_DOC_ID, file: dict = None, priority: int = 0, rerun: bool = False) -> tuple[bool, str]:
 
+    """为 DataFlow 画布投递执行任务到 Redis；返回 (成功?, 错误信息)。"""
     task = dict(
         id=task_id,
         doc_id=doc_id,

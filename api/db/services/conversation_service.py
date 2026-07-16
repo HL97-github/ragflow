@@ -13,6 +13,25 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+会话消息（api/db/services/conversation_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  Chat 会话 Conversation 表：消息历史读写。
+
+【在 RAGFlow 中的位置】
+  api/db/services/ 业务数据访问层。
+
+【主要被谁调用？】
+  conversation / dialog 接口
+
+【阅读建议】
+  ConversationService
+================================================================================
+"""
 import hashlib
 import time
 import logging

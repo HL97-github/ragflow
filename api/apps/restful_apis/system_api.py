@@ -14,6 +14,19 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+System（系统运维）REST API
+================================================================================
+
+【本模块管什么？】
+  系统级接口：健康检查、版本号、各组件状态、公开配置、API Token 管理、日志级别调节。
+
+【URL 前缀】
+  完整路径：/api/v1/system/...
+================================================================================
+"""
 import json
 import logging
 from datetime import datetime
@@ -35,11 +48,13 @@ from common import settings
 from rag.utils.redis_conn import REDIS_CONN
 
 
+# GET /api/v1/system/ping - 存活探测（返回 pong）
 @manager.route("/system/ping", methods=["GET"])  # noqa: F821
 async def ping():
     return "pong", 200
 
 
+# GET /api/v1/system/version - 获取 RAGFlow 版本号
 @manager.route("/system/version", methods=["GET"])  # noqa: F821
 def version():
     """
@@ -62,6 +77,7 @@ def version():
     return get_json_result(data=get_ragflow_version())
 
 
+# GET /api/v1/system/status - 获取各基础组件健康状态
 @manager.route("/system/status", methods=["GET"])  # noqa: F821
 @login_required
 def status():
@@ -171,6 +187,7 @@ def status():
     return get_json_result(data=res)
 
 
+# GET /api/v1/system/oceanbase/status - 获取 OceanBase 数据库状态
 @manager.route("/system/oceanbase/status", methods=["GET"])  # noqa: F821
 @login_required
 def oceanbase_status():
@@ -201,6 +218,7 @@ def oceanbase_status():
         return get_json_result(data={"status": "error", "message": f"Failed to get OceanBase status: {str(e)}"}, code=500)
 
 
+# GET /api/v1/system/config - 获取公开系统配置（注册开关等）
 @manager.route("/system/config", methods=["GET"])  # noqa: F821
 def get_config():
     """
@@ -226,12 +244,14 @@ def get_config():
     )
 
 
+# GET /api/v1/system/healthz - Kubernetes 风格健康检查
 @manager.route("/system/healthz", methods=["GET"])  # noqa: F821
 def healthz():
     result, all_ok = run_health_checks()
     return jsonify(result), (200 if all_ok else 500)
 
 
+# GET /api/v1/system/tokens - 列出 API Token
 @manager.route("/system/tokens", methods=["GET"])  # noqa: F821
 @login_required
 def token_list():
@@ -280,6 +300,7 @@ def token_list():
         return server_error_response(e)
 
 
+# POST /api/v1/system/tokens - 创建新 API Token
 @manager.route("/system/tokens", methods=["POST"])  # noqa: F821
 @login_required
 def new_token():
@@ -330,6 +351,7 @@ def new_token():
         return server_error_response(e)
 
 
+# DELETE /api/v1/system/tokens/<token> - 删除 API Token
 @manager.route("/system/tokens/<token>", methods=["DELETE"])  # noqa: F821
 @login_required
 def rm(token):
@@ -368,6 +390,7 @@ def rm(token):
         return server_error_response(e)
 
 
+# GET /api/v1/system/config/log - 获取各包日志级别
 @manager.route("/system/config/log", methods=["GET"])  # noqa: F821
 @login_required
 async def get_logger_levels():
@@ -383,6 +406,7 @@ async def get_logger_levels():
     return get_json_result(data=get_log_levels())
 
 
+# PUT /api/v1/system/config/log - 动态调整指定包日志级别
 @manager.route("/system/config/log", methods=["PUT"])  # noqa: F821
 @login_required
 async def set_logger_level():

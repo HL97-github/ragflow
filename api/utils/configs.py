@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+安全的 pickle + Base64 序列化（仅允许白名单模块）
+================================================================================
+
+【这个文件是干什么的？】
+  把任意 Python 对象「序列化 → Base64」，以及反向还原。
+  反序列化时不用裸 `pickle.loads`，而是用 RestrictedUnpickler，只允许
+  numpy / rag_flow 等白名单模块的类，降低任意代码执行风险。
+
+【在项目中的角色】
+  - 需要把配置对象、中间结构存进文本字段或缓存时使用。
+  - 「安全反序列化」是重点：pickle 本身可以执行恶意构造的类，必须限制。
+
+【几个初学者需要知道的概念】
+  - pickle：Python 对象 ↔ 二进制字节的标准序列化；不可信数据上很危险。
+  - Unpickler.find_class：反序列化时解析「要用哪个类」的钩子，可在此拦截。
+  - Base64：把二进制变成文本，方便放进 JSON/数据库字符串字段。
+
+【谁调用它？】
+  - 需要持久化复杂 Python 对象（且信任写入方）的业务代码。
+================================================================================
+"""
 import io
 import base64
 import pickle
@@ -34,11 +58,16 @@ class RestrictedUnpickler(pickle.Unpickler):
 
 
 def restricted_loads(src):
-    """Helper function analogous to pickle.loads()."""
+    """类似 pickle.loads()，但走 RestrictedUnpickler。"""
     return RestrictedUnpickler(io.BytesIO(src)).load()
 
 
 def serialize_b64(src, to_str=False):
+    """先 pickle.dumps，再 Base64 编码。
+
+参数:
+    src: 任意可 pickle 的对象。
+    to_str: True 时返回 str，否则返回 bytes。"""
     dest = base64.b64encode(pickle.dumps(src))
     if not to_str:
         return dest
@@ -47,5 +76,6 @@ def serialize_b64(src, to_str=False):
 
 
 def deserialize_b64(src):
+    """Base64 解码后走受限 pickle 还原对象；src 可以是 str 或 bytes。"""
     src = base64.b64decode(string_to_bytes(src) if isinstance(src, str) else src)
     return restricted_loads(src)

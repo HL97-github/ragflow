@@ -13,6 +13,23 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Chunk（文档分块）REST API
+================================================================================
+
+【本模块管什么？】
+  管理知识库中文档的「分块」（Chunk）：列表、查看、新增、修改、删除、批量操作。
+  分块是 RAG 检索的最小单元，通常由文档解析任务自动生成，也可手动编辑。
+
+【URL 前缀】
+  完整路径：/api/v1/datasets/<dataset_id>/documents/<document_id>/chunks/...
+
+【阅读建议】
+  Chunk 类用 Pydantic 校验字段；_map_doc 将内部字段名映射为 API 对外名称。
+================================================================================
+"""
 import base64
 import binascii
 import datetime
@@ -116,6 +133,7 @@ class Chunk(BaseModel):
 
 
 def _map_doc(doc):
+    """将文档数据库字段名映射为 REST API 对外字段名（如 kb_id→dataset_id）。"""
     key_mapping = {
         "chunk_num": "chunk_count",
         "kb_id": "dataset_id",
@@ -438,6 +456,7 @@ async def retrieval_test(tenant_id):
         return server_error_response(e)
 
 
+# GET /api/v1/datasets/<dataset_id>/documents/<document_id>/chunks - 分页列出文档分块
 @manager.route("/datasets/<dataset_id>/documents/<document_id>/chunks", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -526,6 +545,7 @@ async def list_chunks(tenant_id, dataset_id, document_id):
     return get_result(data=res)
 
 
+# GET /api/v1/datasets/<dataset_id>/documents/<document_id>/chunks/<chunk_id> - 获取单个分块详情
 @manager.route("/datasets/<dataset_id>/documents/<document_id>/chunks/<chunk_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -839,6 +859,7 @@ async def delete_document_structure_graph(tenant_id, dataset_id, document_id):
         return server_error_response(e)
 
 
+# POST /api/v1/datasets/<dataset_id>/documents/<document_id>/chunks - 手动新增分块
 @manager.route("/datasets/<dataset_id>/documents/<document_id>/chunks", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -928,6 +949,7 @@ async def add_chunk(tenant_id, dataset_id, document_id):
     return get_result(data={"chunk": renamed_chunk})
 
 
+# DELETE /api/v1/datasets/<dataset_id>/documents/<document_id>/chunks - 批量删除分块
 @manager.route("/datasets/<dataset_id>/documents/<document_id>/chunks", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -981,6 +1003,7 @@ async def rm_chunk(tenant_id, dataset_id, document_id):
     return get_result(message=f"deleted {chunk_number} chunks")
 
 
+# PATCH /api/v1/datasets/<dataset_id>/documents/<document_id>/chunks/<chunk_id> - 更新单个分块
 @manager.route("/datasets/<dataset_id>/documents/<document_id>/chunks/<chunk_id>", methods=["PATCH"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -1069,6 +1092,7 @@ async def update_chunk(tenant_id, dataset_id, document_id, chunk_id):
     return get_result()
 
 
+# PATCH /api/v1/datasets/<dataset_id>/documents/<document_id>/chunks - 批量更新分块
 @manager.route("/datasets/<dataset_id>/documents/<document_id>/chunks", methods=["PATCH"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs

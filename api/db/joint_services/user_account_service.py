@@ -13,6 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+用户账户联合服务（api/db/joint_services/user_account_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  编排「注册 / 注销」这类跨多表流程：创建用户时同时建租户、默认 LLM、
+  文件根目录；删除用户时级联清对话、知识库、画布、向量等。
+
+【在 RAGFlow 中的位置】
+  api/db/joint_services/ 跨表联合业务层（不是单表 CRUD）。
+
+【主要被谁调用？】
+  - api/apps 用户注册、管理员删号相关接口
+  - 运维脚本或账号清理流程
+
+【阅读建议】
+  从 create_new_user 看创建链路；从 delete_user_data 看删除顺序（先业务数据再用户行）。
+================================================================================
+"""
 import logging
 import uuid
 
@@ -40,22 +61,13 @@ from common.constants import ActiveEnum
 from common import settings
 
 
+# ----- 注册：用户 + 租户 + 默认模型 + 根目录 -----
 def create_new_user(user_info: dict) -> dict:
-    """
-    Add a new user, and create tenant, tenant llm, file folder for new user.
-    :param user_info: {
-        "email": <example@example.com>,
-        "nickname": <str, "name">,
-        "password": <decrypted password>,
-        "login_channel": <enum, "password">,
-        "is_superuser": <bool, role == "admin">,
-    }
-    :return: {
-        "success": <bool>,
-        "user_info": <dict>, # if true, return user_info
-    }
-    """
+    """新用户注册编排：写 User、Tenant、UserTenant、TenantLLM、根 File 文件夹。
+
+user_info 需含 email / nickname / password 等；成功返回 {"success": True, "user_info": ...}。"""
     # generate user_id and access_token for user
+    # 生成用户主键与 access_token
     user_id = uuid.uuid1().hex
     user_info["id"] = user_id
     user_info["access_token"] = uuid.uuid1().hex
@@ -135,6 +147,7 @@ def create_new_user(user_info: dict) -> dict:
         raise create_error
 
 
+# ----- 注销：级联删除用户拥有的业务数据 -----
 def delete_user_data(user_id: str) -> dict:
     # use user_id to delete
     usr = UserService.filter_by_id(user_id)
@@ -293,13 +306,7 @@ def delete_user_data(user_id: str) -> dict:
 
 
 def delete_user_agents(user_id: str) -> dict:
-    """
-    use user_id to delete
-    :return: {
-        "agents_deleted_count": 1,
-        "version_deleted_count": 2
-    }
-    """
+    """删除用户拥有的 Agent 画布及其版本历史，返回删除条数统计。"""
     agents_deleted_count, agents_version_deleted_count = 0, 0
     user_agents = UserCanvasService.get_all_agents_by_tenant_ids([user_id], user_id)
     if user_agents:
@@ -310,15 +317,7 @@ def delete_user_agents(user_id: str) -> dict:
 
 
 def delete_user_dialogs(user_id: str) -> dict:
-    """
-    use user_id to delete
-    :return: {
-        "dialogs_deleted_count": 1,
-        "conversations_deleted_count": 1,
-        "api_token_deleted_count": 2,
-        "api4conversation_deleted_count": 2
-    }
-    """
+    """删除用户的 Dialog、会话记录与相关 API Token/API4Conversation。"""
     dialog_deleted_count, conversations_deleted_count, api_token_deleted_count, api4conversation_deleted_count = 0, 0, 0, 0
     user_dialogs = DialogService.get_all_dialogs_by_tenant_id(user_id)
     if user_dialogs:

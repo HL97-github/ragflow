@@ -13,6 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+记忆消息联合服务（api/db/joint_services/memory_message_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  把对话内容写入 Memory：LLM 抽取条目、Embedding 入库、Redis 自增 message_id、
+  容量缓存，以及异步任务投递/消费。
+
+【在 RAGFlow 中的位置】
+  api/db/joint_services/；衔接 MemoryService、MessageService、LLMBundle、Redis。
+
+【主要被谁调用？】
+  - memory 相关 API / Agent 写入记忆
+  - init_data 启动时 init_message_id_sequence、fix_missing_tokenized_memory
+
+【阅读建议】
+  先读 save_to_memory（同步写入主路径），再看 queue_save_to_memory_task / handle_*（异步）。
+================================================================================
+"""
 import logging
 from datetime import datetime
 from typing import List
@@ -36,17 +57,11 @@ from memory.utils.msg_util import get_json_result_from_llm_response
 from rag.utils.redis_conn import REDIS_CONN
 
 
+# ----- 写入记忆（抽取 + 向量化）-----
 async def save_to_memory(memory_id: str, message_dict: dict):
-    """
-    :param memory_id:
-    :param message_dict: {
-        "user_id": str,
-        "agent_id": str,
-        "session_id": str,
-        "user_input": str,
-        "agent_response": str
-    }
-    """
+    """将一轮对话写入记忆：非 RAW 类型会先 LLM 抽取，再与原始消息一起 Embedding 入库。
+
+message_dict 需含 agent_id / session_id，以及 user_input、agent_response。"""
     memory = MemoryService.get_by_memory_id(memory_id)
     if not memory:
         return False, f"Memory '{memory_id}' not found."
@@ -167,6 +182,7 @@ async def extract_by_llm(
     task_id: str = None,
     llm_id: str = "",
 ) -> List[dict]:
+    """调用 Chat LLM 从对话中抽取记忆条目列表（含 valid_at / message_type）。"""
     if not system_prompt:
         system_prompt = PromptAssembler.assemble_system_prompt({"memory_type": memory_type})
     conversation_content = f"User Input: {user_input}\nAgent Response: {agent_response}"
@@ -204,6 +220,7 @@ async def extract_by_llm(
 
 
 async def embed_and_save(memory, message_list: list[dict], task_id: str = None):
+    """对 message_list 做 Embedding 并写入向量库/消息表，更新记忆容量缓存。"""
     if memory.tenant_embd_id:
         try:
             embd_model_config = get_model_config_by_id(memory.tenant_id, LLMType.EMBEDDING, memory.tenant_embd_id)
@@ -255,20 +272,7 @@ async def embed_and_save(memory, message_list: list[dict], task_id: str = None):
 
 
 def query_message(filter_dict: dict, params: dict):
-    """
-    :param filter_dict: {
-        "memory_id": List[str],
-        "agent_id": optional
-        "session_id": optional
-        "user_id": optional
-    }
-    :param params: {
-        "query": question str,
-        "similarity_threshold": float,
-        "keywords_similarity_weight": float,
-        "top_n": int
-    }
-    """
+    """按过滤条件检索记忆消息（向量/关键词混合，具体由 MsgTextQuery 实现）。"""
     memory_ids = filter_dict["memory_id"]
     memory_list = MemoryService.get_by_ids(memory_ids)
     if not memory_list:
@@ -290,7 +294,9 @@ def query_message(filter_dict: dict, params: dict):
     return MessageService.search_message(memory_ids, condition_dict, uids, [match_text, match_dense, fusion_expr], params["top_n"])
 
 
+# ----- Redis 序号与容量缓存 -----
 def init_message_id_sequence():
+    """启动时把 Redis 中的 memory message_id 序列对齐到当前最大 ID。"""
     message_id_redis_key = "id_generator:memory"
     if REDIS_CONN.exist(message_id_redis_key):
         current_max_id = REDIS_CONN.get(message_id_redis_key)
@@ -365,17 +371,9 @@ def judge_system_prompt_is_default(system_prompt: str, memory_type: int | list[s
     return system_prompt == PromptAssembler.assemble_system_prompt({"memory_type": memory_type_list})
 
 
+# ----- 异步投递保存记忆任务 -----
 async def queue_save_to_memory_task(memory_ids: list[str], message_dict: dict):
-    """
-    :param memory_ids:
-    :param message_dict: {
-        "user_id": str,
-        "agent_id": str,
-        "session_id": str,
-        "user_input": str,
-        "agent_response": str
-    }
-    """
+    """为多个 memory_id 创建 Task 并投递到 Redis，由 worker 异步写入。"""
 
     def new_task(_memory_id: str, _source_id: int):
         return {"id": get_uuid(), "doc_id": _memory_id, "task_type": "memory", "progress": 0.0, "begin_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "digest": str(_source_id)}

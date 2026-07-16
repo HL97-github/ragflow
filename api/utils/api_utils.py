@@ -14,6 +14,34 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+API 通用工具箱：统一响应、鉴权装饰器、参数校验、配置合并
+================================================================================
+
+【这个文件是干什么的？】
+  几乎所有 REST 路由都会依赖这里的「通用胶水」：
+    - 统一 JSON 响应：get_json_result / get_result / build_error_result 等；
+    - 装饰器：validate_request、token_required、apikey_required、active_required；
+    - 请求体解析：_coerce_request_data / get_request_json；
+    - 业务助手：get_parser_config、verify_embedding_availability、deep_merge、
+      get_mcp_tools、压力测试 is_strong_enough 等。
+
+【在项目中的角色】
+  - `api/apps/` 与 `api/apps/restful_apis/` 里大量 ``from api.utils.api_utils import ...``。
+  - 把「怎么返回给前端」「怎么验 token」从具体业务函数里抽出来，避免复制粘贴。
+
+【几个初学者需要知道的概念】
+  - 装饰器 (decorator)：``@token_required`` 包一层，在真正进视图前做鉴权。
+  - RetCode：业务错误码枚举（成功、参数错误、无权等），与 HTTP status 可能不同。
+  - API Token vs 登录 JWT：token_required 先查 API Key，失败再尝试登录 token。
+  - Async Quart：很多视图是 async，装饰器里要用 await 调协程。
+
+【谁调用它？】
+  - 几乎所有 HTTP 接口实现。
+================================================================================
+"""
 import asyncio
 import functools
 import inspect
@@ -49,17 +77,19 @@ from common.constants import RetCode
 from common import settings
 from common.misc_utils import thread_pool_exec
 
+# 让 requests 库序列化 JSON 时也走项目的 CustomJSONEncoder（支持 datetime 等）
 requests.models.complexjson.dumps = functools.partial(json.dumps, cls=CustomJSONEncoder)
 
 
 def _safe_jsonify(payload: dict):
+    """有 Quart 应用上下文时返回 Response，否则直接返回 dict（方便单测）。"""
     if has_app_context():
         return jsonify(payload)
     return payload
 
 
 async def _coerce_request_data() -> dict:
-    """Fetch JSON body with sane defaults; fallback to form data."""
+    """取出请求体：优先 JSON；否则 form；结果缓存到 request._cached_payload。"""
     if hasattr(request, "_cached_payload"):
         return request._cached_payload
     payload: Any = None
@@ -135,6 +165,7 @@ def get_data_error_result(code=RetCode.DATA_ERROR, message="Sorry! Data missing!
 
 def server_error_response(e):
     # Quart invokes this handler outside the original except block, so we must pass exc_info manually.
+    """未捕获异常的统一处理：401 特判、ES index 缺失友好提示、其余返回 EXCEPTION_ERROR。"""
     logging.error("Unhandled exception during request", exc_info=(type(e), e, e.__traceback__))
     try:
         msg = repr(e).lower()
@@ -155,6 +186,13 @@ def server_error_response(e):
 
 
 def validate_request(*args, **kwargs):
+    """装饰器：校验请求体是否包含必需参数，以及某些参数是否等于指定值/取值集合。
+
+用法示例::
+
+    @validate_request("name", status=("1", "0"))
+    async def create(...):
+        ..."""
     def process_args(input_arguments):
         no_arguments = []
         error_arguments = []
@@ -205,6 +243,7 @@ def validate_request(*args, **kwargs):
 
 
 def not_allowed_parameters(*params):
+    """装饰器：若请求体里出现列出的参数名，立即返回 ARGUMENT_ERROR。"""
     def decorator(func):
         async def wrapper(*args, **kwargs):
             input_arguments = await _coerce_request_data()
@@ -221,6 +260,7 @@ def not_allowed_parameters(*params):
 
 
 def active_required(func):
+    """装饰器：要求当前登录用户 is_active，否则 403。"""
     @wraps(func)
     async def wrapper(*args, **kwargs):
         from api.db.services import UserService
@@ -239,6 +279,7 @@ def active_required(func):
 
 
 def add_tenant_id_to_kwargs(func):
+    """装饰器：把 current_user.id 注入为 kwargs['tenant_id']。"""
     @wraps(func)
     async def wrapper(**kwargs):
         from api.apps import current_user
@@ -252,11 +293,13 @@ def add_tenant_id_to_kwargs(func):
 
 
 def get_json_result(code: RetCode = RetCode.SUCCESS, message="success", data=None):
+    """最常用的成功/失败 JSON：code + message + data。"""
     response = {"code": code, "message": message, "data": data}
     return _safe_jsonify(response)
 
 
 def build_error_result(code=RetCode.FORBIDDEN, message="success"):
+    """构造仅含 code/message 的错误响应，并尽量设置 HTTP status_code。"""
     response = {"code": code, "message": message}
     response = _safe_jsonify(response)
     if hasattr(response, "status_code"):
@@ -265,6 +308,7 @@ def build_error_result(code=RetCode.FORBIDDEN, message="success"):
 
 
 def construct_json_result(code: RetCode = RetCode.SUCCESS, message="success", data=None):
+    """与 get_json_result 类似；data 为 None 时响应里省略 data 字段。"""
     if data is None:
         return _safe_jsonify({"code": code, "message": message})
     return _safe_jsonify({"code": code, "message": message, "data": data})
@@ -308,6 +352,7 @@ def get_error_data_result(
 
 
 def get_error_argument_result(message="Invalid arguments"):
+    """参数错误的快捷响应。"""
     return get_result(code=RetCode.ARGUMENT_ERROR, message=message)
 
 
@@ -326,6 +371,9 @@ def generate_confirmation_token():
 
 
 def get_parser_config(chunk_method, parser_config):
+    """按分块方法 (chunk_method) 合并默认 parser 配置与用户传入配置。
+
+未传 chunk_method 时默认 "naive"；结果会处理 parent_child → children_delimiter。"""
     if not chunk_method:
         chunk_method = "naive"
 
@@ -425,6 +473,7 @@ def get_parser_config(chunk_method, parser_config):
 
 
 def get_data_openai(id=None, created=None, model=None, prompt_tokens=0, completion_tokens=0, content=None, finish_reason=None, object="chat.completion", param=None, stream=False):
+    """组装 OpenAI 兼容的 chat.completion / chunk 响应结构。"""
     total_tokens = prompt_tokens + completion_tokens
 
     if stream:
@@ -651,6 +700,7 @@ def remap_dictionary_keys(source_data: dict, key_aliases: dict = None) -> dict:
 
 
 def group_by(list_of_dict, key):
+    """按某个字段把 dict 列表分组，返回 {字段值: [item, ...]}。"""
     res = {}
     for item in list_of_dict:
         if item[key] in res.keys():
@@ -661,6 +711,7 @@ def group_by(list_of_dict, key):
 
 
 def get_mcp_tools(mcp_servers: list, timeout: float | int = 10) -> tuple[dict, str]:
+    """连接若干 MCP Server，拉取 tools 列表，并合并本地缓存里的 enabled 标志。"""
     results = {}
     tool_call_sessions = []
     try:
@@ -694,6 +745,9 @@ def get_mcp_tools(mcp_servers: list, timeout: float | int = 10) -> tuple[dict, s
 
 
 async def is_strong_enough(chat_model, embedding_model):
+    """对 chat / embedding 模型做并发压测（次数由 settings.STRONG_TEST_COUNT 控制）。
+
+用于 GraphRAG 等重任务开跑前确认模型端承载能力；失败则取消任务并抛出异常。"""
     count = settings.STRONG_TEST_COUNT
     if not chat_model or not embedding_model:
         return
@@ -724,6 +778,7 @@ async def is_strong_enough(chat_model, embedding_model):
 
 
 def get_allowed_llm_factories() -> list:
+    """返回允许使用的 LLM 厂商列表；若配置了 ALLOWED_LLM_FACTORIES 则过滤。"""
     factories = list(LLMFactoriesService.get_all(reverse=True, order_by="rank"))
     if settings.ALLOWED_LLM_FACTORIES is None:
         return factories

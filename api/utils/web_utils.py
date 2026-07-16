@@ -14,6 +14,33 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+Web 相关工具：MIME、安全下载头、HTML→PDF、发邮件、OTP 键、URL 校验
+================================================================================
+
+【这个文件是干什么的？】
+  一堆与「浏览器 / 邮件 / 外部 URL」打交道的小工具，主要包括：
+    - 扩展名 → Content-Type 映射；强制 attachment 防 XSS（如 html/svg）；
+    - 用无头 Chrome + DevTools 把 HTML 打成 PDF；
+    - 异步 SMTP 发邀请/模板邮件；
+    - OTP（一次性验证码）在 Redis 里用的 key 约定；
+    - URL 合法且防 SSRF 检查。
+
+【在项目中的角色】
+  - 用户邀请、验证码、文件下载响应头、网页转 PDF 等功能的共享实现。
+
+【几个初学者需要知道的概念】
+  - Content-Disposition: attachment：强制下载而不是在浏览器内打开执行。
+  - SSRF：服务端请求伪造；对用户给的 URL 要校验不能打到内网。
+  - OTP：短信/邮件验证码；需配合 TTL、尝试次数、重发冷却。
+  - async/await + aiosmtplib：异步发邮件，不阻塞事件循环。
+
+【谁调用它？】
+  - 用户/团队邀请、验证码登录、文件下载 API、HTML 打印相关接口。
+================================================================================
+"""
 import base64
 import json
 import re
@@ -33,6 +60,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
 
+# OTP（一次性验证码）相关常量：长度、有效期、错误次数上限、锁定时长、重发冷却
 OTP_LENGTH = 4
 OTP_TTL_SECONDS = 5 * 60  # valid for 5 minutes
 ATTEMPT_LIMIT = 5  # maximum attempts
@@ -54,6 +82,7 @@ from api.utils.file_response import (  # noqa: F401
 
 
 def apply_safe_file_response_headers(response, content_type: str | None, ext: str | None = None):
+    """给文件下载 Response 设置 Content-Type，并对危险类型强制附件 + nosniff。"""
     if content_type:
         response.headers.set("Content-Type", content_type)
     force_attachment = should_force_attachment(ext, content_type)
@@ -69,11 +98,13 @@ def html2pdf(
     install_driver: bool = True,
     print_options: dict = {},
 ):
+    """把 HTML 页面（本地路径或 URL）渲成 PDF 字节；内部用无头 Chrome。"""
     result = __get_pdf_from_html(source, timeout, install_driver, print_options)
     return result
 
 
 def __send_devtools(driver, cmd, params={}):
+    """通过 Chrome DevTools HTTP 协议向浏览器发命令（如 Page.printToPDF）。"""
     resource = "/session/%s/chromium/send_command_and_get_result" % driver.session_id
     url = driver.command_executor._url + resource
     body = json.dumps({"cmd": cmd, "params": params})
@@ -86,6 +117,7 @@ def __send_devtools(driver, cmd, params={}):
 
 
 def __get_pdf_from_html(path: str, timeout: int, install_driver: bool, print_options: dict):
+    """启动 Chrome → 打开页面 → 调用 printToPDF → 返回解码后的 PDF bytes。"""
     webdriver_options = Options()
     webdriver_prefs = {}
     webdriver_options.add_argument("--headless")
@@ -124,6 +156,7 @@ def __get_pdf_from_html(path: str, timeout: int, install_driver: bool, print_opt
 
 
 def is_valid_url(url: str) -> bool:
+    """正则粗检 + SSRF 防护：不合法或指向危险地址则返回 False。"""
     if not re.match(r"(https?)://[-A-Za-z0-9+&@#/%?=~_|!:,.;]+[-A-Za-z0-9+&@#/%=~_|]", url):
         return False
     from common.ssrf_guard import assert_url_is_safe
@@ -136,6 +169,7 @@ def is_valid_url(url: str) -> bool:
 
 
 def safe_json_parse(data: str | dict) -> dict:
+    """已是 dict 则原样返回；字符串则 json.loads，失败返回空 dict。"""
     if isinstance(data, dict):
         return data
     try:
@@ -187,6 +221,7 @@ async def send_invite_email(to_email, invite_url, tenant_id, inviter):
 
 
 def otp_keys(email: str):
+    """为某邮箱生成 OTP 相关 Redis key 四元组（码、尝试次数、上次发送、锁定）。"""
     email = (email or "").strip().lower()
     return (
         f"otp:{email}",

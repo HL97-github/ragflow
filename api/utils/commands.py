@@ -14,6 +14,29 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+Flask/Quart CLI 管理命令：重置密码 / 重置邮箱
+================================================================================
+
+【这个文件是干什么的？】
+  注册两条命令行命令，运维可在服务器上交互式改用户密码或邮箱，
+  不必改数据库手工 SQL。
+
+【在项目中的角色】
+  - `register_commands(app)` 把命令挂到 Quart 应用的 ``app.cli`` 上。
+  - 密码流程：明文 → Base64 → generate_password_hash，与前端口径对齐。
+
+【几个初学者需要知道的概念】
+  - click：写命令行工具的库；`@click.command` / `@click.option` 声明参数。
+  - Quart/Flask CLI：可用类似 `flask reset-password` 的方式调用（具体入口取决于项目脚本）。
+  - werkzeug.security.generate_password_hash：带盐的密码哈希，不要存明文。
+
+【谁调用它？】
+  - 应用工厂/启动代码调用 register_commands；运维人员用 CLI 交互执行。
+================================================================================
+"""
 import base64
 import click
 import re

@@ -14,6 +14,31 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+自定义 JSON 编解码（日期、枚举、带类型对象等）
+================================================================================
+
+【这个文件是干什么的？】
+  扩展标准库 json：
+    - CustomJSONEncoder：把 datetime / Enum / set / BaseType 子类等转成可 JSON 的值；
+    - json_dumps / json_loads：包装 dumps/loads，可选输出 bytes、可选 with_type。
+  BaseType 提供 to_dict / to_dict_with_type，方便把对象树编成字典。
+
+【在项目中的角色】
+  - `api/utils/api_utils.py` 里把 requests 的 json.dumps 换成 CustomJSONEncoder。
+  - 与 `api/utils/__init__.py` 的 from_dict_hook 配合，可做「带类型往返」。
+
+【几个初学者需要知道的概念】
+  - json.JSONEncoder.default：遇到默认不能序列化的对象时会调用你覆盖的方法。
+  - Enum.value：枚举成员真正写入 JSON 的通常是它的 value，而不是名字。
+  - with_type=True：输出含 type/module/data，便于之后还原成类实例。
+
+【谁调用它？】
+  - API 响应序列化、第三方 HTTP 客户端、需要定制 JSON 的工具函数。
+================================================================================
+"""
 import datetime
 import json
 from enum import Enum, IntEnum
@@ -25,6 +50,8 @@ class BaseType:
         return dict([(k.lstrip("_"), v) for k, v in self.__dict__.items()])
 
     def to_dict_with_type(self):
+        """递归导出，每个节点带 ``type`` / ``data`` / ``module``，
+方便配合 object_hook 还原。"""
         def _dict(obj):
             module = None
             if issubclass(obj.__class__, BaseType):
@@ -50,6 +77,7 @@ class BaseType:
 
 class CustomJSONEncoder(json.JSONEncoder):
     def __init__(self, **kwargs):
+        # with_type 不是标准 json 参数，先弹出再交给父类，避免 TypeError
         self._with_type = kwargs.pop("with_type", False)
         super().__init__(**kwargs)
 
@@ -70,12 +98,14 @@ class CustomJSONEncoder(json.JSONEncoder):
             else:
                 return obj.to_dict_with_type()
         elif isinstance(obj, type):
+            # 类对象本身：只写出类名字符串
             return obj.__name__
         else:
             return json.JSONEncoder.default(self, obj)
 
 
 def json_dumps(src, byte=False, indent=None, with_type=False):
+    """序列化为 JSON 字符串；byte=True 时再转成 utf-8 bytes。"""
     dest = json.dumps(src, indent=indent, cls=CustomJSONEncoder, with_type=with_type)
     if byte:
         dest = string_to_bytes(dest)

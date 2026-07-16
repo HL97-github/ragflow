@@ -13,6 +13,31 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Peewee ORM 数据模型与数据库连接（api/db/db_models.py）
+================================================================================
+
+【这个文件是干什么的？】
+  定义 RAGFlow 所有 MySQL/PostgreSQL 表结构（User、Document、Dialog 等）、
+  自定义字段类型、连接池、建表与 schema 迁移逻辑。是整个后端的「数据字典」。
+
+【在 RAGFlow 中的位置】
+  api/db/ 核心；所有 Service 通过 model 类读写数据库。
+
+【主要被谁调用？】
+  - api/db/services/*.py（业务 CRUD）
+  - api/ragflow_server.py（init_database_tables）
+  - rag/svr/task_executor.py（任务处理读写字段）
+
+【阅读建议】
+  1. 先看 DataBaseModel、DB 全局连接
+  2. 按需查具体表，如 Document、Knowledgebase
+  3. 文件末尾 migrate_db 是版本升级时的 ALTER TABLE
+================================================================================
+"""
+# ----- 标准库与第三方 ORM（Peewee）导入 -----
 import hashlib
 import inspect
 import logging
@@ -58,6 +83,7 @@ from common.constants import ParserType, MAXIMUM_TASK_PAGE_NUMBER
 from common import settings
 
 
+# ----- 自定义字段类型（JSON / 长文本 / 序列化） -----
 CONTINUOUS_FIELD_TYPE = {IntegerField, FloatField, DateTimeField}
 AUTO_DATE_TIMESTAMP_FIELD_PREFIX = {"create", "start", "end", "update", "read_access", "write_access"}
 
@@ -149,6 +175,7 @@ def remove_field_name_prefix(field_name):
 
 
 class BaseModel(Model):
+    """所有 ORM 模型的基类：统一 create/update 时间戳与 query 辅助方法。"""
     create_time = BigIntegerField(null=True, index=True)
     create_date = DateTimeField(null=True, index=True)
     update_time = BigIntegerField(null=True, index=True)
@@ -624,6 +651,7 @@ class DatabaseLock(Enum):
     POSTGRES = PostgresDatabaseLock
 
 
+# 全局 Peewee 数据库实例，业务代码通过 DB.connection_context() 使用
 DB = BaseDataBase().database_connection
 DB.lock = DatabaseLock[settings.DATABASE_TYPE.upper()].value
 
@@ -644,6 +672,8 @@ class DataBaseModel(BaseModel):
 @DB.connection_context()
 @DB.lock("init_database_tables", 60)
 def init_database_tables(alter_fields=[]):
+    """扫描本模块所有 DataBaseModel 子类：表不存在则 create_table，
+最后调用 migrate_db() 做增量 ALTER（加分布式锁，多进程只跑一个）。"""
     members = inspect.getmembers(sys.modules[__name__], inspect.isclass)
     table_objs = []
     create_failed_list = []
@@ -677,6 +707,7 @@ def fill_db_model_object(model_object, human_model_dict):
 
 
 class User(DataBaseModel, AuthUser):
+    """用户账号表：邮箱、密码、头像、语言等；实现 Quart AuthUser 接口。"""
     SENSITIVE_FIELDS = {"password", "access_token", "email"}
 
     id = CharField(max_length=32, primary_key=True)
@@ -720,6 +751,7 @@ class User(DataBaseModel, AuthUser):
 
 
 class Tenant(DataBaseModel):
+    """租户（团队/workspace）：默认 LLM、Embedding、解析器配置。"""
     id = CharField(max_length=32, primary_key=True)
     name = CharField(max_length=100, null=True, help_text="Tenant name", index=True)
     public_key = CharField(max_length=255, null=True, index=True)
@@ -1003,6 +1035,7 @@ class Task(DataBaseModel):
 
 
 class Dialog(DataBaseModel):
+    """对话应用配置：关联知识库、Prompt、模型参数。"""
     id = CharField(max_length=32, primary_key=True)
     tenant_id = CharField(max_length=32, null=False, index=True)
     name = CharField(max_length=255, null=True, help_text="dialog application name", index=True)
@@ -1700,6 +1733,7 @@ def _update_tenant_llm_to_id_primary_key_postgres():
 
 
 def migrate_db():
+    """版本升级时的 schema 迁移：按需 ALTER 加列/改类型等（幂等尽量保证）。"""
     logging.disable(logging.ERROR)
     migrator = DatabaseMigrator[settings.DATABASE_TYPE.upper()].value(DB)
     alter_db_add_column(migrator, "file", "source_type", CharField(max_length=128, null=False, default="", help_text="where dose this document come from", index=True))

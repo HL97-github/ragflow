@@ -40,6 +40,7 @@ class UserInfo:
     """规范化后的第三方用户信息，供登录落库使用。"""
 
     def __init__(self, email, username, nickname, avatar_url):
+        """从配置字典读取 client_id、各 URL、redirect_uri、可选 scope。"""
         self.email = email
         self.username = username
         self.nickname = nickname

@@ -14,6 +14,30 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+RSA 加解密密码工具（配合 conf/public.pem 与 conf/private.pem）
+================================================================================
+
+【这个文件是干什么的？】
+  用项目配置目录里的 RSA 公钥加密、私钥解密密码相关字符串。
+  约定：`decrypt(crypt(input))` 得到的并不是原文，而是原文的 Base64 形式——
+  与前端 / ragflow_cli 使用同一套规则。
+
+【在项目中的角色】
+  - CLI、登录等需要处理「传输中加密密码」的场景。
+  - 密钥文件在 `conf/public.pem`、`conf/private.pem`，口令字符串固定为 "Welcome"。
+
+【几个初学者需要知道的概念】
+  - RSA：非对称加密；公钥加密、私钥解密。
+  - PKCS1_v1_5：常见的 RSA 填充方案之一（注意：现代更推荐 OAEP，这里是历史协议）。
+  - decrypt2：兼容另一种客户端实现（长度 127 时补 0x00 前缀等特殊处理）。
+
+【谁调用它？】
+  - 命令行 `python -m ... crypt`（本文件 `__main__`）、以及服务端解密前端传来密文的路径。
+================================================================================
+"""
 import base64
 import os
 import sys
@@ -24,9 +48,9 @@ from common.file_utils import get_project_base_directory
 
 
 def crypt(line):
-    """
-    decrypt(crypt(input_string)) == base64(input_string), which frontend and ragflow_cli use.
-    """
+    """用公钥加密：明文先 Base64，再 RSA，再整体 Base64。
+
+decrypt(crypt(input_string)) == base64(input_string)，which frontend and ragflow_cli use."""
     file_path = os.path.join(get_project_base_directory(), "conf", "public.pem")
     rsa_key = RSA.importKey(Path(file_path).read_text(), "Welcome")
     cipher = Cipher_pkcs1_v1_5.new(rsa_key)
@@ -36,6 +60,7 @@ def crypt(line):
 
 
 def decrypt(line):
+    """用私钥解密 crypt() 的产物，得到中间层 Base64 字符串（utf-8）。"""
     file_path = os.path.join(get_project_base_directory(), "conf", "private.pem")
     rsa_key = RSA.importKey(Path(file_path).read_text(), "Welcome")
     cipher = Cipher_pkcs1_v1_5.new(rsa_key)
@@ -43,6 +68,8 @@ def decrypt(line):
 
 
 def decrypt2(crypt_text):
+    """兼容另一种密文格式的解密：若解码后长度为 127，补一个前导 0x00 到 128 字节。
+最终再 Base64 解码得到真正明文。"""
     from base64 import b64decode, b16decode
     from Crypto.Cipher import PKCS1_v1_5 as Cipher_PKCS1_v1_5
     from Crypto.PublicKey import RSA
@@ -61,6 +88,7 @@ def decrypt2(crypt_text):
 
 
 if __name__ == "__main__":
+    # 用法示例：python api/utils/crypt.py 'your-password'
     passwd = crypt(sys.argv[1])
     print(passwd)
     print(decrypt(passwd))

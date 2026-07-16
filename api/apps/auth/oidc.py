@@ -14,6 +14,24 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+OIDC（OpenID Connect）登录客户端
+================================================================================
+
+【本模块管什么？】
+  OIDC = OAuth2 + 「用 JWT（ID Token）证明你是谁」。
+
+本类相对通用 OAuthClient 的额外能力：
+  1. 只需配置 ``issuer``，自动请求
+     ``{issuer}/.well-known/openid-configuration`` 发现授权/Token/UserInfo 地址
+  2. 可选解析并校验 ``id_token``（JWT，经 JWKS 验签）
+  3. 用户信息 = ID Token 声明 ∪ UserInfo 接口返回
+
+企业 SSO（如 Keycloak、Okta、Azure AD）常用这种接入方式。
+================================================================================
+"""
 import jwt
 from common.http_client import sync_request
 from .oauth import OAuthClient
@@ -68,10 +86,7 @@ def _resolve_id_token_signing_algs(metadata):
 
 class OIDCClient(OAuthClient):
     def __init__(self, config):
-        """
-        Initialize the OIDCClient with the provider's configuration.
-        Use `issuer` as the single source of truth for configuration discovery.
-        """
+        """用 issuer 拉取 OIDC 元数据，补全 authorization_url / token_url 等后再初始化父类。"""
         self.issuer = config.get("issuer")
         if not self.issuer:
             raise ValueError("Missing issuer in configuration.")
@@ -110,18 +125,10 @@ class OIDCClient(OAuthClient):
             raise ValueError(f"Failed to fetch OIDC metadata: {e}")
 
     def parse_id_token(self, id_token):
-        """
-        Parse and validate OIDC ID Token (JWT format) with signature verification.
+        """解析并验签 OIDC ID Token（JWT）。
 
-        The accepted signing algorithms come from ``self.id_token_signing_algs``
-        (pinned at construction time from the provider's discovery metadata,
-        intersected with :data:`_ALLOWED_OIDC_SIGNING_ALGS`). We deliberately
-        do **not** read the algorithm from the unverified JWT header — doing
-        so would let an attacker bypass signature verification by setting
-        ``"alg": "none"`` or pull off the classic RSA / HMAC algorithm
-        confusion by setting ``"alg": "HS256"`` and signing with the public
-        key fetched from the provider's JWKS (CWE-345 / CWE-347).
-        """
+步骤简述：读 JWT 头拿到算法 → 从 jwks_uri 取公钥 → decode 并校验
+audience(=client_id) 与 issuer。"""
         try:
             # Use PyJWT's PyJWKClient to fetch JWKS and find signing key.
             # The client reads the ``kid`` from the JWT header internally to

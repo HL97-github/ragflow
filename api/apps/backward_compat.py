@@ -13,6 +13,25 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+旧版 API 兼容层（Backward Compatibility）
+================================================================================
+
+【这个文件是干什么的？】
+  REST 重构后路径/方法变了，但仍有客户端打旧地址。本文件把「旧路由」注册上，
+  内部直接调用对应的新版 restful_apis 处理函数，避免老集成立刻挂掉。
+
+【两套 Blueprint 前缀】
+  - manager           → 挂到 /api/v1   （大部分旧 REST）
+  - legacy_v1_manager → 挂到 /v1       （极少数历史路径，如 /v1/system/healthz）
+
+【阅读建议】
+  每条路由上方有「旧路径 → 新路径」中文注释；函数体内一般只做转发 + deprecation 日志。
+  启动时由 api/apps/__init__.py 调用 register_backward_compat_routes(app)。
+================================================================================
+"""
 """
 Backward compatibility layer for deprecated API endpoints.
 
@@ -60,6 +79,7 @@ legacy_v1_manager = Blueprint("backward_compat_legacy_v1", __name__)
 
 
 def _index_result(success, result):
+    """索引类接口统一包装：成功返回 data，失败返回错误 message。"""
     if success:
         return get_json_result(data=result)
     return get_data_error_result(message=result)
@@ -105,6 +125,7 @@ async def deprecated_chat_completions(chat_id):
     return await chat_api.session_completion(chat_id)
 
 
+# POST /api/v1/chats_openai/<chat_id>/chat/completions - 【已弃用】→ /api/v1/openai/.../chat/completions
 @manager.route("/chats_openai/<chat_id>/chat/completions", methods=["POST"])
 @login_required
 async def deprecated_openai_chat_completions(chat_id):
@@ -123,6 +144,7 @@ async def deprecated_openai_chat_completions(chat_id):
     return await openai_api.openai_chat_completions(chat_id)
 
 
+# POST /api/v1/agents_openai/<agent_id>/chat/completions - 【已弃用】→ /api/v1/agents/chat/completions
 @manager.route("/agents_openai/<agent_id>/chat/completions", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -165,6 +187,7 @@ async def deprecated_get_knowledge_graph(dataset_id):
     return await dataset_api.get_knowledge_graph(dataset_id=dataset_id)
 
 
+# DELETE /api/v1/datasets/<dataset_id>/knowledge_graph - 【已弃用】→ DELETE .../graph
 @manager.route("/datasets/<dataset_id>/knowledge_graph", methods=["DELETE"])
 @login_required
 async def deprecated_delete_knowledge_graph(dataset_id):
@@ -182,6 +205,7 @@ async def deprecated_delete_knowledge_graph(dataset_id):
     return await dataset_api.delete_knowledge_graph(dataset_id=dataset_id)
 
 
+# POST /api/v1/datasets/<dataset_id>/run_graphrag - 【已弃用】→ POST .../index?type=graph
 @manager.route("/datasets/<dataset_id>/run_graphrag", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -200,6 +224,7 @@ async def deprecated_run_graphrag(dataset_id, tenant_id=None):
     return _index_result(*dataset_api_service.run_index(dataset_id, tenant_id, "graph"))
 
 
+# GET /api/v1/datasets/<dataset_id>/trace_graphrag - 【已弃用】→ GET .../index?type=graph
 @manager.route("/datasets/<dataset_id>/trace_graphrag", methods=["GET"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -218,6 +243,7 @@ async def deprecated_trace_graphrag(dataset_id, tenant_id=None):
     return _index_result(*dataset_api_service.trace_index(dataset_id, tenant_id, "graph"))
 
 
+# POST /api/v1/datasets/<dataset_id>/run_raptor - 【已弃用】→ POST .../index?type=raptor
 @manager.route("/datasets/<dataset_id>/run_raptor", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -236,6 +262,7 @@ async def deprecated_run_raptor(dataset_id, tenant_id=None):
     return _index_result(*dataset_api_service.run_index(dataset_id, tenant_id, "raptor"))
 
 
+# GET /api/v1/datasets/<dataset_id>/trace_raptor - 【已弃用】→ GET .../index?type=raptor
 @manager.route("/datasets/<dataset_id>/trace_raptor", methods=["GET"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -302,6 +329,7 @@ async def deprecated_file_get(file_id):
     return await file_api.download(file_id=file_id)
 
 
+# GET /api/v1/file/list - 【已弃用】列文件 → GET /api/v1/files
 @manager.route("/file/list", methods=["GET"])
 @login_required
 async def deprecated_file_list():
@@ -316,6 +344,7 @@ async def deprecated_file_list():
     return await file_api.list_files()
 
 
+# GET /api/v1/file/all_parent_folder - 【已弃用】祖先目录 → /api/v1/files/.../ancestors
 @manager.route("/file/all_parent_folder", methods=["GET"])
 @login_required
 async def deprecated_file_all_parent_folder():
@@ -336,6 +365,7 @@ async def deprecated_file_all_parent_folder():
     return await file_api.ancestors(file_id=file_id)
 
 
+# GET /api/v1/file/parent_folder - 【已弃用】父目录 → /api/v1/files/.../parent
 @manager.route("/file/parent_folder", methods=["GET"])
 @login_required
 async def deprecated_file_parent_folder():
@@ -356,6 +386,7 @@ async def deprecated_file_parent_folder():
     return await file_api.parent_folder(file_id=file_id)
 
 
+# GET /api/v1/file/root_folder - 【已弃用】根目录（已并入 files 列表接口）
 @manager.route("/file/root_folder", methods=["GET"])
 @login_required
 async def deprecated_file_root_folder():
@@ -370,6 +401,7 @@ async def deprecated_file_root_folder():
     return await file_api.list_files()
 
 
+# POST /api/v1/file/create - 【已弃用】建文件夹 → POST /api/v1/files
 @manager.route("/file/create", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -385,6 +417,7 @@ async def deprecated_file_create(tenant_id=None):
     return await file_api.create_or_upload(tenant_id=tenant_id)
 
 
+# POST /api/v1/file/upload - 【已弃用】上传 → POST /api/v1/files
 @manager.route("/file/upload", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -400,6 +433,7 @@ async def deprecated_file_upload(tenant_id=None):
     return await file_api.create_or_upload(tenant_id=tenant_id)
 
 
+# POST /api/v1/file/convert - 【已弃用】关联到知识库 → /api/v1/files/link-to-datasets
 @manager.route("/file/convert", methods=["POST"])
 @login_required
 async def deprecated_file_convert():
@@ -413,6 +447,7 @@ async def deprecated_file_convert():
     return await file2document_api.convert()
 
 
+# POST /api/v1/file/mv - 【已弃用】移动 → POST /api/v1/files/move
 @manager.route("/file/mv", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -428,6 +463,7 @@ async def deprecated_file_mv(tenant_id=None):
     return await file_api.move(tenant_id=tenant_id)
 
 
+# POST /api/v1/file/rename - 【已弃用】重命名（已并入文件更新能力）
 @manager.route("/file/rename", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -456,6 +492,7 @@ async def deprecated_file_rename(tenant_id=None):
         return get_data_error_result(message="Internal server error")
 
 
+# POST /api/v1/file/rm - 【已弃用】删除 → DELETE /api/v1/files
 @manager.route("/file/rm", methods=["POST"])
 @login_required
 @add_tenant_id_to_kwargs
@@ -577,6 +614,7 @@ async def deprecated_update_document(dataset_id, document_id):
     return await document_api.update_document(dataset_id=dataset_id, document_id=document_id)
 
 
+# GET /api/v1/document/get/<doc_id> - 【已弃用】预览 → /api/v1/documents/<doc_id>/preview
 @manager.route("/document/get/<doc_id>", methods=["GET"])
 @login_required
 async def deprecated_document_get(doc_id):
@@ -594,6 +632,7 @@ async def deprecated_document_get(doc_id):
     return await document_api.get(doc_id)
 
 
+# GET /api/v1/document/download/<doc_id> - 【已弃用】下载 → /api/v1/documents/<doc_id>/download
 @manager.route("/document/download/<doc_id>", methods=["GET"])
 @login_required
 async def deprecated_document_download(doc_id):
@@ -611,6 +650,7 @@ async def deprecated_document_download(doc_id):
     return await agent_api.download_attachment(attachment_id=doc_id)
 
 
+# GET /v1/document/download/<attachment_id> - 【已弃用】→ /api/v1/documents/.../download
 @legacy_v1_manager.route("/document/download/<attachment_id>", methods=["GET"])
 @login_required
 async def document_download_v1(attachment_id):

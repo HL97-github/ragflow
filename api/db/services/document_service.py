@@ -13,6 +13,28 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+文档服务（api/db/services/document_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  知识库文档元数据 CRUD、解析进度汇总、分块计数、删除联动向量库，
+  以及触发解析任务入队（含 RAPTOR/GraphRAG/Mindmap）。
+
+【在 RAGFlow 中的位置】
+  api/db/services/；Document 表是「文档在 MySQL 侧的登记簿」，
+  真实分块在 ES/Infinity，解析由 task_executor 消费 Redis 队列完成。
+
+【主要被谁调用？】
+  - document_app、知识库相关 API
+  - ragflow_server.update_progress、task_executor、file_service
+
+【阅读建议】
+  DocumentService 内按「查询 / 进度 / 计数 / 删除」阅读；文末 queue_* 是入队入口。
+================================================================================
+"""
 import logging
 import random
 from datetime import datetime
@@ -42,6 +64,7 @@ from rag.utils.redis_conn import REDIS_CONN
 class DocumentService(CommonService):
     model = Document
 
+    # ----- 列表与筛选 -----
     @classmethod
     def get_cls_model_fields(cls):
         return [
@@ -72,6 +95,7 @@ class DocumentService(CommonService):
             cls.model.update_date,
         ]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_list(cls, kb_id, page_number, items_per_page, orderby, desc, keywords, id, name, suffix=None, run=None, doc_ids=None):
@@ -110,6 +134,7 @@ class DocumentService(CommonService):
             doc["meta_fields"] = metadata_map.get(doc["id"], {})
         return docs_list, count
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def check_doc_health(cls, tenant_id: str, filename):
@@ -122,6 +147,7 @@ class DocumentService(CommonService):
             raise RuntimeError("Exceed the maximum length of file name!")
         return True
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_by_kb_id(cls, kb_id, page_number, items_per_page, orderby, desc, keywords, run_status, types, suffix, name=None, doc_ids=None, return_empty_metadata=False):
@@ -181,33 +207,12 @@ class DocumentService(CommonService):
                 doc["meta_fields"] = metadata_map.get(doc["id"], {})
         return docs_list, count
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_filter_by_kb_id(cls, kb_id, keywords, run_status, types, suffix):
-        """
-        returns:
-        {
-            "suffix": {
-                "ppt": 1,
-                "doxc": 2
-            },
-            "run_status": {
-             "1": 2,
-             "2": 2
-            }
-            "metadata": {
-                "key1": {
-                 "key1_value1": 1,
-                 "key1_value2": 2,
-                },
-                "key2": {
-                 "key2_value1": 2,
-                 "key2_value2": 1,
-                },
-            }
-        }, total
-        where "1" => RUNNING, "2" => CANCEL
-        """
+        """聚合筛选项：文件后缀计数、run_status 计数、metadata 键值计数。
+返回 (filters_dict, total)。run_status 键如 "1"=RUNNING, "2"=CANCEL。"""
         fields = cls.get_cls_model_fields()
         if keywords:
             query = (
@@ -272,6 +277,7 @@ class DocumentService(CommonService):
             "metadata": metadata_counter,
         }, total
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_parsing_status_by_kb_ids(cls, kb_ids: list[str]) -> dict[str, dict[str, int]]:
@@ -321,6 +327,7 @@ class DocumentService(CommonService):
 
         return result
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def count_by_kb_id(cls, kb_id, keywords, run_status, types):
@@ -338,6 +345,7 @@ class DocumentService(CommonService):
 
         return count
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_total_size_by_kb_id(cls, kb_id, keywords="", run_status=[], types=[]):
@@ -352,6 +360,7 @@ class DocumentService(CommonService):
 
         return int(query.scalar()) or 0
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_all_doc_ids_by_kb_ids(cls, kb_ids):
@@ -370,6 +379,7 @@ class DocumentService(CommonService):
             offset += limit
         return res
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def list_doc_headers_by_kb_and_source_type(cls, kb_id, source_type, page_size=500):
@@ -393,6 +403,7 @@ class DocumentService(CommonService):
             offset += page_size
         return res
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def list_id_content_hash_map_by_kb_and_source_type(cls, kb_id, source_type, page_size=500):
@@ -426,6 +437,7 @@ class DocumentService(CommonService):
             offset += page_size
         return result
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_all_docs_by_creator_id(cls, creator_id):
@@ -444,6 +456,7 @@ class DocumentService(CommonService):
             offset += limit
         return res
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def insert(cls, doc):
@@ -453,6 +466,7 @@ class DocumentService(CommonService):
             raise RuntimeError("Database error (Knowledgebase)!")
         return Document(**doc)
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def remove_document(cls, doc, tenant_id):
@@ -543,6 +557,7 @@ class DocumentService(CommonService):
 
         return True
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def delete_chunk_images(cls, doc, tenant_id):
@@ -558,6 +573,7 @@ class DocumentService(CommonService):
                     settings.STORAGE_IMPL.rm(doc.kb_id, cid)
             page += 1
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_newly_uploaded(cls):
@@ -591,6 +607,7 @@ class DocumentService(CommonService):
         )
         return list(docs.dicts())
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_unfinished_docs(cls):
@@ -610,6 +627,7 @@ class DocumentService(CommonService):
         )  # including GraphRAG/RAPTOR/Mindmap; re-sync failed docs
         return list(docs.dicts())
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def increment_chunk_num(cls, doc_id, kb_id, token_num, chunk_num, duration):
@@ -654,6 +672,7 @@ class DocumentService(CommonService):
                 raise LookupError("Knowledgebase not found which is supposed to be there")
         return num
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def decrement_chunk_num(cls, doc_id, kb_id, token_num, chunk_num, duration):
@@ -690,6 +709,7 @@ class DocumentService(CommonService):
                 raise LookupError("Knowledgebase not found which is supposed to be there")
         return num
 
+    # ----- 列表与筛选 -----
     @classmethod
     @retry_deadlock_operation()
     @DB.connection_context()
@@ -723,6 +743,7 @@ class DocumentService(CommonService):
             ).where(Knowledgebase.id == doc.kb_id).execute()
         return True
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def clear_chunk_num(cls, doc_id):
@@ -737,6 +758,7 @@ class DocumentService(CommonService):
         )
         return num
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def clear_chunk_num_when_rerun(cls, doc_id):
@@ -753,6 +775,7 @@ class DocumentService(CommonService):
         )
         return num
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_tenant_id(cls, doc_id):
@@ -762,6 +785,7 @@ class DocumentService(CommonService):
             return None
         return docs[0]["tenant_id"]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_knowledgebase_id(cls, doc_id):
@@ -771,6 +795,7 @@ class DocumentService(CommonService):
             return None
         return docs[0]["kb_id"]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_tenant_id_by_name(cls, name):
@@ -780,6 +805,7 @@ class DocumentService(CommonService):
             return None
         return docs[0]["tenant_id"]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def accessible(cls, doc_id, user_id):
@@ -788,6 +814,7 @@ class DocumentService(CommonService):
             return False
         return KnowledgebaseService.accessible(doc.kb_id, user_id)
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def accessible4deletion(cls, doc_id, user_id):
@@ -803,6 +830,7 @@ class DocumentService(CommonService):
             return False
         return True
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_embd_id(cls, doc_id):
@@ -812,6 +840,7 @@ class DocumentService(CommonService):
             return None
         return docs[0]["embd_id"]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_tenant_embd_id(cls, doc_id):
@@ -823,6 +852,7 @@ class DocumentService(CommonService):
             return None
         return docs[0]["tenant_embd_id"]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_chunking_config(cls, doc_id):
@@ -850,6 +880,7 @@ class DocumentService(CommonService):
             return None
         return configs[0]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_doc_id_by_doc_name(cls, doc_name):
@@ -860,6 +891,7 @@ class DocumentService(CommonService):
             return None
         return doc_id[0]["id"]
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_doc_ids_by_doc_names(cls, doc_names):
@@ -869,12 +901,14 @@ class DocumentService(CommonService):
         query = cls.model.select(cls.model.id).where(cls.model.name.in_(doc_names))
         return list(query.scalars().iterator())
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_thumbnails(cls, docids):
         fields = [cls.model.id, cls.model.kb_id, cls.model.thumbnail]
         return list(cls.model.select(*fields).where(cls.model.id.in_(docids)).dicts())
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def update_parser_config(cls, id, config):
@@ -899,15 +933,18 @@ class DocumentService(CommonService):
             del d.parser_config["raptor"]
         cls.update_by_id(id, {"parser_config": d.parser_config})
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_doc_count(cls, tenant_id):
         docs = cls.model.select(cls.model.id).join(Knowledgebase, on=(Knowledgebase.id == cls.model.kb_id)).where(Knowledgebase.tenant_id == tenant_id)
         return len(docs)
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def begin2parse(cls, doc_id, keep_progress=False):
+        """标记文档开始解析（progress=0，除非 keep_progress 保留原进度）。"""
         info = {
             "progress_msg": "Task is queued...",
             "process_begin_at": get_format_time(),
@@ -919,6 +956,7 @@ class DocumentService(CommonService):
 
         cls.model.update(info).where((cls.model.id == doc_id) & ((cls.model.run.is_null(True)) | (cls.model.run != TaskStatus.CANCEL.value))).execute()
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def update_progress(cls):
@@ -926,6 +964,7 @@ class DocumentService(CommonService):
 
         cls._sync_progress(docs)
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def update_progress_immediately(cls, docs: list[dict]):
@@ -934,9 +973,11 @@ class DocumentService(CommonService):
 
         cls._sync_progress(docs)
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def _sync_progress(cls, docs: list[dict]):
+        """内部：按 Task 进度汇总写回 Document.run / progress / progress_msg。"""
         from api.db.services.task_service import TaskService
 
         for d in docs:
@@ -1013,11 +1054,13 @@ class DocumentService(CommonService):
                 if str(e).find("'0'") < 0:
                     logging.exception("fetch task exception")
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_kb_doc_count(cls, kb_id):
         return cls.model.select().where(cls.model.kb_id == kb_id).count()
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def get_all_kb_doc_count(cls):
@@ -1027,6 +1070,7 @@ class DocumentService(CommonService):
             result[row.kb_id] = row.count
         return result
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def do_cancel(cls, doc_id):
@@ -1037,6 +1081,7 @@ class DocumentService(CommonService):
             pass
         return False
 
+    # ----- 列表与筛选 -----
     @classmethod
     @DB.connection_context()
     def knowledgebase_basic_info(cls, kb_id: str) -> dict[str, int]:
@@ -1071,6 +1116,7 @@ class DocumentService(CommonService):
 
         return {"processing": int(row["processing"]), "finished": int(row["finished"]), "failed": int(row["failed"]), "cancelled": int(cancelled), "downloaded": int(downloaded)}
 
+    # ----- 列表与筛选 -----
     @classmethod
     def run(cls, tenant_id: str, doc: dict, kb_table_num_map: dict):
         from api.db.services.task_service import queue_dataflow, queue_tasks

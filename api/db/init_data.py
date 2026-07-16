@@ -13,6 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+数据库初始化与种子数据（api/db/init_data.py）
+================================================================================
+
+【这个文件是干什么的？】
+  服务首次启动或升级时，往 MySQL 写入「出厂设置」：超级用户、LLM 厂商列表、
+  Agent 画布模板、系统设置、记忆模块修复任务等。
+
+【在 RAGFlow 中的位置】
+  api/ragflow_server.py 启动流程会调用 init_web_data()。
+
+【主要被谁调用？】
+  - api/ragflow_server.py
+  - 可直接 python api/db/init_data.py 单独执行
+
+【阅读建议】
+  从 init_web_data() 看总流程，再按需展开 init_superuser、init_llm_factory 等。
+================================================================================
+"""
 import asyncio
 import logging
 import json
@@ -39,11 +60,13 @@ from common.file_utils import get_project_base_directory
 from common import settings
 from api.common.base64 import encode_to_base64
 
+# ----- 默认超级管理员（可用环境变量覆盖）-----
 DEFAULT_SUPERUSER_NICKNAME = os.getenv("DEFAULT_SUPERUSER_NICKNAME", "admin")
 DEFAULT_SUPERUSER_EMAIL = os.getenv("DEFAULT_SUPERUSER_EMAIL", "admin@ragflow.io")
 DEFAULT_SUPERUSER_PASSWORD = os.getenv("DEFAULT_SUPERUSER_PASSWORD", "admin")
 
 
+# ----- 超级用户初始化 -----
 def init_superuser(nickname=DEFAULT_SUPERUSER_NICKNAME, email=DEFAULT_SUPERUSER_EMAIL, password=DEFAULT_SUPERUSER_PASSWORD, role=UserTenantRole.OWNER):
     if UserService.query(email=email):
         logging.info("User with email %s already exists, skipping initialization.", email)
@@ -106,6 +129,7 @@ def update_document_number_in_init():
         KnowledgebaseService.update_document_number_in_init(kb_id=kb_id, doc_num=doc_count.get(kb_id, 0))
 
 
+# ----- Agent 画布模板导入 -----
 def add_graph_templates():
     dir = os.path.join(get_project_base_directory(), "agent", "templates")
     CanvasTemplateService.filter_delete([1 == 1])
@@ -134,6 +158,7 @@ def add_compilation_templates():
     CompilationTemplateService.seed_builtins_from_files()
 
 
+# ----- 启动时数据初始化总入口 -----
 def init_web_data():
     start_time = time.time()
 
@@ -152,6 +177,7 @@ def init_web_data():
     logging.info("init web data success:{}".format(time.time() - start_time))
 
 
+# ----- 系统设置表种子 -----
 def init_table():
     # init system_settings
     with open(os.path.join(get_project_base_directory(), "conf", "system_settings.json"), "r") as f:

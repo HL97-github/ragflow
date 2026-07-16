@@ -14,6 +14,19 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+MCP（Model Context Protocol 工具服务）REST API
+================================================================================
+
+【本模块管什么？】
+  管理 MCP 服务器配置：增删改查、导入导出、连接测试。MCP 让 Agent 能调用外部工具。
+
+【URL 前缀】
+  完整路径：/api/v1/mcp/servers/...
+================================================================================
+"""
 from quart import Response, request
 
 from api.apps import current_user, login_required
@@ -30,6 +43,7 @@ from common.ssrf_guard import assert_url_is_safe, pin_dns_global
 
 
 def _get_mcp_ids_from_args() -> list[str]:
+    """从查询参数解析 MCP 服务器 ID 列表（支持逗号分隔）。"""
     mcp_ids = request.args.getlist("mcp_ids")
     if mcp_ids:
         return [mcp_id for item in mcp_ids for mcp_id in item.split(",") if mcp_id]
@@ -38,6 +52,7 @@ def _get_mcp_ids_from_args() -> list[str]:
 
 
 def _export_mcp_servers(mcp_ids: list[str]) -> dict | None:
+    """将指定 MCP 服务器导出为 Claude Desktop 兼容的 JSON 配置。"""
     exported_servers = {}
     for mcp_id in mcp_ids:
         e, mcp_server = MCPServerService.get_by_id(mcp_id)
@@ -67,6 +82,7 @@ def _assert_mcp_url_is_safe(url, invalid_message: str = "Invalid url.") -> tuple
     return hostname, resolved_ip, None
 
 
+# GET /api/v1/mcp/servers - 列出 MCP 服务器
 @manager.route("/mcp/servers", methods=["GET"])  # noqa: F821
 @login_required
 async def list_mcp() -> Response:
@@ -92,6 +108,7 @@ async def list_mcp() -> Response:
         return server_error_response(e)
 
 
+# GET /api/v1/mcp/servers/<mcp_id> - 获取 MCP 服务器详情或导出配置
 @manager.route("/mcp/servers/<mcp_id>", methods=["GET"])  # noqa: F821
 @login_required
 def detail(mcp_id: str) -> Response:
@@ -112,6 +129,7 @@ def detail(mcp_id: str) -> Response:
         return server_error_response(e)
 
 
+# POST /api/v1/mcp/servers - 创建 MCP 服务器
 @manager.route("/mcp/servers", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("name", "url", "server_type")
@@ -169,6 +187,7 @@ async def create() -> Response:
         return server_error_response(e)
 
 
+# PUT /api/v1/mcp/servers/<mcp_id> - 更新 MCP 服务器
 @manager.route("/mcp/servers/<mcp_id>", methods=["PUT"])  # noqa: F821
 @login_required
 async def update(mcp_id: str) -> Response:
@@ -228,6 +247,7 @@ async def update(mcp_id: str) -> Response:
         return server_error_response(e)
 
 
+# DELETE /api/v1/mcp/servers/<mcp_id> - 删除 MCP 服务器
 @manager.route("/mcp/servers/<mcp_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def rm(mcp_id: str) -> Response:
@@ -243,6 +263,7 @@ async def rm(mcp_id: str) -> Response:
         return server_error_response(e)
 
 
+# POST /api/v1/mcp/servers/import - 批量导入 MCP 服务器配置
 @manager.route("/mcp/servers/import", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("mcpServers")
@@ -318,6 +339,7 @@ async def import_multiple() -> Response:
         return server_error_response(e)
 
 
+# POST /api/v1/mcp/servers/<mcp_id>/test - 测试 MCP 服务器连接并拉取工具列表
 @manager.route("/mcp/servers/<mcp_id>/test", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("url", "server_type")

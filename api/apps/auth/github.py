@@ -14,15 +14,27 @@
 #  limitations under the License.
 #
 
+
+"""
+================================================================================
+GitHub OAuth 登录客户端
+================================================================================
+
+【本模块管什么？】
+  继承 ``OAuthClient``，对接 GitHub 登录；有两点特殊：
+  1. 授权/Token/User API 地址写死为 GitHub 官方 URL（构造时自动写入 config）
+  2. ``/user`` 接口未必返回邮箱，需再请求 ``/user/emails`` 取 primary 邮箱
+
+配置 type 填 ``github`` 时由 ``auth.get_auth_client`` 选用本类。
+================================================================================
+"""
 from common.http_client import async_request, sync_request
 from .oauth import OAuthClient, UserInfo
 
 
 class GithubOAuthClient(OAuthClient):
     def __init__(self, config):
-        """
-        Initialize the GithubOAuthClient with the provider's configuration.
-        """
+        """填入 GitHub 固定端点与 scope=user:email，再调用父类初始化。"""
         config.update(
             {
                 "authorization_url": "https://github.com/login/oauth/authorize",

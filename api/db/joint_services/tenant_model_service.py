@@ -13,6 +13,27 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+租户模型配置解析（api/db/joint_services/tenant_model_service.py）
+================================================================================
+
+【这个文件是干什么的？】
+  把「租户要用哪个模型」解析成可调用的配置字典（含 API Key 解码）。
+  支持按 ID、按类型+名称、按租户默认模型三种查法。
+
+【在 RAGFlow 中的位置】
+  api/db/joint_services/；被 LLMBundle、对话、记忆等调用，避免各处重复拼配置。
+
+【主要被谁调用？】
+  - api/db/services/llm_service.LLMBundle
+  - dialog_service / memory_message_service / init_data
+
+【阅读建议】
+  get_model_config_by_type_and_name 最长，含 Builtin/TEI/IMAGE2TEXT 回退逻辑。
+================================================================================
+"""
 import logging
 import os
 import enum
@@ -320,7 +341,7 @@ def get_model_config_from_provider_instance(tenant_id, model_type: str | enum.En
 
 
 def get_model_config_by_id(tenant_id: str, model_type: str | enum.Enum, model_id: str):
-    """Get model config from tenant_model by its id (CharField PK)."""
+    """按 tenant_llm 主键 ID 加载模型配置（含 API Key 解码）。"""
     model_type_val = model_type if isinstance(model_type, str) else model_type.value
     model_type_bin = calculate_model_type(model_type_val)
     exist, model_obj = TenantModelService.get_by_id(model_id)

@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+Memory（Agent 长期记忆）REST API
+================================================================================
+
+【本模块管什么？】
+  管理 Agent 的长期记忆库与记忆消息：创建记忆配置、写入对话片段、语义搜索、
+  遗忘/更新消息状态等。
+
+【URL 前缀】
+  完整路径：/api/v1/memories/... 与 /api/v1/messages/...
+================================================================================
+"""
 import logging
 import os
 import time
@@ -27,6 +41,7 @@ from api.db.joint_services.tenant_model_service import ensure_tenant_model_ids_f
 from api.utils.pagination_utils import validate_rest_api_page_size
 
 
+# POST /api/v1/memories - 创建记忆库
 @manager.route("/memories", methods=["POST"])  # noqa: F821
 @login_required
 @validate_request("name", "memory_type", "embd_id", "llm_id")
@@ -84,6 +99,7 @@ async def create_memory():
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# PUT /api/v1/memories/<memory_id> - 更新记忆库配置
 @manager.route("/memories/<memory_id>", methods=["PUT"])  # noqa: F821
 @login_required
 async def update_memory(memory_id):
@@ -111,6 +127,7 @@ async def update_memory(memory_id):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# DELETE /api/v1/memories/<memory_id> - 删除记忆库
 @manager.route("/memories/<memory_id>", methods=["DELETE"])  # noqa: F821
 @login_required
 async def delete_memory(memory_id):
@@ -125,6 +142,7 @@ async def delete_memory(memory_id):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/memories - 分页列出记忆库
 @manager.route("/memories", methods=["GET"])  # noqa: F821
 @login_required
 async def list_memory():
@@ -140,6 +158,7 @@ async def list_memory():
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/memories/<memory_id>/config - 获取记忆库配置详情
 @manager.route("/memories/<memory_id>/config", methods=["GET"])  # noqa: F821
 @login_required
 async def get_memory_config(memory_id):
@@ -154,6 +173,7 @@ async def get_memory_config(memory_id):
         return get_json_result(code=RetCode.SERVER_ERROR, message="Internal server error")
 
 
+# GET /api/v1/memories/<memory_id> - 获取记忆库中的消息列表
 @manager.route("/memories/<memory_id>", methods=["GET"])  # noqa: F821
 @login_required
 async def get_memory_messages(memory_id):

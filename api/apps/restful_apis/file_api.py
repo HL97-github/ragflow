@@ -13,6 +13,20 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+"""
+================================================================================
+File（文件管理）REST API
+================================================================================
+
+【本模块管什么？】
+  租户级「文件柜」：上传文件、创建文件夹、列表、删除、移动/重命名、下载、
+  查询父目录与祖先路径。文件可与知识库文档关联（见 file2document_api）。
+
+【URL 前缀】
+  完整路径：/api/v1/files/...
+================================================================================
+"""
 import logging
 import re
 
@@ -42,6 +56,7 @@ from common.misc_utils import thread_pool_exec
 from api.apps.services import file_api_service
 
 
+# POST /api/v1/files - 上传文件或创建文件夹
 @manager.route("/files", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -96,6 +111,7 @@ async def create_or_upload(tenant_id: str = None):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/files - 列出目录下文件
 @manager.route("/files", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -151,6 +167,7 @@ async def list_files(tenant_id: str = None):
         return get_error_data_result(message="Internal server error")
 
 
+# DELETE /api/v1/files - 删除文件或文件夹
 @manager.route("/files", methods=["DELETE"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -205,6 +222,7 @@ async def delete(tenant_id: str = None):
         return get_error_data_result(message="Internal server error")
 
 
+# POST /api/v1/files/move - 移动或重命名文件
 @manager.route("/files/move", methods=["POST"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -259,6 +277,7 @@ async def move(tenant_id: str = None):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/files/<file_id> - 下载文件
 @manager.route("/files/<file_id>", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -314,6 +333,7 @@ async def download(tenant_id: str = None, file_id: str = None):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/files/<file_id>/parent - 获取文件的父文件夹
 @manager.route("/files/<file_id>/parent", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
@@ -345,6 +365,7 @@ async def parent_folder(tenant_id: str = None, file_id: str = None):
         return get_error_data_result(message="Internal server error")
 
 
+# GET /api/v1/files/<file_id>/ancestors - 获取文件的所有祖先文件夹路径
 @manager.route("/files/<file_id>/ancestors", methods=["GET"])  # noqa: F821
 @login_required
 @add_tenant_id_to_kwargs
